@@ -15,7 +15,7 @@
  "hero": "Макс рассказывает от первого лица. Близкий: дедушка Джо, ворчун, который рассказывает лучше всех. Связь одним действием: Макс единственный, кто верит, обнимает деда посреди смеющейся улицы и сам сочиняет историю, где дед герой.",
  "callbacks": "шестьдесят секунд (правило, исчезновение спасателей, мамина история, отсчёт на площади); «истории деда не работают» и пустое небо возвращаются разгадкой; шорох в соснах оказывается Горбо; история Макса «дед герой» сбывается по-настоящему в конце; рык деда на страшном месте возвращается в финале, где великан прячется от собственной истории за горкой; кличка «Grandpa Fake» снимается салютом Дюка.",
  "risks": [
-  "Огонь изо рта учительницы: эффект fire с отступом к голове (offset); снять первым пробным кадром.",
+  "Огонь изо рта учительницы: эффект fire с отступом к голове (offset); снять первым пробным кадром. Если читается как горящая голова, запасной хук «Leo said she's huge.»: миссис Блум x2 упирается головой в потолок класса.",
   "Машина Дюка из его истории появляется и исчезает с хлопком: police_car ставится и убирается между планами, poof прикрывает смену.",
   "Торт у Лили в руке в масштабе 2 (верх scale_range пропса cake).",
   "В зоне mountains на точке main фигуру по плечи закрывает снежный вал: горные планы ставить с точек high и low, проверить пробным кадром.",
@@ -43,18 +43,18 @@
   ],
   [
    "приговор города",
-   "18-22",
+   "18-21",
    "город смеётся, Дюк зовёт деда вралём, Макс обнимает деда"
   ],
   [
    "попытка героя и цена",
-   "23-30",
+   "22-29",
    "Макс рассказывает историю, где дед герой; минута славы проходит, город смеётся громче, дед замолкает"
   ],
   [
    "беда",
-   "31-36",
-   "Макс теряется в горах, телефон сел, съехал с обрыва, в соснах что-то шевелится"
+   "30-36",
+   "Макс теряется в горах, телефон сел, съехал по склону, свою историю дня он утром потратил на торт, в соснах что-то шевелится"
   ],
   [
    "все не справились",
@@ -74,7 +74,7 @@
   [
    "поворот",
    "61-70",
-   "отсчёт до шестидесяти, великан не исчезает и хохочет: истории деда уже были правдой"
+   "отсчёт до шестидесяти на ладони великана, он не исчезает и хохочет: дед его не выдумал, Горбо настоящий"
   ],
   [
    "финал действием",
@@ -82,7 +82,7 @@
    "город просит прощения, Дюк зовёт деда легендой, на вечере сказок великан прячется за горкой"
   ]
  ],
- "voice": "In this world, every story comes true for sixty seconds. But only one story a day. Leo said she breathes fire. Now he gets extra homework. Lily told one about cake. It vanished mid-bite. Duke told one about a new car. A minute later, gone. My grandpa Joe tells the best ones. Every night, the same giant. The giant who carried him home. In one hand. At the scary part, he roars. We all look up. Nothing. Just sky. The whole town laughs. Officer Duke calls him Grandpa Fake. Kids roared at him for fun. I'm the only one who believes him. So I told a story myself. In my story, Grandpa was a hero. For sixty seconds, the town cheered. Then it wore off. They laughed even louder. Grandpa stopped telling stories. Then I got lost on the mountain. My phone died. I slid down a cliff. Then something big moved in the trees. The whole town came looking. Everyone used their one story. Rescuers popped out of thin air. Sixty seconds later, gone. Duke told one where he was a giant. He reached down for me. Poof. Regular Duke, face down in snow. Mom told one where I walked home. For one minute, I was home. Then I was back in the snow. Then Grandpa climbed up alone. He told the giant story, one last time. He yelled, Gorbo! The ground shook. Snow poured off his shoulders. A real giant stood up. He reached down. I climbed into his palm. Each giant step cleared the pines. Three giant steps to town. Then Duke started counting. If he vanished, I'd fall. Fifty-eight. Fifty-nine. Sixty. Gorbo didn't vanish. He laughed like thunder. Grandpa's stories never came true. They already were. Gorbo bent down to his old friend. Gorbo roared hello. Grandpa roared back. Everyone who laughed said sorry. Now Duke calls him Grandpa Legend. Now Gorbo comes to story night. At the scary part, Gorbo hides behind the slide.",
+ "voice": "In this world, every story comes true for sixty seconds. But only one story a day. Leo said she breathes fire. Now he gets extra homework. Lily told one about cake. It vanished mid-bite. Duke told one about a new car. A minute later, gone. My grandpa Joe tells the best ones. Every night, the same giant. The giant who carried him home. In one hand. At the scary part, he roars. We all look up. Nothing. Just sky. The whole town laughs. Officer Duke calls him Grandpa Fake. I'm the only one who believes him. So I told a story myself. In my story, Grandpa was a hero. For sixty seconds, the town cheered. Then it wore off. They laughed even louder. Grandpa stopped telling stories. Then I got lost on the mountain. My phone died. I slid down the slope. I'd wasted my story on cake. Then something big moved in the trees. The whole town came looking. Everyone used their one story. Rescuers popped out of thin air. Sixty seconds later, gone. Duke told one where he was a giant. He reached down for me. Poof. Regular Duke, face down in snow. Mom told one where I walked home. For one minute, I was home. Then I was back in the snow. Then Grandpa climbed up alone. He told the giant story, one last time. He yelled, Gorbo! The ground shook. Snow poured off his shoulders. A real giant stood up. He reached down. I stepped into his palm. Each giant step cleared the pines. Three giant steps to town. Then Duke started counting. If he vanished, I'd fall. Fifty-eight. Fifty-nine. Sixty. Gorbo didn't vanish. He laughed like thunder. Grandpa never made him up. Gorbo was real. Gorbo bent down to his old friend. Gorbo roared hello. Grandpa roared back. Everyone who laughed said sorry. Now Duke calls him Grandpa Legend. Now Gorbo comes to story night. At the scary part, Gorbo hides behind the slide.",
  "words": 329,
  "est_s": 127.2,
  "est_range_s": [
@@ -107,7 +107,6 @@
   "giant",
   "grandpa",
   "jogger",
-  "kid_cap",
   "leo",
   "lily",
   "max",
@@ -705,13 +704,13 @@
      "scale": 1,
      "move": null,
      "outfit": 1,
-     "prop": null,
+     "prop": "soda_can",
      "name": "Grandpa Joe"
     },
     {
      "role": "lily",
      "pose": "sit_relaxed",
-     "act": "scared_hands_up",
+     "act": "head_tilt_curious",
      "emotion": "joy",
      "mark": "Seat_2",
      "scale": 1,
@@ -721,12 +720,14 @@
      "name": "Lily"
     }
    ],
-   "action": "Grandpa Joe: cheer_arms_up -> hold_item_forward; Lily: sit_relaxed -> scared_hands_up on 'home'",
+   "action": "Grandpa Joe: cheer_arms_up -> hold_item_forward; Lily: sit_relaxed -> head_tilt_curious on 'home'",
    "emotion": "pride",
-   "prop": [],
+   "prop": [
+    "soda_can"
+   ],
    "effect": [],
    "scale": [],
-   "note": "дед подхватывает Лили на ладонь, показывая, как его нёс великан (Лили на ладони поправкой высоты)"
+   "note": "дед ставит на ладонь банку газировки: «это я», Лили заглядывает"
   },
   {
    "n": 14,
@@ -746,19 +747,19 @@
     {
      "role": "grandpa",
      "pose": "hold_item_forward",
-     "act": null,
+     "act": "cheer_arms_up",
      "emotion": "pride",
      "mark": "center",
      "scale": 1,
      "move": null,
      "outfit": 1,
-     "prop": null,
+     "prop": "soda_can",
      "name": "Grandpa Joe"
     },
     {
      "role": "lily",
-     "pose": "scared_hands_up",
-     "act": "cheer_arms_up",
+     "pose": "head_tilt_curious",
+     "act": "sit_raise_hand",
      "emotion": "joy",
      "mark": "Seat_2",
      "scale": 1,
@@ -768,12 +769,14 @@
      "name": "Lily"
     }
    ],
-   "action": "Lily: scared_hands_up -> cheer_arms_up on 'hand'",
-   "emotion": "joy",
-   "prop": [],
+   "action": "Grandpa Joe: hold_item_forward -> cheer_arms_up; Lily: head_tilt_curious -> sit_raise_hand on 'hand'",
+   "emotion": "pride",
+   "prop": [
+    "soda_can"
+   ],
    "effect": [],
    "scale": [],
-   "note": "Лили на ладони деда над головой вскидывает руки"
+   "note": "дед поднимает банку на ладони над головой, Лили ликует"
   },
   {
    "n": 15,
@@ -792,7 +795,7 @@
    "actors": [
     {
      "role": "grandpa",
-     "pose": "hold_item_forward",
+     "pose": "cheer_arms_up",
      "act": "scream_arms_up",
      "emotion": "anger",
      "mark": "center",
@@ -805,7 +808,7 @@
     },
     {
      "role": "lily",
-     "pose": "cheer_arms_up",
+     "pose": "sit_raise_hand",
      "act": "sit_scared",
      "emotion": "fear",
      "mark": "Seat_2",
@@ -816,12 +819,12 @@
      "name": "Lily"
     }
    ],
-   "action": "Grandpa Joe: hold_item_forward -> scream_arms_up; Lily: cheer_arms_up -> sit_scared on 'roars'",
+   "action": "Grandpa Joe: cheer_arms_up -> scream_arms_up; Lily: sit_raise_hand -> sit_scared on 'roars'",
    "emotion": "anger",
    "prop": [],
    "effect": [],
    "scale": [],
-   "note": "дед ставит Лили на скамейку и рычит, подняв руки, Лили вжимается в скамейку"
+   "note": "дед рычит, подняв руки, Лили вжимается в скамейку"
   },
   {
    "n": 16,
@@ -892,9 +895,9 @@
    "dur": 1.22,
    "zone": "yard",
    "cam": {
-    "point": "high",
-    "rig": "high",
-    "move": "sink"
+    "point": "main",
+    "rig": "medium",
+    "move": "tilt_up"
    },
    "actors": [
     {
@@ -915,7 +918,7 @@
    "prop": [],
    "effect": [],
    "scale": [],
-   "note": "пустое небо над горками, камера опускается на деда, он пожимает плечами"
+   "note": "камера от лица деда поднимается над горкой в пустое небо, дед пожимает плечами"
   },
   {
    "n": 18,
@@ -1038,71 +1041,11 @@
   },
   {
    "n": 20,
-   "text": "Kids roared at him for fun.",
-   "key": "fun",
-   "words": 6,
-   "t0": 34.35,
-   "t1": 36.64,
-   "dur": 2.29,
-   "zone": "city",
-   "cam": {
-    "point": "main",
-    "rig": "medium",
-    "move": "drift_l"
-   },
-   "actors": [
-    {
-     "role": "kid_cap",
-     "pose": "stand_neutral",
-     "act": "scream_arms_up",
-     "emotion": "smirk",
-     "mark": "left",
-     "scale": 1,
-     "move": null,
-     "outfit": 1,
-     "prop": null,
-     "face": "roar",
-     "name": "Kid in a cap"
-    },
-    {
-     "role": "schoolgirl",
-     "pose": "stand_neutral",
-     "act": "point_laugh",
-     "emotion": "joy",
-     "mark": "right",
-     "scale": 1,
-     "move": null,
-     "outfit": 1,
-     "prop": null,
-     "name": "Schoolgirl"
-    },
-    {
-     "role": "grandpa",
-     "pose": "angry_fists",
-     "act": "facepalm",
-     "emotion": "anger",
-     "mark": "center",
-     "scale": 1,
-     "move": null,
-     "outfit": 1,
-     "prop": null,
-     "name": "Grandpa Joe"
-    }
-   ],
-   "action": "Kid in a cap: stand_neutral -> scream_arms_up; Schoolgirl: stand_neutral -> point_laugh; Grandpa Joe: angry_fists -> facepalm on 'fun'",
-   "emotion": "smirk",
-   "prop": [],
-   "effect": [],
-   "scale": [],
-   "note": "мальчишка передразнивает рык деда, школьница хохочет, дед закрывает лицо"
-  },
-  {
-   "n": 21,
    "text": "I'm the only one",
    "key": null,
    "words": 4,
-   "t0": 36.64,
-   "t1": 38.07,
+   "t0": 34.35,
+   "t1": 35.78,
    "dur": 1.43,
    "zone": "city",
    "cam": {
@@ -1132,12 +1075,12 @@
    "note": "Макс бежит через улицу к деду"
   },
   {
-   "n": 22,
+   "n": 21,
    "text": "who believes him.",
    "key": "believes",
    "words": 3,
-   "t0": 38.07,
-   "t1": 39.29,
+   "t0": 35.78,
+   "t1": 37.0,
    "dur": 1.22,
    "zone": "city",
    "cam": {
@@ -1179,12 +1122,12 @@
    "note": "Макс обнимает деда"
   },
   {
-   "n": 23,
+   "n": 22,
    "text": "So I told a story myself.",
    "key": "myself",
    "words": 6,
-   "t0": 39.29,
-   "t1": 41.58,
+   "t0": 37.0,
+   "t1": 39.29,
    "dur": 2.29,
    "zone": "city",
    "cam": {
@@ -1214,12 +1157,12 @@
    "note": "Макс одним прыжком выскакивает на середину улицы и рассказывает"
   },
   {
-   "n": 24,
+   "n": 23,
    "text": "In my story,",
    "key": "story",
    "words": 3,
-   "t0": 41.58,
-   "t1": 42.7,
+   "t0": 39.29,
+   "t1": 40.41,
    "dur": 1.12,
    "zone": "city",
    "cam": {
@@ -1249,12 +1192,12 @@
    "note": "Макс показывает на деда"
   },
   {
-   "n": 25,
+   "n": 24,
    "text": "Grandpa was a hero.",
    "key": "hero",
    "words": 4,
-   "t0": 42.7,
-   "t1": 44.28,
+   "t0": 40.41,
+   "t1": 41.99,
    "dur": 1.58,
    "zone": "city",
    "cam": {
@@ -1287,12 +1230,12 @@
    "note": "хлопок, дед сияет и расправляет грудь"
   },
   {
-   "n": 26,
+   "n": 25,
    "text": "For sixty seconds,",
    "key": "seconds",
    "words": 3,
-   "t0": 44.28,
-   "t1": 45.4,
+   "t0": 41.99,
+   "t1": 43.11,
    "dur": 1.12,
    "zone": "city",
    "cam": {
@@ -1348,12 +1291,12 @@
    "note": "горожане ликуют вокруг деда"
   },
   {
-   "n": 27,
+   "n": 26,
    "text": "the town cheered.",
    "key": "cheered",
    "words": 3,
-   "t0": 45.4,
-   "t1": 46.62,
+   "t0": 43.11,
+   "t1": 44.33,
    "dur": 1.22,
    "zone": "city",
    "cam": {
@@ -1383,12 +1326,12 @@
    "note": "дед впервые улыбается во весь рот"
   },
   {
-   "n": 28,
+   "n": 27,
    "text": "Then it wore off.",
    "key": "off",
    "words": 4,
-   "t0": 46.62,
-   "t1": 48.2,
+   "t0": 44.33,
+   "t1": 45.91,
    "dur": 1.58,
    "zone": "city",
    "cam": {
@@ -1420,12 +1363,12 @@
    "note": "хлопок, сияние гаснет"
   },
   {
-   "n": 29,
+   "n": 28,
    "text": "They laughed even louder.",
    "key": "louder",
    "words": 4,
-   "t0": 48.2,
-   "t1": 49.78,
+   "t0": 45.91,
+   "t1": 47.49,
    "dur": 1.58,
    "zone": "city",
    "cam": {
@@ -1467,12 +1410,12 @@
    "note": "Дюк и горожанка хохочут ещё сильнее"
   },
   {
-   "n": 30,
+   "n": 29,
    "text": "Grandpa stopped telling stories.",
    "key": "stories",
    "words": 4,
-   "t0": 49.78,
-   "t1": 51.36,
+   "t0": 47.49,
+   "t1": 49.07,
    "dur": 1.58,
    "zone": "living_room",
    "cam": {
@@ -1502,12 +1445,12 @@
    "note": "дед один в гостиной, сгорбился на диване"
   },
   {
-   "n": 31,
+   "n": 30,
    "text": "Then I got lost",
    "key": "lost",
    "words": 4,
-   "t0": 51.36,
-   "t1": 52.79,
+   "t0": 49.07,
+   "t1": 50.5,
    "dur": 1.43,
    "zone": "mountains",
    "cam": {
@@ -1537,12 +1480,12 @@
    "note": "Макс бежит между соснами и оглядывается"
   },
   {
-   "n": 32,
+   "n": 31,
    "text": "on the mountain.",
    "key": "mountain",
    "words": 3,
-   "t0": 52.79,
-   "t1": 54.01,
+   "t0": 50.5,
+   "t1": 51.72,
    "dur": 1.22,
    "zone": "mountains",
    "cam": {
@@ -1572,12 +1515,12 @@
    "note": "сверху: маленький Макс крутится среди снега и сосен, камера отъезжает"
   },
   {
-   "n": 33,
+   "n": 32,
    "text": "My phone died.",
    "key": "died",
    "words": 3,
-   "t0": 54.01,
-   "t1": 55.23,
+   "t0": 51.72,
+   "t1": 52.94,
    "dur": 1.22,
    "zone": "mountains",
    "cam": {
@@ -1609,12 +1552,12 @@
    "note": "чёрный экран, Макс хватается за голову"
   },
   {
-   "n": 34,
-   "text": "I slid down a cliff.",
-   "key": "cliff",
+   "n": 33,
+   "text": "I slid down the slope.",
+   "key": "slope",
    "words": 5,
-   "t0": 55.23,
-   "t1": 57.17,
+   "t0": 52.94,
+   "t1": 54.88,
    "dur": 1.94,
    "zone": "mountains",
    "cam": {
@@ -1636,14 +1579,53 @@
      "name": "Max"
     }
    ],
-   "action": "Max: run_scared -> fall_back (fall) on 'cliff'",
+   "action": "Max: run_scared -> fall_back (fall) on 'slope'",
    "emotion": "fear",
    "prop": [],
    "effect": [
     "smoke"
    ],
    "scale": [],
-   "note": "Макс съезжает вниз в облаке снежной пыли"
+   "note": "Макс съезжает по снежному склону у тропы в облаке пыли"
+  },
+  {
+   "n": 34,
+   "text": "I'd wasted my story on cake.",
+   "key": "cake",
+   "words": 6,
+   "t0": 54.88,
+   "t1": 57.17,
+   "dur": 2.29,
+   "zone": "kitchen",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "stand_smile",
+     "act": "hand_to_mouth_gasp",
+     "emotion": "confusion",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": "cake",
+     "name": "Max"
+    }
+   ],
+   "action": "Max: stand_smile -> hand_to_mouth_gasp on 'cake'",
+   "emotion": "confusion",
+   "prop": [
+    "cake"
+   ],
+   "effect": [
+    "poof"
+   ],
+   "scale": [],
+   "note": "воспоминание: утром Макс потратил свою историю дня на торт, торт исчезает с хлопком"
   },
   {
    "n": 35,
@@ -2631,7 +2613,7 @@
   },
   {
    "n": 57,
-   "text": "I climbed into his palm.",
+   "text": "I stepped into his palm.",
    "key": "palm",
    "words": 5,
    "t0": 95.3,
@@ -2647,11 +2629,11 @@
     {
      "role": "max",
      "pose": "scared_hands_up",
-     "act": "crouch_hide",
+     "act": "walk_step",
      "emotion": "fear",
      "mark": "center",
      "scale": 1,
-     "move": null,
+     "move": "step",
      "outfit": 1,
      "prop": null,
      "name": "Max"
@@ -2659,7 +2641,7 @@
     {
      "role": "giant",
      "pose": "giant_reach_down",
-     "act": "hold_item_forward",
+     "act": null,
      "emotion": "calm",
      "mark": "back",
      "scale": 6,
@@ -2669,7 +2651,7 @@
      "name": "Gorbo"
     }
    ],
-   "action": "Max: scared_hands_up -> crouch_hide; Gorbo: giant_reach_down -> hold_item_forward on 'palm'",
+   "action": "Max: scared_hands_up -> walk_step (step) on 'palm'",
    "emotion": "fear",
    "prop": [],
    "effect": [],
@@ -2679,7 +2661,7 @@
      "value": 6
     }
    ],
-   "note": "Макс забирается на огромную ладонь, великан поднимает её (Макс стоит поправкой высоты на ладони)"
+   "note": "ладонь великана лежит на снегу, Макс шагает на неё с земли"
   },
   {
    "n": 58,
@@ -2698,8 +2680,8 @@
    "actors": [
     {
      "role": "giant",
-     "pose": "hold_item_forward",
-     "act": null,
+     "pose": "giant_reach_down",
+     "act": "hold_item_forward",
      "emotion": "calm",
      "mark": "back",
      "scale": 6,
@@ -2709,7 +2691,7 @@
      "name": "Gorbo"
     }
    ],
-   "action": "Gorbo: hold_item_forward (step)",
+   "action": "Gorbo: giant_reach_down -> hold_item_forward (step)",
    "emotion": "calm",
    "prop": [],
    "effect": [
@@ -2721,7 +2703,7 @@
      "value": 6
     }
    ],
-   "note": "снизу: великан шагает, ладонь с Максом вне кадра, снег взлетает до неба"
+   "note": "снизу: великан поднимает ладонь и шагает, ладонь с Максом вне кадра, снег взлетает до неба"
   },
   {
    "n": 59,
@@ -3073,8 +3055,8 @@
   },
   {
    "n": 66,
-   "text": "Grandpa's stories never came true.",
-   "key": "true",
+   "text": "Grandpa never made him up.",
+   "key": "up",
    "words": 5,
    "t0": 109.01,
    "t1": 110.95,
@@ -3099,7 +3081,7 @@
      "name": "Grandpa Joe"
     }
    ],
-   "action": "Grandpa Joe: walk_step -> proud_hands_hips (step) on 'true'",
+   "action": "Grandpa Joe: walk_step -> proud_hands_hips (step) on 'up'",
    "emotion": "pride",
    "prop": [],
    "effect": [],
@@ -3108,8 +3090,8 @@
   },
   {
    "n": 67,
-   "text": "They already were.",
-   "key": "were",
+   "text": "Gorbo was real.",
+   "key": "real",
    "words": 3,
    "t0": 110.95,
    "t1": 112.17,
@@ -3117,7 +3099,7 @@
    "zone": "city",
    "cam": {
     "point": "low",
-    "rig": "low",
+    "rig": "worm",
     "move": "push"
    },
    "actors": [
@@ -3135,7 +3117,7 @@
     },
     {
      "role": "giant",
-     "pose": "stand_smile",
+     "pose": "laugh_bend",
      "act": "look_down_at_tiny",
      "emotion": "smirk",
      "mark": "back",
@@ -3146,7 +3128,7 @@
      "name": "Gorbo"
     }
    ],
-   "action": "Grandpa Joe: proud_hands_hips -> point_up; Gorbo: stand_smile -> look_down_at_tiny on 'were'",
+   "action": "Grandpa Joe: proud_hands_hips -> point_up; Gorbo: laugh_bend -> look_down_at_tiny on 'real'",
    "emotion": "smirk",
    "prop": [],
    "effect": [

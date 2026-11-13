@@ -6,9 +6,9 @@ import type { Word, Vec3 } from '@sancho/schema';
 import type { ShotsJson } from './import-shots.ts';
 import { cleanWord } from './words.ts';
 
-export interface ScriptActor { role: string; pose?: string; act?: string; emotion?: string; mark?: string; scale?: number; move?: string | null; outfit?: number; prop?: string | null; name?: string }
+export interface ScriptActor { role: string; pose?: string; act?: string; emotion?: string; mark?: string; scale?: number; move?: string | null; outfit?: number; prop?: string | null; name?: string; tag?: string; face?: string }
 export interface ScriptPhrase { n: number; text: string; key?: string; t0?: number; t1?: number; zone: string; cam?: { point?: string; rig?: string; move?: string };
-  actors: ScriptActor[]; effect?: string[]; scale?: string[]; emotion?: string }
+  actors: ScriptActor[]; effect?: string[]; scale?: (string | { role?: string; value?: number })[]; emotion?: string }
 export interface ScriptJson { slug: string; title?: string; phrases: ScriptPhrase[]; voice?: string; est_s?: number }
 export interface ZoneInfo { origin?: Vec3 | number[]; floor?: number | null; marks: Record<string, { pos: number[]; yaw: number }> }
 
@@ -87,7 +87,9 @@ export function autoplan(script: ScriptJson, words: Word[], zones: Record<string
       else if (a.move === 'step' || a.move === 'walk') { act.move = [0, 2.5]; act.dur = 0.5; act.ease = 'out'; }
       else if (a.move === 'run') { act.cycle = 'run'; act.move = [0, 5]; act.dur = Math.max(0.6, (words[idx[idx.length - 1]]?.end ?? 0) - (words[keyW]?.start ?? 0)); act.ease = 'linear'; }
       else if (a.move === 'jump') { act.lift = 1.6; act.dur = 0.45; act.ease = 'out'; }
+      else if (a.move === 'turn') { act.turn = 180; act.dur = 0.35; act.ease = 'out'; }
       actors[k] = { place, pose: a.pose ?? 'stand_neutral', face: 'calm', act: [act] };
+      if (a.tag) actors[k].tag = a.tag;  // a sign over the head for this shot (a price, a number)
       if (a.prop) (actors[k].props ??= []).push({ kind: a.prop, hand: 'Right' });
       subject ??= k;
     }
@@ -98,7 +100,7 @@ export function autoplan(script: ScriptJson, words: Word[], zones: Record<string
     if (ph.cam?.move && MOVE.has(ph.cam.move)) cam.move = ph.cam.move;
     const shot: ShotsJson['shots'][number] = { w: w0, check: words[w0]?.word?.replace(/[.,!?]+$/, ''), at: [c[0], floor, c[2], 0], key: keyW, actors, cam: cam as never };
     if (fx.length) shot.fx = fx as never;
-    if (giant || (ph.scale ?? []).some((s) => s.startsWith('scale'))) shot.scale_shot = true;
+    if (giant || (ph.scale ?? []).some((x) => (typeof x === 'string' ? x.startsWith('scale') : (x.value ?? 1) !== 1))) shot.scale_shot = true;
     shots.push(shot);
   });
   const last = words[words.length - 1];
