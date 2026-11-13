@@ -28,7 +28,9 @@ export function loadAssetLibrary(L: Loaded): AssetLibrary {
   return {
     emotions, characterFaces: Object.fromEntries(Object.entries(chars).map(([k, v]) => [k, v.faces ?? {}])),
     faceIds: Object.fromEntries(Object.entries(extra).filter(([k]) => !k.startsWith('_')).map(([k, v]) => [k, v.id])),
-    rigs: Object.keys(L.ctx.rigs), props: PROP_KINDS, effects: FX_TYPES,
+    rigs: Object.keys(L.ctx.rigs), effects: FX_TYPES,
+    props: [...PROP_KINDS, ...Object.entries(L.ctx.whProps ?? {}).filter(([, p]) => p.hold).map(([k]) => k)],
+    unheld: Object.entries(L.ctx.whProps ?? {}).filter(([, p]) => !p.hold).map(([k]) => k),
   };
 }
 

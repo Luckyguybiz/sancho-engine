@@ -29,7 +29,11 @@ export interface EvalContext {
   /** reproduce ShotRig of 13 Nov 2026 exactly (golden tests against Studio): the pose drop switches at once and the punch
    *  side follows the subject every frame. Off by default: both made jumps the motion gates catch (6.2, 4.6). */
   compat?: boolean;
+  /** warehouse props (ServerStorage.WH.Props, backends/studio/tools/prop_metrics.py): held the way Warehouse.luau WH.prop holds them */
+  whProps?: Record<string, WarehouseProp>;
 }
+
+export interface WarehouseProp { scale: number; box_center: Vec3; box_size: Vec3; grip: Vec3 | null; hold: boolean }
 
 // ---------------------------------------------------------------- helpers (ShotRig)
 
@@ -337,7 +341,17 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
     (spec.props ?? []).forEach((pr, i) => {
       const show = (pr.t0 === undefined || u >= pr.t0) && (pr.t1 === undefined || u < pr.t1);
       const P = PROP[pr.kind];
-      if (!show || !P) return;
+      const W = P ? undefined : ctx.whProps?.[pr.kind];
+      if (!show || (!P && !W)) return;
+      if (W) {
+        // WH.prop: scaled with the actor, its pivot past the fingertips along the arm and a little in front of the palm
+        const arm = bodies[name].parts[`${pr.hand ?? 'Right'} Arm` as R6Part];
+        const k = (ep.cast[name].scale ?? 1) * ((pr.scale as number) ?? 1);
+        let pcf = mul(arm, cf(0, -(1 * k + W.box_size[1] * k * 0.42), -0.2 * k));
+        if (W.grip) pcf = mul(pcf, cf(-W.grip[0] * k, -W.grip[1] * k, -W.grip[2] * k));
+        props.push({ id: `${name}${i + 1}${pr.kind}`, asset: `wh:${pr.kind}`, cf: pcf, scale: k, visible: true });
+        return;
+      }
       const [hp, arm] = handPoint(name, pr.hand);
       const pcf = chain(at(hp), rotation(arm), angles(0, 0, rad(90)), cf(0, P.drop ?? 0, 0));
       props.push({ id: `${name}${i + 1}${pr.kind}`, asset: 'part', cf: pcf, visible: true, part: part(P.shape, pcf, P.size, P.color, P.material, P.transparency ?? 0) });

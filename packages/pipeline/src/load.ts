@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Word } from '@sancho/schema';
-import { importShots, resolveEpisode, wordsFromVoiceMap, type Rules, type ShotsJson, type PoseLibrary, type RigMetrics, type EvalContext, type VoiceMap } from '@sancho/core';
+import { importShots, resolveEpisode, wordsFromVoiceMap, type Rules, type ShotsJson, type PoseLibrary, type RigMetrics, type EvalContext, type VoiceMap, type WarehouseProp } from '@sancho/core';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -42,6 +42,11 @@ export function loadRigs(): Record<string, RigMetrics> {
   return readJson<{ actors: Record<string, RigMetrics> }>(path.join(REPO, 'packages/backends/studio/data/rigs-hub-v003.json')).actors;
 }
 
+/** warehouse props of the hub (ServerStorage.WH.Props), measured by backends/studio/tools/prop_metrics.py */
+export function loadWhProps(): Record<string, WarehouseProp> {
+  return readJson<{ props: Record<string, WarehouseProp> }>(path.join(REPO, 'packages/backends/studio/data/props-hub-v003.json')).props;
+}
+
 export function loadEpisode(id: string, cfg = loadConfig()): Loaded {
   const root = cfg.projectRoot;
   const planPath = planPathOf(id, cfg);
@@ -53,7 +58,7 @@ export function loadEpisode(id: string, cfg = loadConfig()): Loaded {
   const episode = importShots(plan, words, pid, planPath);
   const resolved = resolveEpisode(episode, rules);
   const F = rules.frame;
-  const ctx: EvalContext = { episode, resolved, poses: loadPoses(root), rigs: loadRigs(),
+  const ctx: EvalContext = { episode, resolved, poses: loadPoses(root), rigs: loadRigs(), whProps: loadWhProps(),
     frame: { top: F.safe.top, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min } };
   return { ctx, planPath, plan, words, rules, root };
 }

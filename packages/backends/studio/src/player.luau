@@ -9,6 +9,7 @@ local BODY = {"Torso", "Head", "Right Arm", "Left Arm", "Right Leg", "Left Leg"}
 local S, HDR, FACES
 local frames = {}
 local rigs, models, tags, pool, used = {}, {}, {}, {}, {}
+local whModels = {} -- warehouse prop clones by bake key
 local FX
 
 local function cfOf(a, i) return CFrame.new(a[i], a[i + 1], a[i + 2], a[i + 3], a[i + 4], a[i + 5], a[i + 6], a[i + 7], a[i + 8], a[i + 9], a[i + 10], a[i + 11]) end
@@ -79,7 +80,8 @@ function P.init(header, stagingRig, look)
 			FACES[actor][emo] = tex
 		end
 	end
-	pool, used = {}, {}
+	for _, m in whModels do m:Destroy() end
+	pool, used, whModels = {}, {}, {}
 	for _, name in HDR.actors do
 		local m = A:FindFirstChild(name)
 		assert(m, "actor " .. name .. " missing: run shots.py setup")
@@ -166,8 +168,25 @@ function P.frame(t)
 	-- props and effect parts
 	local now = {}
 	for _, r in f.p do
-		local p = partFor(r[1], r[2])
 		now[r[1]] = true
+		if type(r[2]) == "string" then
+			-- a warehouse prop model (bake: shape "wh:<name>", size = scale k)
+			local m = whModels[r[1]]
+			if not m then
+				local name = string.sub(r[2], 4)
+				local src = game:GetService("ServerStorage").WH.Props:FindFirstChild(name)
+				assert(src, "4.2: no warehouse prop " .. name)
+				m = src:Clone() m.Name = r[1]
+				for _, d in m:GetDescendants() do if d:IsA("BasePart") then d.Anchored = true d.CanCollide = false d.CanQuery = false d.CanTouch = false end end
+				m:SetAttribute("BakeBase", m:GetScale())
+				m.Parent = FX
+				whModels[r[1]] = m
+			end
+			if m:GetAttribute("BakeK") ~= r[15] then m:ScaleTo(m:GetAttribute("BakeBase") * r[15]) m:SetAttribute("BakeK", r[15]) end
+			m:PivotTo(cfOf(r, 3))
+			continue
+		end
+		local p = partFor(r[1], r[2])
 		local size = Vector3.new(r[15], r[16], r[17])
 		if p.Size ~= size then p.Size = size end
 		p.Color = Color3.fromRGB(r[18], r[19], r[20])
@@ -177,6 +196,7 @@ function P.frame(t)
 		p.CFrame = cfOf(r, 3)
 	end
 	for key, p in pool do if not now[key] and used[key] then p.CFrame = CFrame.new(0, -600, 0) end end
+	for key, m in whModels do if not now[key] and used[key] then m:PivotTo(CFrame.new(0, -600, 0)) end end
 	used = now
 	workspace:SetAttribute("ShotIndex", n)
 	return n

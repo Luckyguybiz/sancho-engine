@@ -31,7 +31,12 @@ export function packFrame(st: SceneState, actors: string[]): BakedFrame {
   const l = st.labels.filter((x) => x.visible).map((x) => [x.id, x.text, ...packCF(x.cf), r4(x.size[0]), r4(x.size[1]), r4(x.size[2]),
     ...x.style.fg, ...x.style.bg, r4(x.style.pixelsPerStud)]);
   const p: (string | number)[][] = [];
-  for (const pr of st.props) if (pr.visible && pr.part) p.push(partRow(`prop:${pr.id}`, pr.part));
+  for (const pr of st.props) {
+    if (!pr.visible) continue;
+    if (pr.part) p.push(partRow(`prop:${pr.id}`, pr.part));
+    // a warehouse model: the player clones ServerStorage.WH.Props[name], scales it by k and pivots it to cf
+    else if (pr.asset.startsWith('wh:')) { const k = r4(pr.scale ?? 1); p.push([`prop:${pr.id}`, pr.asset, ...packCF(pr.cf), k, k, k, 0, 0, 0, '', 0]); }
+  }
   for (const f of st.fx) (f.instances ?? []).forEach((x, i) => { if (x.transparency < 0.999) p.push(partRow(`fx:${f.id}:${i}`, x)); });
   const tg = st.camera.target ?? [0, 0, 0];
   return { c: [...packCF(st.camera.cf), r6(st.camera.fovY), r4(tg[0]), r4(tg[1]), r4(tg[2])], a, l, p };

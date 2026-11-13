@@ -39,3 +39,11 @@ test('packed frame layout matches player.luau', () => {
   assert.deepEqual(p.slice(14, 17), [0.9, 0.04, 0.45]);     // size 15..17
   assert.equal(p[20], 'SmoothPlastic'); assert.equal(p[21], 0); // material 21, transparency 22
 });
+
+test('a warehouse prop is a row with its model name in the shape slot and the scale in the size slots', () => {
+  const f = packFrame({ ...st, props: [{ id: 'A1soda_can', asset: 'wh:soda_can', cf: C(9), scale: 0.5, visible: true }] }, ['A']);
+  const p = f.p[0];
+  assert.equal(p[0], 'prop:A1soda_can'); assert.equal(p[1], 'wh:soda_can'); // player: type(r[2]) == "string"
+  assert.equal(p[2], 9);                                                     // cf 3..14
+  assert.deepEqual(p.slice(14, 17), [0.5, 0.5, 0.5]);                       // k at 15
+});

@@ -1,0 +1,175 @@
+{
+ "place": "hub-v003.rbxl",
+ "props": {
+  "cake": {
+   "scale": 0.6342377662658691,
+   "box_center": [
+    -0.0,
+    -0.0,
+    0.0
+   ],
+   "box_size": [
+    2.3524,
+    2.6,
+    2.3615
+   ],
+   "grip": null,
+   "hold": true,
+   "catalog_id": "3275636472",
+   "parts": 8
+  },
+  "money_pile": {
+   "scale": 0.8970586061477661,
+   "box_center": [
+    0.0,
+    0.0,
+    -0.0
+   ],
+   "box_size": [
+    2.2002,
+    1.3113,
+    2.1012
+   ],
+   "grip": null,
+   "hold": false,
+   "catalog_id": "9507277429",
+   "parts": 1
+  },
+  "money_stack": {
+   "scale": 1.8307209014892578,
+   "box_center": [
+    0.0,
+    0.0031,
+    0.0
+   ],
+   "box_size": [
+    1.3,
+    0.292,
+    0.8804
+   ],
+   "grip": null,
+   "hold": true,
+   "catalog_id": "8437085906",
+   "parts": 14
+  },
+  "soda_can": {
+   "scale": 0.7798585891723633,
+   "box_center": [
+    0.0,
+    -0.0075,
+    0.0
+   ],
+   "box_size": [
+    0.5332,
+    0.9405,
+    0.5459
+   ],
+   "grip": null,
+   "hold": true,
+   "catalog_id": "10464303635",
+   "parts": 7
+  },
+  "cake_small": {
+   "scale": 0.5777742862701416,
+   "box_center": [
+    -0.0,
+    -0.0,
+    0.0
+   ],
+   "box_size": [
+    2.0,
+    1.6152,
+    2.0
+   ],
+   "grip": null,
+   "hold": true,
+   "catalog_id": "5079163832",
+   "parts": 1
+  },
+  "police_car": {
+   "scale": 0.7853360176086426,
+   "box_center": [
+    -0.0,
+    -0.0,
+    -0.0
+   ],
+   "box_size": [
+    8.4054,
+    9.4993,
+    17.0001
+   ],
+   "grip": null,
+   "hold": false,
+   "catalog_id": "3311016047",
+   "parts": 146
+  },
+  "beach_ball": {
+   "scale": 0.6285714507102966,
+   "box_center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "box_size": [
+    2.2,
+    2.2,
+    2.2
+   ],
+   "grip": null,
+   "hold": true,
+   "catalog_id": "2057018794",
+   "parts": 1
+  },
+  "phone": {
+   "scale": 0.7916666269302368,
+   "box_center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "box_size": [
+    0.475,
+    0.95,
+    0.1583
+   ],
+   "grip": null,
+   "hold": true,
+   "catalog_id": "576273054",
+   "parts": 1
+  },
+  "phone_black": {
+   "scale": 0.4691331386566162,
+   "box_center": [
+    0.0,
+    0.0104,
+    0.0
+   ],
+   "box_size": [
+    0.95,
+    0.0464,
+    0.4936
+   ],
+   "grip": null,
+   "hold": true,
+   "catalog_id": "7092955142",
+   "parts": 6
+  },
+  "backpack": {
+   "scale": 0.699999988079071,
+   "box_center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "box_size": [
+    1.4,
+    2.1,
+    1.4
+   ],
+   "grip": null,
+   "hold": true,
+   "catalog_id": "18953625782",
+   "parts": 1
+  }
+ }
+}

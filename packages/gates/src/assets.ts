@@ -10,6 +10,7 @@ export interface AssetLibrary {
   rigs: readonly string[];                                  // role__outfit with body metrics (warehouse actors)
   props: readonly string[];                                 // prop kinds the engine draws
   effects: readonly string[];                               // effect types the engine draws
+  unheld?: readonly string[];                               // warehouse props that stand on the ground, not in a hand (Hold false)
 }
 
 export function assetGates(ep: Episode, resolved: Resolved, lib: AssetLibrary): GateFinding[] {
@@ -32,7 +33,10 @@ export function assetGates(ep: Episode, resolved: Resolved, lib: AssetLibrary): 
         const key = lib.characterFaces[role]?.[f] ?? lib.emotions[f];
         if (!lib.faceIds[key]) add(i + 1, `${n}: лицо ${key} (эмоция ${f}) без id каталога, не загрузится`);
       }
-      for (const p of a.props ?? []) if (!lib.props.includes(p.kind)) add(i + 1, `${n}: предмет ${p.kind} движок не рисует (есть: ${lib.props.join(', ')})`);
+      for (const p of a.props ?? []) {
+        if (lib.unheld?.includes(p.kind)) add(i + 1, `${n}: ${p.kind} в руке не держат, он стоит на земле`);
+        else if (!lib.props.includes(p.kind)) add(i + 1, `${n}: предмет ${p.kind} движок не рисует (есть: ${lib.props.join(', ')})`);
+      }
     }
     for (const e of s.fx ?? []) if (!lib.effects.includes(String(e.type))) add(i + 1, `эффект ${e.type} движок не рисует (есть: ${lib.effects.join(', ')})`);
   });
