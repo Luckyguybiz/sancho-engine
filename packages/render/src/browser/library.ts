@@ -33,11 +33,11 @@ export class Library {
   }
 
   image(id: string): Promise<HTMLImageElement | ImageBitmap | null> {
-    const key = assetKey(id);
+    const key = id.startsWith('materials/') ? id : assetKey(id);
     let p = this.images.get(key);
     if (!p) {
       p = (async () => {
-        const r = await fetch(`${this.base}/images/${key}.png`);
+        const r = await fetch(id.startsWith('materials/') ? `${this.base}/${id}.png` : `${this.base}/images/${key}.png`);
         if (!r.ok) { this.missing.add(`image ${id}`); return null; }
         return createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
       })();
@@ -47,7 +47,7 @@ export class Library {
   }
 
   texture(id: string, opts: { srgb?: boolean; repeat?: boolean } = {}): Promise<THREE.Texture | null> {
-    const k = `${assetKey(id)}|${opts.srgb !== false}|${!!opts.repeat}`;
+    const k = `${id.startsWith('materials/') ? id : assetKey(id)}|${opts.srgb !== false}|${!!opts.repeat}`;
     let p = this.textures.get(k);
     if (!p) {
       p = this.image(id).then((img) => {

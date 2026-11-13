@@ -24,7 +24,8 @@ w(`zones/index-${prefix}.json`, h.index, true);
 w(`lighting/${prefix}.json`, h.lighting, true);
 for (const c of h.characters) w(`characters/${safeId(c.id, 'персонажа')}.json`, c, true);
 w('library.json', { zoneIndex: `zones/index-${prefix}.json`, lighting: `lighting/${prefix}.json` }, true);
-w(`needs-${prefix}.json`, { images: h.images, meshes: h.meshes, unions: h.unions, sources: h.sources }, true);
+const clothing = [...new Set(h.characters.flatMap((c) => Object.values(c.outfits).flatMap((o) => [o.shirt?.image, o.pants?.image].filter((x): x is string => !!x))))].sort();
+w(`needs-${prefix}.json`, { images: h.images, clothing, meshes: h.meshes, unions: h.unions, sources: h.sources }, true);
 writeManifest(out, Object.fromEntries(h.chunks.map((c) => [`zones/${c.id}.json`, { source: placePath, how: 'rbxl' }])));
 console.log(JSON.stringify({ ms: Math.round(performance.now() - t0), zones: h.index.map((z) => `${z.id}:${z.parts}`), lights: Object.values(h.lights).reduce((s, l) => s + l.length, 0),
   characters: h.characters.map((c) => `${c.id}(${Object.keys(c.outfits).join('')}) faces ${Object.keys(c.faces).length}`), images: h.images.length, meshes: h.meshes.length, unions: h.unions.length, skipped: h.skipped }, null, 1));

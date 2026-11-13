@@ -29,6 +29,7 @@ export interface Tune {
   samples: number;      // MSAA samples of the scene pass
   ccOrder: 'tint-first' | 'tint-last';
   maxLights: number;    // nearest place lights drawn per frame
+  materialDetail: number; // 1: use captured material textures when the library has them
   localLight: number;   // PointLight/SpotLight/SurfaceLight brightness scale
 }
 
@@ -36,7 +37,7 @@ export interface Tune {
  *  of sancho-engine-app, then coordinate descent on mean SSIM (packages/render/src/node/calibrate.ts). */
 export const DEFAULT_TUNE: Tune = {
   sun: 1.55, hemi: 1.3, ambient: 0.7, env: 0.6, bg: 0.62, exposure: 2, toneMapping: 'neutral', bloomScale: 0.6, fog: 0.0022,
-  shadowRadius: 60, shadowMap: 4096, samples: 4, ccOrder: 'tint-first', maxLights: 16, localLight: 2,
+  shadowRadius: 60, shadowMap: 4096, samples: 4, ccOrder: 'tint-first', maxLights: 16, localLight: 2, materialDetail: 1,
 };
 
 const SRGB = THREE.SRGBColorSpace;
@@ -262,7 +263,8 @@ export class World {
       }
       if (!geo) continue; // recorded in lib.missing
       const map = p0.textureId ? await this.lib.texture(p0.textureId) : null;
-      const mat = makeMaterial({ material: p0.material, transparency: Math.round(p0.transparency * 20) / 20, map, side: p0.shape === 'mesh' ? THREE.DoubleSide : THREE.FrontSide });
+      const detail = map ? null : await this.materialDetail(p0.material);
+      const mat = makeMaterial({ material: p0.material, transparency: Math.round(p0.transparency * 20) / 20, map, detail, side: p0.shape === 'mesh' ? THREE.DoubleSide : THREE.FrontSide });
       if (mat.userData.neon) {
         const basic = new THREE.MeshBasicNodeMaterial();
         basic.color = new THREE.Color(1.6, 1.6, 1.6);
@@ -522,6 +524,25 @@ export class World {
       this.bloomNode.radius.value = b ? Math.min(1, b.size / 56) : 0;
       this.bloomNode.threshold.value = b ? Math.min(0.99, b.threshold / 1.6) : 1;
     }
+  }
+
+  private materialIndex: Promise<Record<string, { studs: number }>> | null = null;
+  private details = new Map<string, Promise<{ map: THREE.Texture; studs: number } | null>>();
+
+  /** Captured Roblox material texture for a material name (materials/index.json), or null. */
+  private materialDetail(name: string): Promise<{ map: THREE.Texture; studs: number } | null> {
+    this.materialIndex ??= this.lib.json<Record<string, { studs: number }>>('materials/index.json').catch(() => ({}));
+    let p = this.details.get(name);
+    if (!p) {
+      p = this.materialIndex.then(async (idx) => {
+        const e = idx[name];
+        if (!e || this.tune.materialDetail === 0) return null;
+        const t = await this.lib.texture(`materials/${name}`, { repeat: true });
+        return t ? { map: t, studs: e.studs } : null;
+      });
+      this.details.set(name, p);
+    }
+    return p;
   }
 
   private skyPending: Promise<void> | null = null;

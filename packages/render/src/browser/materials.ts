@@ -2,6 +2,7 @@
 // (downloaded on demand), so the look comes from roughness, metalness and colour; textures arrive with the library (M2).
 
 import * as THREE from 'three/webgpu';
+import { float, normalWorld, positionWorld, texture, triplanarTexture } from 'three/tsl';
 
 export interface MaterialLook { roughness: number; metalness: number; emissive?: number; glass?: boolean; envIntensity?: number }
 
@@ -41,6 +42,8 @@ export interface MaterialOptions {
   material: string;
   transparency: number;
   map?: THREE.Texture | null;
+  /** Roblox material colour map captured from Studio (white part, flat light), normalised to white SmoothPlastic */
+  detail?: { map: THREE.Texture; studs: number } | null;
   vertexColors?: boolean;
   side?: THREE.Side;
 }
@@ -51,6 +54,10 @@ export function makeMaterial(o: MaterialOptions): THREE.MeshStandardNodeMaterial
   const m = new THREE.MeshStandardNodeMaterial({ roughness: l.roughness, metalness: l.metalness });
   m.name = `${o.material}${o.transparency ? '/t' + o.transparency.toFixed(2) : ''}`;
   if (o.map) { m.map = o.map; m.transparent = true; m.alphaTest = 0.02; }
+  else if (o.detail) {
+    // world-aligned triplanar tiling: the instance colour multiplies it like Part.Color tints a Roblox material
+    m.colorNode = triplanarTexture(texture(o.detail.map), null, null, float(1 / o.detail.studs), positionWorld, normalWorld);
+  }
   let opacity = 1 - o.transparency;
   if (l.glass) opacity = Math.min(opacity, 0.45 + 0.4 * (1 - o.transparency));
   if (opacity < 0.999) { m.transparent = true; m.opacity = opacity; m.depthWrite = opacity > 0.6; }
