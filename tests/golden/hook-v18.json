@@ -1,0 +1,11 @@
+{
+  "doc": "Хук пробы price-argon-009 (план 4, Рик, город hub-v003): состояния кадров и снимки Studio тех же состояний (export_scene.py frames --capture). Пороги SSIM по яркости на полном кадре 1080x1920; волосы Рика пока не выгружены, поэтому пороги ниже будущих.",
+  "library": ".cache/library",
+  "zone": "hub-v003-hook",
+  "pairs": [
+    { "state": "states/hook-v18/state-2.500.json", "ref": ".cache/dumps/hook-v18/studio/frame-2.500.png", "min": 0.875 },
+    { "state": "states/hook-v18/state-2.700.json", "ref": ".cache/dumps/hook-v18/studio/frame-2.700.png", "min": 0.86 },
+    { "state": "states/hook-v18/state-2.900.json", "ref": ".cache/dumps/hook-v18/studio/frame-2.900.png", "min": 0.84 }
+  ],
+  "fonts": { "SanchoBlack": "fonts/Montserrat-Black.ttf", "SanchoBold": "fonts/Montserrat-Bold.ttf" }
+}

@@ -1,0 +1,475 @@
+// The scene builder: zone parts (instanced by shape and material), characters, labels, props, effects, Roblox-like
+// lighting and post (bloom, ColorCorrection). Same code runs headless for final frames and in the app for live preview.
+// One World renders one SceneState at a time; nothing here reads the clock or random state.
+
+import * as THREE from 'three/webgpu';
+import { Fn, clamp, dot, float, mix, mrt, output, pass, renderOutput, sRGBTransferOETF, texture, uniform, vec3, vec4 } from 'three/tsl';
+import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+import { toMatrix, type CFrame } from '@sancho/assets/cframe';
+import type { CharacterAsset, DecalRecord, FaceName, LabelState, PartRecord, SceneState, ZoneChunk } from '@sancho/assets/contract';
+import { CharacterView } from './character.ts';
+import * as G from './geometry.ts';
+import { drawLabel, labelTexture } from './label.ts';
+import { Library } from './library.ts';
+import { look, makeMaterial } from './materials.ts';
+
+/** Look constants that bring three.js lighting to Roblox Future lighting; fitted against Studio frames. */
+export interface Tune {
+  sun: number;          // directional light at Lighting.Brightness 3
+  hemi: number;         // sky (OutdoorAmbient) and ground hemisphere fill
+  ambient: number;      // flat fill with Lighting.Ambient
+  env: number;          // skybox as image-based light, times EnvironmentDiffuseScale
+  bg: number;           // skybox brightness behind the scene
+  exposure: number;     // multiplies 2^ExposureCompensation
+  toneMapping: 'aces' | 'agx' | 'neutral' | 'reinhard' | 'none';
+  bloomScale: number;
+  fog: number;          // exponential fog density per stud at Atmosphere.Density 0.3
+  shadowRadius: number; // shadow area half size around the camera focus, studs
+  shadowMap: number;
+  samples: number;      // MSAA samples of the scene pass
+  ccOrder: 'tint-first' | 'tint-last';
+}
+
+/** Calibrated on hook-v18 (hub-v003 city, day) against Studio captures of the same states: start from the WebGL2 proof
+ *  of sancho-engine-app, then coordinate descent on mean SSIM (packages/render/src/node/calibrate.ts). */
+export const DEFAULT_TUNE: Tune = {
+  sun: 1.55, hemi: 1.3, ambient: 0.7, env: 0.6, bg: 0.62, exposure: 2, toneMapping: 'neutral', bloomScale: 0.6, fog: 0.0022,
+  shadowRadius: 60, shadowMap: 4096, samples: 4, ccOrder: 'tint-first',
+};
+
+const SRGB = THREE.SRGBColorSpace;
+const FACE_NORMAL: Record<FaceName, [number, number, number]> = {
+  Front: [0, 0, -1], Back: [0, 0, 1], Right: [1, 0, 0], Left: [-1, 0, 0], Top: [0, 1, 0], Bottom: [0, -1, 0],
+};
+
+export interface FrameResult { pixels: Uint8Array; width: number; height: number; gpuMs: number; missing: string[] }
+
+export class World {
+  readonly renderer: THREE.WebGPURenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera = new THREE.PerspectiveCamera(70, 9 / 16, 0.1, 6000);
+  readonly lib: Library;
+  readonly width: number;
+  readonly height: number;
+  tune: Tune;
+  private sun = new THREE.DirectionalLight(0xffffff, 1);
+  private ambient = new THREE.AmbientLight(0xffffff, 1);
+  private hemi = new THREE.HemisphereLight(0xbfd8ff, 0x8a7f70, 1);
+  private zoneGroup = new THREE.Group();
+  private dynamicGroup = new THREE.Group();
+  private actors = new Map<string, CharacterView>();
+  private characters = new Map<string, CharacterAsset>();
+  private labels = new Map<string, { mesh: THREE.Mesh; key: string }>();
+  private pipeline!: THREE.RenderPipeline;
+  private target!: THREE.RenderTarget;
+  private u = {
+    tint: uniform(new THREE.Color(1, 1, 1)), brightness: uniform(0), contrast: uniform(0), saturation: uniform(0), flash: uniform(0),
+  };
+  private bloomNode: ReturnType<typeof bloom> | null = null;
+  private zoneId = '';
+  private skyKey = '';
+  private envDiffuse = 0.5;
+  private pipelineKey = '';
+
+  constructor(canvas: HTMLCanvasElement | OffscreenCanvas, opts: { width: number; height: number; library: string; tune?: Partial<Tune> }) {
+    this.width = opts.width; this.height = opts.height;
+    this.tune = { ...DEFAULT_TUNE, ...(opts.tune ?? {}) };
+    this.lib = new Library(opts.library);
+    this.renderer = new THREE.WebGPURenderer({ canvas: canvas as HTMLCanvasElement, antialias: false, alpha: false });
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(opts.width, opts.height, false);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.camera.aspect = opts.width / opts.height;
+    this.scene.add(this.zoneGroup, this.dynamicGroup, this.sun, this.sun.target, this.ambient, this.hemi);
+    this.sun.castShadow = true;
+  }
+
+  async init(): Promise<void> {
+    await this.renderer.init();
+    this.target = new THREE.RenderTarget(this.width, this.height, { type: THREE.UnsignedByteType, depthBuffer: false });
+    this.buildPipeline();
+  }
+
+  private buildPipeline(): void {
+    const t = this.tune;
+    const scenePass = pass(this.scene, this.camera, { samples: t.samples });
+    // second target: unlit surfaces (SurfaceGui with LightInfluence 0) keep their own colour, past exposure and tone mapping
+    scenePass.setMRT(mrt({ output, unlit: vec4(0) }));
+    const color = scenePass.getTextureNode('output');
+    const unlit = scenePass.getTextureNode('unlit');
+    this.bloomNode = bloom(color, 0, 0, 1);
+    const hdr = color.add(this.bloomNode);
+    const tm: Record<Tune['toneMapping'], THREE.ToneMapping> = {
+      aces: THREE.ACESFilmicToneMapping, agx: THREE.AgXToneMapping, neutral: THREE.NeutralToneMapping, reinhard: THREE.ReinhardToneMapping, none: THREE.NoToneMapping,
+    };
+    this.renderer.toneMapping = tm[t.toneMapping];
+    const display = renderOutput(hdr, tm[t.toneMapping], SRGB);
+    const u = this.u;
+    const tintLast = t.ccOrder === 'tint-last';
+    type V3 = ReturnType<typeof vec3>;
+    type V4 = ReturnType<typeof vec4>;
+    const disp = display as unknown as V4, ul = unlit as unknown as V4;
+    const graded = Fn(() => {
+      let c: V3 = mix(disp.rgb, sRGBTransferOETF(ul.rgb) as unknown as V3, ul.a) as unknown as V3;
+      // Roblox ColorCorrectionEffect in display space: brightness, contrast around 0.5, saturation around luma, tint
+      if (!tintLast) c = c.mul(u.tint) as V3;
+      c = c.add(u.brightness) as V3;
+      c = c.sub(0.5).mul(u.contrast.add(1)).add(0.5) as V3;
+      const l = tintLast ? dot(c, vec3(0.2126, 0.7152, 0.0722)) : dot(c, vec3(0.299, 0.587, 0.114));
+      c = mix(vec3(l), c, u.saturation.add(1)) as V3;
+      if (tintLast) c = c.mul(u.tint) as V3;
+      c = mix(c, vec3(1), u.flash) as V3;
+      return vec4(clamp(c, float(0), float(1)), 1);
+    })();
+    this.pipeline = new THREE.RenderPipeline(this.renderer, graded);
+    this.pipeline.outputColorTransform = false;
+    this.pipelineKey = `${t.samples}|${t.toneMapping}|${t.ccOrder}`;
+  }
+
+  /** Change look constants; the post chain is rebuilt only when its structure changes. */
+  setTune(t: Partial<Tune>): void {
+    this.tune = { ...this.tune, ...t };
+    if (`${this.tune.samples}|${this.tune.toneMapping}|${this.tune.ccOrder}` !== this.pipelineKey) this.buildPipeline();
+    if (this.scene.background && 'backgroundIntensity' in this.scene) this.scene.backgroundIntensity = this.tune.bg;
+  }
+
+  // ---------------------------------------------------------------- zone
+
+  async loadZone(zone: ZoneChunk): Promise<void> {
+    if (this.zoneId === zone.id) return;
+    this.zoneId = zone.id;
+    this.zoneGroup.clear();
+    await this.addParts(zone.parts, this.zoneGroup);
+  }
+
+  private async addParts(parts: PartRecord[], into: THREE.Group): Promise<void> {
+    const groups = new Map<string, PartRecord[]>();
+    for (const p of parts) {
+      if (p.transparency >= 0.999) continue;
+      const tb = Math.round(p.transparency * 20) / 20;
+      const k = `${p.shape}|${p.mesh?.id ?? ''}|${p.material}|${tb}|${p.textureId ?? ''}|${p.castShadow ? 1 : 0}`;
+      const list = groups.get(k) ?? [];
+      list.push(p);
+      groups.set(k, list);
+    }
+    const mtx = new THREE.Matrix4(), col = new THREE.Color(), arr = new Array<number>(16);
+    for (const [, list] of groups) {
+      const p0 = list[0];
+      let geo: THREE.BufferGeometry | null;
+      switch (p0.shape) {
+        case 'wedge': geo = G.wedge(); break;
+        case 'cornerwedge': geo = G.cornerWedge(); break;
+        case 'cylinder': geo = G.cylinderX(); break;
+        case 'cylinderY': geo = G.cylinderY(); break;
+        case 'ball': geo = G.ball(); break;
+        case 'head': { const h = await this.lib.mesh('rbxasset://avatar/heads/head.mesh'); geo = h ? h.clone().scale(1 / 1.2, 1 / 1.2, 1 / 1.2) : G.head(); break; }
+        case 'truss': geo = G.truss(); break;
+        case 'mesh': geo = p0.mesh ? await this.lib.mesh(p0.mesh.id) : null; break;
+        default: geo = G.box();
+      }
+      if (!geo) continue; // recorded in lib.missing
+      const map = p0.textureId ? await this.lib.texture(p0.textureId) : null;
+      const mat = makeMaterial({ material: p0.material, transparency: Math.round(p0.transparency * 20) / 20, map, side: p0.shape === 'mesh' ? THREE.DoubleSide : THREE.FrontSide });
+      if (mat.userData.neon) {
+        const basic = new THREE.MeshBasicNodeMaterial();
+        basic.color = new THREE.Color(1.6, 1.6, 1.6);
+        basic.toneMapped = true;
+        basic.name = 'Neon';
+        const im = new THREE.InstancedMesh(geo, basic, list.length);
+        this.fill(im, list, mtx, col, arr);
+        into.add(im);
+        continue;
+      }
+      const im = new THREE.InstancedMesh(geo, mat, list.length);
+      im.castShadow = p0.castShadow && p0.transparency < 0.5;
+      im.receiveShadow = true;
+      this.fill(im, list, mtx, col, arr);
+      into.add(im);
+    }
+    for (const p of parts) {
+      if (p.decals) for (const d of p.decals) await this.addDecal(p, d, into);
+      if (p.gui) for (const g of p.gui) if (g.text) this.addGuiText(p, g.face, g.text, { font: g.font ?? 'GothamBlack', fg: g.fg ?? [0, 0, 0], bg: g.bg ?? [255, 255, 255], stroke: g.stroke ?? undefined, pixelsPerStud: g.pixelsPerStud, lit: g.lit }, into);
+    }
+  }
+
+  private fill(im: THREE.InstancedMesh, list: PartRecord[], mtx: THREE.Matrix4, col: THREE.Color, arr: number[]): void {
+    list.forEach((p, i) => {
+      let [sx, sy, sz] = p.size;
+      if (p.shape === 'cylinder') { const d = Math.min(sy, sz); sy = sz = d; }
+      if (p.shape === 'ball') { const d = Math.min(sx, sy, sz); sx = sy = sz = d; }
+      let cf: CFrame = p.cf;
+      if (p.shape === 'mesh' && p.mesh) {
+        [sx, sy, sz] = p.mesh.scale;
+        const o = p.mesh.offset;
+        if (o[0] || o[1] || o[2]) cf = [cf[0] + cf[3] * o[0] + cf[4] * o[1] + cf[5] * o[2], cf[1] + cf[6] * o[0] + cf[7] * o[1] + cf[8] * o[2], cf[2] + cf[9] * o[0] + cf[10] * o[1] + cf[11] * o[2], ...cf.slice(3)] as unknown as CFrame;
+      }
+      if (p.shape === 'head') { const s = p.size; sx = s[0]; sy = s[1]; sz = s[2]; }
+      mtx.fromArray(toMatrix(cf, sx, sy, sz, arr));
+      im.setMatrixAt(i, mtx);
+      const tex = p.textureId && p.shape === 'mesh';
+      if (tex) col.setRGB(1, 1, 1);
+      else col.setRGB(p.color[0] / 255, p.color[1] / 255, p.color[2] / 255, SRGB);
+      im.setColorAt(i, col);
+    });
+    im.instanceMatrix.needsUpdate = true;
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    im.computeBoundingSphere();
+  }
+
+  /** Plane on a face of a part, slightly off the surface. */
+  private facePlane(p: PartRecord, face: FaceName, material: THREE.Material, lift = 0.012): THREE.Mesh {
+    const [sx, sy, sz] = p.size;
+    const n = FACE_NORMAL[face];
+    // face width/height and the plane's orientation in part space (u to the viewer's right, v up)
+    let w: number, h: number;
+    const basis = new THREE.Matrix4();
+    switch (face) {
+      case 'Front': w = sx; h = sy; basis.makeBasis(new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, -1)); break;
+      case 'Back': w = sx; h = sy; basis.makeBasis(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)); break;
+      case 'Right': w = sz; h = sy; basis.makeBasis(new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 0)); break;
+      case 'Left': w = sz; h = sy; basis.makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0), new THREE.Vector3(-1, 0, 0)); break;
+      case 'Top': w = sx; h = sz; basis.makeBasis(new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0)); break;
+      default: w = sx; h = sz; basis.makeBasis(new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, -1, 0));
+    }
+    const half = [sx / 2, sy / 2, sz / 2];
+    const off = new THREE.Matrix4().makeTranslation(n[0] * (half[0] + lift), n[1] * (half[1] + lift), n[2] * (half[2] + lift));
+    const local = off.multiply(basis);
+    const world = new THREE.Matrix4().fromArray(toMatrix(p.cf));
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), material);
+    m.matrixAutoUpdate = false;
+    m.matrix.copy(world.multiply(local));
+    m.receiveShadow = true;
+    m.userData.size = [w, h];
+    return m;
+  }
+
+  private async addDecal(p: PartRecord, d: DecalRecord, into: THREE.Group): Promise<void> {
+    const t = await this.lib.texture(d.image, { repeat: d.kind === 'texture' });
+    if (!t) return;
+    const mat = new THREE.MeshStandardNodeMaterial({ roughness: look(p.material).roughness, metalness: 0, transparent: true, alphaTest: 0.02 });
+    mat.color.setRGB(d.color[0] / 255, d.color[1] / 255, d.color[2] / 255, SRGB);
+    mat.opacity = 1 - d.transparency;
+    mat.polygonOffset = true; mat.polygonOffsetFactor = -1; mat.polygonOffsetUnits = -1;
+    const plane = this.facePlane(p, d.face, mat);
+    if (d.kind === 'texture' && d.studsPerTile) {
+      const [w, h] = plane.userData.size as [number, number];
+      const tex = t.clone();
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(w / d.studsPerTile[0], h / d.studsPerTile[1]);
+      tex.offset.set((d.offset?.[0] ?? 0) / d.studsPerTile[0], (d.offset?.[1] ?? 0) / d.studsPerTile[1]);
+      tex.needsUpdate = true;
+      mat.map = tex;
+    } else mat.map = t;
+    into.add(plane);
+  }
+
+  private addGuiText(p: PartRecord, face: FaceName, text: string, style: LabelState['style'], into: THREE.Group): THREE.Mesh {
+    const w = face === 'Left' || face === 'Right' ? p.size[2] : p.size[0];
+    const h = face === 'Top' || face === 'Bottom' ? p.size[2] : p.size[1];
+    const c = drawLabel(text, w, h, style);
+    const map = labelTexture(c);
+    let mat: THREE.Material;
+    if (style.lit) {
+      const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.6, metalness: 0, transparent: true });
+      m.map = map;
+      mat = m;
+    } else {
+      const m = new THREE.MeshBasicNodeMaterial({ transparent: true });
+      m.map = map;
+      const tc = texture(map);
+      // the main target gets a dim copy (no bloom halo), the unlit target the exact colour
+      m.mrtNode = mrt({ output: vec4(tc.rgb.mul(0.2), tc.a), unlit: vec4(tc.rgb, tc.a) });
+      mat = m;
+    }
+    mat.polygonOffset = true; mat.polygonOffsetFactor = -1; mat.polygonOffsetUnits = -1;
+    const plane = this.facePlane(p, face, mat, 0.004);
+    // the stroke sits outside the face: the canvas has a margin, so the plane grows by it
+    const ppu = (c.widthPx - 2 * c.strokePx) / w;
+    plane.geometry.dispose();
+    plane.geometry = new THREE.PlaneGeometry(c.widthPx / ppu, c.heightPx / ppu);
+    into.add(plane);
+    return plane;
+  }
+
+  // ---------------------------------------------------------------- characters
+
+  addCharacter(c: CharacterAsset): void { this.characters.set(c.id, c); }
+
+  private async actorView(id: string, character: string, outfit: string): Promise<CharacterView | null> {
+    const key = `${id}|${character}|${outfit}`;
+    let v = this.actors.get(key);
+    if (v) return v;
+    let asset = this.characters.get(character);
+    if (!asset) {
+      try { asset = await this.lib.json<CharacterAsset>(`characters/${character}.json`); this.characters.set(character, asset); }
+      catch { this.lib.missing.add(`character ${character}`); return null; }
+    }
+    v = await CharacterView.create(asset, outfit, this.lib);
+    this.actors.set(key, v);
+    this.dynamicGroup.add(v.group);
+    return v;
+  }
+
+  // ---------------------------------------------------------------- frame
+
+  async setState(s: SceneState): Promise<void> {
+    if (s.zone !== this.zoneId) {
+      try { await this.loadZone(await this.lib.json<ZoneChunk>(`zones/${encodeURIComponent(s.zone)}.json`)); }
+      catch { this.lib.missing.add(`zone ${s.zone}`); }
+    }
+    // camera
+    const c = s.camera;
+    this.camera.fov = c.fovY;
+    this.camera.near = c.near ?? 0.1;
+    this.camera.far = c.far ?? 6000;
+    this.camera.aspect = this.width / this.height;
+    this.camera.updateProjectionMatrix();
+    const cm = new THREE.Matrix4().fromArray(toMatrix(c.cf));
+    cm.decompose(this.camera.position, this.camera.quaternion, this.camera.scale);
+    this.camera.updateMatrixWorld(true);
+    // actors
+    const seen = new Set<string>();
+    for (const a of s.actors) {
+      const v = await this.actorView(a.id, a.character, a.outfit);
+      if (!v) continue;
+      seen.add(`${a.id}|${a.character}|${a.outfit}`);
+      await v.setFace(a.face);
+      v.update(a);
+    }
+    for (const [k, v] of this.actors) v.group.visible = seen.has(k) && v.group.visible;
+    // labels
+    for (const l of s.labels) this.setLabel(l);
+    for (const [id, l] of this.labels) if (!s.labels.some((x) => x.id === id && x.visible)) l.mesh.visible = false;
+    // props and baked effects: rebuilt every frame (a handful of parts)
+    for (const ch of [...this.dynamicGroup.children]) if (ch.userData.transient) { this.dynamicGroup.remove(ch); disposeTree(ch); }
+    const transient = new THREE.Group();
+    transient.userData.transient = true;
+    const parts: PartRecord[] = [];
+    for (const p of s.props) if (p.visible && p.part) parts.push({ ...p.part, cf: p.cf });
+    for (const f of s.fx) if (f.instances) parts.push(...f.instances);
+    if (parts.length) await this.addParts(parts, transient);
+    this.dynamicGroup.add(transient);
+    this.applyLight(s);
+  }
+
+  private setLabel(l: LabelState): void {
+    const key = `${l.text}|${l.size.join(',')}|${l.style.bg.join(',')}|${l.style.fg.join(',')}`;
+    let e = this.labels.get(l.id);
+    if (!e || e.key !== key) {
+      if (e) { this.dynamicGroup.remove(e.mesh); disposeTree(e.mesh); }
+      const group = new THREE.Group();
+      const board: PartRecord = { shape: 'box', cf: [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1], size: l.size, color: l.style.bg, material: 'SmoothPlastic', transparency: 0, reflectance: 0, castShadow: false };
+      const boardMat = new THREE.MeshStandardNodeMaterial({ roughness: look('SmoothPlastic').roughness, metalness: 0 });
+      boardMat.color.setRGB(l.style.bg[0] / 255, l.style.bg[1] / 255, l.style.bg[2] / 255, SRGB);
+      group.add(new THREE.Mesh(new THREE.BoxGeometry(l.size[0], l.size[1], l.size[2]), boardMat));
+      for (const f of l.faces) this.addGuiText(board, f, l.text, l.style, group);
+      const mesh = group as unknown as THREE.Mesh;
+      mesh.matrixAutoUpdate = false;
+      this.dynamicGroup.add(mesh);
+      e = { mesh, key };
+      this.labels.set(l.id, e);
+    }
+    e.mesh.visible = l.visible;
+    e.mesh.matrix.fromArray(toMatrix(l.cf));
+    e.mesh.matrixWorldNeedsUpdate = true;
+  }
+
+  private applyLight(s: SceneState): void {
+    const L = s.light, t = this.tune;
+    const sd = new THREE.Vector3(...L.sunDirection).normalize();
+    // shadow area: a box around the point the camera looks at
+    const look = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
+    const focus = this.camera.position.clone().addScaledVector(look, Math.min(t.shadowRadius * 0.6, 25));
+    this.sun.position.copy(focus).addScaledVector(sd, 400);
+    this.sun.target.position.copy(focus);
+    this.sun.target.updateMatrixWorld();
+    this.sun.intensity = t.sun * (L.brightness / 3);
+    const sc = this.sun.shadow.camera as THREE.OrthographicCamera;
+    const r = t.shadowRadius;
+    sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.near = 1; sc.far = 900;
+    sc.updateProjectionMatrix();
+    this.sun.shadow.mapSize.set(t.shadowMap, t.shadowMap);
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = 0.04;
+    this.sun.shadow.radius = 3;
+    const oa = L.outdoorAmbient, am = L.ambient;
+    this.hemi.color.setRGB(oa[0] / 255, oa[1] / 255, oa[2] / 255, SRGB);
+    this.hemi.groundColor.setRGB(110 / 255, 100 / 255, 90 / 255, SRGB);
+    this.hemi.intensity = t.hemi;
+    this.ambient.color.setRGB(am[0] / 255, am[1] / 255, am[2] / 255, SRGB);
+    this.ambient.intensity = t.ambient;
+    this.renderer.toneMappingExposure = t.exposure * Math.pow(2, L.exposure);
+    // sky and atmosphere
+    this.envDiffuse = L.envDiffuse;
+    if (this.scene.environment) this.scene.environmentIntensity = L.envDiffuse * t.env;
+    const sky = L.sky;
+    const skyKey = sky ? [sky.rt, sky.lf, sky.up, sky.dn, sky.bk, sky.ft].join('|') : '';
+    if (skyKey !== this.skyKey) { this.skyKey = skyKey; void this.loadSky(); }
+    const atm = L.atmosphere;
+    if (atm && atm.density > 0) {
+      const fc = new THREE.Color().setRGB(atm.color[0] / 255, atm.color[1] / 255, atm.color[2] / 255, SRGB);
+      this.scene.fog = new THREE.FogExp2(fc, t.fog * (atm.density / 0.3));
+    } else this.scene.fog = null;
+    // post
+    const cc = L.colorCorrection.reduce((a, x) => ({
+      brightness: a.brightness + x.brightness, contrast: a.contrast + x.contrast, saturation: a.saturation + x.saturation,
+      tint: [a.tint[0] * x.tint[0] / 255, a.tint[1] * x.tint[1] / 255, a.tint[2] * x.tint[2] / 255],
+    }), { brightness: 0, contrast: 0, saturation: 0, tint: [255, 255, 255] as number[] });
+    this.u.tint.value.setRGB(cc.tint[0] / 255, cc.tint[1] / 255, cc.tint[2] / 255);
+    this.u.brightness.value = cc.brightness;
+    this.u.contrast.value = cc.contrast;
+    this.u.saturation.value = cc.saturation;
+    this.u.flash.value = L.flash ?? 0;
+    if (this.bloomNode) {
+      const b = L.bloom;
+      this.bloomNode.strength.value = b ? b.intensity * t.bloomScale : 0;
+      this.bloomNode.radius.value = b ? Math.min(1, b.size / 56) : 0;
+      this.bloomNode.threshold.value = b ? Math.min(0.99, b.threshold / 1.6) : 1;
+    }
+  }
+
+  private skyPending: Promise<void> | null = null;
+  private loadSky(): Promise<void> {
+    const sky = this.skyKey ? this.skyKey.split('|') : [];
+    this.skyPending = (async () => {
+      if (!sky.length) { this.scene.background = new THREE.Color(0x7fb2e5); return; }
+      const imgs = await Promise.all(sky.map((id) => this.lib.image(id)));
+      if (imgs.some((x) => !x)) { this.scene.background = new THREE.Color(0x7fb2e5); return; }
+      const cube = new THREE.CubeTexture(imgs as unknown as HTMLImageElement[]);
+      cube.colorSpace = SRGB;
+      cube.needsUpdate = true;
+      this.scene.background = cube;
+      this.scene.backgroundIntensity = this.tune.bg;
+      this.scene.environment = cube;
+      this.scene.environmentIntensity = this.envDiffuse * this.tune.env;
+    })();
+    return this.skyPending;
+  }
+
+  /** Render the current state into the readback target and return RGBA rows top to bottom. */
+  async render(): Promise<FrameResult> {
+    if (this.skyPending) await this.skyPending;
+    const t0 = performance.now();
+    this.renderer.setRenderTarget(this.target);
+    this.pipeline.render();
+    this.renderer.setRenderTarget(null);
+    const data = (await this.renderer.readRenderTargetPixelsAsync(this.target, 0, 0, this.width, this.height)) as Uint8Array;
+    const gpuMs = performance.now() - t0;
+    return { pixels: data, width: this.width, height: this.height, gpuMs, missing: [...this.lib.missing] };
+  }
+
+  /** Same picture on the page canvas (live preview in the app). */
+  present(): void {
+    this.pipeline.render();
+  }
+}
+
+function disposeTree(o: THREE.Object3D): void {
+  o.traverse((x) => {
+    const m = x as THREE.Mesh;
+    m.geometry?.dispose?.();
+    const mat = m.material as THREE.Material | THREE.Material[] | undefined;
+    if (Array.isArray(mat)) mat.forEach((y) => y.dispose()); else mat?.dispose?.();
+  });
+}

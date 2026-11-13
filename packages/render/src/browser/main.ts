@@ -1,0 +1,53 @@
+// Page entry for headless rendering: window.sancho.init() builds the World, frame() renders one SceneState and posts
+// the RGBA rows to the local driver. The app's live preview uses World directly with present().
+
+import type { CharacterAsset, SceneState, ZoneChunk } from '@sancho/assets/contract';
+import { World, type Tune } from './world.ts';
+
+interface InitOptions { width: number; height: number; library: string; tune?: Partial<Tune>; fonts?: Record<string, string> }
+
+let world: World | null = null;
+
+async function loadFonts(fonts: Record<string, string>): Promise<void> {
+  await Promise.all(Object.entries(fonts).map(async ([family, url]) => {
+    const f = new FontFace(family, `url(${url})`);
+    await f.load();
+    (document.fonts as unknown as { add(f: FontFace): void }).add(f);
+  }));
+}
+
+const api = {
+  async init(o: InitOptions) {
+    if (!navigator.gpu) throw new Error('WebGPU недоступен в этом браузере');
+    const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+    if (!adapter) throw new Error('WebGPU: нет адаптера');
+    const info = adapter.info;
+    if (o.fonts) await loadFonts(o.fonts);
+    const canvas = document.createElement('canvas');
+    canvas.width = o.width; canvas.height = o.height;
+    document.body.appendChild(canvas);
+    world = new World(canvas, o);
+    await world.init();
+    return { vendor: info.vendor, architecture: info.architecture, description: info.description, backend: (world.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'webgpu' : 'webgl2' };
+  },
+  async zone(z: ZoneChunk) {
+    const t0 = performance.now();
+    await world!.loadZone(z);
+    return { ms: performance.now() - t0, missing: [...world!.lib.missing] };
+  },
+  character(c: CharacterAsset) { world!.addCharacter(c); },
+  async frame(state: SceneState, id: string, postUrl: string) {
+    const t0 = performance.now();
+    await world!.setState(state);
+    const t1 = performance.now();
+    const r = await world!.render();
+    const t2 = performance.now();
+    const res = await fetch(`${postUrl}/${encodeURIComponent(id)}?w=${r.width}&h=${r.height}`, { method: 'POST', body: r.pixels as unknown as BodyInit });
+    if (!res.ok) throw new Error(`кадр ${id}: приёмник ответил ${res.status}`);
+    return { setupMs: t1 - t0, gpuMs: r.gpuMs, renderMs: t2 - t1, postMs: performance.now() - t2, missing: r.missing };
+  },
+  tune(t: Partial<Tune>) { world?.setTune(t); },
+};
+
+(window as unknown as { sancho: typeof api }).sancho = api;
+document.title = 'sancho-render ready';

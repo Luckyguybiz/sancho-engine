@@ -1,0 +1,16 @@
+{
+  "name": "@sancho/render",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Own renderer: three.js WebGPU scene builder from SceneState, headless driver, compare tools",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@sancho/schema": "0.1.0",
+    "@sancho/assets": "0.1.0",
+    "three": "0.187.0"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "@sancho/backend-own",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "RenderBackend implementation on the own renderer",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@sancho/schema": "0.1.0",
+    "@sancho/render": "0.1.0",
+    "@sancho/assets": "0.1.0"
+  }
+}

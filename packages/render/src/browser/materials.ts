@@ -1,0 +1,63 @@
+// Roblox Enum.Material -> physically based parameters. Roblox's own material textures are not shipped with Studio
+// (downloaded on demand), so the look comes from roughness, metalness and colour; textures arrive with the library (M2).
+
+import * as THREE from 'three/webgpu';
+
+export interface MaterialLook { roughness: number; metalness: number; emissive?: number; glass?: boolean; envIntensity?: number }
+
+const LOOK: Record<string, MaterialLook> = {
+  Plastic: { roughness: 0.62, metalness: 0 },
+  SmoothPlastic: { roughness: 0.42, metalness: 0 },
+  Wood: { roughness: 0.8, metalness: 0 },
+  WoodPlanks: { roughness: 0.8, metalness: 0 },
+  Metal: { roughness: 0.42, metalness: 0.55 },
+  DiamondPlate: { roughness: 0.38, metalness: 0.6 },
+  CorrodedMetal: { roughness: 0.7, metalness: 0.4 },
+  Foil: { roughness: 0.25, metalness: 0.8 },
+  Concrete: { roughness: 0.92, metalness: 0 },
+  Brick: { roughness: 0.92, metalness: 0 },
+  Cobblestone: { roughness: 0.92, metalness: 0 },
+  Pavement: { roughness: 0.92, metalness: 0 },
+  Asphalt: { roughness: 0.95, metalness: 0 },
+  Slate: { roughness: 0.85, metalness: 0 },
+  Granite: { roughness: 0.8, metalness: 0 },
+  Marble: { roughness: 0.45, metalness: 0 },
+  Grass: { roughness: 0.98, metalness: 0 },
+  LeafyGrass: { roughness: 0.98, metalness: 0 },
+  Sand: { roughness: 0.98, metalness: 0 },
+  Fabric: { roughness: 0.98, metalness: 0 },
+  Carpet: { roughness: 0.98, metalness: 0 },
+  Ice: { roughness: 0.15, metalness: 0 },
+  Glass: { roughness: 0.08, metalness: 0.1, glass: true },
+  Neon: { roughness: 1, metalness: 0, emissive: 1 },
+  ForceField: { roughness: 1, metalness: 0, emissive: 0.6 },
+};
+
+export function look(material: string): MaterialLook {
+  return LOOK[material] ?? LOOK.Plastic;
+}
+
+export interface MaterialOptions {
+  material: string;
+  transparency: number;
+  map?: THREE.Texture | null;
+  vertexColors?: boolean;
+  side?: THREE.Side;
+}
+
+/** One material per (Roblox material, transparency bucket, texture). Instance colours come from instanceColor. */
+export function makeMaterial(o: MaterialOptions): THREE.MeshStandardNodeMaterial {
+  const l = look(o.material);
+  const m = new THREE.MeshStandardNodeMaterial({ roughness: l.roughness, metalness: l.metalness });
+  m.name = `${o.material}${o.transparency ? '/t' + o.transparency.toFixed(2) : ''}`;
+  if (o.map) { m.map = o.map; m.transparent = true; m.alphaTest = 0.02; }
+  let opacity = 1 - o.transparency;
+  if (l.glass) opacity = Math.min(opacity, 0.45 + 0.4 * (1 - o.transparency));
+  if (opacity < 0.999) { m.transparent = true; m.opacity = opacity; m.depthWrite = opacity > 0.6; }
+  if (l.emissive) {
+    // Neon is unlit and glows: the instance colour drives emission through the node graph in world.ts
+    m.userData.neon = l.emissive;
+  }
+  if (o.side !== undefined) m.side = o.side;
+  return m;
+}

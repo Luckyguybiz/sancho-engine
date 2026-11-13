@@ -4,10 +4,22 @@
   "private": true,
   "type": "module",
   "description": "Sancho Engine: engine and studio app for Gneef-format Roblox story shorts",
-  "workspaces": ["packages/*"],
-  "engines": { "node": ">=24" },
+  "workspaces": [
+    "packages/*",
+    "packages/backends/*"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
-    "test": "node --test \"packages/*/test/**/*.test.ts\" \"tests/**/*.test.ts\"",
-    "typecheck": "tsc -p . --noEmit"
+    "test": "node --test \"packages/*/test/**/*.test.ts\" \"packages/backends/*/test/**/*.test.ts\" \"tests/**/*.test.ts\"",
+    "typecheck": "tsc -p . --noEmit",
+    "assets:hook": "node --no-warnings packages/assets/src/cli-build.ts --dump .cache/dumps/hook-v18 --out .cache/library --zone hub-v003-hook --set hook-v18 --char Lund=dad",
+    "render:compare": "node --no-warnings packages/render/src/node/compare.ts"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "@types/three": "0.187.0",
+    "typescript": "7.0.2"
   }
 }

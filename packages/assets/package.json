@@ -1,0 +1,15 @@
+{
+  "name": "@sancho/assets",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Asset library: format, export from Roblox Studio and .rbxl, catalog, manifest with SHA256",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@sancho/schema": "0.1.0",
+    "draco3d": "1.5.7"
+  }
+}

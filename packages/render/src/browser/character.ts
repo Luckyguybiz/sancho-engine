@@ -1,0 +1,184 @@
+// R6 character from the library: six parts (limbs as boxes with the classic clothing template, the classic head mesh),
+// face decal on the head, accessories on their attach parts. update() poses it from ActorState with the same
+// forward kinematics as Roblox Motor6Ds.
+
+import * as THREE from 'three/webgpu';
+import { mul, toMatrix, type CFrame } from '@sancho/assets/cframe';
+import type { ActorState, CharacterAsset, R6Part } from '@sancho/assets/contract';
+import { R6_PARTS } from '@sancho/assets/contract';
+import { partCFrames, partSize } from '@sancho/assets/r6';
+import { head as headGeometry, limb } from './geometry.ts';
+import { look } from './materials.ts';
+import type { Library } from './library.ts';
+
+export const HEAD_MESH = 'rbxasset://avatar/heads/head.mesh';
+const SRGB = THREE.SRGBColorSpace;
+const css = (c: readonly number[]) => `rgb(${c[0]},${c[1]},${c[2]})`;
+
+type Img = HTMLImageElement | ImageBitmap;
+
+/** Body colour, then pants, then shirt over pants on the torso; the template keeps its own resolution. */
+function composite(part: R6Part, body: readonly number[], shirt: { img: Img; color: readonly number[] } | null, pants: { img: Img; color: readonly number[] } | null): OffscreenCanvas {
+  const ref = shirt?.img ?? pants?.img;
+  const w = ref ? ref.width : 585, h = ref ? ref.height : 559;
+  const c = new OffscreenCanvas(w, h);
+  const g = c.getContext('2d')!;
+  g.fillStyle = css(body);
+  g.fillRect(0, 0, w, h);
+  const layer = (l: { img: Img; color: readonly number[] }) => {
+    if (l.color.every((x) => x >= 254)) { g.drawImage(l.img, 0, 0, w, h); return; }
+    const t = new OffscreenCanvas(w, h);
+    const tg = t.getContext('2d')!;
+    tg.drawImage(l.img, 0, 0, w, h);
+    tg.globalCompositeOperation = 'multiply';
+    tg.fillStyle = css(l.color);
+    tg.fillRect(0, 0, w, h);
+    tg.globalCompositeOperation = 'destination-in';
+    tg.drawImage(l.img, 0, 0, w, h);
+    g.drawImage(t, 0, 0);
+  };
+  const arm = part === 'Left Arm' || part === 'Right Arm';
+  const leg = part === 'Left Leg' || part === 'Right Leg';
+  if (pants && !arm) layer(pants);
+  if (shirt && !leg) layer(shirt);
+  return c;
+}
+
+function canvasTexture(c: OffscreenCanvas): THREE.Texture {
+  const t = new THREE.CanvasTexture(c as unknown as HTMLCanvasElement);
+  t.colorSpace = SRGB;
+  t.anisotropy = 8;
+  return t;
+}
+
+export class CharacterView {
+  readonly group = new THREE.Group();
+  readonly parts = {} as Record<R6Part, THREE.Mesh>;
+  private headMesh!: THREE.Mesh;
+  private faceMesh!: THREE.Mesh;
+  private faceMat!: THREE.MeshStandardNodeMaterial;
+  private faceId = '';
+  private headSize: [number, number, number] = [1.25, 1.25, 1.25];
+  private headNorm = 1;
+  private accessories: { mesh: THREE.Mesh; attach: R6Part; offset: CFrame; scale: [number, number, number]; meshOffset: [number, number, number] }[] = [];
+  readonly asset: CharacterAsset;
+  private readonly lib: Library;
+
+  private constructor(asset: CharacterAsset, lib: Library) { this.asset = asset; this.lib = lib; }
+
+  static async create(asset: CharacterAsset, outfitId: string, lib: Library): Promise<CharacterView> {
+    const v = new CharacterView(asset, lib);
+    await v.build(outfitId);
+    return v;
+  }
+
+  private async build(outfitId: string): Promise<void> {
+    const a = this.asset;
+    const outfit = a.outfits[outfitId] ?? Object.values(a.outfits)[0];
+    const [shirtImg, pantsImg] = await Promise.all([
+      outfit?.shirt ? this.lib.image(outfit.shirt.image) : null,
+      outfit?.pants ? this.lib.image(outfit.pants.image) : null,
+    ]);
+    const shirt = shirtImg && outfit?.shirt ? { img: shirtImg, color: outfit.shirt.color } : null;
+    const pants = pantsImg && outfit?.pants ? { img: pantsImg, color: outfit.pants.color } : null;
+    const plastic = look('Plastic');
+    for (const p of R6_PARTS) {
+      if (p === 'Head') continue;
+      const mat = new THREE.MeshStandardNodeMaterial({ roughness: plastic.roughness, metalness: 0 });
+      mat.map = canvasTexture(composite(p, a.bodyColors[p], shirt, pants));
+      const m = new THREE.Mesh(limb(p), mat);
+      m.name = `${a.id}.${p}`;
+      m.castShadow = true; m.receiveShadow = true;
+      m.matrixAutoUpdate = false;
+      this.parts[p] = m;
+      this.group.add(m);
+    }
+    // head: classic head mesh from Studio content when the library has it, the built-in barrel otherwise
+    const hg = (a.head.kind === 'classic' ? await this.lib.mesh(HEAD_MESH) : await this.lib.mesh(a.head.mesh.id)) ?? headGeometry();
+    hg.computeBoundingBox();
+    const bb = hg.boundingBox!;
+    // the Head mesh type fits head.mesh (1.2 studs) to the part height (1) and multiplies by Scale: 1.25 studs
+    const scale = a.head.kind === 'classic' ? a.head.scale : a.head.mesh.scale;
+    this.headNorm = a.head.kind === 'classic' ? 1 / (bb.max.y - bb.min.y) : 1;
+    this.headSize = [(bb.max.x - bb.min.x) * scale[0] * this.headNorm, (bb.max.y - bb.min.y) * scale[1] * this.headNorm, (bb.max.z - bb.min.z) * scale[2] * this.headNorm];
+    const headMat = new THREE.MeshStandardNodeMaterial({ roughness: plastic.roughness, metalness: 0 });
+    headMat.color.setRGB(a.bodyColors.Head[0] / 255, a.bodyColors.Head[1] / 255, a.bodyColors.Head[2] / 255, SRGB);
+    this.headMesh = new THREE.Mesh(hg, headMat);
+    this.headMesh.castShadow = true; this.headMesh.receiveShadow = true; this.headMesh.matrixAutoUpdate = false;
+    this.parts.Head = this.headMesh;
+    this.group.add(this.headMesh);
+    // face: the same head geometry with planar UVs from the front, drawn on top with the decal's alpha
+    const fg = hg.clone();
+    const pos = fg.getAttribute('position') as THREE.BufferAttribute;
+    const sx = bb.max.x - bb.min.x, sy = bb.max.y - bb.min.y;
+    const uv = new Float32Array(pos.count * 2);
+    for (let i = 0; i < pos.count; i++) {
+      const front = pos.getZ(i) < 0;
+      uv[i * 2] = front ? 0.5 - pos.getX(i) / sx : -1;
+      uv[i * 2 + 1] = 0.5 + pos.getY(i) / sy;
+    }
+    fg.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    this.faceMat = new THREE.MeshStandardNodeMaterial({ roughness: plastic.roughness, metalness: 0, transparent: true, alphaTest: 0.05 });
+    this.faceMat.polygonOffset = true; this.faceMat.polygonOffsetFactor = -2; this.faceMat.polygonOffsetUnits = -2;
+    this.faceMesh = new THREE.Mesh(fg, this.faceMat);
+    this.faceMesh.matrixAutoUpdate = false;
+    this.faceMesh.visible = false;
+    this.group.add(this.faceMesh);
+    // accessories
+    for (const acc of outfit?.accessories ?? []) {
+      if (!acc.mesh) continue;
+      const g = await this.lib.mesh(acc.mesh.id);
+      if (!g) continue;
+      const mat = new THREE.MeshStandardNodeMaterial({ roughness: look(acc.material).roughness, metalness: 0 });
+      const tex = acc.textureId ? await this.lib.texture(acc.textureId) : null;
+      if (tex) { mat.map = tex; mat.alphaTest = 0.3; }
+      else mat.color.setRGB(acc.color[0] / 255, acc.color[1] / 255, acc.color[2] / 255, SRGB);
+      const m = new THREE.Mesh(g, mat);
+      m.castShadow = true; m.receiveShadow = true; m.matrixAutoUpdate = false;
+      this.accessories.push({ mesh: m, attach: acc.attach, offset: acc.offset, scale: [...acc.mesh.scale] as [number, number, number], meshOffset: [...acc.mesh.offset] as [number, number, number] });
+      this.group.add(m);
+    }
+  }
+
+  async setFace(face: string): Promise<void> {
+    const id = this.asset.faces[face] ?? (face.startsWith('rbx') || /^\d+$/.test(face) ? face : this.asset.faces[this.asset.defaultFace]);
+    if (!id || id === this.faceId) return;
+    this.faceId = id;
+    const t = await this.lib.texture(id);
+    this.faceMat.map = t;
+    this.faceMat.needsUpdate = true;
+    this.faceMesh.visible = !!t;
+  }
+
+  update(s: ActorState): void {
+    this.group.visible = s.visible;
+    const cfs = partCFrames(s.root, s.joints, s.scale);
+    const k = s.scale;
+    for (const p of R6_PARTS) {
+      const m = this.parts[p];
+      if (p === 'Head') continue;
+      const sz = partSize(p, k);
+      m.matrix.fromArray(toMatrix(cfs[p], sz[0], sz[1], sz[2]));
+      m.matrixWorldNeedsUpdate = true;
+    }
+    const hs = this.asset.head.kind === 'classic' ? this.asset.head.scale : this.asset.head.mesh.scale;
+    const n = this.headNorm * k;
+    const hm = toMatrix(cfs.Head, hs[0] * n, hs[1] * n, hs[2] * n);
+    this.headMesh.matrix.fromArray(hm);
+    this.faceMesh.matrix.fromArray(hm);
+    this.headMesh.matrixWorldNeedsUpdate = this.faceMesh.matrixWorldNeedsUpdate = true;
+    for (const a of this.accessories) {
+      const base = cfs[a.attach];
+      const off: CFrame = [a.offset[0] * k, a.offset[1] * k, a.offset[2] * k, ...a.offset.slice(3)] as unknown as CFrame;
+      const w = mul(base, off);
+      const mo: CFrame = [a.meshOffset[0] * k, a.meshOffset[1] * k, a.meshOffset[2] * k, 1, 0, 0, 0, 1, 0, 0, 0, 1];
+      a.mesh.matrix.fromArray(toMatrix(mul(w, mo), a.scale[0] * k, a.scale[1] * k, a.scale[2] * k));
+      a.mesh.matrixWorldNeedsUpdate = true;
+    }
+    if (s.opacity !== undefined && s.opacity < 1) {
+      this.group.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) { m.transparent = true; m.opacity = s.opacity!; } });
+    }
+  }
+
+  get headDimensions(): readonly number[] { return this.headSize; }
+}

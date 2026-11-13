@@ -1,0 +1,87 @@
+// Headless renderer: one Chrome page with one World. render(state) returns the frame's RGBA rows; frames arrive over a
+// local POST (raw bytes, no base64), so a 1080x1920 frame costs one GPU readback and one memory copy.
+
+import type { CharacterAsset, SceneState, ZoneChunk } from '@sancho/assets/contract';
+import type { Tune } from '../browser/world.ts';
+import { launch, type Page } from './chrome.ts';
+import { startServer, type PageServer } from './server.ts';
+
+export interface HeadlessOptions {
+  library: string;          // library root (zones/, characters/, images/, meshes/, fonts/)
+  width?: number;
+  height?: number;
+  tune?: Partial<Tune>;
+  fonts?: Record<string, string>; // family -> path inside the library
+}
+
+export interface FrameTiming { setupMs: number; gpuMs: number; renderMs: number; postMs: number; totalMs: number }
+export interface Frame { rgba: Uint8Array; width: number; height: number; timing: FrameTiming; missing: string[] }
+
+export class HeadlessRenderer {
+  private page: Page;
+  private server: PageServer;
+  readonly info: Record<string, string>;
+  readonly width: number;
+  readonly height: number;
+  private constructor(page: Page, server: PageServer, info: Record<string, string>, width: number, height: number) {
+    this.page = page; this.server = server; this.info = info; this.width = width; this.height = height;
+  }
+  private waiting = new Map<string, (f: { data: Buffer; w: number; h: number }) => void>();
+  private seq = 0;
+
+  static async start(o: HeadlessOptions): Promise<HeadlessRenderer> {
+    const width = o.width ?? 1080, height = o.height ?? 1920;
+    const server = await startServer({ library: o.library });
+    let page: Page | null = null;
+    try {
+      page = await launch({ width, height });
+      const loaded = new Promise<void>((r) => page!.on('Page.loadEventFired', () => r()));
+      await page.send('Page.navigate', { url: server.url + '/' });
+      await loaded;
+      for (let i = 0; i < 200; i++) {
+        if (await page.evaluate<boolean>('!!window.sancho')) break;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      if (!(await page.evaluate<boolean>('!!window.sancho'))) throw new Error('страница рендера не загрузилась: ' + page.console.slice(-5).join(' | '));
+      const fonts = Object.fromEntries(Object.entries(o.fonts ?? {}).map(([k, v]) => [k, '/lib/' + v]));
+      const info = await page.evaluate<Record<string, string>>(`window.sancho.init(${JSON.stringify({ width, height, library: '/lib', tune: o.tune ?? {}, fonts })})`);
+      const r = new HeadlessRenderer(page, server, info, width, height);
+      server.onFrame((id, data, w, h) => { const f = r.waiting.get(id); if (f) { r.waiting.delete(id); f({ data, w, h }); } });
+      return r;
+    } catch (e) {
+      await page?.close();
+      await server.close();
+      throw e;
+    }
+  }
+
+  async zone(z: ZoneChunk): Promise<{ ms: number; missing: string[] }> {
+    return this.page.evaluate(`window.sancho.zone(${JSON.stringify(z)})`, 300000);
+  }
+
+  async character(c: CharacterAsset): Promise<void> {
+    await this.page.evaluate(`window.sancho.character(${JSON.stringify(c)})`);
+  }
+
+  async tune(t: Partial<Tune>): Promise<void> {
+    await this.page.evaluate(`window.sancho.tune(${JSON.stringify(t)})`);
+  }
+
+  async render(state: SceneState): Promise<Frame> {
+    const id = `f${++this.seq}`;
+    const t0 = performance.now();
+    const arrived = new Promise<{ data: Buffer; w: number; h: number }>((r) => this.waiting.set(id, r));
+    const t = await this.page.evaluate<Omit<FrameTiming, 'totalMs'> & { missing: string[] }>(`window.sancho.frame(${JSON.stringify(state)}, ${JSON.stringify(id)}, '/frame')`);
+    const f = await arrived;
+    if (f.data.length !== f.w * f.h * 4) throw new Error(`кадр ${id}: ${f.data.length} байт вместо ${f.w * f.h * 4}`);
+    const { missing, ...timing } = t;
+    return { rgba: new Uint8Array(f.data.buffer, f.data.byteOffset, f.data.byteLength), width: f.w, height: f.h, missing, timing: { ...timing, totalMs: performance.now() - t0 } };
+  }
+
+  consoleTail(n = 20): string[] { return this.page.console.slice(-n); }
+
+  async close(): Promise<void> {
+    await this.page.close();
+    await this.server.close();
+  }
+}

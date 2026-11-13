@@ -1,0 +1,79 @@
+// Minimal Chrome DevTools Protocol client on Node's global WebSocket, no dependencies. launch() starts Chrome with its
+// own throwaway profile and returns a page session.
+
+import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { chromePath, webgpuFlags } from './platform.ts';
+
+export interface Page {
+  send<T = unknown>(method: string, params?: object): Promise<T>;
+  on(method: string, f: (p: Record<string, unknown>) => void): void;
+  evaluate<T = unknown>(expr: string, timeoutMs?: number): Promise<T>;
+  close(): Promise<void>;
+  proc: ChildProcess;
+  console: string[];
+}
+
+export async function launch(opts: { headless?: boolean; args?: string[]; width?: number; height?: number } = {}): Promise<Page> {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'sancho-chrome-'));
+  const portFile = path.join(dir, 'DevToolsActivePort');
+  const proc = spawn(chromePath(), [
+    opts.headless === false ? null : '--headless=new', '--remote-debugging-port=0', '--remote-allow-origins=*', `--user-data-dir=${dir}`,
+    '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio', '--disable-background-timer-throttling',
+    '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-extensions', '--disable-sync',
+    `--window-size=${opts.width ?? 1080},${opts.height ?? 1920}`, '--force-color-profile=srgb',
+    ...webgpuFlags(), ...(opts.args ?? []), 'about:blank',
+  ].filter((x): x is string => !!x), { stdio: ['ignore', 'ignore', 'pipe'] });
+  let err = '';
+  proc.stderr!.on('data', (c: Buffer) => { err += c; if (err.length > 20000) err = err.slice(-10000); });
+  let port = '';
+  for (let i = 0; i < 300 && !port; i++) {
+    try { port = fs.readFileSync(portFile, 'utf8').split('\n')[0]; } catch { /* not yet */ }
+    if (!port) await new Promise((r) => setTimeout(r, 50));
+  }
+  if (!port) { proc.kill(); throw new Error('Chrome не запустился: ' + err.slice(-400)); }
+  const list = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string; webSocketDebuggerUrl: string }[];
+  const ws = new WebSocket(list.find((t) => t.type === 'page')!.webSocketDebuggerUrl);
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+  let id = 0;
+  const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  const handlers = new Map<string, ((p: Record<string, unknown>) => void)[]>();
+  ws.onmessage = (m) => {
+    const msg = JSON.parse(typeof m.data === 'string' ? m.data : Buffer.from(m.data as ArrayBuffer).toString());
+    if (msg.id && pending.has(msg.id)) {
+      const p = pending.get(msg.id)!; pending.delete(msg.id);
+      if (msg.error) p.reject(new Error(msg.error.message)); else p.resolve(msg.result);
+    } else if (msg.method) for (const f of handlers.get(msg.method) ?? []) f(msg.params);
+  };
+  ws.onclose = () => { for (const p of pending.values()) p.reject(new Error('Chrome закрыл соединение')); pending.clear(); };
+  const send = <T>(method: string, params: object = {}) => new Promise<T>((resolve, reject) => {
+    const i = ++id;
+    pending.set(i, { resolve: resolve as (v: unknown) => void, reject });
+    ws.send(JSON.stringify({ id: i, method, params }));
+  });
+  const on = (method: string, f: (p: Record<string, unknown>) => void) => { handlers.set(method, [...(handlers.get(method) ?? []), f]); };
+  const consoleLines: string[] = [];
+  on('Runtime.consoleAPICalled', (p) => {
+    const args = (p.args as { value?: unknown; description?: string }[]).map((a) => a.value ?? a.description).join(' ');
+    consoleLines.push(`${p.type}: ${args}`.slice(0, 2000));
+    if (consoleLines.length > 400) consoleLines.splice(0, 100);
+  });
+  on('Runtime.exceptionThrown', (p) => consoleLines.push('exception: ' + JSON.stringify(p.exceptionDetails).slice(0, 2000)));
+  const evaluate = async <T>(expr: string, timeoutMs = 120000): Promise<T> => {
+    const r = await send<{ result: { value: T }; exceptionDetails?: { exception?: { description?: string }; text: string } }>('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true, timeout: timeoutMs });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+    return r.result.value;
+  };
+  const close = async () => {
+    try { ws.close(); } catch { /* closed */ }
+    proc.kill();
+    await new Promise((r) => setTimeout(r, 150));
+    await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+  };
+  await send('Page.enable');
+  await send('Runtime.enable');
+  return { send, on, evaluate, close, proc, console: consoleLines };
+}
