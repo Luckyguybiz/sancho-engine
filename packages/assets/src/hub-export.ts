@@ -63,7 +63,11 @@ export function partFromInst(x: Inst): PartRecord | null {
     path: x.path(), cls: x.cls, shape, cf, size: v3(size), color: u8(x.props.Color3uint8), material: MATERIALS[num(x.props.Material, 256)] ?? 'Plastic',
     transparency: num(x.props.Transparency), reflectance: num(x.props.Reflectance), castShadow: x.props.CastShadow !== false,
   };
-  if (approx === 'union') r.approx = `union ${x.props.AssetId ?? ''}`.trim();
+  if (approx === 'union') {
+    r.approx = `union ${x.props.AssetId ?? ''}`.trim();
+    const init = v3(x.props.InitialSize, r.size);
+    r.mesh = { id: unionKey(r), scale: [r.size[0] / (init[0] || 1), r.size[1] / (init[1] || 1), r.size[2] / (init[2] || 1)], offset: [0, 0, 0] };
+  }
   else if (approx) r.approx = approx;
   if (shape === 'mesh') {
     if (x.cls === 'MeshPart') {
@@ -137,6 +141,8 @@ export interface HubExport {
   images: string[];
   meshes: string[];
   unions: string[];
+  /** one instance per mesh id and per union asset, to clone for the Studio glTF export */
+  sources: { meshes: Record<string, string>; unions: Record<string, string> };
   skipped: { characters: number; hidden: number; parked: number };
 }
 
@@ -204,11 +210,12 @@ export function exportHub(place: Place, o: { place: string; prefix: string; emot
   if (bloom) lighting.bloom = { intensity: num(bloom.props.Intensity), size: num(bloom.props.Size), threshold: num(bloom.props.Threshold) };
   const characters = exportCast(place, data, o.emotions ?? {});
   const images = new Set<string>(), meshes = new Set<string>(), unions = new Set<string>();
+  const sources = { meshes: {} as Record<string, string>, unions: {} as Record<string, string> };
   const visit = (r: PartRecord) => {
-    if (r.mesh) meshes.add(r.mesh.id);
+    if (r.mesh) { meshes.add(r.mesh.id); if (r.path) sources.meshes[r.mesh.id] ??= r.path; }
     if (r.textureId) images.add(r.textureId);
     for (const d of r.decals ?? []) images.add(d.image);
-    if (r.approx?.startsWith('union') && r.path) unions.add(r.path);
+    if (r.approx?.startsWith('union') && r.path) { const key = unionKey(r); unions.add(key); sources.unions[key] ??= r.path; }
   };
   for (const c of outChunks) c.parts.forEach(visit);
   for (const ch of characters) {
@@ -217,14 +224,23 @@ export function exportHub(place: Place, o: { place: string; prefix: string; emot
       if (of.shirt) images.add(of.shirt.image);
       if (of.pants) images.add(of.pants.image);
       if (of.tshirt) images.add(of.tshirt);
-      for (const a of of.accessories) { if (a.mesh) meshes.add(a.mesh.id); if (a.textureId) images.add(a.textureId); }
+      for (const a of of.accessories) {
+        if (a.mesh) { meshes.add(a.mesh.id); const src = (a as AccessoryAsset & { source?: string }).source; if (src) sources.meshes[a.mesh.id] ??= src; }
+        if (a.textureId) images.add(a.textureId);
+      }
     }
   }
   if (lighting.sky) for (const k of ['bk', 'dn', 'ft', 'lf', 'rt', 'up'] as const) if (lighting.sky[k]) images.add(lighting.sky[k]);
   return {
     chunks: outChunks, lights: Object.fromEntries([...lights].map(([k, v]) => [`${o.prefix}-${k}`, v])), index, lighting, characters,
-    images: [...images].sort(), meshes: [...meshes].sort(), unions: [...unions].sort(), skipped,
+    images: [...images].sort(), meshes: [...meshes].sort(), unions: [...unions].sort(), sources, skipped,
   };
+}
+
+/** Unions share geometry by their CSG asset; the library mesh key is that asset id, or the part path without one. */
+export function unionKey(r: PartRecord): string {
+  const id = /id=(\d+)/.exec(r.approx ?? '')?.[1];
+  return id ? `union:${id}` : `union:${r.path}`;
 }
 
 function clock(t: string): number { const [h, m, s] = t.split(':').map(Number); return (h || 0) + (m || 0) / 60 + (s || 0) / 3600; }
@@ -305,7 +321,8 @@ function outfitOf(m: Inst): Outfit {
     accessories.push({
       name: acc.name, attach, offset: relative(base, hc), size: rec.size,
       mesh: rec.mesh ?? null, textureId: rec.textureId ?? null, color: rec.color, material: rec.material,
-    });
+      source: h.path(),
+    } as AccessoryAsset);
   }
   return {
     shirt: shirt ? { image: assetId(String(shirt.props.ShirtTemplate ?? ''))!, color: c3(shirt.props.Color3) } : null,

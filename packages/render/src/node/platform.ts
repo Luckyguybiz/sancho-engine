@@ -33,6 +33,10 @@ export function ffmpegPath(): string {
   return process.env.SANCHO_FFMPEG || 'ffmpeg';
 }
 
+export function ffprobePath(): string {
+  return process.env.SANCHO_FFPROBE || 'ffprobe';
+}
+
 let encodersCache: string | null = null;
 function encoders(): string {
   if (encodersCache === null) {

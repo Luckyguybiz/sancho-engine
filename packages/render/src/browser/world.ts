@@ -229,7 +229,13 @@ export class World {
     }
   }
 
-  private async addParts(parts: PartRecord[], into: THREE.Group): Promise<void> {
+  private async addParts(parts0: PartRecord[], into: THREE.Group): Promise<void> {
+    // unions draw with their tessellated mesh once the library has it, as a box until then
+    const parts: PartRecord[] = [];
+    for (const p of parts0) {
+      if (p.approx?.startsWith('union') && p.mesh && (await this.lib.hasMesh(p.mesh.id))) parts.push({ ...p, shape: 'mesh' });
+      else parts.push(p);
+    }
     const groups = new Map<string, PartRecord[]>();
     for (const p of parts) {
       if (p.transparency >= 0.999) continue;

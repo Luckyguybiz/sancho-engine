@@ -1,0 +1,127 @@
+// A whole video on the own renderer: frames from a pure state function, one segment per shot, several workers
+// (headless pages) in parallel, a cache of finished segments keyed by the hash of the shot's states, the library
+// manifest and the renderer code. Segments join without re-encoding; the final frame count is checked.
+
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { SceneState } from '@sancho/schema';
+import { HeadlessRenderer } from '@sancho/render/node/headless';
+import { Encoder, concat, countFrames, type Quality } from '@sancho/render/node/encode';
+import { budget } from '@sancho/render/node/resources';
+
+export interface ShotRange { id: string; start: number; end: number } // frames [start, end)
+
+export interface VideoJob {
+  library: string;
+  frames: number;
+  fps: number;
+  state: (frame: number) => SceneState;
+  shots: ShotRange[];
+  out: string;
+  cacheDir: string;
+  quality?: Quality;
+  workers?: number;
+  width?: number;
+  height?: number;
+  fonts?: Record<string, string>;
+  onProgress?: (p: { done: number; total: number; shot: string; cached: boolean }) => void;
+}
+
+export interface VideoResult {
+  out: string; frames: number; workers: number; reason: string; seconds: number; msPerFrame: number; codec: string;
+  shots: { id: string; frames: number; cached: boolean; seconds: number; file: string }[];
+}
+
+const RENDER_SRC = path.resolve(path.dirname(fileURLToPath(import.meta.resolve('@sancho/render/node/headless'))), '..');
+
+/** Hash of everything that changes pixels besides the states: renderer sources and the library manifest. */
+export function rendererKey(library: string): string {
+  const h = createHash('sha256');
+  const walk = (d: string) => {
+    for (const f of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const p = path.join(d, f.name);
+      if (f.isDirectory()) walk(p); else if (f.name.endsWith('.ts')) h.update(f.name).update(fs.readFileSync(p));
+    }
+  };
+  walk(path.join(RENDER_SRC, 'browser'));
+  const m = path.join(library, 'manifest.json');
+  if (fs.existsSync(m)) h.update(fs.readFileSync(m));
+  for (const f of ['library.json']) if (fs.existsSync(path.join(library, f))) h.update(fs.readFileSync(path.join(library, f)));
+  return h.digest('hex').slice(0, 16);
+}
+
+export function shotKey(states: SceneState[], base: string, extra: string): string {
+  const h = createHash('sha256').update(base).update(extra);
+  for (const s of states) h.update(JSON.stringify(s));
+  return h.digest('hex').slice(0, 20);
+}
+
+export async function renderVideo(job: VideoJob): Promise<VideoResult> {
+  const t0 = performance.now();
+  const width = job.width ?? 1080, height = job.height ?? 1920, quality = job.quality ?? 'draft';
+  fs.mkdirSync(job.cacheDir, { recursive: true });
+  const base = rendererKey(job.library);
+  const covered = job.shots.reduce((s, x) => s + (x.end - x.start), 0);
+  if (covered !== job.frames || job.shots.some((s, i) => i && s.start !== job.shots[i - 1].end)) throw new Error('планы не покрывают ролик подряд');
+  const plan = job.shots.map((s) => {
+    const states = Array.from({ length: s.end - s.start }, (_, k) => job.state(s.start + k));
+    const key = shotKey(states, base, `${width}x${height}|${job.fps}|${quality}`);
+    const file = path.join(job.cacheDir, `${key}.mp4`);
+    let cached = false;
+    if (fs.existsSync(file)) { try { cached = countFrames(file) === states.length; } catch { cached = false; } }
+    return { shot: s, states, file, cached };
+  });
+  const todo = plan.filter((p) => !p.cached);
+  const b = budget({ want: job.workers, dir: path.dirname(path.resolve(job.out)) });
+  if (b.workers === 0 && todo.length) throw new Error(`не хватает ресурсов для рендера: ${b.reason}`);
+  const n = Math.max(1, Math.min(b.workers, todo.length || 1));
+  const done: VideoResult['shots'] = [];
+  let framesDone = plan.filter((p) => p.cached).reduce((s, p) => s + p.states.length, 0);
+  let codec = 'кэш';
+  for (const p of plan.filter((x) => x.cached)) done.push({ id: p.shot.id, frames: p.states.length, cached: true, seconds: 0, file: p.file });
+  const queue = [...todo];
+  const worker = async () => {
+    if (!queue.length) return;
+    const r = await HeadlessRenderer.start({ library: job.library, width, height, fonts: job.fonts ?? { SanchoBlack: 'fonts/Montserrat-Black.ttf', SanchoBold: 'fonts/Montserrat-Bold.ttf' } });
+    try {
+      for (let p = queue.shift(); p; p = queue.shift()) {
+        const ts = performance.now();
+        const tmp = p.file.replace(/\.mp4$/, `.part-${process.pid}.mp4`);
+        const enc = new Encoder({ out: tmp, width, height, fps: job.fps, quality });
+        codec = enc.codec;
+        try {
+          for (const s of p.states) {
+            const f = await r.render(s);
+            await enc.write(f.rgba);
+            framesDone++;
+            job.onProgress?.({ done: framesDone, total: job.frames, shot: p.shot.id, cached: false });
+          }
+          await enc.finish();
+        } catch (e) {
+          enc.kill();
+          fs.rmSync(tmp, { force: true });
+          throw e;
+        }
+        fs.renameSync(tmp, p.file);
+        done.push({ id: p.shot.id, frames: p.states.length, cached: false, seconds: (performance.now() - ts) / 1000, file: p.file });
+      }
+    } finally {
+      await r.close();
+    }
+  };
+  await Promise.all(Array.from({ length: todo.length ? n : 0 }, () => worker()));
+  const segments = plan.map((p) => p.file);
+  fs.mkdirSync(path.dirname(path.resolve(job.out)), { recursive: true });
+  concat(segments, job.out, path.join(job.cacheDir, `concat-${process.pid}.txt`));
+  const frames = countFrames(job.out);
+  if (frames !== job.frames) throw new Error(`в ролике ${frames} кадров вместо ${job.frames}`);
+  const seconds = (performance.now() - t0) / 1000;
+  const rendered = done.filter((d) => !d.cached).reduce((s, d) => s + d.frames, 0);
+  return {
+    out: job.out, frames, workers: todo.length ? n : 0, reason: b.reason, seconds, codec,
+    msPerFrame: rendered ? (seconds * 1000) / rendered : 0,
+    shots: plan.map((p) => done.find((d) => d.file === p.file)!),
+  };
+}

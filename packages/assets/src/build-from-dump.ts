@@ -9,6 +9,7 @@ import type { CharacterAsset, Manifest, ManifestEntry, PartRecord, SceneState, Z
 import { studioResources } from './platform.ts';
 import { parseMesh, type ParsedMesh } from './roblox-mesh.ts';
 import { readCacheMesh } from './studio-cache.ts';
+import { inside, safeId } from './safe-path.ts';
 import { bounds, convertDump, type ConvertOptions, type Dump } from './studio-dump.ts';
 
 export interface BuildOptions extends Omit<ConvertOptions, 'zone'> {
@@ -20,6 +21,7 @@ export interface BuildOptions extends Omit<ConvertOptions, 'zone'> {
   meshCache?: Record<string, string>;
   fonts?: Record<string, string>; // file name in Studio content/fonts -> library name
   createdAt?: string;       // fixed for reproducible manifests
+  overwriteCharacters?: boolean;
 }
 
 export interface BuildReport { states: string[]; images: { copied: string[]; missing: string[] }; meshes: { written: string[]; missing: string[] }; zoneParts: number; manifest: string }
@@ -27,13 +29,15 @@ export interface BuildReport { states: string[]; images: { copied: string[]; mis
 const json = (x: unknown) => JSON.stringify(x, null, 1) + '\n';
 
 function writeIfChanged(file: string, data: string | Uint8Array): void {
+  if (path.basename(file).startsWith('..')) throw new Error(`недопустимое имя файла ${file}`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const buf = typeof data === 'string' ? Buffer.from(data) : Buffer.from(data);
   if (fs.existsSync(file) && fs.readFileSync(file).equals(buf)) return;
   fs.writeFileSync(file, buf);
 }
 
-export const numericKey = (id: string): string => (/(\d+)$/.exec(id)?.[1] ?? id.replace(/^rbxasset:\/\//, '').replace(/[^A-Za-z0-9._-]+/g, '_'));
+import { libraryKey as numericKey } from './keys.ts';
+export { numericKey };
 
 function meshJson(id: string, m: ParsedMesh): string {
   const r = (a: Float32Array | null) => (a ? Array.from(a, (x) => Math.round(x * 1e5) / 1e5) : null);
@@ -64,18 +68,19 @@ export async function buildFromDumps(o: BuildOptions): Promise<BuildReport> {
     }
     c.images.forEach((x) => images.add(x));
     c.meshes.forEach((x) => meshes.add(x));
-    const rel = `states/${o.stateSet}/${f.replace(/^frame-/, 'state-')}`;
-    writeIfChanged(path.join(o.out, rel), json(c.state satisfies SceneState));
+    const rel = `states/${safeId(o.stateSet, 'набора')}/${f.replace(/^frame-/, 'state-')}`;
+    writeIfChanged(inside(o.out, rel), json(c.state satisfies SceneState));
     states.push(rel);
     add(rel, 'state', path.join(o.dumpDir, f), 'dump');
   }
   const parts = [...zoneParts.values()].sort((a, b) => (a.path ?? '').localeCompare(b.path ?? '') || a.cf[0] - b.cf[0] || a.cf[1] - b.cf[1] || a.cf[2] - b.cf[2]);
   const zone: ZoneChunk = { id: o.zone, source: { place: o.place, dump: o.dumpDir }, bounds: bounds(parts), parts };
-  const zoneRel = `zones/${o.zone}.json`;
+  const zoneRel = `zones/${safeId(o.zone, 'зоны')}.json`;
   writeIfChanged(path.join(o.out, zoneRel), JSON.stringify(zone));
   add(zoneRel, 'zone', o.place, 'dump');
   for (const ch of characters.values()) {
-    const rel = `characters/${ch.id}.json`;
+    const rel = `characters/${safeId(ch.id, 'персонажа')}.json`;
+    if (fs.existsSync(path.join(o.out, rel)) && !o.overwriteCharacters) continue; // the hub export is the fuller record
     writeIfChanged(path.join(o.out, rel), json(ch));
     add(rel, 'character', undefined, 'dump');
   }

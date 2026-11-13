@@ -11,5 +11,9 @@
     "@sancho/schema": "0.1.0",
     "@sancho/render": "0.1.0",
     "@sancho/assets": "0.1.0"
+  },
+  "devDependencies": {
+    "@sancho/core": "0.1.0",
+    "@sancho/pipeline": "0.1.0"
   }
 }

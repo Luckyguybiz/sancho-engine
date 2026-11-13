@@ -1,5 +1,6 @@
 // node packages/assets/src/cli-build.ts --dump DIR --out LIB --zone ID --set NAME [--place FILE] [--char Lund=dad] [--mesh rbxassetid://N=CACHEKEY]
 import { buildFromDumps } from './build-from-dump.ts';
+import { writeManifest } from './manifest.ts';
 
 function args(name: string): string[] {
   const out: string[] = [];
@@ -14,4 +15,5 @@ const rep = await buildFromDumps({
   characters: pairs('--char'), meshCache: pairs('--mesh'),
   fonts: { 'Montserrat-Black.ttf': 'Montserrat-Black.ttf', 'Montserrat-Bold.ttf': 'Montserrat-Bold.ttf' },
 });
+writeManifest(one('--out'));
 console.log(JSON.stringify(rep, null, 1));

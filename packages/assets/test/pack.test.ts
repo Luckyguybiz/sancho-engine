@@ -34,3 +34,11 @@ test('zip round trip and deterministic archive named by the manifest hash', () =
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('library names: plain ids only, paths stay inside the root', async () => {
+  const { safeId, inside } = await import('../src/safe-path.ts');
+  assert.equal(safeId('hub-v003-city'), 'hub-v003-city');
+  for (const bad of ['../x', 'a/b', '', '.hidden', 'a\\b', 'x'.repeat(200)]) assert.throws(() => safeId(bad));
+  assert.throws(() => inside('/tmp/lib', '../etc/passwd'));
+  assert.equal(inside('/tmp/lib', 'zones/a.json'), path.resolve('/tmp/lib/zones/a.json'));
+});

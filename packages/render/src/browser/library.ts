@@ -3,12 +3,10 @@
 
 import * as THREE from 'three/webgpu';
 
-/** rbxassetid://123, http://www.roblox.com/asset/?id=123 or rbxasset://path -> library file stem. */
-export function assetKey(id: string): string {
-  const m = /(?:id=|rbxassetid:\/\/)(\d+)/.exec(id);
-  if (m) return m[1];
-  return id.replace(/^rbxasset:\/\//, '').replace(/[^A-Za-z0-9._-]+/g, '_');
-}
+import { libraryKey } from '@sancho/assets/keys';
+
+/** Library file stem of an asset id (see packages/assets/src/keys.ts). */
+export const assetKey = libraryKey;
 
 interface MeshJson { positions: number[]; normals: number[] | null; uvs: number[] | null; indices: number[] }
 
@@ -18,6 +16,13 @@ export class Library {
   private images = new Map<string, Promise<HTMLImageElement | ImageBitmap | null>>();
   private textures = new Map<string, Promise<THREE.Texture | null>>();
   private meshes = new Map<string, Promise<THREE.BufferGeometry | null>>();
+  private meshIndex: Promise<Set<string>> | null = null;
+
+  /** Whether the library has a mesh, without fetching it (meshes/index.json lists the stems). */
+  async hasMesh(id: string): Promise<boolean> {
+    this.meshIndex ??= fetch(`${this.base}/meshes/index.json`).then(async (r) => new Set<string>(r.ok ? ((await r.json()) as string[]) : [])).catch(() => new Set<string>());
+    return (await this.meshIndex).has(assetKey(id));
+  }
 
   constructor(base: string) { this.base = base.replace(/\/$/, ''); }
 
