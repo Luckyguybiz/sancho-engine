@@ -21,7 +21,7 @@ export async function launch(opts: { headless?: boolean; args?: string[]; width?
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'sancho-chrome-'));
   const portFile = path.join(dir, 'DevToolsActivePort');
   const proc = spawn(chromePath(), [
-    opts.headless === false ? null : '--headless=new', '--remote-debugging-port=0', '--remote-allow-origins=*', `--user-data-dir=${dir}`,
+    opts.headless === false ? null : '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`,
     '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio', '--disable-background-timer-throttling',
     '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-extensions', '--disable-sync',
     `--window-size=${opts.width ?? 1080},${opts.height ?? 1920}`, '--force-color-profile=srgb',

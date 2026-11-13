@@ -36,13 +36,13 @@ const api = {
     return { ms: performance.now() - t0, missing: [...world!.lib.missing] };
   },
   character(c: CharacterAsset) { world!.addCharacter(c); },
-  async frame(state: SceneState, id: string, postUrl: string) {
+  async frame(state: SceneState, id: string, postUrl: string, token: string) {
     const t0 = performance.now();
     await world!.setState(state);
     const t1 = performance.now();
     const r = await world!.render();
     const t2 = performance.now();
-    const res = await fetch(`${postUrl}/${encodeURIComponent(id)}?w=${r.width}&h=${r.height}`, { method: 'POST', body: r.pixels as unknown as BodyInit });
+    const res = await fetch(`${postUrl}/${encodeURIComponent(id)}?w=${r.width}&h=${r.height}`, { method: 'POST', headers: { 'x-sancho-token': token }, body: r.pixels as unknown as BodyInit });
     if (!res.ok) throw new Error(`кадр ${id}: приёмник ответил ${res.status}`);
     return { setupMs: t1 - t0, gpuMs: r.gpuMs, renderMs: t2 - t1, postMs: performance.now() - t2, missing: r.missing };
   },

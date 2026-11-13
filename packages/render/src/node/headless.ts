@@ -71,7 +71,7 @@ export class HeadlessRenderer {
     const id = `f${++this.seq}`;
     const t0 = performance.now();
     const arrived = new Promise<{ data: Buffer; w: number; h: number }>((r) => this.waiting.set(id, r));
-    const t = await this.page.evaluate<Omit<FrameTiming, 'totalMs'> & { missing: string[] }>(`window.sancho.frame(${JSON.stringify(state)}, ${JSON.stringify(id)}, '/frame')`);
+    const t = await this.page.evaluate<Omit<FrameTiming, 'totalMs'> & { missing: string[] }>(`window.sancho.frame(${JSON.stringify(state)}, ${JSON.stringify(id)}, '/frame', ${JSON.stringify(this.server.token)})`);
     const f = await arrived;
     if (f.data.length !== f.w * f.h * 4) throw new Error(`кадр ${id}: ${f.data.length} байт вместо ${f.w * f.h * 4}`);
     const { missing, ...timing } = t;

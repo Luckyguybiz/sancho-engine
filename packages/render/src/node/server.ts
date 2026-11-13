@@ -2,6 +2,7 @@
 // types stripped on the fly (Node's own stripper, no bundler), three.js from node_modules, the asset library, and a
 // frame sink the page posts raw RGBA rows to.
 
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import { stripTypeScriptTypes } from 'node:module';
@@ -21,7 +22,7 @@ const MIME: Record<string, string> = {
 
 export type FrameSink = (id: string, data: Buffer, w: number, h: number) => void;
 
-export interface PageServer { url: string; port: number; close(): Promise<void>; onFrame(f: FrameSink): void }
+export interface PageServer { url: string; port: number; token: string; close(): Promise<void>; onFrame(f: FrameSink): void }
 
 function page(): string {
   const imports = {
@@ -51,19 +52,27 @@ function serveTs(file: string): string {
 }
 
 function inside(root: string, rel: string): string | null {
+  if (rel.includes('\\') || rel.includes('\0')) return null;
   const f = path.resolve(root, '.' + path.posix.normalize('/' + rel));
-  return f.startsWith(root) ? f : null;
+  const r = path.relative(root, f);
+  return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)) ? f : null;
 }
 
 export async function startServer(opts: { library: string; extra?: Record<string, string> }): Promise<PageServer> {
   let sink: FrameSink = () => {};
+  // only our own page talks to this server: exact Host, same-origin requests, and a per-run token on frame uploads
+  const token = randomBytes(16).toString('hex');
+  let host = '';
   const mounts: [string, string][] = [
     ['/src/', RENDER_SRC], ['/pkg/assets/', ASSETS_SRC], ['/pkg/schema/', SCHEMA_SRC], ['/vendor/three/', THREE_ROOT], ['/lib/', path.resolve(opts.library)],
     ...Object.entries(opts.extra ?? {}).map(([k, v]) => [k, path.resolve(v)] as [string, string]),
   ];
   const server = http.createServer((req, res) => {
     const u = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const origin = req.headers.origin;
+    if (req.headers.host !== host || (origin && origin !== `http://${host}`)) { res.writeHead(403).end(); return; }
     if (req.method === 'POST' && u.pathname.startsWith('/frame/')) {
+      if (req.headers['x-sancho-token'] !== token) { res.writeHead(403).end(); req.resume(); return; }
       const chunks: Buffer[] = [];
       req.on('data', (c: Buffer) => chunks.push(c));
       req.on('end', () => {
@@ -96,8 +105,9 @@ export async function startServer(opts: { library: string; extra?: Record<string
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const port = (server.address() as { port: number }).port;
+  host = `127.0.0.1:${port}`;
   return {
-    url: `http://127.0.0.1:${port}`, port,
+    url: `http://127.0.0.1:${port}`, port, token,
     onFrame(f) { sink = f; },
     close: () => new Promise((r) => { server.closeAllConnections(); server.close(() => r()); }),
   };
