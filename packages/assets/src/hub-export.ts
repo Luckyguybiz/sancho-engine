@@ -21,7 +21,8 @@ const FACES: FaceName[] = ['Right', 'Top', 'Back', 'Left', 'Bottom', 'Front'];
 const BASEPARTS = new Set(['Part', 'MeshPart', 'WedgePart', 'CornerWedgePart', 'TrussPart', 'UnionOperation', 'IntersectOperation', 'NegateOperation', 'Seat', 'SpawnLocation', 'VehicleSeat', 'PartOperation']);
 
 export interface LightRecord { kind: 'point' | 'spot' | 'surface'; cf: CFrame; size: Vec3; face?: FaceName; color: RGB; brightness: number; range: number; angle?: number; shadows: boolean; path: string }
-export interface ZoneIndexEntry { id: string; chunk: string; center: Vec3; bounds: { min: Vec3; max: Vec3 }; parts: number }
+export interface ZoneCam { pos: Vec3; look: Vec3; fov: number }
+export interface ZoneIndexEntry { id: string; chunk: string; center: Vec3; bounds: { min: Vec3; max: Vec3 }; parts: number; ru?: string; kind?: string; light?: string; cams?: Record<string, ZoneCam> }
 
 type V = number[];
 const num = (x: unknown, d = 0) => (typeof x === 'number' && Number.isFinite(x) ? x : d);
@@ -187,7 +188,9 @@ export function exportHub(place: Place, o: { place: string; prefix: string; emot
     const bd = bounds(parts);
     outChunks.push({ id, source: { place: o.place }, bounds: bd, parts });
     const center = zoneCenters.find(([k]) => k === z)?.[1] ?? [(bd.min[0] + bd.max[0]) / 2, 0, (bd.min[2] + bd.max[2]) / 2] as Vec3;
-    index.push({ id: z, chunk: id, center, bounds: bd, parts: parts.length });
+    const zd = (data.zones ?? {})[z] as { ru?: string; kind?: string; light?: string; cams?: Record<string, { pos: number[]; look: number[]; fov: number }> } | undefined;
+    const cams = zd?.cams ? Object.fromEntries(Object.entries(zd.cams).map(([k, c]) => [k, { pos: v3(c.pos), look: v3(c.look), fov: num(c.fov, 50) }])) : undefined;
+    index.push({ id: z, chunk: id, center, bounds: bd, parts: parts.length, ...(zd?.ru ? { ru: zd.ru } : {}), ...(zd?.kind ? { kind: zd.kind } : {}), ...(zd?.light ? { light: zd.light } : {}), ...(cams ? { cams } : {}) });
   }
   // lighting preset from the place
   const L = place.roots.find((r) => r.name === 'Lighting')!;
