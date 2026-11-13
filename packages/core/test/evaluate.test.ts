@@ -19,7 +19,7 @@ const ep = importShots(plan.plan as ShotsJson, words, 'price-argon-009/probe-15s
 const R = plan.rules as Rules;
 const resolved = resolveEpisode(ep, R);
 const F = R.frame;
-const ctx = { episode: ep, resolved, poses, rigs, frame: { top: F.safe.top, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min } };
+const ctx = { episode: ep, resolved, poses, rigs, frame: { top: F.safe.top, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min }, compat: true };
 
 const maxDiff = (a: readonly number[], b: readonly number[]) => Math.max(...a.map((x, i) => Math.abs(x - b[i])));
 

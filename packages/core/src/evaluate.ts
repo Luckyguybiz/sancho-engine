@@ -26,6 +26,9 @@ export interface EvalContext {
   rigs: Record<string, RigMetrics>;      // by warehouse model name, role__outfit
   frame: { top: number; head_target: number; hero_target: number; head_min?: number };
   light?: LightState;
+  /** reproduce ShotRig of 13 Nov 2026 exactly (golden tests against Studio): the pose drop switches at once and the punch
+   *  side follows the subject every frame. Off by default: both made jumps the motion gates catch (6.2, 4.6). */
+  compat?: boolean;
 }
 
 // ---------------------------------------------------------------- helpers (ShotRig)
@@ -224,6 +227,8 @@ export function shotIndexAt(shots: ResolvedShot[], t: number): number {
   return 0;
 }
 
+const punchSides = new WeakMap<EvalContext, Map<number, number>>();
+
 export function evaluate(ctx: EvalContext, t: number): SceneState {
   const { episode: ep, resolved, poses, frame: Fz } = ctx;
   const shots = resolved.shots;
@@ -299,10 +304,14 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
     }
     const neckAdd = (spec as { neck?: number[] }).neck;
     if (neckAdd) { const q = mix(pose, pose, 0); for (let i = 0; i < 3; i++) q.neck[i] += neckAdd[i] ?? 0; pose = q; }
-    let dropName = spec.pose;
-    for (const a of acts) if (lua(a.pose) && u >= (a.t ?? 0)) dropName = a.pose;
-    const dp = poses[dropName ?? 'rest'];
-    const y = (sat[1] ?? 0) + (place[3] ?? 0) - ((dp && (dp.drop as number)) || 0) * (rig.headSizeY / 1.2);
+    // the drop of a sitting or kneeling pose blends with the pose (ShotRig switched it at once: the body fell 1.25 studs in a frame)
+    const dropOf = (n?: string) => ((poses[n ?? 'rest']?.drop as number) || 0);
+    let drop = dropOf(spec.pose);
+    for (const a of acts) {
+      const at_ = a.t ?? 0;
+      if (lua(a.pose) && u >= at_) drop += (dropOf(a.pose) - drop) * (ctx.compat ? 1 : ease((u - at_) / Math.max((a.dur as number) ?? 0.22, 0.01), (a.ease as string) ?? 'out'));
+    }
+    const y = (sat[1] ?? 0) + (place[3] ?? 0) - drop * (rig.headSizeY / 1.2);
     const yaw = (sat[3] ?? 0) + (place[2] ?? 0);
     const origin = mul(cf(sat[0], 0, sat[2]), angles(0, rad(sat[3] ?? 0), 0));
     const p = point(origin, [place[0], 0, place[1]]);
@@ -440,7 +449,12 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
         const rr = unit(cross(fwd, UP));
         const hv = sub(headPos(subj), eye);
         const xf = 0.5 + (dot(hv, rr) / Math.max(dot(hv, fwd), 0.01)) / (2 * hw);
-        const dx = Math.abs(c.punch_dx) * (xf > 0.46 ? 1 : -1);
+        // the side is chosen once, at the punch (ShotRig chose it every frame: a moving subject flipped the camera mid-shot)
+        const sides = punchSides.get(ctx) ?? new Map<number, number>();
+        punchSides.set(ctx, sides);
+        if (!ctx.compat && u - c.punch_t < 1e-5) sides.set(si, xf > 0.46 ? 1 : -1);
+        else if (!ctx.compat && !sides.has(si)) evaluate(ctx, s.t0 + c.punch_t + 1e-6);
+        const dx = Math.abs(c.punch_dx) * ((ctx.compat ? undefined : sides.get(si)) ?? (xf > 0.46 ? 1 : -1));
         const sh = scale(r3, -wv * dx);
         eye = add(eye, sh); look = add(look, sh);
       }

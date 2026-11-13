@@ -1,3 +1,5 @@
 export * from './frame.ts';
 export * from './script.ts';
 export * from './captions.ts';
+export * from './world.ts';
+export * from './motion.ts';

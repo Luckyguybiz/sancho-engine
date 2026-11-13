@@ -19,7 +19,7 @@ const ep = importShots(fx.plan as ShotsJson, words, 'price-argon-009/full-70s');
 const R = fx.rules as Rules;
 const resolved = resolveEpisode(ep, R);
 const F = R.frame;
-const ctx = { episode: ep, resolved, poses, rigs, frame: { top: F.safe.top, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min } };
+const ctx = { episode: ep, resolved, poses, rigs, frame: { top: F.safe.top, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min }, compat: true };
 const d = (a: readonly (number | boolean)[], b: readonly (number | boolean)[]) => Math.max(...a.slice(0, 4).map((x, i) => Math.abs((x as number) - (b[i] as number))));
 
 test('head, tag and turn match the Studio check on the full plan', () => {
