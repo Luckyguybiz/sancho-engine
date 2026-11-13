@@ -55,7 +55,26 @@ def main():
             p = model.child(name)
             if p is not None and 'CFrame' in p.props:
                 rest[name] = [round(x, 6) for x in mul(inv(Tcf), m(p.props['CFrame']))]
+        # every other part (accessory handles, the root part): rest relative to the torso, size, and the limb it follows the way
+        # StagingRig.capture decides (a limb by name, else the head when nearer to the head than to the torso)
+        head = model.child('Head')
+        extras = []
+        for p in parts:
+            if p is T or (p.name in LIMBS and p.parent is model) or 'CFrame' not in p.props or 'size' not in p.props:
+                continue
+            pc = m(p.props['CFrame'])
+            who = 'Torso'
+            if head is not None and 'CFrame' in head.props:
+                hp = m(head.props['CFrame'])
+                dh = sum((pc[i] - hp[i]) ** 2 for i in range(3)) ** 0.5
+                dt = sum((pc[i] - Tcf[i]) ** 2 for i in range(3)) ** 0.5
+                if dh < dt:
+                    who = 'Head'
+            if p.props.get('Transparency', 0) >= 0.99:
+                continue
+            extras.append({'name': p.name, 'follow': who, 'rest': [round(x, 6) for x in mul(inv(Tcf), pc)], 'size': list(p.props['size'])})
         res[model.name] = {
+            'extras': extras,
             'torso_size': list(T.props['size']), 'head_size': list(model.child('Head').props['size']) if model.child('Head') else None,
             'arm_size': list(model.child('Right Arm').props['size']) if model.child('Right Arm') else None,
             'torso_rel': [round(x, 6) for x in mul(inv(base), Tcf)], 'rest': rest}

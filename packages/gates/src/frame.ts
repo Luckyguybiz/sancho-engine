@@ -1,0 +1,148 @@
+// Frame gates on SceneState (requirements 5.1-5.5): the subject's head and price tag inside the Shorts safe zone and out
+// of the caption band, head and body size, turn from the camera, neighbours covering the frame, every visible tag with real
+// text. The same measures as ShotRig R.check in Studio, computed from evaluate() without a renderer.
+import type { CFrame, Vec3, SceneState, GateFinding, ResolvedShot } from '@sancho/schema';
+import { inv, point, mul, cf, scaleRig, type RigMetrics, type EvalContext } from '@sancho/core';
+
+export type Box = [number, number, number, number, boolean]; // x0, y0, x1, y1 in frame fractions (x right, y down), all corners in front
+
+/** project a world point into the delivered portrait frame */
+export function project(state: SceneState, p: Vec3): [number, number, boolean] {
+  const q = point(inv(state.camera.cf), p);
+  const z = -q[2];
+  const ty = Math.tan((state.camera.fovY * Math.PI) / 360);
+  const tx = ty * (9 / 16);
+  return [0.5 + q[0] / (Math.max(z, 1e-6) * tx) / 2, 0.5 - q[1] / (Math.max(z, 1e-6) * ty) / 2, z > 0];
+}
+
+export function boxOf(state: SceneState, c: CFrame, size: Vec3): Box {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, ok = true;
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+    const [x, y, f] = project(state, point(c, [sx * size[0] / 2, sy * size[1] / 2, sz * size[2] / 2]));
+    ok = ok && f;
+    x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+  }
+  return [x0, y0, x1, y1, ok];
+}
+
+const union = (a: Box, b: Box): Box => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3]), a[4] && b[4]];
+
+export interface FrameRules {
+  safe: { top: number; bottom: number; right: number; left: number }; head_max: number; hero_head_max: number; head_min: number; establish_max_s: number;
+  turn_max: number; cover_max: number; caption_band?: number[]; body_min?: number;
+}
+
+export interface FrameMeasure { t: number; shot: number; who: string; head: Box; tag: Box | null; body: Box; headH: number; bodyH: number; turn: number; cover: number; coverBy: string | null;
+  others: { who: string; head: Box; tag: Box | null }[]; texts: Record<string, string> }
+
+/** the measures of R.check for the shot's camera subject at state.t */
+export function measure(state: SceneState, shot: ResolvedShot, rigs: Record<string, RigMetrics>, cast: EvalContext['episode']['cast']): FrameMeasure {
+  const who = shot.cam.on;
+  const actor = (n: string) => state.actors.find((a) => a.id === n && a.visible && a.parts);
+  const rigOf = (n: string) => { const c = cast[n]; const m = rigs[`${c.role}__${c.outfit ?? 1}`] ?? rigs[`${c.role}__1`]; return scaleRig(m, c.scale ?? 1); };
+  const headBox = (n: string) => {
+    const r = rigOf(n), a = actor(n)!;
+    const hs = r.headSizeY * 1.25;
+    return boxOf(state, a.parts!.Head as CFrame, [hs, r.headSizeY * 1.2, hs]);
+  };
+  const bodyBox = (n: string) => {
+    const r = rigOf(n), a = actor(n)!;
+    const k = r.k;
+    const sizes: Record<string, Vec3> = { Torso: [2 * k, 2 * k, k], Head: [r.headSizeY * 1.25, r.headSizeY * 1.2, r.headSizeY * 1.25], 'Right Arm': [k, 2 * k, k], 'Left Arm': [k, 2 * k, k], 'Right Leg': [k, 2 * k, k], 'Left Leg': [k, 2 * k, k] };
+    // Model:GetBoundingBox(): one box in the model's orientation (here the torso) around every part
+    const T = a.parts!.Torso as CFrame;
+    const Ti = inv(T);
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (const [p, s] of Object.entries(sizes)) {
+      const c = a.parts![p as 'Torso'] as CFrame;
+      for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+        const q = point(Ti, point(c, [sx * s[0] / 2, sy * s[1] / 2, sz * s[2] / 2]));
+        for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], q[i]); hi[i] = Math.max(hi[i], q[i]); }
+      }
+    }
+    for (const e of r.extras) {  // hair and hats follow their limb (StagingRig): limb * rest(limb)^-1 * rest(extra)
+      const lim = a.parts![e.follow as 'Torso'] as CFrame;
+      const lr = e.follow === 'Torso' ? cf(0, 0, 0) : r.rest[e.follow as 'Head'];
+      const c = mul(mul(lim, inv(lr)), e.rest);
+      for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+        const q = point(Ti, point(c, [sx * e.size[0] / 2, sy * e.size[1] / 2, sz * e.size[2] / 2]));
+        for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], q[i]); hi[i] = Math.max(hi[i], q[i]); }
+      }
+    }
+    const centre = point(T, [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2]);
+    const bcf: CFrame = [centre[0], centre[1], centre[2], T[3], T[4], T[5], T[6], T[7], T[8], T[9], T[10], T[11]];
+    return boxOf(state, bcf, [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]);
+  };
+  const tagBox = (n: string) => { const l = state.labels.find((x) => x.id === `Tag_${n}` && x.visible); return l ? boxOf(state, l.cf, l.size) : null; };
+  const a = actor(who);
+  if (!a) throw new Error(`frame ${state.frame}: subject ${who} is not visible`);
+  const head = headBox(who), body = bodyBox(who);
+  // turn: the head's facing against the direction to the camera, on the ground plane
+  const hc = a.parts!.Head as CFrame;
+  const look: Vec3 = [-hc[5], -hc[8], -hc[11]];
+  const eye: Vec3 = [state.camera.cf[0], state.camera.cf[1], state.camera.cf[2]];
+  const to: Vec3 = [eye[0] - hc[0], 0, eye[2] - hc[2]];
+  const lf = Math.hypot(look[0], look[2]), lt = Math.hypot(to[0], to[2]);
+  const turn = Math.abs(look[1]) > 0.6 || lf < 1e-6 || lt < 1e-6 ? 0 : (Math.acos(Math.max(-1, Math.min(1, (look[0] * to[0] + look[2] * to[2]) / (lf * lt)))) * 180) / Math.PI;
+  const dSubj = Math.hypot(hc[0] - eye[0], hc[1] - eye[1], hc[2] - eye[2]);
+  let cover = 0, coverBy: string | null = null;
+  const others: FrameMeasure['others'] = [];
+  for (const n of Object.keys(shot.actors)) {
+    if (n === who || !actor(n)) continue;
+    const ob = bodyBox(n);
+    const ot = actor(n)!.parts!.Torso as CFrame;
+    if (Math.hypot(ot[0] - eye[0], ot[1] - eye[1], ot[2] - eye[2]) < dSubj - 1.0 && ob[4]) {
+      const w = Math.max(0, Math.min(1, ob[2]) - Math.max(0, ob[0])), h = Math.max(0, Math.min(1, ob[3]) - Math.max(0, ob[1]));
+      if (w * h > cover) { cover = w * h; coverBy = n; }
+    }
+    others.push({ who: n, head: headBox(n), tag: tagBox(n) });
+  }
+  const texts = Object.fromEntries(state.labels.filter((l) => l.visible).map((l) => [l.id.replace(/^Tag_/, ''), l.text]));
+  return { t: state.t, shot: Number(state.shot), who, head, tag: tagBox(who), body, headH: head[3] - head[1], bodyH: body[3] - body[1], turn, cover, coverBy, others, texts };
+}
+
+/** findings for one measure, worded like shots.py check (Russian, for the app) */
+export function judge(m: FrameMeasure, shot: ResolvedShot, F: FrameRules): GateFinding[] {
+  const out: GateFinding[] = [];
+  const add = (requirement: string, text: string) => out.push({ gate: 'frame', requirement, severity: 'error', shot: m.shot, t: +m.t.toFixed(3), text });
+  const z = F.safe;
+  const lim = shot.hero ? F.hero_head_max : F.head_max;
+  if (!m.head[4]) add('5.1', 'голова за камерой');
+  if (m.headH > lim) add('5.2', `голова ${Math.round(m.headH * 100)}% кадра > ${Math.round(lim * 100)}%`);
+  if (!(shot.establish && shot.t1 - shot.t0 <= F.establish_max_s) && !shot.scale_shot && m.headH < F.head_min - 0.005)
+    add('5.3', `мелко: голова ${Math.round(m.headH * 100)}% < ${Math.round(F.head_min * 100)}%`);
+  if (F.body_min && !shot.establish && m.bodyH < F.body_min - 0.005) add('5.2', `герой мелко: ${Math.round(m.bodyH * 100)}% высоты кадра < ${Math.round(F.body_min * 100)}%`);
+  const outside = (b: Box, name: string) => {
+    const o: string[] = [];
+    if (b[1] < z.top) o.push('сверху');
+    if (b[3] > 1 - z.bottom) o.push('снизу');
+    if (b[2] > 1 - z.right) o.push('справа');
+    if (b[0] < z.left) o.push('слева');
+    if (o.length) add(name.startsWith('ценник') ? '5.5' : '5.1', `${name} вне зоны (${o.join(', ')})`);
+  };
+  outside(m.head, 'голова');
+  if (m.tag) outside(m.tag, 'ценник');
+  const cb = F.caption_band;
+  if (cb) for (const [name, b] of [['голова', m.head], ['ценник', m.tag]] as [string, Box | null][]) {
+    if (b && b[4] && b[3] > cb[0] && b[1] < cb[1] && b[2] > 0 && b[0] < 1) add('5.5', `${name} под титром`);
+  }
+  if (m.turn > F.turn_max) add('5.4', `отвернулся на ${Math.round(m.turn)}°`);
+  if (m.cover > F.cover_max) add('5.4', `${m.coverBy} перед героем закрывает ${Math.round(m.cover * 100)}% кадра`);
+  const inframe = (b: Box | null) => !!b && b[4] && b[2] > 0 && b[0] < 1 && b[3] > 0 && b[1] < 1;
+  for (const o of m.others) {
+    if (inframe(o.head)) outside(o.head, `голова ${o.who}`);
+    if (inframe(o.tag)) outside(o.tag as Box, `ценник ${o.who}`);
+  }
+  for (const [n, txt] of Object.entries(m.texts)) if (!txt || ['', 'Label'].includes(txt.trim())) add('5.5', `ценник ${n} без текста (${JSON.stringify(txt)})`);
+  return out;
+}
+
+/** sample times of a shot as shots.py check takes them: start, end, the key word, and every step inside */
+export function sampleTimes(s: ResolvedShot, step = 0.35): number[] {
+  const ts = [s.t0 + ((s.cam.whip_dur as number) ?? 0) + 0.04, s.t1 - 0.04];
+  if (s.cam.punch_t !== undefined) ts.push(s.t0 + s.cam.punch_t + 0.15);
+  for (let k = 1; s.t0 + k * step < s.t1 - 0.1; k++) ts.push(s.t0 + k * step);
+  return ts.filter((t) => s.t0 < t && t < s.t1).map((t) => Math.round(t * 1000) / 1000);
+}
+
+export { mul, cf };

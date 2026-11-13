@@ -16,6 +16,7 @@ export interface RigMetrics {
   torso_size: Vec3; head_size: Vec3; arm_size: Vec3;
   torso_rel: CFrame;                     // torso relative to the ground point under the model
   rest: Partial<Record<R6Part, CFrame>>; // limbs relative to the torso at rest
+  extras?: { name: string; follow: string; rest: CFrame; size: Vec3 }[]; // accessory handles: rest relative to the torso, followed limb
 }
 
 export interface EvalContext {
@@ -77,13 +78,14 @@ const JOINT_OF: Record<string, R6Joint> = { Head: 'Neck', 'Right Arm': 'Right Sh
 export interface Body { torso: CFrame; parts: Record<R6Part, CFrame>; joints: Partial<Record<R6Joint, CFrame>>; k: number; headSizeY: number; armSizeY: number }
 
 /** rig at uniform scale s */
-export interface ScaledRig { k: number; torsoRel: CFrame; rest: Record<R6Part, CFrame>; headSizeY: number; armSizeY: number; headSize: Vec3 }
+export interface ScaledRig { k: number; torsoRel: CFrame; rest: Record<R6Part, CFrame>; headSizeY: number; armSizeY: number; headSize: Vec3; extras: { follow: string; rest: CFrame; size: Vec3 }[] }
 export function scaleRig(m: RigMetrics, s: number): ScaledRig {
   const sc = (c: CFrame): CFrame => [c[0] * s, c[1] * s, c[2] * s, c[3], c[4], c[5], c[6], c[7], c[8], c[9], c[10], c[11]];
   const rest = {} as Record<R6Part, CFrame>;
   for (const [p, c] of Object.entries(m.rest)) rest[p as R6Part] = sc(c as CFrame);
   rest.Torso = cf(0, 0, 0);
-  return { k: (m.torso_size[1] * s) / 2, torsoRel: sc(m.torso_rel), rest, headSizeY: m.head_size[1] * s, armSizeY: m.arm_size[1] * s, headSize: scale(m.head_size, s) };
+  return { k: (m.torso_size[1] * s) / 2, torsoRel: sc(m.torso_rel), rest, headSizeY: m.head_size[1] * s, armSizeY: m.arm_size[1] * s, headSize: scale(m.head_size, s),
+    extras: (m.extras ?? []).map((e) => ({ follow: e.follow, rest: sc(e.rest), size: scale(e.size, s) })) };
 }
 
 export function applyPose(rig: ScaledRig, pose: Pose, place: CFrame): Body {

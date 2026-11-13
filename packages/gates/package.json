@@ -1,0 +1,9 @@
+{
+  "name": "@sancho/gates",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Quality gates tied to requirement numbers: script, voice, plan, frame (SceneState), motion, audio, captions, delivery",
+  "exports": { ".": "./src/index.ts", "./*": "./src/*.ts" },
+  "dependencies": { "@sancho/schema": "0.1.0", "@sancho/core": "0.1.0" }
+}

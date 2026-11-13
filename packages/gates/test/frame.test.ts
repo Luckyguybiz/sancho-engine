@@ -1,0 +1,44 @@
+// Frame gates against Studio: shots.py check measured head, price tag and turn of the subject on 319 samples of the full
+// 70 s «Price» plan in Studio; measure() on core evaluate must give the same boxes (shot 40 was re-planned after the check).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { importShots, resolveEpisode, evaluate, type Rules, type ShotsJson, type RigMetrics, type PoseLibrary } from '@sancho/core';
+import type { Word } from '@sancho/schema';
+import { measure, judge, sampleTimes } from '../src/index.ts';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const read = (p: string) => JSON.parse(fs.readFileSync(path.join(HERE, p), 'utf8'));
+const fx = read('fixtures/full-70s-frame-check.json');
+const poses: PoseLibrary = read('../../core/test/fixtures/lib/poses-2026-11-13.json');
+const rigs: Record<string, RigMetrics> = read('../../backends/studio/data/rigs-hub-v003.json').actors;
+const words: Word[] = fx.words.map((w: Word, i: number) => ({ ...w, i }));
+const ep = importShots(fx.plan as ShotsJson, words, 'price-argon-009/full-70s');
+const R = fx.rules as Rules;
+const resolved = resolveEpisode(ep, R);
+const F = R.frame;
+const ctx = { episode: ep, resolved, poses, rigs, frame: { top: F.safe.top, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min } };
+const d = (a: readonly (number | boolean)[], b: readonly (number | boolean)[]) => Math.max(...a.slice(0, 4).map((x, i) => Math.abs((x as number) - (b[i] as number))));
+
+test('head, tag and turn match the Studio check on the full plan', () => {
+  let n = 0, ok = 0;
+  for (const r of fx.rows) {
+    if (r.shot === 40) continue;
+    const st = evaluate(ctx, r.t);
+    const m = measure(st, resolved.shots[Number(st.shot) - 1], rigs, ep.cast);
+    n++;
+    if (d(m.head, r.head) < 0.01 && (!r.tag ? !m.tag : m.tag && d(m.tag, r.tag) < 0.01) && Math.abs(m.turn - r.turn) < 1) ok++;
+  }
+  assert.equal(ok, n, `${ok} of ${n} samples match`);
+});
+
+test('judge words the findings like shots.py check, with requirement numbers', () => {
+  const s = resolved.shots[0];
+  const st = evaluate(ctx, 0.04);
+  const m = measure(st, s, rigs, ep.cast);
+  const f = judge({ ...m, head: [0.4, 0.05, 0.6, 0.2, true], headH: 0.15 }, s, F as never);
+  assert.ok(f.some((x) => x.requirement === '5.1' && x.text.includes('сверху')));
+  assert.ok(sampleTimes(s).length >= 3);
+});
