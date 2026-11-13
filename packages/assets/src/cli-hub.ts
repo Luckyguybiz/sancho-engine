@@ -1,0 +1,26 @@
+// node packages/assets/src/cli-hub.ts --place FILE.rbxl --out LIB [--prefix hub-v003] [--sun x,y,z]
+// Writes zones/<prefix>-<zone>.json, zones/<prefix>-<zone>.lights.json, zones/index-<prefix>.json, lighting/<prefix>.json,
+// characters/<role>.json and needs-<prefix>.json (images, meshes, unions the library still has to get from Studio).
+import fs from 'node:fs';
+import path from 'node:path';
+import { exportHub } from './hub-export.ts';
+import { readPlace } from './rbxl.ts';
+
+const arg = (n: string, d?: string) => { const i = process.argv.indexOf(n); return i >= 0 ? process.argv[i + 1] : d ?? (() => { throw new Error('нужен ' + n); })(); };
+const placePath = arg('--place'), out = arg('--out'), prefix = arg('--prefix', 'hub-v003');
+const emotionsFile = arg('--emotions', '');
+const emotions = emotionsFile ? (() => { const e = JSON.parse(fs.readFileSync(emotionsFile, 'utf8')); return { calm: e.calm.face, ...Object.fromEntries(Object.entries(e.emotions as Record<string, { face: string }>).map(([k, v]) => [k, v.face])) }; })() : {};
+const t0 = performance.now();
+const h = exportHub(readPlace(placePath), { place: placePath, prefix, emotions });
+const sun = arg('--sun', '');
+if (sun) h.lighting.sunDirection = sun.split(',').map(Number) as unknown as typeof h.lighting.sunDirection;
+const w = (rel: string, data: unknown, pretty = false) => { const f = path.join(out, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(data, null, pretty ? 1 : 0) + (pretty ? '\n' : '')); };
+for (const c of h.chunks) w(`zones/${c.id}.json`, c);
+for (const [id, ls] of Object.entries(h.lights)) w(`zones/${id}.lights.json`, ls);
+w(`zones/index-${prefix}.json`, h.index, true);
+w(`lighting/${prefix}.json`, h.lighting, true);
+for (const c of h.characters) w(`characters/${c.id}.json`, c, true);
+w('library.json', { zoneIndex: `zones/index-${prefix}.json`, lighting: `lighting/${prefix}.json` }, true);
+w(`needs-${prefix}.json`, { images: h.images, meshes: h.meshes, unions: h.unions }, true);
+console.log(JSON.stringify({ ms: Math.round(performance.now() - t0), zones: h.index.map((z) => `${z.id}:${z.parts}`), lights: Object.values(h.lights).reduce((s, l) => s + l.length, 0),
+  characters: h.characters.map((c) => `${c.id}(${Object.keys(c.outfits).join('')}) faces ${Object.keys(c.faces).length}`), images: h.images.length, meshes: h.meshes.length, unions: h.unions.length, skipped: h.skipped }, null, 1));

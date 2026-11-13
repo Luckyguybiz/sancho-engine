@@ -6,7 +6,7 @@ import * as THREE from 'three/webgpu';
 import { Fn, clamp, dot, float, mix, mrt, output, pass, renderOutput, sRGBTransferOETF, texture, uniform, vec3, vec4 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { toMatrix, type CFrame } from '@sancho/assets/cframe';
-import type { CharacterAsset, DecalRecord, FaceName, LabelState, PartRecord, SceneState, ZoneChunk } from '@sancho/assets/contract';
+import type { CharacterAsset, DecalRecord, FaceName, LabelState, LightState, PartRecord, SceneState, ZoneChunk } from '@sancho/assets/contract';
 import { CharacterView } from './character.ts';
 import * as G from './geometry.ts';
 import { drawLabel, labelTexture } from './label.ts';
@@ -28,19 +28,26 @@ export interface Tune {
   shadowMap: number;
   samples: number;      // MSAA samples of the scene pass
   ccOrder: 'tint-first' | 'tint-last';
+  maxLights: number;    // nearest place lights drawn per frame
+  localLight: number;   // PointLight/SpotLight/SurfaceLight brightness scale
 }
 
 /** Calibrated on hook-v18 (hub-v003 city, day) against Studio captures of the same states: start from the WebGL2 proof
  *  of sancho-engine-app, then coordinate descent on mean SSIM (packages/render/src/node/calibrate.ts). */
 export const DEFAULT_TUNE: Tune = {
   sun: 1.55, hemi: 1.3, ambient: 0.7, env: 0.6, bg: 0.62, exposure: 2, toneMapping: 'neutral', bloomScale: 0.6, fog: 0.0022,
-  shadowRadius: 60, shadowMap: 4096, samples: 4, ccOrder: 'tint-first',
+  shadowRadius: 60, shadowMap: 4096, samples: 4, ccOrder: 'tint-first', maxLights: 16, localLight: 2,
 };
 
 const SRGB = THREE.SRGBColorSpace;
 const FACE_NORMAL: Record<FaceName, [number, number, number]> = {
   Front: [0, 0, -1], Back: [0, 0, 1], Right: [1, 0, 0], Left: [-1, 0, 0], Top: [0, 1, 0], Bottom: [0, -1, 0],
 };
+
+/** library.json: where the zone index and the place lighting of the library are. */
+export interface LibraryIndex { zoneIndex?: string; lighting?: string }
+export interface ZoneIndexEntry { id: string; chunk: string; center: number[]; bounds: ZoneChunk['bounds']; parts: number }
+export interface ZoneLight { kind: 'point' | 'spot' | 'surface'; cf: number[]; size: number[]; face?: FaceName; color: number[]; brightness: number; range: number; angle?: number; shadows: boolean; path: string }
 
 export interface FrameResult { pixels: Uint8Array; width: number; height: number; gpuMs: number; missing: string[] }
 
@@ -66,7 +73,13 @@ export class World {
     tint: uniform(new THREE.Color(1, 1, 1)), brightness: uniform(0), contrast: uniform(0), saturation: uniform(0), flash: uniform(0),
   };
   private bloomNode: ReturnType<typeof bloom> | null = null;
-  private zoneId = '';
+  private chunks = new Map<string, { group: THREE.Group; bounds: ZoneChunk['bounds']; lights: ZoneLight[] }>();
+  private activeChunks: string[] = [];
+  private index: LibraryIndex | null = null;
+  private zoneIndex: ZoneIndexEntry[] = [];
+  private placeLight: LightState | null = null;
+  private localLights = new THREE.Group();
+  private lightsKey = '';
   private skyKey = '';
   private envDiffuse = 0.5;
   private pipelineKey = '';
@@ -81,7 +94,7 @@ export class World {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.camera.aspect = opts.width / opts.height;
-    this.scene.add(this.zoneGroup, this.dynamicGroup, this.sun, this.sun.target, this.ambient, this.hemi);
+    this.scene.add(this.zoneGroup, this.dynamicGroup, this.sun, this.sun.target, this.ambient, this.hemi, this.localLights);
     this.sun.castShadow = true;
   }
 
@@ -137,10 +150,83 @@ export class World {
   // ---------------------------------------------------------------- zone
 
   async loadZone(zone: ZoneChunk): Promise<void> {
-    if (this.zoneId === zone.id) return;
-    this.zoneId = zone.id;
-    this.zoneGroup.clear();
-    await this.addParts(zone.parts, this.zoneGroup);
+    if (this.chunks.has(zone.id)) return;
+    const g = new THREE.Group();
+    g.name = zone.id;
+    await this.addParts(zone.parts, g);
+    this.chunks.set(zone.id, { group: g, bounds: zone.bounds, lights: [] });
+    this.zoneGroup.add(g);
+    try {
+      const ls = await this.lib.json<ZoneLight[]>(`zones/${encodeURIComponent(zone.id)}.lights.json`);
+      this.chunks.get(zone.id)!.lights = ls;
+    } catch { /* a zone without lights */ }
+  }
+
+  private async libraryIndex(): Promise<LibraryIndex> {
+    if (!this.index) {
+      try { this.index = await this.lib.json<LibraryIndex>('library.json'); } catch { this.index = {}; }
+      if (this.index.zoneIndex) {
+        try { this.zoneIndex = await this.lib.json<ZoneIndexEntry[]>(this.index.zoneIndex); } catch { this.zoneIndex = []; }
+      }
+      if (this.index.lighting) {
+        try { this.placeLight = await this.lib.json<LightState>(this.index.lighting); } catch { this.placeLight = null; }
+      }
+    }
+    return this.index;
+  }
+
+  /** Chunks to show for a state: the named zone or chunk, else every chunk near the camera. */
+  private async showZones(s: SceneState): Promise<void> {
+    await this.libraryIndex();
+    const want = new Set<string>();
+    const byName = this.zoneIndex.find((z) => z.id === s.zone || z.chunk === s.zone);
+    if (byName) want.add(byName.chunk);
+    else if (this.zoneIndex.length && !s.zone.startsWith('hub-v003-hook')) {
+      const p = this.camera.position, m = 250;
+      for (const z of this.zoneIndex) {
+        const b = z.bounds;
+        if (p.x > b.min[0] - m && p.x < b.max[0] + m && p.z > b.min[2] - m && p.z < b.max[2] + m) want.add(z.chunk);
+      }
+    } else want.add(s.zone);
+    for (const id of want) {
+      if (this.chunks.has(id)) continue;
+      try { await this.loadZone(await this.lib.json<ZoneChunk>(`zones/${encodeURIComponent(id)}.json`)); }
+      catch { this.lib.missing.add(`zone ${id}`); }
+    }
+    for (const [id, c] of this.chunks) c.group.visible = want.has(id);
+    this.activeChunks = [...want];
+  }
+
+  /** Interior and street lights of the visible chunks: the nearest ones to the camera, without shadows. */
+  private placeLights(): void {
+    const all: ZoneLight[] = [];
+    for (const id of this.activeChunks) all.push(...(this.chunks.get(id)?.lights ?? []));
+    const p = this.camera.position;
+    const near = all.map((l) => ({ l, d: (l.cf[0] - p.x) ** 2 + (l.cf[1] - p.y) ** 2 + (l.cf[2] - p.z) ** 2 }))
+      .filter((x) => x.d < (x.l.range + 60) ** 2).sort((a, b) => a.d - b.d).slice(0, this.tune.maxLights).map((x) => x.l);
+    const key = near.map((l) => l.path).join('|');
+    if (key === this.lightsKey) return;
+    this.lightsKey = key;
+    this.localLights.clear();
+    for (const l of near) {
+      const color = new THREE.Color().setRGB(l.color[0] / 255, l.color[1] / 255, l.color[2] / 255, SRGB);
+      const intensity = l.brightness * this.tune.localLight;
+      const n = FACE_NORMAL[l.face ?? 'Front'];
+      const [x, y, z] = [l.cf[0], l.cf[1], l.cf[2]];
+      if (l.kind === 'point') {
+        const pl = new THREE.PointLight(color, intensity, l.range, 1);
+        pl.position.set(x, y, z);
+        this.localLights.add(pl);
+      } else {
+        const dir = new THREE.Vector3(l.cf[3] * n[0] + l.cf[4] * n[1] + l.cf[5] * n[2], l.cf[6] * n[0] + l.cf[7] * n[1] + l.cf[8] * n[2], l.cf[9] * n[0] + l.cf[10] * n[1] + l.cf[11] * n[2]);
+        const half = [l.size[0] / 2, l.size[1] / 2, l.size[2] / 2];
+        const off = Math.abs(n[0]) * half[0] + Math.abs(n[1]) * half[1] + Math.abs(n[2]) * half[2];
+        const sl = new THREE.SpotLight(color, intensity, l.range, THREE.MathUtils.degToRad(Math.min(89, (l.angle ?? 90) / 2)), 0.5, 1);
+        sl.position.set(x + dir.x * off, y + dir.y * off, z + dir.z * off);
+        sl.target.position.set(sl.position.x + dir.x, sl.position.y + dir.y, sl.position.z + dir.z);
+        this.localLights.add(sl, sl.target);
+      }
+    }
   }
 
   private async addParts(parts: PartRecord[], into: THREE.Group): Promise<void> {
@@ -313,11 +399,12 @@ export class World {
 
   // ---------------------------------------------------------------- frame
 
-  async setState(s: SceneState): Promise<void> {
-    if (s.zone !== this.zoneId) {
-      try { await this.loadZone(await this.lib.json<ZoneChunk>(`zones/${encodeURIComponent(s.zone)}.json`)); }
-      catch { this.lib.missing.add(`zone ${s.zone}`); }
-    }
+  async setState(s0: SceneState): Promise<void> {
+    await this.libraryIndex();
+    // a state without its own lighting (core: preset "unknown") takes the place lighting of the library
+    const s: SceneState = (s0.light.preset === 'unknown' || !s0.light.preset) && this.placeLight
+      ? { ...s0, light: { ...this.placeLight, flash: s0.light.flash, colorCorrection: [...this.placeLight.colorCorrection, ...s0.light.colorCorrection] } }
+      : s0;
     // camera
     const c = s.camera;
     this.camera.fov = c.fovY;
@@ -328,6 +415,8 @@ export class World {
     const cm = new THREE.Matrix4().fromArray(toMatrix(c.cf));
     cm.decompose(this.camera.position, this.camera.quaternion, this.camera.scale);
     this.camera.updateMatrixWorld(true);
+    await this.showZones(s);
+    this.placeLights();
     // actors
     const seen = new Set<string>();
     for (const a of s.actors) {

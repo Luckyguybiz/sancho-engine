@@ -150,14 +150,17 @@ export class CharacterView {
     this.faceMesh.visible = !!t;
   }
 
-  update(s: ActorState): void {
+  update(s: ActorState & { parts?: Partial<Record<R6Part, CFrame>> }): void {
     this.group.visible = s.visible;
-    const cfs = partCFrames(s.root, s.joints, s.scale);
+    // the core may hand over finished part CFrames (rigs with non-default sizes); otherwise forward kinematics of R6
+    const fk = partCFrames(s.root, s.joints, s.scale);
+    const cfs = s.parts ? { ...fk, ...s.parts } as Record<R6Part, CFrame> : fk;
     const k = s.scale;
+    const sizes = (this.asset as CharacterAsset & { bodySizes?: Record<R6Part, readonly number[]> }).bodySizes;
     for (const p of R6_PARTS) {
       const m = this.parts[p];
       if (p === 'Head') continue;
-      const sz = partSize(p, k);
+      const sz = sizes?.[p] ? [sizes[p][0] * k, sizes[p][1] * k, sizes[p][2] * k] : partSize(p, k);
       m.matrix.fromArray(toMatrix(cfs[p], sz[0], sz[1], sz[2]));
       m.matrixWorldNeedsUpdate = true;
     }
