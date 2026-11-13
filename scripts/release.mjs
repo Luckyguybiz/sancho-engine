@@ -11,7 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync, statSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -50,10 +50,26 @@ if (suspicious.length) {
 execFileSync('git', ['archive', '--format=zip', `--prefix=sancho-engine/`, '-o', file, 'HEAD'], { cwd: root });
 const sha256 = createHash('sha256').update(readFileSync(file)).digest('hex');
 const size = statSync(file).size;
+// Asset library (zones, characters, textures, meshes) ships as its own deterministic archive:
+// the same library gives the same bytes and the same name, so it is uploaded only when it changed.
+const ASSETS_LIB = process.env.SANCHO_ASSETS_LIB || join(root, '.cache', 'library');
+const packer = join(root, 'packages', 'assets', 'src', 'pack.ts');
+let assets = null;
+let assetsFile = null;
+if (existsSync(join(ASSETS_LIB, 'manifest.json')) && existsSync(packer)) {
+  const a = JSON.parse(
+    execFileSync('node', ['--no-warnings', packer, 'pack', ASSETS_LIB, outDir], { cwd: root, encoding: 'utf8' }),
+  );
+  assetsFile = a.file;
+  assets = { file: basename(a.file), sha256: a.sha256, bytes: a.bytes, entries: a.entries };
+  console.log(`Ассеты: ${assets.file}\n${assets.bytes} байт, файлов ${assets.entries}, sha256 ${assets.sha256}`);
+} else {
+  console.log('Ассеты: библиотеки нет, в выпуске только код.');
+}
 const manifestPath = join(outDir, 'RELEASES.json');
 const manifest = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf8')) : { releases: [] };
 manifest.releases = manifest.releases.filter((r) => r.file !== name);
-manifest.releases.unshift({ file: name, version, commit, committed_at: date, sha256, bytes: size });
+manifest.releases.unshift({ file: name, version, commit, committed_at: date, sha256, bytes: size, ...(assets ? { assets } : {}) });
 manifest.latest = name;
 writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
 writeFileSync(join(outDir, 'LATEST.txt'), `${name}\nsha256 ${sha256}\n`);
@@ -74,3 +90,13 @@ if (remoteSum !== sha256) {
   process.exit(4);
 }
 console.log(`На Диске: ${REMOTE}/${name}, сверка SHA256 совпала.`);
+if (assets) {
+  const present = rclone('lsf', REMOTE, '--include', assets.file).trim();
+  if (!present) rclone('copyto', assetsFile, `${REMOTE}/${assets.file}`);
+  const sum = rclone('hashsum', 'sha256', `${REMOTE}/${assets.file}`).trim().split(/\s+/)[0];
+  if (sum !== assets.sha256) {
+    console.error(`Сверка ассетов не прошла: на Диске ${sum}, локально ${assets.sha256}`);
+    process.exit(5);
+  }
+  console.log(`На Диске: ${REMOTE}/${assets.file}, ${present ? 'уже лежал' : 'загружен'}, сверка SHA256 совпала.`);
+}
