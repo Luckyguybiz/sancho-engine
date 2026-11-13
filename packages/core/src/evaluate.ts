@@ -513,7 +513,7 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
 
   return {
     version: 1, t, frame: Math.floor(t * ep.fps + 1e-6), fps: ep.fps, shot: String(si + 1), zone: zoneName(sat),
-    camera: { cf: camCF, fovY: fov }, actors, props, labels, fx, light: ctx.light ?? DEFAULT_LIGHT,
+    camera: { cf: camCF, fovY: fov, target: look }, actors, props, labels, fx, light: ctx.light ?? DEFAULT_LIGHT,
   };
 }
 

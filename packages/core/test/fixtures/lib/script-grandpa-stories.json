@@ -1,0 +1,3589 @@
+{
+ "slug": "grandpa-stories",
+ "title": "In This World, Stories Come True for 60 Seconds",
+ "premise_keywords": [
+  "story",
+  "stories",
+  "became true",
+  "come true"
+ ],
+ "premise_note": "Ближе всех playit «Everything He Said Became TRUE» (7 млн): там сбывается всё сказанное одним героем. У нас правило общее для всех и с таймером на минуту, а сюжет держится на обратном: истории деда единственные не сбываются, потому что уже правда. Отсчёт до шестидесяти, спасатели-однодневки и великан-друг своё.",
+ "why": "Каждая фраза что-то достаёт из воздуха и тут же прячет, а в конце над дедом, которого весь город зовёт вралём, идёт отсчёт до шестидесяти, и великан не исчезает.",
+ "logline": "В мире, где любая рассказанная история сбывается ровно на минуту, только сказки деда Джо про горного великана никогда не срабатывают: на страшном месте он рычит, все смотрят в небо, а там пусто. Город зовёт его вралём; даже история Макса, где дед герой, держится лишь минуту, и дед перестаёт рассказывать. Макс теряется в горах, в соснах что-то шевелится, а спасательные истории города исчезают через минуту, и мамина, где сын дома, тоже. Дед не рассказывает сказку, а зовёт великана по имени. Горбо за три шага приносит Макса в город, все считают до шестидесяти, а он не исчезает: истории деда не сбывались, потому что уже были правдой.",
+ "rule_en": "Every story you tell comes true for exactly sixty seconds.",
+ "rule_ru": "любая рассказанная вслух история сбывается ровно на шестьдесят секунд",
+ "hero": "Макс рассказывает от первого лица. Близкий: дедушка Джо, ворчун, который рассказывает лучше всех. Связь одним действием: Макс единственный, кто верит, обнимает деда посреди смеющейся улицы и сам сочиняет историю, где дед герой.",
+ "callbacks": "шестьдесят секунд (правило, исчезновение спасателей, мамина история, отсчёт на площади); «истории деда не работают» и пустое небо возвращаются разгадкой; шорох в соснах оказывается Горбо; история Макса «дед герой» сбывается по-настоящему в конце; рык деда на страшном месте возвращается в финале, где великан прячется от собственной истории за горкой; кличка «Grandpa Fake» снимается салютом Дюка.",
+ "risks": [
+  "Огонь изо рта учительницы: эффект fire с отступом к голове (offset); снять первым пробным кадром.",
+  "Машина Дюка из его истории появляется и исчезает с хлопком: police_car ставится и убирается между планами, poof прикрывает смену.",
+  "Торт у Лили в руке в масштабе 2 (верх scale_range пропса cake).",
+  "В зоне mountains на точке main фигуру по плечи закрывает снежный вал: горные планы ставить с точек high и low, проверить пробным кадром.",
+  "Горбо x6 встаёт из crouch_hide за соснами: соснами закрыть ноги, голова над кронами.",
+  "Макс на ладони великана только в неподвижных планах («I climbed into his palm», «If he vanished, I'd fall»), стоит поправкой высоты; в шагающих планах ладонь вне кадра.",
+  "Отсчёт «Fifty-eight. Fifty-nine. Sixty.» режется на три плана с табличками 58, 59, 60 (тег ShotRig).",
+  "Мамина история переносит Макса домой на минуту: два плана в гостиной между горными, как смена места.",
+  "Горбо сидит за площадкой: sit_relaxed x6 даёт опускание 9 studs, проверить, что не проваливается в рельеф."
+ ],
+ "beats": [
+  [
+   "хук и правило",
+   "1-3",
+   "по истории Лео учительница дышит огнём, через минуту огонь гаснет с хлопком; одна история в день"
+  ],
+  [
+   "примеры мира",
+   "4-9",
+   "три истории в трёх местах: класс, кухня, город; каждая исчезает"
+  ],
+  [
+   "близкий и заготовка",
+   "10-17",
+   "вечер сказок во дворе: дед рычит на страшном месте, все смотрят в небо, там пусто"
+  ],
+  [
+   "приговор города",
+   "18-22",
+   "город смеётся, Дюк зовёт деда вралём, Макс обнимает деда"
+  ],
+  [
+   "попытка героя и цена",
+   "23-30",
+   "Макс рассказывает историю, где дед герой; минута славы проходит, город смеётся громче, дед замолкает"
+  ],
+  [
+   "беда",
+   "31-36",
+   "Макс теряется в горах, телефон сел, съехал с обрыва, в соснах что-то шевелится"
+  ],
+  [
+   "все не справились",
+   "37-48",
+   "спасатели, Дюк-великан из собственной истории и мамина история «сын дома» исчезают через минуту"
+  ],
+  [
+   "риск",
+   "49-52",
+   "дед поднимается в горы и тратит свою единственную историю дня на великана; она кончается криком «Gorbo!»"
+  ],
+  [
+   "развязка масштабом",
+   "53-60",
+   "из-за сосен встаёт настоящий Горбо и через холмы приносит Макса в город"
+  ],
+  [
+   "поворот",
+   "61-70",
+   "отсчёт до шестидесяти, великан не исчезает и хохочет: истории деда уже были правдой"
+  ],
+  [
+   "финал действием",
+   "71-76",
+   "город просит прощения, Дюк зовёт деда легендой, на вечере сказок великан прячется за горкой"
+  ]
+ ],
+ "voice": "In this world, every story comes true for sixty seconds. But only one story a day. Leo said she breathes fire. Now he gets extra homework. Lily told one about cake. It vanished mid-bite. Duke told one about a new car. A minute later, gone. My grandpa Joe tells the best ones. Every night, the same giant. The giant who carried him home. In one hand. At the scary part, he roars. We all look up. Nothing. Just sky. The whole town laughs. Officer Duke calls him Grandpa Fake. Kids roared at him for fun. I'm the only one who believes him. So I told a story myself. In my story, Grandpa was a hero. For sixty seconds, the town cheered. Then it wore off. They laughed even louder. Grandpa stopped telling stories. Then I got lost on the mountain. My phone died. I slid down a cliff. Then something big moved in the trees. The whole town came looking. Everyone used their one story. Rescuers popped out of thin air. Sixty seconds later, gone. Duke told one where he was a giant. He reached down for me. Poof. Regular Duke, face down in snow. Mom told one where I walked home. For one minute, I was home. Then I was back in the snow. Then Grandpa climbed up alone. He told the giant story, one last time. He yelled, Gorbo! The ground shook. Snow poured off his shoulders. A real giant stood up. He reached down. I climbed into his palm. Each giant step cleared the pines. Three giant steps to town. Then Duke started counting. If he vanished, I'd fall. Fifty-eight. Fifty-nine. Sixty. Gorbo didn't vanish. He laughed like thunder. Grandpa's stories never came true. They already were. Gorbo bent down to his old friend. Gorbo roared hello. Grandpa roared back. Everyone who laughed said sorry. Now Duke calls him Grandpa Legend. Now Gorbo comes to story night. At the scary part, Gorbo hides behind the slide.",
+ "words": 329,
+ "est_s": 127.2,
+ "est_range_s": [
+  113.4,
+  126.5
+ ],
+ "rate": 2.8,
+ "zones": [
+  "city",
+  "classroom",
+  "kitchen",
+  "living_room",
+  "mountains",
+  "yard"
+ ],
+ "cast": [
+  "baker",
+  "cop",
+  "dad",
+  "doctor",
+  "firefighter",
+  "giant",
+  "grandpa",
+  "jogger",
+  "kid_cap",
+  "leo",
+  "lily",
+  "max",
+  "mom",
+  "police",
+  "schoolgirl",
+  "teacher",
+  "townswoman"
+ ],
+ "phrases": [
+  {
+   "n": 1,
+   "text": "In this world, every story",
+   "key": "story",
+   "words": 5,
+   "t0": 0.0,
+   "t1": 1.79,
+   "dur": 1.79,
+   "zone": "classroom",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "leo",
+     "pose": "open_palms_explain",
+     "act": "point_forward",
+     "emotion": "smirk",
+     "mark": "Seat_3",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Leo"
+    },
+    {
+     "role": "teacher",
+     "pose": "stand_neutral",
+     "act": "scream_arms_up",
+     "emotion": "anger",
+     "mark": "front",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "face": "roar",
+     "tag": "60",
+     "name": "Mrs. Bloom"
+    },
+    {
+     "role": "max",
+     "pose": "sit_desk",
+     "act": "sit_scared",
+     "emotion": "fear",
+     "mark": "Seat_1",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Leo: open_palms_explain -> point_forward; Mrs. Bloom: stand_neutral -> scream_arms_up; Max: sit_desk -> sit_scared on 'story'",
+   "emotion": "smirk",
+   "prop": [],
+   "effect": [
+    "fire"
+   ],
+   "scale": [],
+   "note": "Лео стоит на парте и рассказывает; на «story» миссис Блум выдыхает огонь, над ней табличка 60"
+  },
+  {
+   "n": 2,
+   "text": "comes true for sixty seconds.",
+   "key": "seconds",
+   "words": 5,
+   "t0": 1.79,
+   "t1": 3.73,
+   "dur": 1.94,
+   "zone": "classroom",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "pull"
+   },
+   "actors": [
+    {
+     "role": "teacher",
+     "pose": "scream_arms_up",
+     "act": "shrug",
+     "emotion": "confusion",
+     "mark": "front",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "tag": "0",
+     "name": "Mrs. Bloom"
+    },
+    {
+     "role": "schoolgirl",
+     "pose": "sit_desk",
+     "act": "sit_scared",
+     "emotion": "fear",
+     "mark": "Seat_2",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Schoolgirl"
+    }
+   ],
+   "action": "Mrs. Bloom: scream_arms_up -> shrug; Schoolgirl: sit_desk -> sit_scared on 'seconds'",
+   "emotion": "confusion",
+   "prop": [],
+   "effect": [
+    "poof",
+    "smoke"
+   ],
+   "scale": [],
+   "note": "табличка 0, огонь гаснет с хлопком, учительница растерянно разводит руками"
+  },
+  {
+   "n": 3,
+   "text": "But only one story a day.",
+   "key": "day",
+   "words": 6,
+   "t0": 3.73,
+   "t1": 6.02,
+   "dur": 2.29,
+   "zone": "classroom",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "leo",
+     "pose": "crouch_hide",
+     "act": "open_palms_explain",
+     "emotion": "smirk",
+     "mark": "Seat_3",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "tag": "1 A DAY",
+     "name": "Leo"
+    },
+    {
+     "role": "teacher",
+     "pose": "shrug",
+     "act": "arms_crossed_smug",
+     "emotion": "smirk",
+     "mark": "front",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Mrs. Bloom"
+    }
+   ],
+   "action": "Leo: crouch_hide -> open_palms_explain; Mrs. Bloom: shrug -> arms_crossed_smug on 'day'",
+   "emotion": "smirk",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "Лео пробует рассказать ещё одну, ничего не происходит, табличка 1 A DAY; учительница ухмыляется"
+  },
+  {
+   "n": 4,
+   "text": "Leo said she breathes fire.",
+   "key": "fire",
+   "words": 5,
+   "t0": 6.02,
+   "t1": 7.96,
+   "dur": 1.94,
+   "zone": "classroom",
+   "cam": {
+    "point": "reverse",
+    "rig": "medium",
+    "move": "drift_r"
+   },
+   "actors": [
+    {
+     "role": "leo",
+     "pose": "open_palms_explain",
+     "act": "crouch_hide",
+     "emotion": "fear",
+     "mark": "Seat_3",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Leo"
+    },
+    {
+     "role": "teacher",
+     "pose": "shrug",
+     "act": "angry_shout_point",
+     "emotion": "anger",
+     "mark": "front",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Mrs. Bloom"
+    }
+   ],
+   "action": "Leo: open_palms_explain -> crouch_hide; Mrs. Bloom: shrug -> angry_shout_point on 'fire'",
+   "emotion": "fear",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "Лео ныряет за парту, учительница тычет в него пальцем"
+  },
+  {
+   "n": 5,
+   "text": "Now he gets extra homework.",
+   "key": "homework",
+   "words": 5,
+   "t0": 7.96,
+   "t1": 9.9,
+   "dur": 1.94,
+   "zone": "classroom",
+   "cam": {
+    "point": "main",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "teacher",
+     "pose": "angry_shout_point",
+     "act": "teacher_board",
+     "emotion": "anger",
+     "mark": "front",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Mrs. Bloom"
+    },
+    {
+     "role": "leo",
+     "pose": "crouch_hide",
+     "act": "sad_slump",
+     "emotion": "cry",
+     "mark": "Seat_3",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Leo"
+    }
+   ],
+   "action": "Mrs. Bloom: angry_shout_point -> teacher_board; Leo: crouch_hide -> sad_slump on 'homework'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "учительница стучит по доске, Лео сникает"
+  },
+  {
+   "n": 6,
+   "text": "Lily told one about cake.",
+   "key": "cake",
+   "words": 5,
+   "t0": 9.9,
+   "t1": 11.84,
+   "dur": 1.94,
+   "zone": "kitchen",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "lily",
+     "pose": "open_palms_explain",
+     "act": "jump_joy",
+     "emotion": "joy",
+     "mark": "center",
+     "scale": 1,
+     "move": "jump",
+     "outfit": 1,
+     "prop": "cake",
+     "name": "Lily"
+    },
+    {
+     "role": "max",
+     "pose": "stand_smile",
+     "act": "cheer_arms_up",
+     "emotion": "joy",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Lily: open_palms_explain -> jump_joy (jump); Max: stand_smile -> cheer_arms_up on 'cake'",
+   "emotion": "joy",
+   "prop": [
+    "cake"
+   ],
+   "effect": [
+    "poof",
+    "sparkle"
+   ],
+   "scale": [],
+   "note": "хлопок, у Лили в руках огромный торт (масштаб 2), Макс в восторге"
+  },
+  {
+   "n": 7,
+   "text": "It vanished mid-bite.",
+   "key": "mid-bite",
+   "words": 3,
+   "t0": 11.84,
+   "t1": 13.06,
+   "dur": 1.22,
+   "zone": "kitchen",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "pull"
+   },
+   "actors": [
+    {
+     "role": "lily",
+     "pose": "jump_joy",
+     "act": "hand_to_mouth_gasp",
+     "emotion": "confusion",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    },
+    {
+     "role": "max",
+     "pose": "cheer_arms_up",
+     "act": "laugh_bend",
+     "emotion": "joy",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Lily: jump_joy -> hand_to_mouth_gasp; Max: cheer_arms_up -> laugh_bend on 'mid-bite'",
+   "emotion": "confusion",
+   "prop": [],
+   "effect": [
+    "poof"
+   ],
+   "scale": [],
+   "note": "торт пропадает с хлопком, Лили с открытым ртом, Макс хохочет"
+  },
+  {
+   "n": 8,
+   "text": "Duke told one about a new car.",
+   "key": "car",
+   "words": 7,
+   "t0": 13.06,
+   "t1": 15.71,
+   "dur": 2.65,
+   "zone": "city",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "rise"
+   },
+   "actors": [
+    {
+     "role": "cop",
+     "pose": "stand_smile",
+     "act": "proud_hands_hips",
+     "emotion": "pride",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Officer Duke"
+    }
+   ],
+   "action": "Officer Duke: stand_smile -> proud_hands_hips on 'car'",
+   "emotion": "pride",
+   "prop": [
+    "police_car"
+   ],
+   "effect": [
+    "poof",
+    "sparkle"
+   ],
+   "scale": [],
+   "note": "хлопок, рядом с Дюком появляется сверкающая полицейская машина, он гордо опирается на неё"
+  },
+  {
+   "n": 9,
+   "text": "A minute later, gone.",
+   "key": "gone",
+   "words": 4,
+   "t0": 15.71,
+   "t1": 17.29,
+   "dur": 1.58,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "cop",
+     "pose": "proud_hands_hips",
+     "act": "fall_back",
+     "emotion": "confusion",
+     "mark": "center",
+     "scale": 1,
+     "move": "fall",
+     "outfit": 1,
+     "prop": null,
+     "name": "Officer Duke"
+    }
+   ],
+   "action": "Officer Duke: proud_hands_hips -> fall_back (fall) on 'gone'",
+   "emotion": "confusion",
+   "prop": [],
+   "effect": [
+    "poof"
+   ],
+   "scale": [],
+   "note": "машина исчезает с хлопком, Дюк падает на спину"
+  },
+  {
+   "n": 10,
+   "text": "My grandpa Joe",
+   "key": null,
+   "words": 3,
+   "t0": 17.29,
+   "t1": 18.36,
+   "dur": 1.07,
+   "zone": "yard",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "stand_neutral",
+     "act": "proud_chest_out",
+     "emotion": "pride",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Grandpa Joe"
+    },
+    {
+     "role": "max",
+     "pose": "sit_relaxed",
+     "act": null,
+     "emotion": "calm",
+     "mark": "Seat_1",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Grandpa Joe: stand_neutral -> proud_chest_out",
+   "emotion": "pride",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "вечер сказок на детской площадке: дед расправляет грудь, Макс на скамейке"
+  },
+  {
+   "n": 11,
+   "text": "tells the best ones.",
+   "key": "ones",
+   "words": 4,
+   "t0": 18.36,
+   "t1": 19.94,
+   "dur": 1.58,
+   "zone": "yard",
+   "cam": {
+    "point": "reverse",
+    "rig": "medium",
+    "move": "orbit"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "proud_chest_out",
+     "act": "open_palms_explain",
+     "emotion": "pride",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Grandpa Joe"
+    },
+    {
+     "role": "lily",
+     "pose": "sit_relaxed",
+     "act": "sit_raise_hand",
+     "emotion": "joy",
+     "mark": "Seat_2",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    }
+   ],
+   "action": "Grandpa Joe: proud_chest_out -> open_palms_explain; Lily: sit_relaxed -> sit_raise_hand on 'ones'",
+   "emotion": "pride",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "дед широко разводит руки, Лили тянет руку"
+  },
+  {
+   "n": 12,
+   "text": "Every night, the same giant.",
+   "key": "giant",
+   "words": 5,
+   "t0": 19.94,
+   "t1": 21.88,
+   "dur": 1.94,
+   "zone": "yard",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "open_palms_explain",
+     "act": "cheer_arms_up",
+     "emotion": "pride",
+     "mark": "center",
+     "scale": 1,
+     "move": "jump",
+     "outfit": 1,
+     "prop": null,
+     "name": "Grandpa Joe"
+    }
+   ],
+   "action": "Grandpa Joe: open_palms_explain -> cheer_arms_up (jump) on 'giant'",
+   "emotion": "pride",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "дед запрыгивает на скамейку и вскидывает руки"
+  },
+  {
+   "n": 13,
+   "text": "The giant who carried him home.",
+   "key": "home",
+   "words": 6,
+   "t0": 21.88,
+   "t1": 24.17,
+   "dur": 2.29,
+   "zone": "yard",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "cheer_arms_up",
+     "act": "hold_item_forward",
+     "emotion": "pride",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Grandpa Joe"
+    },
+    {
+     "role": "lily",
+     "pose": "sit_relaxed",
+     "act": "scared_hands_up",
+     "emotion": "joy",
+     "mark": "Seat_2",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    }
+   ],
+   "action": "Grandpa Joe: cheer_arms_up -> hold_item_forward; Lily: sit_relaxed -> scared_hands_up on 'home'",
+   "emotion": "pride",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "дед подхватывает Лили на ладонь, показывая, как его нёс великан (Лили на ладони поправкой высоты)"
+  },
+  {
+   "n": 14,
+   "text": "In one hand.",
+   "key": "hand",
+   "words": 3,
+   "t0": 24.17,
+   "t1": 25.39,
+   "dur": 1.22,
+   "zone": "yard",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "tilt_up"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "hold_item_forward",
+     "act": null,
+     "emotion": "pride",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Grandpa Joe"
+    },
+    {
+     "role": "lily",
+     "pose": "scared_hands_up",
+     "act": "cheer_arms_up",
+     "emotion": "joy",
+     "mark": "Seat_2",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    }
+   ],
+   "action": "Lily: scared_hands_up -> cheer_arms_up on 'hand'",
+   "emotion": "joy",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "Лили на ладони деда над головой вскидывает руки"
+  },
+  {
+   "n": 15,
+   "text": "At the scary part, he roars.",
+   "key": "roars",
+   "words": 6,
+   "t0": 25.39,
+   "t1": 27.68,
+   "dur": 2.29,
+   "zone": "yard",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "hold_item_forward",
+     "act": "scream_arms_up",
+     "emotion": "anger",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "face": "roar",
+     "name": "Grandpa Joe"
+    },
+    {
+     "role": "lily",
+     "pose": "cheer_arms_up",
+     "act": "sit_scared",
+     "emotion": "fear",
+     "mark": "Seat_2",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    }
+   ],
+   "action": "Grandpa Joe: hold_item_forward -> scream_arms_up; Lily: cheer_arms_up -> sit_scared on 'roars'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "дед ставит Лили на скамейку и рычит, подняв руки, Лили вжимается в скамейку"
+  },
+  {
+   "n": 16,
+   "text": "We all look up.",
+   "key": "up",
+   "words": 4,
+   "t0": 27.68,
+   "t1": 29.26,
+   "dur": 1.58,
+   "zone": "yard",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "tilt_up"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "sit_relaxed",
+     "act": "look_up_at_giant",
+     "emotion": "confusion",
+     "mark": "Seat_1",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    },
+    {
+     "role": "lily",
+     "pose": "sit_scared",
+     "act": null,
+     "emotion": "fear",
+     "mark": "Seat_2",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    },
+    {
+     "role": "grandpa",
+     "pose": "scream_arms_up",
+     "act": "look_up_at_giant",
+     "emotion": "confusion",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Grandpa Joe"
+    }
+   ],
+   "action": "Max: sit_relaxed -> look_up_at_giant; Grandpa Joe: scream_arms_up -> look_up_at_giant on 'up'",
+   "emotion": "confusion",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "все задирают головы, камера поднимается к небу"
+  },
+  {
+   "n": 17,
+   "text": "Nothing. Just sky.",
+   "key": "Nothing",
+   "words": 3,
+   "t0": 29.26,
+   "t1": 30.48,
+   "dur": 1.22,
+   "zone": "yard",
+   "cam": {
+    "point": "high",
+    "rig": "high",
+    "move": "sink"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "look_up_at_giant",
+     "act": "shrug",
+     "emotion": "confusion",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Grandpa Joe"
+    }
+   ],
+   "action": "Grandpa Joe: look_up_at_giant -> shrug on 'Nothing'",
+   "emotion": "confusion",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "пустое небо над горками, камера опускается на деда, он пожимает плечами"
+  },
+  {
+   "n": 18,
+   "text": "The whole town laughs.",
+   "key": "laughs",
+   "words": 4,
+   "t0": 30.48,
+   "t1": 32.06,
+   "dur": 1.58,
+   "zone": "city",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "drift_r"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "walk_step",
+     "act": "arms_crossed_annoyed",
+     "emotion": "anger",
+     "mark": "center",
+     "scale": 1,
+     "move": "step",
+     "outfit": 1,
+     "prop": null,
+     "name": "Grandpa Joe"
+    },
+    {
+     "role": "townswoman",
+     "pose": "stand_neutral",
+     "act": "point_laugh",
+     "emotion": "joy",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Townswoman"
+    },
+    {
+     "role": "jogger",
+     "pose": "stand_neutral",
+     "act": "laugh_bend",
+     "emotion": "joy",
+     "mark": "right",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Jogger"
+    },
+    {
+     "role": "baker",
+     "pose": "stand_neutral",
+     "act": "point_laugh",
+     "emotion": "joy",
+     "mark": "back",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Baker"
+    }
+   ],
+   "action": "Grandpa Joe: walk_step -> arms_crossed_annoyed (step); Townswoman: stand_neutral -> point_laugh; Jogger: stand_neutral -> laugh_bend; Baker: stand_neutral -> point_laugh on 'laughs'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "дед идёт по улице, прохожие показывают пальцем и смеются"
+  },
+  {
+   "n": 19,
+   "text": "Officer Duke calls him Grandpa Fake.",
+   "key": "Fake",
+   "words": 6,
+   "t0": 32.06,
+   "t1": 34.35,
+   "dur": 2.29,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "cop",
+     "pose": "arms_crossed_smug",
+     "act": "point_laugh",
+     "emotion": "smirk",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Officer Duke"
+    },
+    {
+     "role": "grandpa",
+     "pose": "arms_crossed_annoyed",
+     "act": "angry_fists",
+     "emotion": "anger",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "tag": "GRANDPA FAKE",
+     "name": "Grandpa Joe"
+    }
+   ],
+   "action": "Officer Duke: arms_crossed_smug -> point_laugh; Grandpa Joe: arms_crossed_annoyed -> angry_fists on 'Fake'",
+   "emotion": "smirk",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "Дюк тычет в деда пальцем и смеётся, дед сжимает кулаки"
+  },
+  {
+   "n": 20,
+   "text": "Kids roared at him for fun.",
+   "key": "fun",
+   "words": 6,
+   "t0": 34.35,
+   "t1": 36.64,
+   "dur": 2.29,
+   "zone": "city",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "drift_l"
+   },
+   "actors": [
+    {
+     "role": "kid_cap",
+     "pose": "stand_neutral",
+     "act": "scream_arms_up",
+     "emotion": "smirk",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "face": "roar",
+     "name": "Kid in a cap"
+    },
+    {
+     "role": "schoolgirl",
+     "pose": "stand_neutral",
+     "act": "point_laugh",
+     "emotion": "joy",
+     "mark": "right",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Schoolgirl"
+    },
+    {
+     "role": "grandpa",
+     "pose": "angry_fists",
+     "act": "facepalm",
+     "emotion": "anger",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Grandpa Joe"
+    }
+   ],
+   "action": "Kid in a cap: stand_neutral -> scream_arms_up; Schoolgirl: stand_neutral -> point_laugh; Grandpa Joe: angry_fists -> facepalm on 'fun'",
+   "emotion": "smirk",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "мальчишка передразнивает рык деда, школьница хохочет, дед закрывает лицо"
+  },
+  {
+   "n": 21,
+   "text": "I'm the only one",
+   "key": null,
+   "words": 4,
+   "t0": 36.64,
+   "t1": 38.07,
+   "dur": 1.43,
+   "zone": "city",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "stand_neutral",
+     "act": "run_happy",
+     "emotion": "joy",
+     "mark": "right",
+     "scale": 1,
+     "move": "run",
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Max: stand_neutral -> run_happy (run)",
+   "emotion": "joy",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "Макс бежит через улицу к деду"
+  },
+  {
+   "n": 22,
+   "text": "who believes him.",
+   "key": "believes",
+   "words": 3,
+   "t0": 38.07,
+   "t1": 39.29,
+   "dur": 1.22,
+   "zone": "city",
+   "cam": {
+    "point": "close",
+    "rig": "medium",
+    "move": "orbit"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "run_happy",
+     "act": "hug",
+     "emotion": "joy",
+     "mark": "pair_a",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    },
+    {
+     "role": "grandpa",
+     "pose": "angry_fists",
+     "act": "hug",
+     "emotion": "joy",
+     "mark": "pair_b",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Grandpa Joe"
+    }
+   ],
+   "action": "Max: run_happy -> hug; Grandpa Joe: angry_fists -> hug on 'believes'",
+   "emotion": "joy",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "Макс обнимает деда"
+  },
+  {
+   "n": 23,
+   "text": "So I told a story myself.",
+   "key": "myself",
+   "words": 6,
+   "t0": 39.29,
+   "t1": 41.58,
+   "dur": 2.29,
+   "zone": "city",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "hug",
+     "act": "open_palms_explain",
+     "emotion": "smirk",
+     "mark": "center",
+     "scale": 1,
+     "move": "jump",
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Max: hug -> open_palms_explain (jump) on 'myself'",
+   "emotion": "smirk",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "Макс одним прыжком выскакивает на середину улицы и рассказывает"
+  },
+  {
+   "n": 24,
+   "text": "In my story,",
+   "key": "story",
+   "words": 3,
+   "t0": 41.58,
+   "t1": 42.7,
+   "dur": 1.12,
+   "zone": "city",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "open_palms_explain",
+     "act": "point_side_happy",
+     "emotion": "smirk",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Max: open_palms_explain -> point_side_happy on 'story'",
+   "emotion": "smirk",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "Макс показывает на деда"
+  },
+  {
+   "n": 25,
+   "text": "Grandpa was a hero.",
+   "key": "hero",
+   "words": 4,
+   "t0": 42.7,
+   "t1": 44.28,
+   "dur": 1.58,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "rise"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "stand_neutral",
+     "act": "proud_chest_out",
+     "emotion": "pride",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Grandpa Joe"
+    }
+   ],
+   "action": "Grandpa Joe: stand_neutral -> proud_chest_out on 'hero'",
+   "emotion": "pride",
+   "prop": [],
+   "effect": [
+    "poof",
+    "glow"
+   ],
+   "scale": [],
+   "note": "хлопок, дед сияет и расправляет грудь"
+  },
+  {
+   "n": 26,
+   "text": "For sixty seconds,",
+   "key": "seconds",
+   "words": 3,
+   "t0": 44.28,
+   "t1": 45.4,
+   "dur": 1.12,
+   "zone": "city",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "orbit"
+   },
+   "actors": [
+    {
+     "role": "townswoman",
+     "pose": "point_laugh",
+     "act": "cheer_arms_up",
+     "emotion": "joy",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Townswoman"
+    },
+    {
+     "role": "baker",
+     "pose": "point_laugh",
+     "act": "cheer_arms_up",
+     "emotion": "joy",
+     "mark": "right",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Baker"
+    },
+    {
+     "role": "jogger",
+     "pose": "laugh_bend",
+     "act": "jump_joy",
+     "emotion": "joy",
+     "mark": "back",
+     "scale": 1,
+     "move": "jump",
+     "outfit": 1,
+     "prop": null,
+     "name": "Jogger"
+    }
+   ],
+   "action": "Townswoman: point_laugh -> cheer_arms_up; Baker: point_laugh -> cheer_arms_up; Jogger: laugh_bend -> jump_joy (jump) on 'seconds'",
+   "emotion": "joy",
+   "prop": [],
+   "effect": [
+    "sparkle"
+   ],
+   "scale": [],
+   "note": "горожане ликуют вокруг деда"
+  },
+  {
+   "n": 27,
+   "text": "the town cheered.",
+   "key": "cheered",
+   "words": 3,
+   "t0": 45.4,
+   "t1": 46.62,
+   "dur": 1.22,
+   "zone": "city",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "proud_chest_out",
+     "act": "cheer_arms_up",
+     "emotion": "joy",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Grandpa Joe"
+    }
+   ],
+   "action": "Grandpa Joe: proud_chest_out -> cheer_arms_up on 'cheered'",
+   "emotion": "joy",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "дед впервые улыбается во весь рот"
+  },
+  {
+   "n": 28,
+   "text": "Then it wore off.",
+   "key": "off",
+   "words": 4,
+   "t0": 46.62,
+   "t1": 48.2,
+   "dur": 1.58,
+   "zone": "city",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "pull"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "cheer_arms_up",
+     "act": "jolt_startle",
+     "emotion": "confusion",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Grandpa Joe"
+    }
+   ],
+   "action": "Grandpa Joe: cheer_arms_up -> jolt_startle on 'off'",
+   "emotion": "confusion",
+   "prop": [],
+   "effect": [
+    "poof"
+   ],
+   "scale": [],
+   "note": "хлопок, сияние гаснет"
+  },
+  {
+   "n": 29,
+   "text": "They laughed even louder.",
+   "key": "louder",
+   "words": 4,
+   "t0": 48.2,
+   "t1": 49.78,
+   "dur": 1.58,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "cop",
+     "pose": "stand_neutral",
+     "act": "laugh_bend",
+     "emotion": "joy",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Officer Duke"
+    },
+    {
+     "role": "townswoman",
+     "pose": "cheer_arms_up",
+     "act": "point_laugh",
+     "emotion": "joy",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Townswoman"
+    }
+   ],
+   "action": "Officer Duke: stand_neutral -> laugh_bend; Townswoman: cheer_arms_up -> point_laugh on 'louder'",
+   "emotion": "joy",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "Дюк и горожанка хохочут ещё сильнее"
+  },
+  {
+   "n": 30,
+   "text": "Grandpa stopped telling stories.",
+   "key": "stories",
+   "words": 4,
+   "t0": 49.78,
+   "t1": 51.36,
+   "dur": 1.58,
+   "zone": "living_room",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "pull"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "sit_relaxed",
+     "act": "sad_slump",
+     "emotion": "cry",
+     "mark": "Seat_1",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Grandpa Joe"
+    }
+   ],
+   "action": "Grandpa Joe: sit_relaxed -> sad_slump on 'stories'",
+   "emotion": "cry",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "дед один в гостиной, сгорбился на диване"
+  },
+  {
+   "n": 31,
+   "text": "Then I got lost",
+   "key": "lost",
+   "words": 4,
+   "t0": 51.36,
+   "t1": 52.79,
+   "dur": 1.43,
+   "zone": "mountains",
+   "cam": {
+    "point": "low",
+    "rig": "medium",
+    "move": "drift_l"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "walk_step",
+     "act": "run_look_back",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 1,
+     "move": "run",
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Max: walk_step -> run_look_back (run) on 'lost'",
+   "emotion": "fear",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "Макс бежит между соснами и оглядывается"
+  },
+  {
+   "n": 32,
+   "text": "on the mountain.",
+   "key": "mountain",
+   "words": 3,
+   "t0": 52.79,
+   "t1": 54.01,
+   "dur": 1.22,
+   "zone": "mountains",
+   "cam": {
+    "point": "high",
+    "rig": "high",
+    "move": "pull"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "run_look_back",
+     "act": "look_offscreen_fear",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 1,
+     "move": "turn",
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Max: run_look_back -> look_offscreen_fear (turn) on 'mountain'",
+   "emotion": "fear",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "сверху: маленький Макс крутится среди снега и сосен, камера отъезжает"
+  },
+  {
+   "n": 33,
+   "text": "My phone died.",
+   "key": "died",
+   "words": 3,
+   "t0": 54.01,
+   "t1": 55.23,
+   "dur": 1.22,
+   "zone": "mountains",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "look_at_phone",
+     "act": "hands_to_face_shock",
+     "emotion": "horror",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": "phone_black",
+     "name": "Max"
+    }
+   ],
+   "action": "Max: look_at_phone -> hands_to_face_shock on 'died'",
+   "emotion": "horror",
+   "prop": [
+    "phone_black"
+   ],
+   "effect": [],
+   "scale": [],
+   "note": "чёрный экран, Макс хватается за голову"
+  },
+  {
+   "n": 34,
+   "text": "I slid down a cliff.",
+   "key": "cliff",
+   "words": 5,
+   "t0": 55.23,
+   "t1": 57.17,
+   "dur": 1.94,
+   "zone": "mountains",
+   "cam": {
+    "point": "high",
+    "rig": "high",
+    "move": "sink"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "run_scared",
+     "act": "fall_back",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 1,
+     "move": "fall",
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Max: run_scared -> fall_back (fall) on 'cliff'",
+   "emotion": "fear",
+   "prop": [],
+   "effect": [
+    "smoke"
+   ],
+   "scale": [],
+   "note": "Макс съезжает вниз в облаке снежной пыли"
+  },
+  {
+   "n": 35,
+   "text": "Then something big",
+   "key": "big",
+   "words": 3,
+   "t0": 57.17,
+   "t1": 58.24,
+   "dur": 1.07,
+   "zone": "mountains",
+   "cam": {
+    "point": "wide",
+    "rig": "worm",
+    "move": "drift_r"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "fall_back",
+     "act": "look_offscreen_fear",
+     "emotion": "horror",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Max: fall_back -> look_offscreen_fear on 'big'",
+   "emotion": "horror",
+   "prop": [],
+   "effect": [
+    "smoke"
+   ],
+   "scale": [],
+   "note": "за соснами взлетает снежная пыль, Макс смотрит туда"
+  },
+  {
+   "n": 36,
+   "text": "moved in the trees.",
+   "key": "trees",
+   "words": 4,
+   "t0": 58.24,
+   "t1": 59.82,
+   "dur": 1.58,
+   "zone": "mountains",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "look_offscreen_fear",
+     "act": "hands_cover_eyes",
+     "emotion": "horror",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Max: look_offscreen_fear -> hands_cover_eyes on 'trees'",
+   "emotion": "horror",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "Макс закрывает глаза, кроны качаются"
+  },
+  {
+   "n": 37,
+   "text": "The whole town came looking.",
+   "key": "looking",
+   "words": 5,
+   "t0": 59.82,
+   "t1": 61.76,
+   "dur": 1.94,
+   "zone": "mountains",
+   "cam": {
+    "point": "low",
+    "rig": "medium",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "mom",
+     "pose": "stand_worried",
+     "act": "run_scared",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 1,
+     "move": "run",
+     "outfit": 1,
+     "prop": null,
+     "name": "Linda"
+    },
+    {
+     "role": "dad",
+     "pose": "stand_worried",
+     "act": "run_scared",
+     "emotion": "fear",
+     "mark": "left",
+     "scale": 1,
+     "move": "run",
+     "outfit": 1,
+     "prop": null,
+     "name": "Rick"
+    },
+    {
+     "role": "cop",
+     "pose": "stand_neutral",
+     "act": "run_look_back",
+     "emotion": "fear",
+     "mark": "right",
+     "scale": 1,
+     "move": "run",
+     "outfit": 1,
+     "prop": null,
+     "name": "Officer Duke"
+    }
+   ],
+   "action": "Linda: stand_worried -> run_scared (run); Rick: stand_worried -> run_scared (run); Officer Duke: stand_neutral -> run_look_back (run) on 'looking'",
+   "emotion": "fear",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "мама, папа и Дюк бегут по горной тропе"
+  },
+  {
+   "n": 38,
+   "text": "Everyone used their one story.",
+   "key": "story",
+   "words": 5,
+   "t0": 61.76,
+   "t1": 63.7,
+   "dur": 1.94,
+   "zone": "mountains",
+   "cam": {
+    "point": "reverse",
+    "rig": "medium",
+    "move": "orbit"
+   },
+   "actors": [
+    {
+     "role": "mom",
+     "pose": "run_scared",
+     "act": "open_palms_explain",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Linda"
+    },
+    {
+     "role": "dad",
+     "pose": "run_scared",
+     "act": "point_up",
+     "emotion": "fear",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Rick"
+    },
+    {
+     "role": "lily",
+     "pose": "stand_worried",
+     "act": "hand_on_chest",
+     "emotion": "fear",
+     "mark": "right",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    }
+   ],
+   "action": "Linda: run_scared -> open_palms_explain; Rick: run_scared -> point_up; Lily: stand_worried -> hand_on_chest on 'story'",
+   "emotion": "fear",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "каждый торопливо рассказывает свою спасательную историю"
+  },
+  {
+   "n": 39,
+   "text": "Rescuers popped out of thin air.",
+   "key": "popped",
+   "words": 6,
+   "t0": 63.7,
+   "t1": 65.99,
+   "dur": 2.29,
+   "zone": "mountains",
+   "cam": {
+    "point": "low",
+    "rig": "medium",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "firefighter",
+     "pose": "stand_neutral",
+     "act": "salute",
+     "emotion": "pride",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Firefighter"
+    },
+    {
+     "role": "police",
+     "pose": "stand_neutral",
+     "act": "salute",
+     "emotion": "pride",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Police officer"
+    },
+    {
+     "role": "doctor",
+     "pose": "stand_neutral",
+     "act": "salute",
+     "emotion": "pride",
+     "mark": "right",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Doctor"
+    }
+   ],
+   "action": "Firefighter: stand_neutral -> salute; Police officer: stand_neutral -> salute; Doctor: stand_neutral -> salute on 'popped'",
+   "emotion": "pride",
+   "prop": [],
+   "effect": [
+    "poof"
+   ],
+   "scale": [],
+   "note": "хлопок, из воздуха появляются пожарный, полицейский и врач, отдают честь"
+  },
+  {
+   "n": 40,
+   "text": "Sixty seconds later, gone.",
+   "key": "gone",
+   "words": 4,
+   "t0": 65.99,
+   "t1": 67.57,
+   "dur": 1.58,
+   "zone": "mountains",
+   "cam": {
+    "point": "close",
+    "rig": "medium",
+    "move": "pull"
+   },
+   "actors": [
+    {
+     "role": "cop",
+     "pose": "run_look_back",
+     "act": "facepalm",
+     "emotion": "anger",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Officer Duke"
+    },
+    {
+     "role": "mom",
+     "pose": "open_palms_explain",
+     "act": "hands_to_face_shock",
+     "emotion": "fear",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Linda"
+    }
+   ],
+   "action": "Officer Duke: run_look_back -> facepalm; Linda: open_palms_explain -> hands_to_face_shock on 'gone'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [
+    "poof"
+   ],
+   "scale": [],
+   "note": "спасатели исчезают с хлопком, Дюк закрывает лицо рукой, мама в ужасе"
+  },
+  {
+   "n": 41,
+   "text": "Duke told one",
+   "key": null,
+   "words": 3,
+   "t0": 67.57,
+   "t1": 68.64,
+   "dur": 1.07,
+   "zone": "mountains",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "cop",
+     "pose": "facepalm",
+     "act": "open_palms_explain",
+     "emotion": "anger",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Officer Duke"
+    }
+   ],
+   "action": "Officer Duke: facepalm -> open_palms_explain",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [
+    "poof"
+   ],
+   "scale": [],
+   "note": "Дюк набирает воздух и рассказывает"
+  },
+  {
+   "n": 42,
+   "text": "where he was a giant.",
+   "key": "giant",
+   "words": 5,
+   "t0": 68.64,
+   "t1": 70.58,
+   "dur": 1.94,
+   "zone": "mountains",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "tilt_up"
+   },
+   "actors": [
+    {
+     "role": "cop",
+     "pose": "open_palms_explain",
+     "act": "cheer_arms_up",
+     "emotion": "pride",
+     "mark": "back",
+     "scale": 6,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Officer Duke"
+    }
+   ],
+   "action": "Officer Duke: open_palms_explain -> cheer_arms_up on 'giant'",
+   "emotion": "pride",
+   "prop": [],
+   "effect": [
+    "poof",
+    "smoke"
+   ],
+   "scale": [
+    {
+     "role": "cop",
+     "value": 6
+    }
+   ],
+   "note": "хлопок, Дюк из своей истории вырастает великаном над соснами"
+  },
+  {
+   "n": 43,
+   "text": "He reached down for me.",
+   "key": "me",
+   "words": 5,
+   "t0": 70.58,
+   "t1": 72.52,
+   "dur": 1.94,
+   "zone": "mountains",
+   "cam": {
+    "point": "high",
+    "rig": "high",
+    "move": "sink"
+   },
+   "actors": [
+    {
+     "role": "cop",
+     "pose": "cheer_arms_up",
+     "act": "giant_reach_down",
+     "emotion": "pride",
+     "mark": "back",
+     "scale": 6,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Officer Duke"
+    },
+    {
+     "role": "max",
+     "pose": "kneel_beg",
+     "act": "scared_hands_up",
+     "emotion": "joy",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Officer Duke: cheer_arms_up -> giant_reach_down; Max: kneel_beg -> scared_hands_up on 'me'",
+   "emotion": "pride",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "cop",
+     "value": 6
+    }
+   ],
+   "note": "огромная ладонь Дюка тянется к Максу"
+  },
+  {
+   "n": 44,
+   "text": "Poof. Regular Duke, face down in snow.",
+   "key": "snow",
+   "words": 7,
+   "t0": 72.52,
+   "t1": 75.17,
+   "dur": 2.65,
+   "zone": "mountains",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "cop",
+     "pose": "giant_reach_down",
+     "act": "lying_face_down",
+     "emotion": "confusion",
+     "mark": "center",
+     "scale": 1,
+     "move": "fall",
+     "outfit": 1,
+     "prop": null,
+     "name": "Officer Duke"
+    }
+   ],
+   "action": "Officer Duke: giant_reach_down -> lying_face_down (fall) on 'snow'",
+   "emotion": "confusion",
+   "prop": [],
+   "effect": [
+    "poof",
+    "smoke"
+   ],
+   "scale": [],
+   "note": "минута вышла: обычный Дюк падает лицом в снег"
+  },
+  {
+   "n": 45,
+   "text": "Mom told one",
+   "key": null,
+   "words": 3,
+   "t0": 75.17,
+   "t1": 76.24,
+   "dur": 1.07,
+   "zone": "mountains",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "mom",
+     "pose": "stand_worried",
+     "act": "hand_on_chest",
+     "emotion": "cry",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Linda"
+    }
+   ],
+   "action": "Linda: stand_worried -> hand_on_chest",
+   "emotion": "cry",
+   "prop": [],
+   "effect": [
+    "poof"
+   ],
+   "scale": [],
+   "note": "мама прижимает руку к груди"
+  },
+  {
+   "n": 46,
+   "text": "where I walked home.",
+   "key": "home",
+   "words": 4,
+   "t0": 76.24,
+   "t1": 77.82,
+   "dur": 1.58,
+   "zone": "living_room",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "stand_neutral",
+     "act": "walk_step",
+     "emotion": "joy",
+     "mark": "center",
+     "scale": 1,
+     "move": "step",
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Max: stand_neutral -> walk_step (step) on 'home'",
+   "emotion": "joy",
+   "prop": [],
+   "effect": [
+    "poof"
+   ],
+   "scale": [],
+   "note": "хлопок, Макс входит в гостиную"
+  },
+  {
+   "n": 47,
+   "text": "For one minute, I was home.",
+   "key": "was",
+   "words": 6,
+   "t0": 77.82,
+   "t1": 80.11,
+   "dur": 2.29,
+   "zone": "living_room",
+   "cam": {
+    "point": "close",
+    "rig": "medium",
+    "move": "orbit"
+   },
+   "actors": [
+    {
+     "role": "mom",
+     "pose": "stand_smile",
+     "act": "hug",
+     "emotion": "joy",
+     "mark": "pair_a",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Linda"
+    },
+    {
+     "role": "max",
+     "pose": "walk_step",
+     "act": "hug",
+     "emotion": "joy",
+     "mark": "pair_b",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Linda: stand_smile -> hug; Max: walk_step -> hug on 'was'",
+   "emotion": "joy",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "мама обнимает Макса дома"
+  },
+  {
+   "n": 48,
+   "text": "Then I was back in the snow.",
+   "key": "snow",
+   "words": 7,
+   "t0": 80.11,
+   "t1": 82.76,
+   "dur": 2.65,
+   "zone": "mountains",
+   "cam": {
+    "point": "high",
+    "rig": "high",
+    "move": "sink"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "hug",
+     "act": "kneel_beg",
+     "emotion": "cry",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Max: hug -> kneel_beg on 'snow'",
+   "emotion": "cry",
+   "prop": [],
+   "effect": [
+    "poof",
+    "smoke"
+   ],
+   "scale": [],
+   "note": "хлопок, Макс снова на коленях в снегу, один"
+  },
+  {
+   "n": 49,
+   "text": "Then Grandpa climbed up alone.",
+   "key": "climbed",
+   "words": 5,
+   "t0": 82.76,
+   "t1": 84.7,
+   "dur": 1.94,
+   "zone": "mountains",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "walk_step",
+     "act": null,
+     "emotion": "anger",
+     "mark": "center",
+     "scale": 1,
+     "move": "step",
+     "outfit": 1,
+     "prop": null,
+     "name": "Grandpa Joe"
+    }
+   ],
+   "action": "Grandpa Joe: walk_step (step) on 'climbed'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "дед один идёт вверх по склону, камера снизу"
+  },
+  {
+   "n": 50,
+   "text": "He told the giant story,",
+   "key": null,
+   "words": 5,
+   "t0": 84.7,
+   "t1": 86.54,
+   "dur": 1.84,
+   "zone": "mountains",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "orbit"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "walk_step",
+     "act": "open_palms_explain",
+     "emotion": "calm",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Grandpa Joe"
+    }
+   ],
+   "action": "Grandpa Joe: walk_step -> open_palms_explain",
+   "emotion": "calm",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "дед на склоне разводит руки, как на вечере сказок"
+  },
+  {
+   "n": 51,
+   "text": "one last time.",
+   "key": "time",
+   "words": 3,
+   "t0": 86.54,
+   "t1": 87.76,
+   "dur": 1.22,
+   "zone": "mountains",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "open_palms_explain",
+     "act": "hand_on_chest",
+     "emotion": "calm",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Grandpa Joe"
+    }
+   ],
+   "action": "Grandpa Joe: open_palms_explain -> hand_on_chest on 'time'",
+   "emotion": "calm",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "дед набирает воздуха"
+  },
+  {
+   "n": 52,
+   "text": "He yelled, Gorbo!",
+   "key": "Gorbo",
+   "words": 3,
+   "t0": 87.76,
+   "t1": 88.98,
+   "dur": 1.22,
+   "zone": "mountains",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "tilt_up"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "hand_on_chest",
+     "act": "scream_arms_up",
+     "emotion": "anger",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "face": "roar",
+     "name": "Grandpa Joe"
+    }
+   ],
+   "action": "Grandpa Joe: hand_on_chest -> scream_arms_up on 'Gorbo'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [
+    "flash"
+   ],
+   "scale": [],
+   "note": "сказка кончается криком в горы, вспышка на имени"
+  },
+  {
+   "n": 53,
+   "text": "The ground shook.",
+   "key": "shook",
+   "words": 3,
+   "t0": 88.98,
+   "t1": 90.2,
+   "dur": 1.22,
+   "zone": "mountains",
+   "cam": {
+    "point": "wide",
+    "rig": "worm",
+    "move": "tilt_up"
+   },
+   "actors": [
+    {
+     "role": "giant",
+     "pose": "crouch_hide",
+     "act": "stand_neutral",
+     "emotion": "calm",
+     "mark": "back",
+     "scale": 6,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Gorbo"
+    },
+    {
+     "role": "max",
+     "pose": "kneel_beg",
+     "act": "jolt_startle",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Gorbo: crouch_hide -> stand_neutral; Max: kneel_beg -> jolt_startle on 'shook'",
+   "emotion": "calm",
+   "prop": [],
+   "effect": [
+    "smoke"
+   ],
+   "scale": [
+    {
+     "role": "giant",
+     "value": 6
+    }
+   ],
+   "note": "из-за сосен поднимается Горбо, Макса подбрасывает"
+  },
+  {
+   "n": 54,
+   "text": "Snow poured off his shoulders.",
+   "key": "shoulders",
+   "words": 5,
+   "t0": 90.2,
+   "t1": 92.14,
+   "dur": 1.94,
+   "zone": "mountains",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "jolt_startle",
+     "act": "flinch_cover",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    },
+    {
+     "role": "giant",
+     "pose": "stand_neutral",
+     "act": null,
+     "emotion": "calm",
+     "mark": "back",
+     "scale": 6,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Gorbo"
+    }
+   ],
+   "action": "Max: jolt_startle -> flinch_cover on 'shoulders'",
+   "emotion": "fear",
+   "prop": [],
+   "effect": [
+    "smoke"
+   ],
+   "scale": [
+    {
+     "role": "giant",
+     "value": 6
+    }
+   ],
+   "note": "с плеч великана сыплется снег, Макс закрывается руками"
+  },
+  {
+   "n": 55,
+   "text": "A real giant stood up.",
+   "key": "up",
+   "words": 5,
+   "t0": 92.14,
+   "t1": 94.08,
+   "dur": 1.94,
+   "zone": "mountains",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "flinch_cover",
+     "act": "look_up_at_giant",
+     "emotion": "horror",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    },
+    {
+     "role": "giant",
+     "pose": "stand_neutral",
+     "act": null,
+     "emotion": "calm",
+     "mark": "back",
+     "scale": 6,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Gorbo"
+    }
+   ],
+   "action": "Max: flinch_cover -> look_up_at_giant on 'up'",
+   "emotion": "horror",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "giant",
+     "value": 6
+    }
+   ],
+   "note": "Макс снизу смотрит на великана, тот занимает всё небо"
+  },
+  {
+   "n": 56,
+   "text": "He reached down.",
+   "key": "down",
+   "words": 3,
+   "t0": 94.08,
+   "t1": 95.3,
+   "dur": 1.22,
+   "zone": "mountains",
+   "cam": {
+    "point": "high",
+    "rig": "high",
+    "move": "sink"
+   },
+   "actors": [
+    {
+     "role": "giant",
+     "pose": "stand_neutral",
+     "act": "giant_reach_down",
+     "emotion": "calm",
+     "mark": "back",
+     "scale": 6,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Gorbo"
+    },
+    {
+     "role": "max",
+     "pose": "look_up_at_giant",
+     "act": "scared_hands_up",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Gorbo: stand_neutral -> giant_reach_down; Max: look_up_at_giant -> scared_hands_up on 'down'",
+   "emotion": "calm",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "giant",
+     "value": 6
+    }
+   ],
+   "note": "огромная ладонь опускается к Максу"
+  },
+  {
+   "n": 57,
+   "text": "I climbed into his palm.",
+   "key": "palm",
+   "words": 5,
+   "t0": 95.3,
+   "t1": 97.24,
+   "dur": 1.94,
+   "zone": "mountains",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "scared_hands_up",
+     "act": "crouch_hide",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    },
+    {
+     "role": "giant",
+     "pose": "giant_reach_down",
+     "act": "hold_item_forward",
+     "emotion": "calm",
+     "mark": "back",
+     "scale": 6,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Gorbo"
+    }
+   ],
+   "action": "Max: scared_hands_up -> crouch_hide; Gorbo: giant_reach_down -> hold_item_forward on 'palm'",
+   "emotion": "fear",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "giant",
+     "value": 6
+    }
+   ],
+   "note": "Макс забирается на огромную ладонь, великан поднимает её (Макс стоит поправкой высоты на ладони)"
+  },
+  {
+   "n": 58,
+   "text": "Each giant step",
+   "key": null,
+   "words": 3,
+   "t0": 97.24,
+   "t1": 98.31,
+   "dur": 1.07,
+   "zone": "mountains",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "rise"
+   },
+   "actors": [
+    {
+     "role": "giant",
+     "pose": "hold_item_forward",
+     "act": null,
+     "emotion": "calm",
+     "mark": "back",
+     "scale": 6,
+     "move": "step",
+     "outfit": 1,
+     "prop": null,
+     "name": "Gorbo"
+    }
+   ],
+   "action": "Gorbo: hold_item_forward (step)",
+   "emotion": "calm",
+   "prop": [],
+   "effect": [
+    "smoke"
+   ],
+   "scale": [
+    {
+     "role": "giant",
+     "value": 6
+    }
+   ],
+   "note": "снизу: великан шагает, ладонь с Максом вне кадра, снег взлетает до неба"
+  },
+  {
+   "n": 59,
+   "text": "cleared the pines.",
+   "key": "pines",
+   "words": 3,
+   "t0": 98.31,
+   "t1": 99.53,
+   "dur": 1.22,
+   "zone": "mountains",
+   "cam": {
+    "point": "high",
+    "rig": "high",
+    "move": "pull"
+   },
+   "actors": [
+    {
+     "role": "giant",
+     "pose": "hold_item_forward",
+     "act": null,
+     "emotion": "calm",
+     "mark": "back",
+     "scale": 6,
+     "move": "step",
+     "outfit": 1,
+     "prop": null,
+     "name": "Gorbo"
+    }
+   ],
+   "action": "Gorbo: hold_item_forward (step) on 'pines'",
+   "emotion": "calm",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "giant",
+     "value": 6
+    }
+   ],
+   "note": "сверху: великан переступает через сосны, Макса не видно"
+  },
+  {
+   "n": 60,
+   "text": "Three giant steps to town.",
+   "key": "town",
+   "words": 5,
+   "t0": 99.53,
+   "t1": 101.47,
+   "dur": 1.94,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "rise"
+   },
+   "actors": [
+    {
+     "role": "giant",
+     "pose": "hold_item_forward",
+     "act": null,
+     "emotion": "calm",
+     "mark": "back",
+     "scale": 6,
+     "move": "step",
+     "outfit": 1,
+     "prop": null,
+     "name": "Gorbo"
+    },
+    {
+     "role": "townswoman",
+     "pose": "stand_neutral",
+     "act": "scream_arms_up",
+     "emotion": "horror",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Townswoman"
+    },
+    {
+     "role": "jogger",
+     "pose": "stand_neutral",
+     "act": "run_scared",
+     "emotion": "fear",
+     "mark": "right",
+     "scale": 1,
+     "move": "run",
+     "outfit": 1,
+     "prop": null,
+     "name": "Jogger"
+    }
+   ],
+   "action": "Gorbo: hold_item_forward (step); Townswoman: stand_neutral -> scream_arms_up; Jogger: stand_neutral -> run_scared (run) on 'town'",
+   "emotion": "calm",
+   "prop": [],
+   "effect": [
+    "smoke"
+   ],
+   "scale": [
+    {
+     "role": "giant",
+     "value": 6
+    }
+   ],
+   "note": "великан топает на городскую улицу, прохожие кричат и бегут; Макса на ладони в шагающих планах не показываем"
+  },
+  {
+   "n": 61,
+   "text": "Then Duke started counting.",
+   "key": "counting",
+   "words": 4,
+   "t0": 101.47,
+   "t1": 103.05,
+   "dur": 1.58,
+   "zone": "city",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "orbit"
+   },
+   "actors": [
+    {
+     "role": "cop",
+     "pose": "stand_neutral",
+     "act": "point_up",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "tag": "0:58",
+     "name": "Officer Duke"
+    },
+    {
+     "role": "mom",
+     "pose": "stand_worried",
+     "act": "hand_on_chest",
+     "emotion": "fear",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Linda"
+    },
+    {
+     "role": "lily",
+     "pose": "stand_worried",
+     "act": "hands_cover_eyes",
+     "emotion": "fear",
+     "mark": "right",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    }
+   ],
+   "action": "Officer Duke: stand_neutral -> point_up; Linda: stand_worried -> hand_on_chest; Lily: stand_worried -> hands_cover_eyes on 'counting'",
+   "emotion": "fear",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "Дюк считает, подняв палец, над ним табличка 0:58; мама прижимает руку к груди, Лили закрывает глаза"
+  },
+  {
+   "n": 62,
+   "text": "If he vanished, I'd fall.",
+   "key": "fall",
+   "words": 5,
+   "t0": 103.05,
+   "t1": 104.99,
+   "dur": 1.94,
+   "zone": "city",
+   "cam": {
+    "point": "high",
+    "rig": "high",
+    "move": "sink"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "crouch_hide",
+     "act": "scared_hands_up",
+     "emotion": "horror",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Max: crouch_hide -> scared_hands_up on 'fall'",
+   "emotion": "horror",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "из-за плеча Макса на ладони великана: улица далеко внизу"
+  },
+  {
+   "n": 63,
+   "text": "Fifty-eight. Fifty-nine. Sixty.",
+   "key": "Sixty",
+   "words": 3,
+   "t0": 104.99,
+   "t1": 106.21,
+   "dur": 1.22,
+   "zone": "city",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "cop",
+     "pose": "look_at_phone",
+     "act": "jolt_startle",
+     "emotion": "horror",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": "phone",
+     "tag": "60",
+     "name": "Officer Duke"
+    }
+   ],
+   "action": "Officer Duke: look_at_phone -> jolt_startle on 'Sixty'",
+   "emotion": "horror",
+   "prop": [
+    "phone"
+   ],
+   "effect": [
+    "flash"
+   ],
+   "scale": [],
+   "note": "три плана по числу с табличками 58, 59, 60: Дюк с секундомером в телефоне, мама, Лили; на «sixty» Дюк вздрагивает"
+  },
+  {
+   "n": 64,
+   "text": "Gorbo didn't vanish.",
+   "key": "vanish",
+   "words": 3,
+   "t0": 106.21,
+   "t1": 107.43,
+   "dur": 1.22,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "giant",
+     "pose": "hold_item_forward",
+     "act": "giant_reach_down",
+     "emotion": "joy",
+     "mark": "back",
+     "scale": 6,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Gorbo"
+    }
+   ],
+   "action": "Gorbo: hold_item_forward -> giant_reach_down on 'vanish'",
+   "emotion": "joy",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "giant",
+     "value": 6
+    }
+   ],
+   "note": "великан не исчезает и бережно опускает ладонь с Максом на асфальт"
+  },
+  {
+   "n": 65,
+   "text": "He laughed like thunder.",
+   "key": "thunder",
+   "words": 4,
+   "t0": 107.43,
+   "t1": 109.01,
+   "dur": 1.58,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "orbit"
+   },
+   "actors": [
+    {
+     "role": "giant",
+     "pose": "giant_reach_down",
+     "act": "laugh_bend",
+     "emotion": "joy",
+     "mark": "back",
+     "scale": 6,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Gorbo"
+    },
+    {
+     "role": "townswoman",
+     "pose": "stand_neutral",
+     "act": "fall_back",
+     "emotion": "fear",
+     "mark": "left",
+     "scale": 1,
+     "move": "fall",
+     "outfit": 1,
+     "prop": null,
+     "name": "Townswoman"
+    },
+    {
+     "role": "cop",
+     "pose": "stand_neutral",
+     "act": "recoil_back",
+     "emotion": "fear",
+     "mark": "right",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Officer Duke"
+    }
+   ],
+   "action": "Gorbo: giant_reach_down -> laugh_bend; Townswoman: stand_neutral -> fall_back (fall); Officer Duke: stand_neutral -> recoil_back on 'thunder'",
+   "emotion": "joy",
+   "prop": [],
+   "effect": [
+    "flash",
+    "smoke"
+   ],
+   "scale": [
+    {
+     "role": "giant",
+     "value": 6
+    }
+   ],
+   "note": "хохот великана сбивает горожанку с ног, Дюк отшатывается, удар камеры"
+  },
+  {
+   "n": 66,
+   "text": "Grandpa's stories never came true.",
+   "key": "true",
+   "words": 5,
+   "t0": 109.01,
+   "t1": 110.95,
+   "dur": 1.94,
+   "zone": "city",
+   "cam": {
+    "point": "reverse",
+    "rig": "medium",
+    "move": "drift_l"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "walk_step",
+     "act": "proud_hands_hips",
+     "emotion": "pride",
+     "mark": "center",
+     "scale": 1,
+     "move": "step",
+     "outfit": 1,
+     "prop": null,
+     "name": "Grandpa Joe"
+    }
+   ],
+   "action": "Grandpa Joe: walk_step -> proud_hands_hips (step) on 'true'",
+   "emotion": "pride",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "дед выходит на улицу, руки в боки"
+  },
+  {
+   "n": 67,
+   "text": "They already were.",
+   "key": "were",
+   "words": 3,
+   "t0": 110.95,
+   "t1": 112.17,
+   "dur": 1.22,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "proud_hands_hips",
+     "act": "point_up",
+     "emotion": "smirk",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Grandpa Joe"
+    },
+    {
+     "role": "giant",
+     "pose": "stand_smile",
+     "act": "look_down_at_tiny",
+     "emotion": "smirk",
+     "mark": "back",
+     "scale": 6,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Gorbo"
+    }
+   ],
+   "action": "Grandpa Joe: proud_hands_hips -> point_up; Gorbo: stand_smile -> look_down_at_tiny on 'were'",
+   "emotion": "smirk",
+   "prop": [],
+   "effect": [
+    "sparkle"
+   ],
+   "scale": [
+    {
+     "role": "giant",
+     "value": 6
+    }
+   ],
+   "note": "дед показывает на великана, тот наклоняется к старому другу, искры"
+  },
+  {
+   "n": 68,
+   "text": "Gorbo bent down to his old friend.",
+   "key": "friend",
+   "words": 7,
+   "t0": 112.17,
+   "t1": 114.82,
+   "dur": 2.65,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "giant",
+     "pose": "look_down_at_tiny",
+     "act": "giant_reach_down",
+     "emotion": "joy",
+     "mark": "back",
+     "scale": 6,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Gorbo"
+    },
+    {
+     "role": "grandpa",
+     "pose": "hand_on_chest",
+     "act": "wave_hi",
+     "emotion": "joy",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Grandpa Joe"
+    }
+   ],
+   "action": "Gorbo: look_down_at_tiny -> giant_reach_down; Grandpa Joe: hand_on_chest -> wave_hi on 'friend'",
+   "emotion": "joy",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "giant",
+     "value": 6
+    }
+   ],
+   "note": "великан опускает ладонь к деду, дед машет ему"
+  },
+  {
+   "n": 69,
+   "text": "Gorbo roared hello.",
+   "key": "hello",
+   "words": 3,
+   "t0": 114.82,
+   "t1": 116.04,
+   "dur": 1.22,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "giant",
+     "pose": "giant_reach_down",
+     "act": "scream_arms_up",
+     "emotion": "joy",
+     "mark": "back",
+     "scale": 6,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "face": "roar",
+     "name": "Gorbo"
+    }
+   ],
+   "action": "Gorbo: giant_reach_down -> scream_arms_up on 'hello'",
+   "emotion": "joy",
+   "prop": [],
+   "effect": [
+    "smoke"
+   ],
+   "scale": [
+    {
+     "role": "giant",
+     "value": 6
+    }
+   ],
+   "note": "великан радостно ревёт, с крыш сдувает пыль"
+  },
+  {
+   "n": 70,
+   "text": "Grandpa roared back.",
+   "key": "back",
+   "words": 3,
+   "t0": 116.04,
+   "t1": 117.26,
+   "dur": 1.22,
+   "zone": "city",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "wave_hi",
+     "act": "scream_arms_up",
+     "emotion": "joy",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "face": "roar",
+     "name": "Grandpa Joe"
+    }
+   ],
+   "action": "Grandpa Joe: wave_hi -> scream_arms_up on 'back'",
+   "emotion": "joy",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "дед ревёт в ответ, как на вечере сказок"
+  },
+  {
+   "n": 71,
+   "text": "Everyone who laughed said sorry.",
+   "key": "sorry",
+   "words": 5,
+   "t0": 117.26,
+   "t1": 119.2,
+   "dur": 1.94,
+   "zone": "city",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "townswoman",
+     "pose": "fall_back",
+     "act": "kneel_beg",
+     "emotion": "cry",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Townswoman"
+    },
+    {
+     "role": "baker",
+     "pose": "flinch_cover",
+     "act": "kneel_beg",
+     "emotion": "cry",
+     "mark": "right",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Baker"
+    },
+    {
+     "role": "jogger",
+     "pose": "jolt_startle",
+     "act": "hand_on_chest",
+     "emotion": "cry",
+     "mark": "back",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Jogger"
+    }
+   ],
+   "action": "Townswoman: fall_back -> kneel_beg; Baker: flinch_cover -> kneel_beg; Jogger: jolt_startle -> hand_on_chest on 'sorry'",
+   "emotion": "cry",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "горожане встают на колени перед дедом"
+  },
+  {
+   "n": 72,
+   "text": "Now Duke calls him Grandpa Legend.",
+   "key": "Legend",
+   "words": 6,
+   "t0": 119.2,
+   "t1": 121.49,
+   "dur": 2.29,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "cop",
+     "pose": "recoil_back",
+     "act": "salute",
+     "emotion": "cry",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Officer Duke"
+    },
+    {
+     "role": "grandpa",
+     "pose": "wave_hi",
+     "act": "arms_crossed_smug",
+     "emotion": "pride",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "tag": "LEGEND",
+     "name": "Grandpa Joe"
+    }
+   ],
+   "action": "Officer Duke: recoil_back -> salute; Grandpa Joe: wave_hi -> arms_crossed_smug on 'Legend'",
+   "emotion": "cry",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "Дюк со слезами отдаёт честь, над дедом табличка LEGEND вместо GRANDPA FAKE"
+  },
+  {
+   "n": 73,
+   "text": "Now Gorbo comes",
+   "key": null,
+   "words": 3,
+   "t0": 121.49,
+   "t1": 122.56,
+   "dur": 1.07,
+   "zone": "yard",
+   "cam": {
+    "point": "wide",
+    "rig": "worm",
+    "move": "pull"
+   },
+   "actors": [
+    {
+     "role": "giant",
+     "pose": "stand_neutral",
+     "act": "sit_relaxed",
+     "emotion": "joy",
+     "mark": "back",
+     "scale": 6,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Gorbo"
+    }
+   ],
+   "action": "Gorbo: stand_neutral -> sit_relaxed",
+   "emotion": "joy",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "giant",
+     "value": 6
+    }
+   ],
+   "note": "великан садится за детской площадкой"
+  },
+  {
+   "n": 74,
+   "text": "to story night.",
+   "key": "night",
+   "words": 3,
+   "t0": 122.56,
+   "t1": 123.78,
+   "dur": 1.22,
+   "zone": "yard",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "stand_neutral",
+     "act": "open_palms_explain",
+     "emotion": "pride",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Grandpa Joe"
+    },
+    {
+     "role": "max",
+     "pose": "sit_relaxed",
+     "act": null,
+     "emotion": "calm",
+     "mark": "Seat_1",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    },
+    {
+     "role": "lily",
+     "pose": "sit_relaxed",
+     "act": "sit_raise_hand",
+     "emotion": "joy",
+     "mark": "Seat_2",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    }
+   ],
+   "action": "Grandpa Joe: stand_neutral -> open_palms_explain; Lily: sit_relaxed -> sit_raise_hand on 'night'",
+   "emotion": "pride",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "дед рассказывает, дети на скамейке"
+  },
+  {
+   "n": 75,
+   "text": "At the scary part,",
+   "key": null,
+   "words": 4,
+   "t0": 123.78,
+   "t1": 125.26,
+   "dur": 1.48,
+   "zone": "yard",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "open_palms_explain",
+     "act": "scream_arms_up",
+     "emotion": "anger",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "face": "roar",
+     "name": "Grandpa Joe"
+    },
+    {
+     "role": "lily",
+     "pose": "sit_raise_hand",
+     "act": "sit_scared",
+     "emotion": "fear",
+     "mark": "Seat_2",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    }
+   ],
+   "action": "Grandpa Joe: open_palms_explain -> scream_arms_up; Lily: sit_raise_hand -> sit_scared",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "дед рычит, как всегда"
+  },
+  {
+   "n": 76,
+   "text": "Gorbo hides behind the slide.",
+   "key": "slide",
+   "words": 5,
+   "t0": 125.26,
+   "t1": 127.2,
+   "dur": 1.94,
+   "zone": "yard",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "giant",
+     "pose": "sit_relaxed",
+     "act": "crouch_hide",
+     "emotion": "fear",
+     "mark": "back",
+     "scale": 6,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Gorbo"
+    }
+   ],
+   "action": "Gorbo: sit_relaxed -> crouch_hide on 'slide'",
+   "emotion": "fear",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "giant",
+     "value": 6
+    }
+   ],
+   "note": "великан пригибается за горкой, которая ему по колено, и закрывает лицо"
+  }
+ ]
+}

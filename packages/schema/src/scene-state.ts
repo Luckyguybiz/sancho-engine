@@ -28,6 +28,7 @@ export interface SceneState {
 export interface CameraState {
   cf: CFrame;
   fovY: number;           // vertical field of view of the delivered frame, degrees
+  target?: Vec3;          // the point the camera aims at (Studio sets Camera.Focus there)
   near?: number;
   far?: number;
 }

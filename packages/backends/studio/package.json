@@ -1,0 +1,9 @@
+{
+  "name": "@sancho/backend-studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Roblox Studio backend: frames baked by core evaluate, played in Studio by player.luau and recorded with studio-rec",
+  "exports": { ".": "./src/index.ts", "./*": "./src/*.ts" },
+  "dependencies": { "@sancho/schema": "0.1.0", "@sancho/core": "0.1.0" }
+}

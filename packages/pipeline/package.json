@@ -1,0 +1,9 @@
+{
+  "name": "@sancho/pipeline",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Stages, content-hash cache, job queue, machine resources; loads episodes from the production folder",
+  "exports": { ".": "./src/index.ts", "./*": "./src/*.ts" },
+  "dependencies": { "@sancho/schema": "0.1.0", "@sancho/core": "0.1.0" }
+}

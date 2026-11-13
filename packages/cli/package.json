@@ -1,0 +1,10 @@
+{
+  "name": "@sancho/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The sancho command",
+  "bin": { "sancho": "./src/sancho.ts" },
+  "exports": { ".": "./src/sancho.ts" },
+  "dependencies": { "@sancho/schema": "0.1.0", "@sancho/core": "0.1.0", "@sancho/pipeline": "0.1.0", "@sancho/backend-studio": "0.1.0" }
+}
