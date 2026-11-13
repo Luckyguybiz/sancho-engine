@@ -1,0 +1,161 @@
+// Shot rules (Gneef format): a sparse shot (location, who, camera rig) becomes a full one: key word, action and effect
+// on it, camera move, punch-in and shake, scale variant on its word, transition flash. Explicit fields in a shot win.
+// Port of tools/shots/shots.py apply_rules; golden tests compare with the Python output on real plans.
+import type { Episode, ShotSpec, CamSpec } from '@sancho/schema';
+import { cleanWord, pyRound } from './words.ts';
+
+export interface EmoRule { face: string; pose: string; fx: string | null; shake: number }
+export interface Rules {
+  camera: { push: number; orbit: number; pull_every: number; punch: number; pan?: number; punch_cut?: boolean; punch_az?: number; punch_dx?: number; sweep?: number;
+    whip?: { deg: number; dur: number; dirs: string[] } };
+  emo: Record<string, EmoRule>;
+  words: { re: string; emo: string }[];
+  scale: Record<string, { re: string; rig: string; dist?: number } | string>;
+  transition_flash?: boolean;
+  hook: { seconds: number; min_orbit: number; physical_poses: string[] };
+  crowd: { min_actors: number };
+  start_face?: string;
+  close_up?: { emo?: string[]; rig?: string; dist?: number };
+  close_rig_gentle?: number;
+  frame: { safe: { top: number; bottom: number; right: number; left: number }; head_max: number; hero_head_max: number; hero_per_video: number; turn_max: number;
+    head_target: number; hero_target: number; az_max: number; cover_max: number; head_min: number; establish_max_s: number; head_min_auto?: number; caption_band?: number[] };
+  accept?: Record<string, number | string>;
+  [k: string]: unknown;
+}
+
+const MOVE_KEYS = ['move', 'push', 'orbit', 'pan', 'tilt', 'rise', 'zoom'];
+const has = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
+const sgn = (x: number, d: number) => `${x >= 0 ? '+' : '-'}${Math.abs(x).toFixed(d)}`;
+const sgnInt = (x: number) => `${x >= 0 ? '+' : '-'}${Math.abs(Math.trunc(x))}`;
+const re = (src: string, flags = '') => new RegExp(src, flags + 'u');
+
+/** Python truthiness for the values plans hold (0, '', null, undefined, empty list are false). */
+const truthy = (v: unknown) => !(v === undefined || v === null || v === false || v === 0 || v === '' || (Array.isArray(v) && v.length === 0));
+
+/**
+ * Applies the rules to every shot in place (callers pass a deep copy) and returns a note per shot.
+ * Scale variants inherit role and tag from the actor they stand for before this runs (see importShots).
+ */
+export function applyRules(ep: Episode, R: Rules): string[] {
+  const words = ep.words, end = ep.end;
+  const acc = ep.accent ? re(String.raw`\b(` + ep.accent + String.raw`)\b`, 'i') : null;
+  const starts = [...ep.shots.map((s) => s.w), words.length];
+  const variants = new Map<string, string>();
+  for (const [n, a] of Object.entries(ep.cast)) {
+    if (a.variant_of) variants.set(`${a.variant_of}|${(a.scale ?? 1) > 1 ? 'giant' : 'tiny'}`, n);
+  }
+  const wordRules = R.words.map((r) => ({ re: re(r.re), emo: r.emo }));
+  const notes: string[] = [];
+  let prevAt: number[] | null = null;
+  let nMoves = 0;
+  ep.shots.forEach((s: ShotSpec, i: number) => {
+    const idx: number[] = [];
+    for (let k = starts[i]; k < starts[i + 1]; k++) if (words[k].start < end) idx.push(k);
+    const text = idx.map((k) => cleanWord(words[k].word));
+    let key: number | null = s.key ?? null;
+    if (key === null && acc) {
+      const j = text.findIndex((t) => acc.test(t));
+      if (j >= 0) key = idx[j];
+    }
+    if (key === null) {
+      outer: for (let j = 0; j < idx.length; j++) for (const r of wordRules) if (r.re.test(text[j])) { key = idx[j]; break outer; }
+    }
+    if (key === null) {
+      let best = idx[0], bl = -1;
+      for (const k of idx) { const l = cleanWord(words[k].word).length; if (l > bl) { bl = l; best = k; } }
+      key = best;
+    }
+    const kt = cleanWord(words[key].word);
+    let emo = s.emo || wordRules.find((r) => r.re.test(kt))?.emo;
+    if (!emo) { outer2: for (const r of wordRules) for (const t of text) if (r.re.test(t)) { emo = r.emo; break outer2; } }
+    emo = emo || 'shock';
+    const E = R.emo[emo];
+    if (!E) throw new Error(`shot ${i + 1}: unknown emotion "${emo}"`);
+    const c: CamSpec = s.cam;
+    let subj = c.on;
+    const note: string[] = [`key "${kt}"`, emo];
+    // scale variant on its word
+    if (s.scale !== false) {
+      for (const [kind, rule] of Object.entries(R.scale)) {
+        if (kind.startsWith('_') || typeof rule === 'string') continue;
+        const v = variants.get(`${subj}|${kind}`);
+        if (v && (s.scale === kind || text.some((t) => re(rule.re).test(t)))) {
+          s.actors[v] = s.actors[subj];
+          delete s.actors[subj];
+          for (const e of s.fx || []) if (e.on === subj) e.on = v;
+          c.on = subj = v;
+          (s as Record<string, unknown>).scale_shot = true;
+          if (!c.rig_locked) {
+            c.rig = rule.rig;
+            if (rule.dist !== undefined) c.dist = rule.dist;
+          }
+          note.push(kind);
+          break;
+        }
+      }
+    }
+    const a = s.actors[subj];
+    if (!a) throw new Error(`shot ${i + 1}: camera subject ${subj} is not in the shot`);
+    if (!truthy(a.act)) {
+      a.act = [{ w: key, pose: E.pose, face: E.face, dur: 0.16, ease: 'snap' }];
+      if (a.face === undefined || a.face === null || a.face === E.face) a.face = R.start_face ?? 'neutral';
+      note.push(`act ${E.pose}`);
+    }
+    const cu = R.close_up ?? {};
+    if ((cu.emo ?? []).includes(emo) && Object.keys(s.actors).length === 1 && !c.rig_locked && !['worm', 'top', undefined, null].includes(c.rig as string)) {
+      c.rig = cu.rig;
+      if (!has(c, 'dist')) c.dist = cu.dist ?? 1.0;
+      note.push('big face');
+    }
+    if (!truthy(s.fx) && E.fx) {
+      const fx: Record<string, unknown> = { type: E.fx, on: subj, w: key };
+      if (E.fx === 'cash') fx.hand = 'Right';
+      s.fx = [fx as never];
+      note.push(`fx ${E.fx}`);
+    }
+    if (!MOVE_KEYS.some((k) => has(c, k))) {
+      nMoves += 1;
+      const sign = nMoves % 2 ? 1 : -1;
+      c.push = nMoves % R.camera.pull_every === 0 ? -R.camera.push * 0.7 : R.camera.push;
+      c.orbit = R.camera.orbit * sign;
+      c.pan = (R.camera.pan ?? 0) * sign;
+      if (truthy(R.camera.sweep)) c.sweep = (R.camera.sweep as number) * sign;
+      if (words[s.w].start - (ep.start ?? 0) < R.hook.seconds) c.orbit = Math.max(R.hook.min_orbit + 4, R.camera.orbit) * sign;
+      note.push(`cam push ${sgn(c.push, 2)} orbit ${sgnInt(c.orbit)}`);
+    }
+    if ((c.rig === 'face' || c.rig === 'close') && !truthy(c.over)) {
+      const g = R.close_rig_gentle ?? 0.3;
+      if (has(c, 'orbit')) c.orbit = pyRound((c.orbit as number) * g, 1);
+      if (has(c, 'pan')) c.pan = pyRound((c.pan as number) * g, 3);
+      if (!has(c, 'punch')) c.punch = 0;
+    }
+    const W = R.camera.whip;
+    if (W && !has(c, 'whip_deg') && !truthy(c.eye)) {
+      c.whip_deg = W.deg; c.whip_dur = W.dur; c.whip_dir = W.dirs[i % W.dirs.length];
+    }
+    if (!has(c, 'punch')) {
+      c.punch = R.camera.punch; c.punch_w = key;
+      if (truthy(c.eye)) c.punch = pyRound(R.camera.punch * 0.5, 3);
+      else if (R.camera.punch_cut) {
+        c.punch_cut = true;
+        if (!has(c, 'punch_az')) c.punch_az = (R.camera.punch_az ?? 9) * (i % 2 ? 1 : -1);
+        if (!has(c, 'punch_dx')) c.punch_dx = (R.camera.punch_dx ?? 0) * (i % 2 ? 1 : -1);
+      }
+    }
+    if (has(c, 'az') && !truthy(c.eye) && !truthy(c.over) && !truthy(c.az_free)) {
+      c.az = Math.max(-R.frame.az_max, Math.min(R.frame.az_max, c.az as number));
+    }
+    if (!has(c, 'shake') && E.shake) { c.shake = E.shake; c.shake_w = key; }
+    if (!truthy(c.eye) && !truthy(c.over) && !truthy(c.az_free) && !truthy(c.toward)) {
+      const lim = Math.max(0, R.frame.turn_max - 12 - Math.abs((c.orbit as number) ?? 0) / 2 - Math.abs(c.punch_cut ? ((c.punch_az as number) ?? 0) : 0));
+      c.az = Math.max(-lim, Math.min(lim, (c.az as number) ?? 0));
+    }
+    const at = s.at;
+    const flash = !!(R.transition_flash && prevAt !== null && (at[0] !== prevAt[0] || at[1] !== prevAt[1] || at[2] !== prevAt[2]));
+    (s as Record<string, unknown>)._flash = flash;
+    if (flash) note.push('flash');
+    prevAt = at;
+    notes.push(note.join(', '));
+  });
+  return notes;
+}

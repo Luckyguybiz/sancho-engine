@@ -1,0 +1,9 @@
+{
+  "name": "@sancho/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pure engine core: words and timings, shot rules, resolve, evaluate(episode, t) -> SceneState",
+  "exports": { ".": "./src/index.ts", "./*": "./src/*.ts" },
+  "dependencies": { "@sancho/schema": "0.1.0" }
+}

@@ -1,0 +1,5 @@
+// @sancho/core: words and timings, shot rules, resolve, evaluate. Pure and deterministic: no files, network or clock.
+export * from './words.ts';
+export * from './rules.ts';
+export * from './resolve.ts';
+export * from './import-shots.ts';
