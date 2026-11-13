@@ -1,0 +1,76 @@
+#!/usr/bin/env node
+// Packs the committed state of the repository into a versioned zip and uploads it to Google Drive.
+// Delivery to the Windows PC goes through this archive (owner decision, 13 Nov 2026): no GitHub push.
+//
+//   node scripts/release.mjs            pack + upload + verify
+//   node scripts/release.mjs --dry-run  pack only, nothing leaves the machine
+//
+// Only tracked files are packed (git archive), so node_modules, caches and local config never get in.
+// rclone remote and config come from env (defaults are the owner's Mac setup); tokens are never printed.
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync, mkdirSync, statSync, existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const dry = process.argv.includes('--dry-run');
+const RCLONE_CONFIG = process.env.SANCHO_RCLONE_CONFIG || join(homedir(), '.config/rclone/mac-archive.conf');
+const REMOTE = process.env.SANCHO_RCLONE_REMOTE || 'mac_archive:Sancho Engine/releases';
+const ROOT_FOLDER = process.env.SANCHO_DRIVE_ROOT_FOLDER_ID || '1uUT1mEExzpLLa7MnAPf89uURGWXz5Tz8';
+
+const git = (...a) => execFileSync('git', a, { cwd: root, encoding: 'utf8' }).trim();
+const rclone = (...a) =>
+  execFileSync('rclone', ['--config', RCLONE_CONFIG, '--drive-root-folder-id', ROOT_FOLDER, ...a], {
+    cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+const dirty = git('status', '--porcelain').split('\n').filter(Boolean);
+if (dirty.length) {
+  // Several sessions work in this checkout; their uncommitted files are simply not part of the release.
+  console.warn(`Внимание: ${dirty.length} незакоммиченных путей в архив не войдут (пакуется только HEAD).`);
+}
+const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
+const commit = git('rev-parse', '--short', 'HEAD');
+const date = git('log', '-1', '--format=%cI');
+const name = `sancho-engine-${version}-${commit}.zip`;
+const outDir = join(root, 'out', 'releases');
+mkdirSync(outDir, { recursive: true });
+const file = join(outDir, name);
+
+// Guard: nothing that looks like a secret may be tracked.
+const tracked = git('ls-files').split('\n');
+const suspicious = tracked.filter((f) => /(\.env($|\.)|\.token$|\.pem$|\.key$|secret|credentials|config\.local\.json)/i.test(f));
+if (suspicious.length) {
+  console.error('В репозитории отслеживаются файлы, похожие на секреты, архив не собран:\n' + suspicious.join('\n'));
+  process.exit(3);
+}
+
+execFileSync('git', ['archive', '--format=zip', `--prefix=sancho-engine/`, '-o', file, 'HEAD'], { cwd: root });
+const sha256 = createHash('sha256').update(readFileSync(file)).digest('hex');
+const size = statSync(file).size;
+const manifestPath = join(outDir, 'RELEASES.json');
+const manifest = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf8')) : { releases: [] };
+manifest.releases = manifest.releases.filter((r) => r.file !== name);
+manifest.releases.unshift({ file: name, version, commit, committed_at: date, sha256, bytes: size });
+manifest.latest = name;
+writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+writeFileSync(join(outDir, 'LATEST.txt'), `${name}\nsha256 ${sha256}\n`);
+console.log(`Архив: ${file}\n${size} байт, sha256 ${sha256}`);
+
+if (dry) {
+  console.log('Пробный запуск: на Диск ничего не отправлено.');
+  process.exit(0);
+}
+rclone('copyto', file, `${REMOTE}/${name}`);
+rclone('copyto', manifestPath, `${REMOTE}/RELEASES.json`);
+rclone('copyto', join(outDir, 'LATEST.txt'), `${REMOTE}/LATEST.txt`);
+const windowsDoc = join(root, 'docs', 'WINDOWS.md');
+if (existsSync(windowsDoc)) rclone('copyto', windowsDoc, `${REMOTE}/УСТАНОВКА-WINDOWS.md`);
+const remoteSum = rclone('hashsum', 'sha256', `${REMOTE}/${name}`).trim().split(/\s+/)[0];
+if (remoteSum !== sha256) {
+  console.error(`Сверка не прошла: на Диске ${remoteSum}, локально ${sha256}`);
+  process.exit(4);
+}
+console.log(`На Диске: ${REMOTE}/${name}, сверка SHA256 совпала.`);
