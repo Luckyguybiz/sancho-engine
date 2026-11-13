@@ -21,7 +21,7 @@ export function drawLabel(text: string, w: number, h: number, style: LabelStyle,
   const fw = Math.round(w * ppu), fh = Math.round(h * ppu);
   const cw = fw + 2 * stroke, ch = fh + 2 * stroke;
   const canvas = new OffscreenCanvas(cw, ch);
-  const g = canvas.getContext('2d')!;
+  const g = canvas.getContext('2d', { willReadFrequently: true })!;
   g.clearRect(0, 0, cw, ch);
   if (stroke > 0) { g.fillStyle = css(style.stroke!.color); g.fillRect(0, 0, cw, ch); }
   g.fillStyle = css(style.bg);

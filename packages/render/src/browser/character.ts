@@ -22,13 +22,13 @@ function composite(part: R6Part, body: readonly number[], shirt: { img: Img; col
   const ref = shirt?.img ?? pants?.img;
   const w = ref ? ref.width : 585, h = ref ? ref.height : 559;
   const c = new OffscreenCanvas(w, h);
-  const g = c.getContext('2d')!;
+  const g = c.getContext('2d', { willReadFrequently: true })!;
   g.fillStyle = css(body);
   g.fillRect(0, 0, w, h);
   const layer = (l: { img: Img; color: readonly number[] }) => {
     if (l.color.every((x) => x >= 254)) { g.drawImage(l.img, 0, 0, w, h); return; }
     const t = new OffscreenCanvas(w, h);
-    const tg = t.getContext('2d')!;
+    const tg = t.getContext('2d', { willReadFrequently: true })!;
     tg.drawImage(l.img, 0, 0, w, h);
     tg.globalCompositeOperation = 'multiply';
     tg.fillStyle = css(l.color);
