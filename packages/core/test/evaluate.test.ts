@@ -12,7 +12,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FX = path.join(HERE, 'fixtures');
 const read = (p: string) => JSON.parse(fs.readFileSync(p, 'utf8'));
 const plan = read(path.join(FX, 'price-argon-009--probe-15s-v7.json'));
-const poses: PoseLibrary = read(path.join(FX, 'poses-2026-11-13.json'));
+const poses: PoseLibrary = read(path.join(FX, 'lib', 'poses-2026-11-13.json'));
 const rigs: Record<string, RigMetrics> = read(path.join(HERE, '../../backends/studio/data/rigs-hub-v003.json')).actors;
 const words: Word[] = plan.words.map((w: Word, i: number) => ({ i, word: w.word, start: w.start, end: w.end }));
 const ep = importShots(plan.plan as ShotsJson, words, 'price-argon-009/probe-15s@v7');
