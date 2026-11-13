@@ -23,6 +23,11 @@ function run(cmd: string[], opts: { env?: Record<string, string>; heavy?: boolea
   return execFileSync(full[0], full.slice(1), { cwd: opts.cwd, env: { ...process.env, ...(opts.env ?? {}) }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 64 << 20 });
 }
 
+export function countFrames(video: string): number {
+  const out = execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', video], { encoding: 'utf8' });
+  return Number(out.trim()) || 0;
+}
+
 function nextVersion(dir: string, stem: string): number {
   if (!fs.existsSync(dir)) return 1;
   let n = 0;
@@ -66,8 +71,18 @@ export function build(id: string, o: { backend?: 'studio'; studioState?: string;
       run(['python3', push, 'setup', L.planPath], { env });
       const driver = path.join(dir, `driver-${kPic.slice(0, 12)}.luau`);
       run(['python3', push, 'push', baked, driver], { env });
-      run(['python3', path.join(cfg.projectRoot, 'orchestration/sancho-engine/tools/studio-rec/studio_rec.py'), 'rec', driver, picture], { env, heavy: true });
-      for (const f of fs.readdirSync(dir)) if (f.endsWith('.capture.mov')) fs.rmSync(path.join(dir, f));
+      try {
+        run(['python3', path.join(cfg.projectRoot, 'orchestration/sancho-engine/tools/studio-rec/studio_rec.py'), 'rec', driver, picture], { env, heavy: true });
+      } finally {
+        for (const f of fs.readdirSync(dir)) if (f.endsWith('.capture.mov')) fs.rmSync(path.join(dir, f));
+      }
+      // a failed or short recording must not stay as a cached picture
+      const want = JSON.parse(fs.readFileSync(baked, 'utf8')).header.frames as number;
+      const got = fs.existsSync(picture) ? countFrames(picture) : 0;
+      if (got !== want) {
+        if (fs.existsSync(picture)) fs.renameSync(picture, picture.replace(/\.mp4$/, `.short-${got}.mp4`));
+        throw new Error(`picture: recorded ${got} frames of ${want}`);
+      }
     });
   }
   // 3. finish with the existing tools (adapter): captions, mix, flash on location changes, LUT
