@@ -1,0 +1,8 @@
+{
+  "projectRoot": "/Users/lucky/Roblox Истории Claude",
+  "productionDir": "production",
+  "libraryDir": "library",
+  "referenceVideo": "research/refs-video/IbGoMtWk6-0.mp4",
+  "appPort": 7710,
+  "studio": { "url": "https://sancho.51-81-84-97.sslip.io", "tokenFile": "~/.config/sancho-studio-vps/claude.token" }
+}
