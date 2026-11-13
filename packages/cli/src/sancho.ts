@@ -4,9 +4,10 @@
 //   sancho plan ID                       resolved shots of a plan (rules and times by the TypeScript core)
 //   sancho state ID T                    SceneState of one frame as JSON
 //   sancho bake ID OUT.json              every frame baked for the Studio backend (player.luau)
+//   sancho build ID [--no-picture]       plan, bake, picture in Studio, finish; a new release version only when it changed
 import fs from 'node:fs';
 import { evaluate } from '@sancho/core';
-import { loadEpisode, loadFaces } from '@sancho/pipeline';
+import { loadEpisode, loadFaces, build } from '@sancho/pipeline';
 import { bake, type BakedHeader } from '@sancho/backend-studio';
 
 const [cmd, ...a] = process.argv.slice(2);
@@ -32,8 +33,12 @@ function main() {
       tags: Object.fromEntries(Object.entries(ep.cast).filter(([, c]) => c.tag).map(([n, c]) => [n, c.tag as string])) };
     fs.writeFileSync(a[1], JSON.stringify({ header, frames: b.frames }));
     console.log(`${b.n} кадров за ${fmt((performance.now() - t0) / 1000, 2)} с -> ${a[1]} (${fmt(fs.statSync(a[1]).size / 1e6, 1)} МБ)`);
+  } else if (cmd === 'build') {
+    const r = build(a[0], { skipPicture: a.includes('--no-picture') });
+    for (const l of r.log) console.log(`${l.stage.padEnd(8)} ${l.cached ? 'из кэша' : fmt(l.seconds, 1) + ' с'}  ${l.out}`);
+    console.log(r.release ? `версия: ${r.release}` : 'финала нет: нет записи');
   } else {
-    console.log('sancho plan ID | state ID T | bake ID OUT.json');
+    console.log('sancho plan ID | state ID T | bake ID OUT.json | build ID [--no-picture]');
     process.exitCode = 2;
   }
 }
