@@ -39,6 +39,7 @@ export interface ActorState {
   root: CFrame;           // world CFrame of HumanoidRootPart
   scale: number;          // uniform rig scale: 1 normal, 6 giant, 0.15 tiny
   joints: Partial<Record<R6Joint, CFrame>>; // Motor6D.Transform per joint; missing means rest pose
+  parts?: Partial<Record<R6Part | 'Torso', CFrame>>; // world CFrames of the body parts (engine output; Studio bakes and gates use them)
   face: string;           // emotion name (fear, horror, anger, cry, joy, smirk, confusion, pride, calm) or face asset id
   visible: boolean;
   opacity?: number;       // 1 by default

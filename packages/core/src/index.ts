@@ -3,3 +3,5 @@ export * from './words.ts';
 export * from './rules.ts';
 export * from './resolve.ts';
 export * from './import-shots.ts';
+export * from './cframe.ts';
+export * from './evaluate.ts';

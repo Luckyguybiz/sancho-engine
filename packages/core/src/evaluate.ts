@@ -1,0 +1,531 @@
+// evaluate(t): the whole scene of one frame as data. Port of tools/shots/ShotRig.luau R.frame and the pose math of
+// staging-lib/StagingRig.luau S.apply: poses and actions on words, run cycles, jumps and falls, faces, price tags, hand
+// props, the camera rig with auto framing for the Shorts safe zone, moves, soft cut on the key word, hits, and the
+// part effects (cash, flash, dust, fire, poof, sparkles). Pure: everything it needs comes in as arguments.
+import type { CFrame, Vec3, RGB, Episode, Resolved, ResolvedShot, SceneState, ActorState, PropState, LabelState, FxState, LightState, PartRecord, R6Joint, R6Part } from '@sancho/schema';
+import { add, sub, scale, dot, cross, len, unit, UP, cf, at, mul, chain, inv, point, position, rotation, angles, rad, deg, lookAt, fromAxisAngle, vector } from './cframe.ts';
+
+// ---------------------------------------------------------------- inputs
+
+export type Joint3 = [number, number, number];
+export interface Pose { neck?: Joint3; rshoulder?: Joint3; lshoulder?: Joint3; rhip?: Joint3; lhip?: Joint3; torso?: Joint3; root?: Joint3; drop?: number; [k: string]: unknown }
+export type PoseLibrary = Record<string, Pose>;
+
+/** Body of one dressed warehouse actor at scale 1 (backends/studio/data/rigs-*.json). */
+export interface RigMetrics {
+  torso_size: Vec3; head_size: Vec3; arm_size: Vec3;
+  torso_rel: CFrame;                     // torso relative to the ground point under the model
+  rest: Partial<Record<R6Part, CFrame>>; // limbs relative to the torso at rest
+}
+
+export interface EvalContext {
+  episode: Episode;
+  resolved: Resolved;
+  poses: PoseLibrary;
+  rigs: Record<string, RigMetrics>;      // by warehouse model name, role__outfit
+  frame: { top: number; head_target: number; hero_target: number; head_min?: number };
+  light?: LightState;
+}
+
+// ---------------------------------------------------------------- helpers (ShotRig)
+
+const JOINTS = ['neck', 'rshoulder', 'lshoulder', 'rhip', 'lhip', 'torso', 'root'] as const;
+type FullPose = Record<(typeof JOINTS)[number], Joint3>;
+const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
+const lua = (x: unknown) => x !== undefined && x !== null && x !== false;
+
+export function ease(u: number, kind?: string): number {
+  u = clamp(u, 0, 1);
+  if (kind === 'snap') return 1 - (1 - clamp(u * 2.5, 0, 1)) ** 3;
+  if (kind === 'linear') return u;
+  if (kind === 'out') return 1 - (1 - u) ** 3;
+  return u * u * (3 - 2 * u);
+}
+function mix(a: Pose, b: Pose, w: number): FullPose {
+  const out = {} as FullPose;
+  for (const j of JOINTS) {
+    const pa = (a[j] as Joint3) ?? [0, 0, 0], pb = (b[j] as Joint3) ?? [0, 0, 0];
+    out[j] = [pa[0] + (pb[0] - pa[0]) * w, pa[1] + (pb[1] - pa[1]) * w, pa[2] + (pb[2] - pa[2]) * w];
+  }
+  return out;
+}
+const rnd = (seed: number) => { const x = Math.sin(seed * 12.9898) * 43758.5453; return x - Math.floor(x); };
+
+// ---------------------------------------------------------------- rig (StagingRig.apply)
+
+const LIMBS: [R6Part, keyof FullPose, Vec3][] = [
+  ['Head', 'neck', [0, 1, 0]], ['Right Arm', 'rshoulder', [1.5, 0.5, 0]], ['Left Arm', 'lshoulder', [-1.5, 0.5, 0]],
+  ['Right Leg', 'rhip', [0.5, -1, 0]], ['Left Leg', 'lhip', [-0.5, -1, 0]],
+];
+function jointCF(name: string, a?: Joint3): CFrame {
+  const [x, y, z] = (a ?? [0, 0, 0]).map(rad);
+  if (name === 'neck') return chain(angles(0, y, 0), angles(-x, 0, 0), angles(0, 0, -z));
+  if (name === 'rshoulder' || name === 'rhip') return chain(angles(0, z, 0), angles(x, 0, 0), angles(0, 0, y));
+  if (name === 'lshoulder' || name === 'lhip') return chain(angles(0, -z, 0), angles(x, 0, 0), angles(0, 0, -y));
+  return cf(0, 0, 0);
+}
+// standard R6 Motor6D C0 (at scale 1); joint transform = C0^-1 * motion * C0 makes a Motor6D rig match StagingRig
+const C0: Record<string, CFrame> = {
+  Neck: [0, 1, 0, -1, 0, 0, 0, 0, 1, 0, 1, 0],
+  'Right Shoulder': [1, 0.5, 0, 0, 0, 1, 0, 1, 0, -1, 0, 0],
+  'Left Shoulder': [-1, 0.5, 0, 0, 0, -1, 0, 1, 0, 1, 0, 0],
+  'Right Hip': [1, -1, 0, 0, 0, 1, 0, 1, 0, -1, 0, 0],
+  'Left Hip': [-1, -1, 0, 0, 0, -1, 0, 1, 0, 1, 0, 0],
+};
+const JOINT_OF: Record<string, R6Joint> = { Head: 'Neck', 'Right Arm': 'Right Shoulder', 'Left Arm': 'Left Shoulder', 'Right Leg': 'Right Hip', 'Left Leg': 'Left Hip' };
+
+export interface Body { torso: CFrame; parts: Record<R6Part, CFrame>; joints: Partial<Record<R6Joint, CFrame>>; k: number; headSizeY: number; armSizeY: number }
+
+/** rig at uniform scale s */
+export interface ScaledRig { k: number; torsoRel: CFrame; rest: Record<R6Part, CFrame>; headSizeY: number; armSizeY: number; headSize: Vec3 }
+export function scaleRig(m: RigMetrics, s: number): ScaledRig {
+  const sc = (c: CFrame): CFrame => [c[0] * s, c[1] * s, c[2] * s, c[3], c[4], c[5], c[6], c[7], c[8], c[9], c[10], c[11]];
+  const rest = {} as Record<R6Part, CFrame>;
+  for (const [p, c] of Object.entries(m.rest)) rest[p as R6Part] = sc(c as CFrame);
+  rest.Torso = cf(0, 0, 0);
+  return { k: (m.torso_size[1] * s) / 2, torsoRel: sc(m.torso_rel), rest, headSizeY: m.head_size[1] * s, armSizeY: m.arm_size[1] * s, headSize: scale(m.head_size, s) };
+}
+
+export function applyPose(rig: ScaledRig, pose: Pose, place: CFrame): Body {
+  const rt = (pose.root as Joint3) ?? [0, 0, 0];
+  place = chain(place, cf(rt[0] ?? 0, 0, rt[1] ?? 0), angles(0, rad(rt[2] ?? 0), 0));
+  const tp = (pose.torso as Joint3) ?? [0, 0, 0];
+  const k = rig.k;
+  const hip = cf(0, -1 * k, 0);
+  const torsoRot = chain(angles(0, rad(tp[1] ?? 0), 0), angles(-rad(tp[0] ?? 0), 0, 0), angles(0, 0, -rad(tp[2] ?? 0)));
+  const T = chain(place, rig.torsoRel, hip, torsoRot, inv(hip));
+  const parts = { Torso: T } as Record<R6Part, CFrame>;
+  const joints: Partial<Record<R6Joint, CFrame>> = {};
+  for (const [limb, j, off] of LIMBS) {
+    const piv = cf(off[0] * k, off[1] * k, off[2] * k);
+    const motion = chain(piv, jointCF(j, pose[j] as Joint3), inv(piv));
+    parts[limb] = chain(T, motion, rig.rest[limb] ?? cf(0, 0, 0));
+    const c0 = C0[JOINT_OF[limb]];
+    const c0s: CFrame = [c0[0] * k, c0[1] * k, c0[2] * k, c0[3], c0[4], c0[5], c0[6], c0[7], c0[8], c0[9], c0[10], c0[11]];
+    joints[JOINT_OF[limb]] = chain(inv(c0s), motion, c0s);
+  }
+  return { torso: T, parts, joints, k, headSizeY: rig.headSizeY, armSizeY: rig.armSizeY };
+}
+
+// ---------------------------------------------------------------- camera rigs (ShotRig RIG)
+
+type RigFn = (h: Vec3, f: Vec3, k: number, g: Vec3) => [Vec3, Vec3, number];
+const off = (b: Vec3, f: Vec3, d: number, y: number, k: number): Vec3 => add(add(b, scale(f, d * k)), [0, y * k, 0]);
+export const RIGS: Record<string, RigFn> = {
+  face: (h, f, k) => [off(h, f, 3.4, -0.2, k), add(h, [0, 0.2 * k, 0]), 40],
+  close: (h, f, k) => [off(h, f, 6.0, -0.5, k), add(h, [0, -0.6 * k, 0]), 44],
+  medium: (h, f, k) => [off(h, f, 10, -1.2, k), add(h, [0, -1.6 * k, 0]), 46],
+  low: (h, f, k, g) => [off(g, f, 8.0, 0.8, k), add(h, [0, 0.4 * k, 0]), 58],
+  worm: (h, f, k, g) => [off(g, f, 4.6, 0.35, k), add(h, [0, 0.9 * k, 0]), 70],
+  high: (h, f, k, g) => [off(h, f, 7.0, 8.5, k), add(g, [0, 1.6 * k, 0]), 56],
+  top: (h, f, k, g) => [off(g, f, 1.2, 16, k), add(g, [0, 0, 0]), 60],
+  wide: (h, f, k, g) => [off(g, f, 24, 3.6, k), add(g, [0, 3.0 * k, 0]), 52],
+};
+const rotY = (deg_: number, v: Vec3): Vec3 => vector(angles(0, rad(deg_), 0), v);
+
+// ---------------------------------------------------------------- props and effects as parts
+
+const part = (shape: PartRecord['shape'], c: CFrame, size: Vec3, color: RGB, material = 'SmoothPlastic', transparency = 0): PartRecord =>
+  ({ shape, cf: c, size, color, material, transparency, reflectance: 0, castShadow: false });
+const PROP: Record<string, { shape: PartRecord['shape']; size: Vec3; color: RGB; material: string; transparency?: number; drop?: number }> = {
+  bill: { shape: 'box', size: [0.9, 0.04, 0.45], color: [104, 178, 96], material: 'SmoothPlastic' },
+  bills: { shape: 'box', size: [1.0, 0.25, 0.5], color: [96, 168, 88], material: 'SmoothPlastic' },
+  bag: { shape: 'ball', size: [1.3, 1.5, 1.1], color: [28, 30, 34], material: 'Plastic', drop: -0.7 },
+  jar: { shape: 'cylinder', size: [1.0, 1.3, 1.0], color: [200, 230, 240], material: 'Glass', transparency: 0.45 },
+};
+
+function fxCash(center: Vec3, u: number): PartRecord[] {
+  const out: PartRecord[] = [];
+  for (let i = 1; i <= 26; i++) {
+    const dir = unit([rnd(i) - 0.5, 0.9 + rnd(i * 2), rnd(i * 3) - 0.5]);
+    const sp = 5 + rnd(i * 4) * 4;
+    const pos = add(add(center, scale(dir, sp * u)), [0, -6 * u * u, 0]);
+    out.push(part('box', mul(at(pos), angles(u * (3 + i), u * (2 + rnd(i) * 4), u * 5)), [0.7, 0.03, 0.34], [104, 178, 96]));
+  }
+  return out;
+}
+function fxFlash(center: Vec3, u: number, k: number, col: RGB): PartRecord[] {
+  if (u > 0.32) return [];
+  const e = u / 0.32, out: PartRecord[] = [];
+  for (let i = 1; i <= 18; i++) {
+    const a = (i / 18) * 6.283 + rnd(i) * 0.4;
+    const el = (rnd(i * 3) - 0.5) * 1.6;
+    const dir: Vec3 = [Math.cos(a) * Math.cos(el), Math.sin(el), Math.sin(a) * Math.cos(el)];
+    const r = (0.3 + 2.2 * (1 - (1 - e) ** 2)) * k;
+    const s2 = (0.35 * (1 - e) + 0.05) * k;
+    out.push(part('box', lookAt(add(center, scale(dir, r)), add(center, scale(dir, r + 1))), [s2, s2, s2 * 3], col, 'Neon'));
+  }
+  return out;
+}
+function fxDust(center: Vec3, u: number, k: number): PartRecord[] {
+  if (u > 0.7) return [];
+  const e = u / 0.7, out: PartRecord[] = [];
+  for (let i = 1; i <= 16; i++) {
+    const a = (i / 16) * 6.283;
+    const r = (0.3 + 1.4 * (1 - (1 - e) ** 2)) * k;
+    const s2 = (0.35 + 0.5 * e) * k * (0.7 + rnd(i) * 0.6);
+    out.push(part('ball', at(add(center, [Math.cos(a) * r, (0.2 + rnd(i * 2) * 0.5) * k + e * 0.4 * k, Math.sin(a) * r])), [s2, s2, s2], [200, 192, 178], 'SmoothPlastic', 0.2 + 0.8 * e));
+  }
+  return out;
+}
+function fxFire(center: Vec3, u: number, sc: number): PartRecord[] {
+  const out: PartRecord[] = [];
+  for (let i = 1; i <= 34; i++) {
+    const life = 0.45 + rnd(i) * 0.35;
+    const age = (((u + rnd(i * 9) * life) % life) + life) % life / life;
+    const a = rnd(i * 7) * 6.283;
+    const r = (0.25 + rnd(i * 3) * 0.45) * (1 - age) * sc;
+    const s = (0.55 - 0.4 * age) * sc;
+    out.push(part('ball', at(add(center, [Math.cos(a) * r, age * 1.6 * sc, Math.sin(a) * r])), [s, s, s],
+      [255, Math.round((0.85 - 0.6 * age) * 255), Math.round(Math.max(0, 0.25 - 0.2 * age) * 255)], 'Neon'));
+  }
+  return out;
+}
+const lerpRGB = (a: RGB, b: RGB, w: number): RGB => [a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w, a[2] + (b[2] - a[2]) * w];
+function fxPoof(center: Vec3, u: number, col: RGB): PartRecord[] {
+  if (u < 0) return [];
+  const out: PartRecord[] = [];
+  const fs = 1 + u * 30;
+  out.push(part('ball', at(add(center, [0, 2.6, 0])), [fs, fs, fs], [255, 235, 255], 'Neon', clamp(0.15 + u / 0.25, 0, 1)));
+  for (let i = 1; i <= 60; i++) {
+    const dir = unit([rnd(i) - 0.25, rnd(i * 2) * 0.9, (rnd(i * 3) - 0.5) * 0.6]);
+    const speed = 2.5 + rnd(i * 4) * 3.5;
+    const k = 1 - Math.exp(-u * 3.2);
+    const pos = add(add(add(center, [0, 2.2, 0]), scale(dir, speed * k * 0.9)), [0, u * 0.6, 0]);
+    const s = 0.7 + rnd(i * 5) * 1.1 + u * 1.6;
+    out.push(part('ball', at(pos), [s, s, s], lerpRGB(col, [255, 153, 255], rnd(i * 6) * 0.5), 'SmoothPlastic', clamp(0.25 + u * 0.38 + rnd(i * 7) * 0.15, 0, 1)));
+  }
+  return out.filter((p) => p.transparency < 0.999);
+}
+function fxSparkles(center: Vec3, u: number, grow: number, col: RGB, radius: number): PartRecord[] {
+  const out: PartRecord[] = [];
+  for (let i = 1; i <= 46; i++) {
+    const born = (i / 46) * grow;
+    if (u < born) continue;
+    const life = 0.9 + rnd(i) * 0.6;
+    const age = (((u - born) % life) + life) % life;
+    const a = rnd(i * 7) * 2 * Math.PI + age * 2.2;
+    const r = radius * (0.45 + rnd(i * 3) * 0.6);
+    const y = 0.2 + (age / life) * 3.2 + rnd(i * 5) * 0.4;
+    const s = 0.05 + 0.13 * Math.sin((age / life) * Math.PI);
+    out.push(part('box', mul(at(add(center, [Math.cos(a) * r, y, Math.sin(a) * r])), angles(age * 3, age * 2, 0.785)), [s, s, s], col, 'Neon', 0.1 + 0.8 * (age / life) ** 2));
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- evaluate
+
+const TAG_BG: RGB = [250, 244, 222], TAG_FG: RGB = [28, 26, 24], SOLD_BG: RGB = [214, 38, 42], SOLD_FG: RGB = [255, 255, 255];
+
+export function shotIndexAt(shots: ResolvedShot[], t: number): number {
+  for (let i = shots.length - 1; i >= 0; i--) if (t >= shots[i].t0) return i;
+  return 0;
+}
+
+export function evaluate(ctx: EvalContext, t: number): SceneState {
+  const { episode: ep, resolved, poses, frame: Fz } = ctx;
+  const shots = resolved.shots;
+  const si = shotIndexAt(shots, t);
+  const s = shots[si];
+  const u = t - s.t0;
+  const dur = s.t1 - s.t0;
+  const poseOf = (name?: string): Pose => {
+    const p = poses[name ?? 'rest'];
+    if (!p) throw new Error(`unknown pose ${name}`);
+    return p;
+  };
+  const sat = s.at;
+  const rigs: Record<string, ScaledRig> = {};
+  const rigOf = (name: string): ScaledRig => {
+    if (rigs[name]) return rigs[name];
+    const c = ep.cast[name];
+    const key = `${c.role}__${c.outfit ?? 1}`;
+    const m = ctx.rigs[key] ?? ctx.rigs[`${c.role}__1`];
+    if (!m) throw new Error(`no rig metrics for ${name} (${key})`);
+    return (rigs[name] = scaleRig(m, c.scale ?? 1));
+  };
+
+  // actors
+  const bodies: Record<string, Body> = {}, placed: Record<string, CFrame> = {}, tagText: Record<string, string | null> = {}, faces: Record<string, string | undefined> = {};
+  const actors: ActorState[] = [];
+  for (const name of Object.keys(ep.cast)) {
+    const spec = s.actors[name];
+    const c = ep.cast[name];
+    if (!spec) {
+      actors.push({ id: name, character: c.role ?? name, outfit: String(c.outfit ?? 1), root: cf(0, -600, 0), scale: c.scale ?? 1, joints: {}, face: 'calm', visible: false });
+      continue;
+    }
+    const rig = rigOf(name);
+    let pose: Pose = poseOf(spec.pose);
+    let face = spec.face;
+    let tag: string | null | undefined = (spec as { tag?: string }).tag;
+    if (tag === undefined) tag = c.tag ?? null;
+    let place = [...(spec.place ?? [0, 0, 0])];
+    let lift = 0, tip = 0;
+    const acts = spec.act ?? [];
+    for (const a of acts) {
+      const at_ = (a.t ?? 0);
+      if (u >= at_) {
+        const w = ease((u - at_) / Math.max((a.dur as number) ?? 0.22, 0.01), (a.ease as string) ?? 'out');
+        // Lua truth: only nil and false are false (0 and "" count), as in ShotRig
+        if (lua(a.pose)) pose = mix(pose, poseOf(a.pose), w);
+        if (lua(a.face)) face = a.face;
+        if (lua(a.tag)) tag = a.tag;
+        if (lua(a.move)) { const mv = a.move as number[]; place = [place[0] + mv[0] * w, place[1] + mv[1] * w, (place[2] ?? 0) + (mv[2] ?? 0) * w, place[3]]; }
+        if (lua(a.turn)) place = [place[0], place[1], (place[2] ?? 0) + (a.turn as number) * w, place[3]];
+        if (lua(a.lift)) lift = (a.lift as number) * 4 * w * (1 - w) * ((u - at_) < ((a.dur as number) ?? 0.22) ? 1 : 0);
+        if (lua(a.tip)) tip = (a.tip as number) * w;
+      }
+    }
+    for (const a of acts) {
+      const at_ = a.t ?? 0;
+      if (a.cycle && u >= at_ && u < at_ + ((a.cdur as number) ?? 99)) {
+        const ph = (u - at_) * 2 * Math.PI * ((a.hz as number) ?? 3.2);
+        const q = mix(pose, pose, 0);
+        if (a.cycle === 'run') {
+          q.rhip[0] += 45 * Math.sin(ph); q.lhip[0] -= 45 * Math.sin(ph);
+          q.rshoulder[0] -= 50 * Math.sin(ph); q.lshoulder[0] += 50 * Math.sin(ph);
+          q.torso[0] += 12; q.root = [0, 0, 0];
+          lift += 0.25 * Math.abs(Math.sin(ph));
+        } else if (a.cycle === 'wave') {
+          q.rshoulder[1] += 150; q.rshoulder[2] += 25 * Math.sin(ph * 1.5);
+        } else if (a.cycle === 'shake') {
+          q.neck[1] += 30 * Math.sin(ph * 1.6); q.torso[2] += 6 * Math.sin(ph * 1.6);
+        }
+        pose = q;
+      }
+    }
+    const neckAdd = (spec as { neck?: number[] }).neck;
+    if (neckAdd) { const q = mix(pose, pose, 0); for (let i = 0; i < 3; i++) q.neck[i] += neckAdd[i] ?? 0; pose = q; }
+    let dropName = spec.pose;
+    for (const a of acts) if (lua(a.pose) && u >= (a.t ?? 0)) dropName = a.pose;
+    const dp = poses[dropName ?? 'rest'];
+    const y = (sat[1] ?? 0) + (place[3] ?? 0) - ((dp && (dp.drop as number)) || 0) * (rig.headSizeY / 1.2);
+    const yaw = (sat[3] ?? 0) + (place[2] ?? 0);
+    const origin = mul(cf(sat[0], 0, sat[2]), angles(0, rad(sat[3] ?? 0), 0));
+    const p = point(origin, [place[0], 0, place[1]]);
+    const placeCF = chain(cf(p[0], y + lift, p[2]), angles(0, rad(yaw), 0), angles(rad(tip), 0, 0));
+    const body = applyPose(rig, pose, placeCF);
+    bodies[name] = body; placed[name] = placeCF; tagText[name] = tag ?? null; faces[name] = face;
+    actors.push({ id: name, character: c.role ?? name, outfit: String(c.outfit ?? 1), root: body.torso, scale: c.scale ?? 1, joints: body.joints,
+      face: face ?? 'calm', visible: true, parts: body.parts });
+  }
+  const headPos = (n: string) => position(bodies[n].parts.Head);
+
+  // hand props
+  const props: PropState[] = [];
+  const handPoint = (n: string, side?: string): [Vec3, CFrame] => {
+    const arm = bodies[n].parts[`${side ?? 'Right'} Arm` as R6Part];
+    return [point(arm, [0, -bodies[n].armSizeY / 2 - 0.15, 0]), arm];
+  };
+  for (const [name, spec] of Object.entries(s.actors)) {
+    (spec.props ?? []).forEach((pr, i) => {
+      const show = (pr.t0 === undefined || u >= pr.t0) && (pr.t1 === undefined || u < pr.t1);
+      const P = PROP[pr.kind];
+      if (!show || !P) return;
+      const [hp, arm] = handPoint(name, pr.hand);
+      const pcf = chain(at(hp), rotation(arm), angles(0, 0, rad(90)), cf(0, P.drop ?? 0, 0));
+      props.push({ id: `${name}${i + 1}${pr.kind}`, asset: 'part', cf: pcf, visible: true, part: part(P.shape, pcf, P.size, P.color, P.material, P.transparency ?? 0) });
+    });
+  }
+
+  // camera
+  const c = s.cam;
+  const subj = c.on;
+  const k = bodies[subj].headSizeY / 1.2;
+  const h = headPos(subj);
+  const g = position(placed[subj]);
+  let f = vector(mul(placed[subj], angles(0, rad(c.az ?? 0), 0)), [0, 0, -1]);
+  const origin3 = mul(cf(sat[0], sat[1] ?? 0, sat[2]), angles(0, rad(sat[3] ?? 0), 0));
+  if (c.toward) {
+    const tw = c.toward as number[];
+    const tp = point(origin3, [tw[0], 0, tw[1]]);
+    const d: Vec3 = [tp[0] - g[0], 0, tp[2] - g[2]];
+    if (len(d) > 0.01) f = unit(d);
+  }
+  let eye: Vec3, look: Vec3, fov: number;
+  if (c.eye) {
+    eye = point(origin3, c.eye as unknown as Vec3); look = point(origin3, c.look as unknown as Vec3); fov = c.fov ?? 50;
+  } else {
+    const rf = RIGS[c.rig as string];
+    if (!rf) throw new Error(`unknown camera rig ${c.rig}`);
+    [eye, look, fov] = rf(h, f, k, g);
+    if (c.over) {
+      const o = headPos(c.over);
+      const dir = sub(o, h);
+      const side = scale(unit(cross(dir, UP)), (c.side as number) ?? 1);
+      eye = add(add(add(o, scale(unit(dir), 3.2 * k)), scale(side, 1.6 * k)), [0, 0.4 * k, 0]);
+      look = add(h, [0, -0.2 * k, 0]);
+      fov = 44;
+    }
+    if (c.dist) eye = add(look, scale(sub(eye, look), c.dist));
+    if (c.up) eye = add(eye, [0, c.up * k, 0]);
+    if (c.aim) look = add(look, [0, c.aim * k, 0]);
+    fov = c.fov ?? fov;
+    if (Fz && c.auto !== false) {
+      const Hh = bodies[subj].headSizeY * 1.2;
+      let dir = sub(eye, look);
+      let D = len(dir);
+      const th = Math.tan(rad(fov) / 2);
+      const pushEnd = Math.max(c.push ?? 0, (c.move === 'push' && (c.amt ?? 0.12)) || 0, 0);
+      const shrink = (1 - pushEnd) * (1 - (c.punch ?? 0)) * (1 - (c.zoom ?? 0));
+      const target = s.hero ? Fz.hero_target : Fz.head_target;
+      let Dmin = Hh / (2 * th * target * Math.max(shrink, 0.3));
+      const w2 = c.with as string | undefined;
+      if (w2 && bodies[w2]) {
+        const h2 = headPos(w2);
+        const mid = scale(add(headPos(subj), h2), 0.5);
+        const shift: Vec3 = [mid[0] - look[0], 0, mid[2] - look[2]];
+        look = add(look, shift); eye = add(eye, shift);
+        const wt = tagText[w2] ? Math.max(1.4, 0.35 + 0.36 * (tagText[w2] as string).length) * k * (ep.cast[w2].tag_scale ?? 1) : Hh * 1.4;
+        const hs = headPos(subj);
+        const sep = len([h2[0] - hs[0], 0, h2[2] - hs[2]]) + wt;
+        const thw = (th * 9) / 16;
+        Dmin = Math.max(Dmin, sep / (2 * thw * 0.62 * Math.max(shrink, 0.3)));
+        dir = sub(eye, look); D = len(dir);
+      }
+      if (!(s.establish || s.scale_shot) && Fz.head_min) {
+        const Dmax = Hh / (2 * th * Fz.head_min);
+        if (D > Dmax) { eye = add(look, scale(unit(dir), Dmax)); D = Dmax; }
+      }
+      if (D < Dmin) { eye = add(look, scale(unit(dir), Dmin)); D = Dmin; }
+      let top = -Infinity;
+      for (const an of Object.keys(s.actors)) {
+        const b = bodies[an];
+        const ak = b.headSizeY / 1.2;
+        const hp = headPos(an);
+        const atop = hp[1] + b.headSizeY * 0.6 + (tagText[an] ? (0.9 + 0.72) * ak * (ep.cast[an].tag_scale ?? 1) : 0.15 * ak);
+        if (hp[1] > -500 && (an === subj || c.group || an === w2)) top = Math.max(top, atop);
+      }
+      const frameH = 2 * D * th;
+      const wantY = top - (0.5 - (Fz.top + 0.06)) * frameH;
+      const dy = wantY - look[1];
+      if (c.rig === 'low' || c.rig === 'worm' || c.rig === 'high' || c.rig === 'top') look = add(look, [0, dy, 0]);
+      else { look = add(look, [0, dy, 0]); eye = add(eye, [0, dy, 0]); }
+    }
+  }
+  const m = ease(u / dur, (c.ease as string) ?? 'linear');
+  let back = sub(eye, look);
+  const dist = len(back);
+  const right = unit(cross(back, UP));
+  let push = c.push ?? 0, orbit = c.orbit ?? 0, pan = c.pan ?? 0, tilt = c.tilt ?? 0, rise = c.rise ?? 0, zoom = c.zoom ?? 0;
+  const mv = c.move, amt = c.amt ?? 0.12;
+  if (mv === 'push') push += amt; else if (mv === 'pull') push -= amt;
+  else if (mv === 'drift_l') { pan += amt * 0.5; orbit -= amt * 40; } else if (mv === 'drift_r') { pan -= amt * 0.5; orbit += amt * 40; }
+  else if (mv === 'rise') rise += amt; else if (mv === 'sink') rise -= amt;
+  else if (mv === 'tilt_up') tilt += amt * 1.6; else if (mv === 'zoom') zoom += amt;
+  else if (mv === 'orbit') orbit += (c.deg as number) ?? 14;
+  back = rotY(orbit * (m - 0.5), back);
+  back = scale(back, 1 - push * m);
+  eye = add(add(look, back), [0, dist * rise * (m - 0.5), 0]);
+  look = add(add(look, scale(right, dist * pan * (m - 0.5))), [0, dist * tilt * (m - 0.5), 0]);
+  if (c.sweep && c.sweep !== 0) {
+    const hfw = 2 * dist * Math.tan(rad(fov) / 2) * 9 / 16;
+    look = add(look, scale(right, hfw * (c.sweep * (m - 0.5) + ((c.sweep_bias as number) ?? 0.04))));
+  }
+  fov = fov * (1 - zoom * m);
+  if (c.punch && c.punch_t !== undefined && u >= c.punch_t) {
+    if (c.punch_cut) {
+      fov = fov * (1 - c.punch);
+      const back2 = sub(eye, look);
+      eye = add(look, rotY(c.punch_az ?? 9, back2));
+      if (c.punch_dx && c.punch_dx !== 0) {
+        const b3 = sub(eye, look);
+        const r3 = unit(cross(b3, UP));
+        const hw = Math.tan(rad(fov) / 2) * 9 / 16;
+        const wv = 2 * len(b3) * hw;
+        const fwd = unit(sub(look, eye));
+        const rr = unit(cross(fwd, UP));
+        const hv = sub(headPos(subj), eye);
+        const xf = 0.5 + (dot(hv, rr) / Math.max(dot(hv, fwd), 0.01)) / (2 * hw);
+        const dx = Math.abs(c.punch_dx) * (xf > 0.46 ? 1 : -1);
+        const sh = scale(r3, -wv * dx);
+        eye = add(eye, sh); look = add(look, sh);
+      }
+    } else {
+      const pu = clamp((u - c.punch_t) / 0.12, 0, 1);
+      fov = fov * (1 - c.punch * (1 - (1 - pu) ** 3));
+    }
+  }
+  if (c.whip_deg && c.whip_dur && u < c.whip_dur) {
+    const w = 1 - ease(u / c.whip_dur, 'out');
+    const dir = sub(look, eye);
+    let a = rad(c.whip_deg) * w;
+    let axis: Vec3;
+    if (c.whip_dir === 'down') { axis = unit(cross(dir, UP)); a = -a; }
+    else if (c.whip_dir === 'up') axis = unit(cross(dir, UP));
+    else if (c.whip_dir === 'left') axis = UP;
+    else { axis = UP; a = -a; }
+    look = add(eye, vector(fromAxisAngle(axis, a), dir));
+  }
+  let roll = (c.roll as number) ?? 0;
+  if (c.shake) {
+    const su = u - (c.shake_t ?? 0);
+    if (su >= 0 && su < 0.35) {
+      const e = (1 - su / 0.35) * c.shake * k;
+      eye = add(eye, [Math.sin(su * 91) * e, Math.cos(su * 77) * e, Math.sin(su * 63) * e * 0.5]);
+      roll += Math.sin(su * 70) * c.shake * 6 * (1 - su / 0.35);
+    }
+  }
+  const floor = (sat[1] ?? 0) + 0.3 * k;
+  if (eye[1] < floor) eye = [eye[0], floor, eye[2]];
+  const camCF = mul(lookAt(eye, look), angles(0, 0, rad(roll)));
+
+  // price tags: a board over the head, turned to the camera around Y only
+  const labels: LabelState[] = [];
+  for (const name of Object.keys(ep.cast)) {
+    const text = s.actors[name] ? tagText[name] : null;
+    if (!text) continue;
+    const b = bodies[name];
+    const sold = text === 'SOLD';
+    const w = Math.max(1.4, 0.3 + 0.3 * text.length);
+    const kk = (b.headSizeY / 1.2) * (ep.cast[name].tag_scale ?? 1);
+    const hp = headPos(name);
+    const top = add(hp, [0, b.headSizeY * 0.5 + 0.9 * kk, 0]);
+    const d = sub(eye, top);
+    labels.push({ id: `Tag_${name}`, text, cf: lookAt(top, add(top, [d[0], 0, d[2]])), size: [w * kk, 0.72 * kk, 0.1 * kk],
+      style: { font: 'GothamBlack', fg: sold ? SOLD_FG : TAG_FG, bg: sold ? SOLD_BG : TAG_BG, stroke: { px: 9, color: [40, 32, 26] }, pixelsPerStud: 110 / kk, lit: false },
+      faces: ['Front', 'Back'], visible: true });
+  }
+
+  // effects
+  const fx: FxState[] = [];
+  (s.fx ?? []).forEach((e, n) => {
+    const eu = u - (e.t ?? 0);
+    if (eu < 0) return;
+    let atp: Vec3;
+    if (e.on) {
+      const b = bodies[e.on];
+      atp = e.hand ? handPoint(e.on, e.hand as string)[0] : add(position(placed[e.on]), [0, ((e.h as number) ?? 2.6) * b.headSizeY / 1.2, 0]);
+    } else atp = point(origin3, e.at as unknown as Vec3);
+    const col: RGB = (e.color as RGB) ?? [255, 240, 200];
+    const ek = e.on ? bodies[e.on].headSizeY / 1.2 : 1;
+    let inst: PartRecord[] = [];
+    let kind: FxState['kind'] = 'sparks';
+    if (e.type === 'cash') { inst = fxCash(atp, eu); kind = 'money'; }
+    else if (e.type === 'fire') { inst = fxFire(atp, eu, (e.scale as number) ?? 1); kind = 'fire'; }
+    else if (e.type === 'flash') { inst = fxFlash(atp, eu, ek, e.color ? col : [255, 250, 225]); kind = 'flash'; }
+    else if (e.type === 'dust') { inst = fxDust(e.on ? position(placed[e.on]) : atp, eu, ek); kind = 'smoke'; }
+    else if (e.type === 'poof') { inst = fxPoof(sub(atp, [0, 2.2, 0]), eu, col); kind = 'smoke'; }
+    else if (e.type === 'sparkles') { inst = fxSparkles(sub(atp, [0, 2.6 * ek, 0]), eu, (e.grow as number) ?? 0.5, col, ((e.r as number) ?? 1.4) * ek); kind = 'sparks'; }
+    fx.push({ id: `${e.type}${si + 1}_${n + 1}`, kind, cf: at(atp), age: eu, seed: si * 100 + n, params: { u: eu }, instances: inst });
+  });
+
+  return {
+    version: 1, t, frame: Math.floor(t * ep.fps + 1e-6), fps: ep.fps, shot: String(si + 1), zone: zoneName(sat),
+    camera: { cf: camCF, fovY: fov }, actors, props, labels, fx, light: ctx.light ?? DEFAULT_LIGHT,
+  };
+}
+
+function zoneName(atp: number[]): string { return `at:${atp.slice(0, 3).map((x) => Math.round(x)).join(',')}`; }
+
+export const DEFAULT_LIGHT: LightState = {
+  preset: 'unknown', sunDirection: [-0.45, 0.885, 0.113], brightness: 3, ambient: [128, 128, 128], outdoorAmbient: [128, 128, 128], exposure: 0,
+  envDiffuse: 0.5, envSpecular: 0.3, shadowSoftness: 0.2, clockTime: 14, colorCorrection: [],
+};
+
+/** Studio's landscape camera for a portrait state (studio-rec rolls 90 degrees and crops the middle 9:16). */
+export function studioCamera(state: SceneState, viewport: [number, number]): { cf: CFrame; fieldOfView: number } {
+  const vf = 2 * Math.atan(Math.tan(rad(state.camera.fovY) / 2) * viewport[1] / Math.max(viewport[0], 1));
+  return { cf: mul(state.camera.cf, angles(0, 0, rad(90))), fieldOfView: deg(vf) };
+}
