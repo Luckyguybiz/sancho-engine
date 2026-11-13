@@ -5,9 +5,10 @@
 //   sancho state ID T                    SceneState of one frame as JSON
 //   sancho bake ID OUT.json              every frame baked for the Studio backend (player.luau)
 //   sancho build ID [--no-picture]       plan, bake, picture in Studio, finish; a new release version only when it changed
+//   sancho gates ID [--json]             every gate computed from the plan and SceneState, with requirement numbers
 import fs from 'node:fs';
 import { evaluate } from '@sancho/core';
-import { loadEpisode, loadFaces, build } from '@sancho/pipeline';
+import { loadEpisode, loadFaces, build, runGates } from '@sancho/pipeline';
 import { bake, type BakedHeader } from '@sancho/backend-studio';
 
 const [cmd, ...a] = process.argv.slice(2);
@@ -37,8 +38,23 @@ function main() {
     const r = build(a[0], { skipPicture: a.includes('--no-picture') });
     for (const l of r.log) console.log(`${l.stage.padEnd(8)} ${l.cached ? 'из кэша' : fmt(l.seconds, 1) + ' с'}  ${l.out}`);
     console.log(r.release ? `версия: ${r.release}` : 'финала нет: нет записи');
+  } else if (cmd === 'gates') {
+    const r = runGates(loadEpisode(a[0]));
+    if (a.includes('--json')) { console.log(JSON.stringify(r, null, 1)); return; }
+    const byText = new Map<string, { req: string; shots: Set<number>; n: number; sev: string }>();
+    for (const f of r.findings) {
+      const k = `${f.requirement} ${f.text.replace(/\(?на [0-9,]+ ст\.\)?|[0-9]+%|[0-9]+°/g, '').trim()}`;
+      const e = byText.get(k) ?? { req: f.requirement, shots: new Set(), n: 0, sev: f.severity };
+      if (f.shot) e.shots.add(f.shot);
+      e.n++; byText.set(k, e);
+    }
+    for (const [k, e] of [...byText].sort((x, y) => x[1].req.localeCompare(y[1].req, 'ru', { numeric: true }))) console.log(`${e.sev === 'error' ? '×' : '·'} ${k}  [планы ${[...e.shots].join(', ')}] ${e.n > 1 ? e.n + ' раз' : ''}`);
+    const m = r.motion;
+    console.log(`\n${r.samples} проб кадра, ${m.frames} кадров движения: склеек и рывков ${m.jumps.length} (${fmt(m.jumpsPerMin, 1)} в минуту), замерло ${fmt(m.frozenShare * 100, 0)}%`);
+    console.log(r.pass ? 'ворота пройдены' : `ворота не пройдены: ${Object.entries(r.counts).map(([k, v]) => `${k}: ${v}`).join(', ')}`);
+    process.exitCode = r.pass ? 0 : 1;
   } else {
-    console.log('sancho plan ID | state ID T | bake ID OUT.json | build ID [--no-picture]');
+    console.log('sancho plan ID | state ID T | bake ID OUT.json | build ID [--no-picture] | gates ID [--json]');
     process.exitCode = 2;
   }
 }

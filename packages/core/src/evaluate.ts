@@ -139,6 +139,10 @@ const PROP: Record<string, { shape: PartRecord['shape']; size: Vec3; color: RGB;
   jar: { shape: 'cylinder', size: [1.0, 1.3, 1.0], color: [200, 230, 240], material: 'Glass', transparency: 0.45 },
 };
 
+/** what the engine can draw: prop kinds held in a hand and effect types (anything else is a plan error, gate 4.2) */
+export const PROP_KINDS: readonly string[] = Object.keys(PROP);
+export const FX_TYPES: readonly string[] = ['cash', 'fire', 'flash', 'dust', 'poof', 'sparkles'];
+
 function fxCash(center: Vec3, u: number): PartRecord[] {
   const out: PartRecord[] = [];
   for (let i = 1; i <= 26; i++) {

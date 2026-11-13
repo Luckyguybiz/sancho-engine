@@ -67,7 +67,7 @@ export function scriptGates(s: ScriptJson & { words?: number }, cat: Catalogs, R
 }
 
 /** 3.3 one music track of ours from the first frame, 3.4 sounds only from the licensed catalog */
-export function planAudioGates(plan: { music?: string; sfx?: { id: string; t: number }[] }, cat: Catalogs): GateFinding[] {
+export function planAudioGates(plan: { music?: string; sfx?: { id: string; t: number }[] }, cat: Pick<Catalogs, 'sounds' | 'music'>): GateFinding[] {
   const out: GateFinding[] = [];
   const base = (p: string) => p.split(/[\\/]/).pop() ?? p;
   if (plan.music && cat.music && !cat.music.some((m) => base(plan.music as string).startsWith(m))) out.push({ gate: 'audio', requirement: '3.3', severity: 'error', text: `музыка ${base(plan.music)} не из разрешённых (${cat.music.join(', ')})` });
