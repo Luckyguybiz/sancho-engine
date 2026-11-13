@@ -3,7 +3,7 @@
 // One World renders one SceneState at a time; nothing here reads the clock or random state.
 
 import * as THREE from 'three/webgpu';
-import { Fn, clamp, dot, float, mix, mrt, output, pass, renderOutput, sRGBTransferOETF, texture, uniform, vec3, vec4 } from 'three/tsl';
+import { Fn, asin, cameraPosition, clamp, dot, float, mix, mrt, output, pass, positionWorld, renderOutput, sRGBTransferOETF, texture, uniform, vec2, vec3, vec4 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { toMatrix, type CFrame } from '@sancho/assets/cframe';
 import type { CharacterAsset, DecalRecord, FaceName, LabelState, LightState, PartRecord, SceneState, ZoneChunk } from '@sancho/assets/contract';
@@ -30,6 +30,7 @@ export interface Tune {
   ccOrder: 'tint-first' | 'tint-last';
   maxLights: number;    // nearest place lights drawn per frame
   materialDetail: number; // 1: use captured material textures when the library has them
+  debug: '' | 'skymask'; // calibration views
   localLight: number;   // PointLight/SpotLight/SurfaceLight brightness scale
 }
 
@@ -37,7 +38,7 @@ export interface Tune {
  *  of sancho-engine-app, then coordinate descent on mean SSIM (packages/render/src/node/calibrate.ts). */
 export const DEFAULT_TUNE: Tune = {
   sun: 1.55, hemi: 1.3, ambient: 0.7, env: 0.6, bg: 0.62, exposure: 2, toneMapping: 'neutral', bloomScale: 0.6, fog: 0.0022,
-  shadowRadius: 60, shadowMap: 4096, samples: 4, ccOrder: 'tint-first', maxLights: 16, localLight: 2, materialDetail: 1,
+  shadowRadius: 60, shadowMap: 4096, samples: 4, ccOrder: 'tint-first', maxLights: 16, localLight: 2, materialDetail: 1, debug: '',
 };
 
 const SRGB = THREE.SRGBColorSpace;
@@ -109,9 +110,11 @@ export class World {
     const t = this.tune;
     const scenePass = pass(this.scene, this.camera, { samples: t.samples });
     // second target: unlit surfaces (SurfaceGui with LightInfluence 0) keep their own colour, past exposure and tone mapping
-    scenePass.setMRT(mrt({ output, unlit: vec4(0) }));
+    // third target: finished pixels (the measured sky) that skip tone mapping and the grade
+    scenePass.setMRT(mrt({ output, unlit: vec4(0), final: vec4(0) }));
     const color = scenePass.getTextureNode('output');
     const unlit = scenePass.getTextureNode('unlit');
+    const fin = scenePass.getTextureNode('final') as unknown as ReturnType<typeof vec4>;
     this.bloomNode = bloom(color, 0, 0, 1);
     const hdr = color.add(this.bloomNode);
     const tm: Record<Tune['toneMapping'], THREE.ToneMapping> = {
@@ -133,18 +136,21 @@ export class World {
       const l = tintLast ? dot(c, vec3(0.2126, 0.7152, 0.0722)) : dot(c, vec3(0.299, 0.587, 0.114));
       c = mix(vec3(l), c, u.saturation.add(1)) as V3;
       if (tintLast) c = c.mul(u.tint) as V3;
+      c = mix(c, fin.rgb, fin.a) as V3;
       c = mix(c, vec3(1), u.flash) as V3;
       return vec4(clamp(c, float(0), float(1)), 1);
     })();
-    this.pipeline = new THREE.RenderPipeline(this.renderer, graded);
+    // debug view for calibration: white where nothing was drawn (sky), black on geometry
+    const skyMask = vec4(vec3(float(1).sub((color as unknown as V4).a)), 1);
+    this.pipeline = new THREE.RenderPipeline(this.renderer, t.debug === 'skymask' ? skyMask : graded);
     this.pipeline.outputColorTransform = false;
-    this.pipelineKey = `${t.samples}|${t.toneMapping}|${t.ccOrder}`;
+    this.pipelineKey = `${t.samples}|${t.toneMapping}|${t.ccOrder}|${t.debug}`;
   }
 
   /** Change look constants; the post chain is rebuilt only when its structure changes. */
   setTune(t: Partial<Tune>): void {
     this.tune = { ...this.tune, ...t };
-    if (`${this.tune.samples}|${this.tune.toneMapping}|${this.tune.ccOrder}` !== this.pipelineKey) this.buildPipeline();
+    if (`${this.tune.samples}|${this.tune.toneMapping}|${this.tune.ccOrder}|${this.tune.debug}` !== this.pipelineKey) this.buildPipeline();
     if (this.scene.background && 'backgroundIntensity' in this.scene) this.scene.backgroundIntensity = this.tune.bg;
   }
 
@@ -499,6 +505,10 @@ export class World {
     this.renderer.toneMappingExposure = t.exposure * Math.pow(2, L.exposure);
     // sky and atmosphere
     this.envDiffuse = L.envDiffuse;
+    const grad = (L as LightState & { skyGradient?: number[][] }).skyGradient
+      ?? (this.placeLight?.sky?.up === L.sky?.up ? (this.placeLight as LightState & { skyGradient?: number[][] } | null)?.skyGradient : undefined);
+    this.setSkyGradient(this.tune.debug === 'skymask' ? undefined : grad);
+    if (this.dome) this.dome.position.copy(this.camera.position);
     if (this.scene.environment) this.scene.environmentIntensity = L.envDiffuse * t.env;
     const sky = L.sky;
     const skyKey = sky ? [sky.rt, sky.lf, sky.up, sky.dn, sky.bk, sky.ft].join('|') : '';
@@ -545,6 +555,41 @@ export class World {
     return p;
   }
 
+  private dome: THREE.Mesh | null = null;
+  private domeKey = '';
+
+  /** Sky measured from Studio frames: colour by view elevation (degrees), already graded; drawn as a dome on 'final'. */
+  private setSkyGradient(g: number[][] | undefined): void {
+    const key = g ? JSON.stringify(g) : '';
+    if (key === this.domeKey) return;
+    this.domeKey = key;
+    if (this.dome) { this.scene.remove(this.dome); this.dome.geometry.dispose(); (this.dome.material as THREE.Material).dispose(); this.dome = null; }
+    if (!g || g.length < 2) return;
+    const lo = -10, hi = 90, n = 201;
+    const data = new Uint8Array(n * 4);
+    for (let i = 0; i < n; i++) {
+      const e = lo + ((hi - lo) * i) / (n - 1);
+      let k = 0;
+      while (k < g.length - 2 && g[k + 1][0] < e) k++;
+      const [e0, ...c0] = g[k], [e1, ...c1] = g[k + 1];
+      const w = Math.max(0, Math.min(1, (e - e0) / ((e1 - e0) || 1)));
+      for (let c = 0; c < 3; c++) data[i * 4 + c] = Math.round(c0[c] + (c1[c] - c0[c]) * w);
+      data[i * 4 + 3] = 255;
+    }
+    const tex = new THREE.DataTexture(data, n, 1);
+    tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter; tex.needsUpdate = true;
+    const m = new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, depthWrite: false, fog: false });
+    const dir = positionWorld.sub(cameraPosition).normalize();
+    const elev = asin(clamp(dir.y, float(-1), float(1))).mul(180 / Math.PI);
+    const uvx = clamp(elev.sub(lo).div(hi - lo), float(0), float(1));
+    const col = texture(tex, vec2(uvx, float(0.5)));
+    m.mrtNode = mrt({ output: vec4(0, 0, 0, 1), unlit: vec4(0), final: vec4(col.rgb, 1) });
+    this.dome = new THREE.Mesh(new THREE.SphereGeometry(4000, 48, 24), m);
+    this.dome.frustumCulled = false;
+    this.dome.renderOrder = -1000;
+    this.scene.add(this.dome);
+  }
+
   private skyPending: Promise<void> | null = null;
   private loadSky(): Promise<void> {
     const sky = this.skyKey ? this.skyKey.split('|') : [];
@@ -566,6 +611,7 @@ export class World {
   /** Render the current state into the readback target and return RGBA rows top to bottom. */
   async render(): Promise<FrameResult> {
     if (this.skyPending) await this.skyPending;
+    if (this.tune.debug === 'skymask') { this.scene.background = null; this.renderer.setClearColor(0x000000, 0); this.scene.fog = null; }
     const t0 = performance.now();
     this.renderer.setRenderTarget(this.target);
     this.pipeline.render();

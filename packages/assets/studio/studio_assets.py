@@ -14,7 +14,7 @@ Studio does not hand catalog meshes and images to scripts (CreateEditable*Async:
   studio_assets.py ccprobe OUTDIR                       unlit colour grid with the place grade on and off -> OUTDIR/cc-on.png, cc-off.png
 Run only while no engine recording is going (pgrep -f "studio_rec.py rec") and after `wh.py open`.
 """
-import json, os, subprocess, sys, time
+import json, os, re, subprocess, sys, time
 from pathlib import Path
 
 W = Path('/Users/lucky/Roblox Истории Claude/orchestration/sancho-engine/tools/warehouse')
@@ -22,6 +22,14 @@ sys.path.insert(0, str(W))
 import wh  # noqa: E402  (bridge 47813, state ~/.cache/studio-wh/state.json)
 
 HOME = Path.home()
+
+
+def lua_str(text):
+    """A Luau string literal for any text: printable ASCII stays, everything else becomes \\ddd byte escapes."""
+    out = []
+    for b in text.encode('utf-8'):
+        out.append(chr(b) if 32 <= b < 127 and b not in (34, 92) else f'\\{b:03d}')
+    return '"' + ''.join(out) + '"'
 
 
 def osa(script):
@@ -86,7 +94,7 @@ def cmd_gltf(needs, outdir, only=None):
         src = src[:only]
     spec = [{'name': f'SX_{i}', 'path': s['path'], 'key': s['key']} for i, s in enumerate(src)]
     outdir = Path(outdir); outdir.mkdir(parents=True, exist_ok=True)
-    r = wh.call(CLONE.replace('__SPEC__', '[==[' + json.dumps(spec) + ']==]'), 300)
+    r = wh.call(CLONE.replace('__SPEC__', lua_str(json.dumps(spec))), 300)
     info = json.loads(r.strip().splitlines()[-1])
     missing = info.pop('__missing', [])
     print(f'клонов {len(info)} из {len(spec)}, не найдено {len(missing)}')
@@ -172,7 +180,7 @@ def capture(asset, out, w, h):
     import numpy as np
     shots, vp, loaded = [], None, 'false'
     for bg in ('Color3.new(0, 0, 0)', 'Color3.new(1, 1, 1)'):
-        r = wh.call(SHOW.replace('__BG__', bg).replace('__ID__', json.dumps(asset)).replace('__W__', str(w)).replace('__H__', str(h)), 120)
+        r = wh.call(SHOW.replace('__BG__', bg).replace('__ID__', lua_str(asset)).replace('__W__', str(int(w))).replace('__H__', str(int(h))), 120)
         loaded, vx, vy = r.strip().split()[-3:]
         vp = (float(vx), float(vy))
         shots.append(grab())
@@ -226,7 +234,9 @@ def cmd_materials(outdir, names):
     outdir = Path(outdir); outdir.mkdir(parents=True, exist_ok=True)
     try:
         for m in names or HUB_MATERIALS:
-            r = wh.call(STAGE.replace('__MAT__', json.dumps(m)), 120)
+            if not re.fullmatch(r'[A-Za-z]+', m):
+                raise SystemExit(f'недопустимое имя материала {m!r}')
+            r = wh.call(STAGE.replace('__MAT__', lua_str(m)), 120)
             img = grab()
             h, w = img.shape[:2]
             c = img[:, (w - h) // 2:(w - h) // 2 + h]  # square: 16 x 16 studs
@@ -276,7 +286,20 @@ def cmd_ccprobe(outdir):
 
 
 def key(asset):
-    return asset.split('id=')[-1].split('://')[-1]
+    """Same file stem as packages/assets/src/keys.ts libraryKey: the numeric id, else a plain sanitised name."""
+    m = re.search(r'(?:id=|rbxassetid://)(\d+)', asset)
+    if m:
+        return m.group(1)
+    k = re.sub(r'[^A-Za-z0-9._-]+', '_', asset.replace('rbxasset://', ''))
+    return re.sub(r'^\.+', '_', k)
+
+
+def inside(root, name):
+    root = Path(root).resolve()
+    f = (root / name).resolve()
+    if f != root and root not in f.parents:
+        raise SystemExit(f'путь вне папки: {name}')
+    return f
 
 
 def cmd_images(needs, outdir, only=None):
@@ -286,7 +309,7 @@ def cmd_images(needs, outdir, only=None):
     clothing = set(n.get('clothing', []))
     bad = []
     for i, asset in enumerate(ids):
-        f = outdir / f'{key(asset)}.png'
+        f = inside(outdir, f'{key(asset)}.png')
         if f.exists():
             continue
         t = time.time()
