@@ -23,6 +23,15 @@ test('heroes that never hold a pose never reach the renderer; few pauses are a n
   assert.deepEqual(sev(sceneGates(m({}), m({ standShare: 0.02 }))), ['warning']);
 });
 
+test('a draft of a few shots (desktop 15 Nov: the hook 1-2, 2.9 s at 55.5) is a note: its median is a few shots, not the picture', () => {
+  const short = sceneGates(m({ seconds: 2.92, median: 55.5 }), m({ seconds: 2.92 }));
+  assert.deepEqual(sev(short), ['warning']);
+  assert.match(short[0].text, /^движение картинки 55\.5 .*отрезок 2,9 с короче 10 с/);
+  assert.deepEqual(sev(sceneGates(m({ seconds: 2.92, median: 1 }), m({ seconds: 2.92 }))), ['warning']);
+  // ten seconds and more: the corridors of the whole picture hold (1-12 is 18.8 s)
+  assert.deepEqual(sev(sceneGates(m({ seconds: 10, median: 32.8 }), m({ seconds: 10 }))), ['error']);
+});
+
 test('a frozen picture never reaches the renderer; a little out of the corridor is a note', () => {
   assert.deepEqual(sev(sceneGates(m({ median: PICTURE_MOTION_RULES.median[0] * PICTURE_MOTION_RULES.deadLow - 0.1 }), m({}))), ['error']);
   assert.deepEqual(sev(sceneGates(m({ median: 14 }), m({}))), ['warning']);

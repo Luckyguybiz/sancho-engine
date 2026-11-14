@@ -163,6 +163,9 @@ export const PICTURE_MOTION_RULES = {
   longestStand: 0.3,
   /** far outside: never drawn (twice the top of the corridor: the restless v3 at 32.8; half its floor: frozen) */
   deadHigh: 2, deadLow: 0.5,
+  /** a shorter span (a draft of a few shots) is the median of those shots, not of the picture: far outside is a note
+   *  (desktop 15 Nov: the hook 1-2 alone, 2.9 s, at 55.5; the whole 1-12 at 8.7) */
+  minSpan: 10,
 };
 
 /** 1.2 before the render: the heroes' motion against the corridors; restless or frozen far outside is an error */
@@ -171,7 +174,9 @@ export function sceneGates(picture: SceneMotionMeasure, heroes: SceneMotionMeasu
   const add = (severity: 'error' | 'warning', text: string) => out.push({ gate: 'scene-motion', requirement: '1.2', severity, text });
   const top = [...picture.perShot].sort((a, b) => b.median - a.median).slice(0, 3).map((p) => `${p.label} ${p.median}`).join(', ');
   const [m0, m1] = R.median;
-  if (picture.median > R.deadHigh * m1) add('error', `мельтешение: движение картинки ${picture.median} при коридоре от ${m0} до ${m1} (больше ${R.deadHigh} раз), сильнее всего планы ${top}`);
+  const short = picture.seconds < R.minSpan;
+  if (short && (picture.median < m0 || picture.median > m1)) add('warning', `движение картинки ${picture.median} вне коридора от ${m0} до ${m1}, отрезок ${picture.seconds.toFixed(1).replace('.', ',')} с короче ${R.minSpan} с: коридор целой картинки здесь только замечание (планы ${top})`);
+  else if (picture.median > R.deadHigh * m1) add('error', `мельтешение: движение картинки ${picture.median} при коридоре от ${m0} до ${m1} (больше ${R.deadHigh} раз), сильнее всего планы ${top}`);
   else if (picture.median < R.deadLow * m0) add('error', `герои и камера застыли: движение картинки ${picture.median} при коридоре от ${m0} до ${m1}`);
   else if (picture.median < m0 || picture.median > m1) add('warning', `движение картинки ${picture.median} вне коридора от ${m0} до ${m1} (планы ${top})`);
   if (picture.p90 < R.p90[0] || picture.p90 > R.p90[1]) add('warning', `события движения ${picture.p90} вне коридора от ${R.p90[0]} до ${R.p90[1]}`);
