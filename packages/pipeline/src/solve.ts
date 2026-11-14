@@ -20,21 +20,31 @@ export interface HeroChange { shot: number; from: string; to: string }
 export interface Solved { heroes: HeroChange[]; staging: StagingMove[]; cameras: CameraChoice[]; anchors: { shot: number; anchor: string }[] }
 /** a shot that did not pass in its budget: how many findings it kept (-1: the episode's time ran out before it), whether
  *  the time ran out, how long it took */
-export interface Unsolved { shot: number; findings: number; timedOut: boolean; ms: number }
-export interface SolvedVersion extends Solved { key: string; at: string; seconds: number; workers: number; shots: ResolvedShot[]; unsolved: Unsolved[]; ms: { shot: number; ms: number }[] }
+/** a shot that still has findings: timedOut when its units (or the fuse) ran out before a camera passed */
+export interface Unsolved { shot: number; findings: number; timedOut: boolean; ms: number; units: number }
+export interface SolvedVersion extends Solved { key: string; at: string; seconds: number; workers: number; shots: ResolvedShot[]; unsolved: Unsolved[]; ms: { shot: number; ms: number; units: number }[]; fuse: number }
 
-/** a second a shot, twenty seconds the episode, on this Mac (coordinator, 14 Nov) */
-export const SOLVE_BUDGET = { shotMs: 1000, totalMs: 20000 };
-/** a search stops this share into its shot's budget: the try under way when the clock runs out still has to finish */
-export const SOLVE_CLOCK_SHARE = 0.6;
+/**
+ * The budget is work, not time (coordinator, 14 Nov: a test of wall time went red whenever the machine was busy): a shot
+ * gets shotUnits units (a coarse try 1, a full measure 3), the episode episodeUnits shared out before the start, so the
+ * solution does not depend on the machine or the order of the threads. shotMs and totalMs are the times the units are
+ * calibrated to (a second a shot, twenty seconds the episode on this Mac, checked by `npm run perf`); while working they
+ * are only fuses against a stall: a shot is cut at SOLVE_FUSE times its second, the episode stops taking shots at 85% of
+ * its twenty seconds. A shot cut by a fuse is counted in the version (fuse) and in the report.
+ */
+export const SOLVE_BUDGET = { shotUnits: 150, episodeUnits: 12150, shotMs: 1000, totalMs: 20000 };
+/** a shot's fuse fires at this many times its second: a stall, not a busy machine (a load of 2.8 gave 1.9 s at most) */
+export const SOLVE_FUSE = 4;
+/** the units a shot of an episode of n shots gets */
+export const unitsPerShot = (n: number) => Math.min(SOLVE_BUDGET.shotUnits, Math.floor(SOLVE_BUDGET.episodeUnits / Math.max(1, n)));
 
-const late = (c: Clock) => performance.now() > c.end;
+const late = (c: Clock) => (c.left !== undefined && c.left <= 0) || performance.now() > c.end;
 
 /** findings of a plan shot, over both parts when it was split */
 const planFindings = (ctx: EvalContext, n: number, world: World, F: FrameRules) =>
   ctx.resolved.shots.filter((s) => s.n === n).reduce((m, s) => m + shotFindings(ctx, s, world, F).length, 0);
 
-export interface ShotSolution extends Solved { n: number; shots: ResolvedShot[]; findings: number; timedOut: boolean; ms: number }
+export interface ShotSolution extends Solved { n: number; shots: ResolvedShot[]; findings: number; timedOut: boolean; ms: number; units: number; fused: boolean }
 
 /**
  * Solve one plan shot in place (index si of ctx.resolved.shots): its hero by the rule, the staging around it, the camera
@@ -43,13 +53,15 @@ export interface ShotSolution extends Solved { n: number; shots: ResolvedShot[];
  */
 export function solveShot(ctx: EvalContext, world: World, F: FrameRules, si: number, clock: Clock): ShotSolution {
   const t0 = performance.now();
+  const units0 = clock.left ?? 0;
+  const done = () => ({ units: units0 - (clock.left ?? 0), fused: performance.now() > clock.end, ms: Math.round(performance.now() - t0) });
   const shots = ctx.resolved.shots;
   const s = shots[si];
   const n = (s.n ??= si + 1);
   // a shot the director placed exactly (solve: false) keeps every actor and its camera; it is only measured
   if ((s as { solve?: boolean }).solve === false) {
     const f = shotFindings(ctx, s, world, F, clock).length;
-    return { n, shots: [s], heroes: [], staging: [], cameras: [], anchors: [], findings: f, timedOut: late(clock), ms: Math.round(performance.now() - t0) };
+    return { n, shots: [s], heroes: [], staging: [], cameras: [], anchors: [], findings: f, timedOut: late(clock), ...done() };
   }
   const p = { on: s.cam.on, actors: structuredClone(s.actors), cam: structuredClone(s.cam) };
   const heroes: HeroChange[] = [];
@@ -65,15 +77,16 @@ export function solveShot(ctx: EvalContext, world: World, F: FrameRules, si: num
   let cameras = solveCameras(ctx, world, F, new Set([s]), clock, (_, f) => { left = f; });
   if (left < 0) left = planFindings(ctx, n, world, F);
   const anchors: Solved['anchors'] = [];
-  // another layout costs a staging and a full measure before its search: only with a third of a second left
-  const roomy = () => clock.end - performance.now() > 330;
+  // another layout costs a staging and a full measure before its search: only with a third of the shot's units left
+  // (and the fuse far)
+  const roomy = () => (clock.left === undefined || clock.left > units0 / 3) && clock.end - performance.now() > 330;
   if (left && shots.includes(s) && isGroupShot({ ...s, cam: p.cam } as ResolvedShot) && roomy()) {
     // the hero's own layout, kept unless another passes
     const first = { actors: structuredClone(s.actors), cam: structuredClone(s.cam), staging, cameras };
     const used = s.cam.on;
     const plan0 = { ...s, actors: structuredClone(p.actors), cam: { ...p.cam } } as ResolvedShot;
     const others = [...heroesOf(plan0, evaluate(ctx, (s.t0 + s.t1) / 2)), p.on].filter((a, i, all) => a !== used && all.indexOf(a) === i);
-    let done = false;
+    let passed = false;
     for (const a of others) {
       if (!roomy()) break;
       s.actors = structuredClone(p.actors);
@@ -81,12 +94,12 @@ export function solveShot(ctx: EvalContext, world: World, F: FrameRules, si: num
       const moves = solveStaging(ctx, world, undefined, new Set([s]), clock);
       let f = -1;
       const cams = solveCameras(ctx, world, F, new Set([s]), clock, (_, x) => { f = x; });
-      if (f === 0) { staging = moves; cameras = cams; anchors.push({ shot: n, anchor: a }); done = true; left = 0; break; }
+      if (f === 0) { staging = moves; cameras = cams; anchors.push({ shot: n, anchor: a }); passed = true; left = 0; break; }
       // a split leaves its parts only when both pass, so a failed try left the shot whole
     }
-    if (!done) { s.actors = first.actors; s.cam = first.cam; staging = first.staging; cameras = first.cameras; }
+    if (!passed) { s.actors = first.actors; s.cam = first.cam; staging = first.staging; cameras = first.cameras; }
   }
-  return { n, shots: shots.filter((x) => x.n === n), heroes, staging, cameras, anchors, findings: left, timedOut: late(clock), ms: Math.round(performance.now() - t0) };
+  return { n, shots: shots.filter((x) => x.n === n), heroes, staging, cameras, anchors, findings: left, timedOut: late(clock), ...done() };
 }
 
 const merge = (all: ShotSolution[]): Solved => ({
@@ -96,14 +109,18 @@ const merge = (all: ShotSolution[]): Solved => ({
   anchors: all.flatMap((r) => r.anchors),
 });
 
-/** solve every shot in one thread, each within its budget (tests and short plans) */
-export function solvePlan(ctx: EvalContext, world: World, F: FrameRules, o: { shotMs?: number; totalMs?: number } = {}): Solved & { unsolved: Unsolved[] } {
+/**
+ * Solve every shot in one thread: the reference solve of the tests (what the rules can reach), with no budget unless one
+ * is given; the solve stage (solveEpisode) gives every shot its units.
+ */
+export function solvePlan(ctx: EvalContext, world: World, F: FrameRules, o: { units?: number; shotMs?: number; totalMs?: number } = {}): Solved & { unsolved: Unsolved[] } {
   const shots = ctx.resolved.shots;
   shots.forEach((s, i) => { if (s.n === undefined) s.n = i + 1; });
   const end = performance.now() + (o.totalMs ?? Infinity);
+  const units = o.units;
   const all: ShotSolution[] = [];
-  for (const s of [...shots]) all.push(solveShot(ctx, world, F, shots.indexOf(s), { end: Math.min(performance.now() + (o.shotMs ?? Infinity) * SOLVE_CLOCK_SHARE, end) }));
-  return { ...merge(all), unsolved: all.filter((r) => r.findings).map((r) => ({ shot: r.n, findings: r.findings, timedOut: r.timedOut, ms: r.ms })) };
+  for (const s of [...shots]) all.push(solveShot(ctx, world, F, shots.indexOf(s), { end: Math.min(performance.now() + (o.shotMs ?? Infinity) * SOLVE_FUSE, end), left: units }));
+  return { ...merge(all), unsolved: all.filter((r) => r.findings).map((r) => ({ shot: r.n, findings: r.findings, timedOut: r.timedOut, ms: r.ms, units: r.units })) };
 }
 
 // ------------------------------------------------------------------ the solved version of an episode
@@ -156,7 +173,11 @@ export interface SolveOptions {
   workers?: number; force?: boolean; place?: string;
   /** only these plan shots (a quick look at a few shots): the others stay as resolved and no version is written */
   only?: number[];
-  onShot?: (r: { n: number; ms: number; findings: number; timedOut: boolean; done: number; of: number }) => void;
+  /** false: no wall clock at all (tests, a version that must not depend on the machine); the units still bound the work */
+  fuse?: boolean;
+  /** units a shot instead of the budget's (a test of the listing): no version is read or written */
+  units?: number;
+  onShot?: (r: { n: number; ms: number; units: number; fused: boolean; findings: number; timedOut: boolean; done: number; of: number }) => void;
 }
 
 /**
@@ -165,7 +186,7 @@ export interface SolveOptions {
  */
 export async function solveEpisode(ctx: EvalContext, F: FrameRules, dir: string, o: SolveOptions = {}): Promise<SolvedVersion & { cached: boolean; file: string }> {
   const key = solveKey(ctx, F);
-  if (!o.force) { const v = readSolved(ctx, F, dir); if (v) return { ...v, cached: true, file: fileOf(dir, key) }; }
+  if (!o.force && o.units === undefined) { const v = readSolved(ctx, F, dir); if (v) return { ...v, cached: true, file: fileOf(dir, key) }; }
   const t0 = performance.now();
   const base = ctx.resolved.shots;
   base.forEach((s, i) => { if (s.n === undefined) s.n = i + 1; });
@@ -175,8 +196,9 @@ export async function solveEpisode(ctx: EvalContext, F: FrameRules, dir: string,
   // a busy machine left shots unreached: load average 145 gave 2 threads and 21 of 81 shots not solved)
   const W = Math.max(1, Math.min(o.workers ?? os.availableParallelism() - 1, 8, todo.length));
   // the shots stop being taken at 85% of the episode's time: the threads still finish the ones under way
-  const deadline = Date.now() + SOLVE_BUDGET.totalMs * 0.85;
-  const payload = { ctx: { episode: ctx.episode, resolved: { ...ctx.resolved, shots: base }, poses: ctx.poses, rigs: ctx.rigs, frame: ctx.frame, light: ctx.light, whProps: ctx.whProps }, F, place: o.place ?? 'hub-v003', shotMs: SOLVE_BUDGET.shotMs, deadline };
+  const fuse = o.fuse !== false;
+  const deadline = fuse ? Date.now() + SOLVE_BUDGET.totalMs * 0.85 : Infinity;
+  const payload = { ctx: { episode: ctx.episode, resolved: { ...ctx.resolved, shots: base }, poses: ctx.poses, rigs: ctx.rigs, frame: ctx.frame, light: ctx.light, whProps: ctx.whProps }, F, place: o.place ?? 'hub-v003', shotMs: fuse ? SOLVE_BUDGET.shotMs : Infinity, deadline, units: o.units ?? unitsPerShot(n) };
   const results: (ShotSolution | null)[] = new Array(n).fill(null);
   let next = 0, done = 0;
   await new Promise<void>((resolve, reject) => {
@@ -188,7 +210,7 @@ export async function solveEpisode(ctx: EvalContext, F: FrameRules, dir: string,
         if (m.error) { reject(new Error(`solve worker: ${m.error}`)); return; }
         if (m.r && m.si !== undefined) {
           results[m.si] = m.r; done++;
-          o.onShot?.({ n: m.r.n, ms: m.r.ms, findings: m.r.findings, timedOut: m.r.timedOut, done, of: todo.length });
+          o.onShot?.({ n: m.r.n, ms: m.r.ms, units: m.r.units, fused: m.r.fused, findings: m.r.findings, timedOut: m.r.timedOut, done, of: todo.length });
         }
         give();
       });
@@ -196,10 +218,12 @@ export async function solveEpisode(ctx: EvalContext, F: FrameRules, dir: string,
       worker.on('exit', () => { if (--live === 0) resolve(); });
     }
   });
-  const all = results.map((r, i) => r ?? { n: base[i].n as number, shots: [base[i]], heroes: [], staging: [], cameras: [], anchors: [], findings: todo.includes(i) ? -1 : 0, timedOut: todo.includes(i), ms: 0 });
+  const all = results.map((r, i) => r ?? { n: base[i].n as number, shots: [base[i]], heroes: [], staging: [], cameras: [], anchors: [], findings: todo.includes(i) ? -1 : 0, timedOut: todo.includes(i), ms: 0, units: 0, fused: todo.includes(i) });
   ctx.resolved.shots = all.flatMap((r) => r.shots);
   const v: SolvedVersion = { key, at: new Date().toISOString(), seconds: +((performance.now() - t0) / 1000).toFixed(2), workers: W, shots: ctx.resolved.shots, ...merge(all),
-    unsolved: all.filter((r) => r.findings).map((r) => ({ shot: r.n, findings: r.findings, timedOut: r.timedOut, ms: r.ms })), ms: all.map((r) => ({ shot: r.n, ms: r.ms })) };
-  // a look at a few shots is not a version of the episode
-  return { ...v, cached: false, file: o.only?.length ? '(не записано: решены только выбранные планы)' : writeSolved(dir, v) };
+    unsolved: all.filter((r) => r.findings).map((r) => ({ shot: r.n, findings: r.findings, timedOut: r.timedOut, ms: r.ms, units: r.units })), ms: all.map((r) => ({ shot: r.n, ms: r.ms, units: r.units })),
+    fuse: all.filter((r) => r.fused).length };
+  // a look at a few shots (or another budget) is not a version of the episode
+  const partial = o.only?.length ? '(не записано: решены только выбранные планы)' : o.units !== undefined ? '(не записано: другой бюджет)' : '';
+  return { ...v, cached: false, file: partial || writeSolved(dir, v) };
 }

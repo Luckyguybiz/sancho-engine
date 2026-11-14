@@ -14,6 +14,7 @@
   "scripts": {
     "test": "node --test \"packages/*/test/**/*.test.ts\" \"packages/backends/*/test/**/*.test.ts\" \"tests/**/*.test.ts\"",
     "typecheck": "tsc -p . --noEmit",
+    "perf": "node --no-warnings tests/perf/solve-time.ts",
     "assets:hook": "node --no-warnings packages/assets/src/cli-build.ts --dump .cache/dumps/hook-v18 --out .cache/library --zone hub-v003-hook --set hook-v18 --char Lund=dad",
     "render:compare": "node --no-warnings packages/render/src/node/compare.ts",
     "desktop": "node --no-warnings packages/desktop/tools/run.ts",

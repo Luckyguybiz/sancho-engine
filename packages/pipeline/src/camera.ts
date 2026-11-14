@@ -23,17 +23,26 @@ const DOLLY = Array.from({ length: 30 }, (_, i) => +(0.98 - i * 0.02).toFixed(2)
 const BUDGET = 700;
 
 type Cam = ResolvedShot['cam'];
-/** the time a shot may take (performance.now() milliseconds): every search stops at it and keeps the best camera so far */
-export interface Clock { end: number }
+/**
+ * A shot's budget (coordinator, 14 Nov): `left` units of work, a coarse try costing 1 and a full measure 3, so the
+ * solution is the same whatever the machine is doing; a try is started only when its units are left, so a shot never
+ * spends more than it was given. `end` (performance.now() ms) is only a fuse against a stall: every search stops at it
+ * and keeps the best camera so far.
+ */
+export interface Clock { end: number; left?: number }
 const NO_LIMIT: Clock = { end: Infinity };
-const late = (c: Clock) => performance.now() > c.end;
+const late = (c: Clock) => (c.left !== undefined && c.left <= 0) || performance.now() > c.end;
+const spend = (c: Clock, units: number) => { if (c.left !== undefined) c.left -= units; };
+/** the fuse alone: a try already paid for runs to its end unless the machine stalls */
+const fused = (c: Clock) => performance.now() > c.end;
 
 /** error findings of one shot (frame and world gates, without 4.6 which the staging solver owns) */
 export function shotFindings(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, clock: Clock = NO_LIMIT): GateFinding[] {
   const out: GateFinding[] = [];
   const ms: WorldMeasure[] = [];
+  spend(clock, 3);
   for (const t of sampleTimes(s)) {
-    if (late(clock)) break; // the shot's time is out: what was measured so far
+    if (fused(clock)) break; // the fuse: what was measured so far
     const st = evaluate(ctx, t);
     const wm = worldMeasure(st, s, world, ctx.rigs, ctx.episode.cast);
     ms.push(wm);
@@ -55,14 +64,17 @@ const COARSE_RULES: WorldRules = { ...WORLD_RULES, view: { ...WORLD_RULES.view, 
  */
 function score(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, wholeGroup: boolean, cap = Infinity, coarse = false, clock: Clock = NO_LIMIT): number {
   const times = coarse ? sampleTimes(s).slice(0, 3) : sampleTimes(s);
+  const cost = coarse ? 1 : 3;
+  if (late(clock) || (clock.left !== undefined && clock.left < cost)) return cap;
+  spend(clock, cost);
   const states: ReturnType<typeof evaluate>[] = [];
   // the clock is looked at between the samples too: a try under way when the shot's time runs out is dropped
-  for (const t of times) { if (late(clock)) return cap; states.push(evaluate(ctx, t)); }
-  if (late(clock)) return cap;
+  for (const t of times) { if (fused(clock)) return cap; states.push(evaluate(ctx, t)); }
+  if (fused(clock)) return cap;
   const err = (fs: GateFinding[]) => fs.filter((f) => f.severity === 'error' && f.requirement !== '4.6').length;
   let n = 0, groupOut = false;
   for (const st of states) {
-    if (late(clock)) return cap;
+    if (fused(clock)) return cap;
     const m = measure(st, s, ctx.rigs, ctx.episode.cast);
     n += err(judge(m, s, F));
     if (wholeGroup && !groupOut) for (const b of [m.head, ...m.others.map((o) => o.head)]) if (!b[4] || b[0] < 0 || b[2] > 1 || b[1] < 0 || b[3] > 1) groupOut = true;
@@ -71,7 +83,7 @@ function score(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, w
   if (groupOut) { n++; if (n >= cap) return n; }
   const ms: WorldMeasure[] = [];
   for (const st of states) {
-    if (late(clock)) return cap;
+    if (fused(clock)) return cap;
     const wm = worldMeasure(st, s, world, ctx.rigs, ctx.episode.cast, coarse ? COARSE_RULES : WORLD_RULES);
     ms.push(wm);
     n += err(judgeWorld(wm, s));

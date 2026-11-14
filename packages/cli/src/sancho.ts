@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluate, shotLabel } from '@sancho/core';
-import { loadEpisode, loadFaces, build, runGates, finishDraft, loadScriptEpisode, scriptStageGates, exportReference, loadConfig, doctor, solveEpisode, parseScriptId, initVariantPlan, type Loaded } from '@sancho/pipeline';
+import { loadEpisode, loadFaces, build, runGates, finishDraft, loadScriptEpisode, scriptStageGates, exportReference, loadConfig, doctor, solveEpisode, unitsPerShot, SOLVE_BUDGET, parseScriptId, initVariantPlan, type Loaded } from '@sancho/pipeline';
 import type { FrameRules } from '@sancho/gates';
 import type { GateFinding } from '@sancho/schema';
 import { bake, type BakedHeader } from '@sancho/backend-studio';
@@ -41,10 +41,15 @@ function printGroups(findings: GateFinding[]) {
 async function solveStage(L: Loaded, o: { force?: boolean; quiet?: boolean; only?: number[] } = {}) {
   const F = L.rules.frame as unknown as FrameRules;
   const t0 = performance.now();
-  const v = await solveEpisode(L.ctx, F, L.solveDir, { force: o.force, only: o.only, onShot: o.quiet ? undefined : (r) => process.stderr.write(`решение ${String(r.done).padStart(3)}/${r.of} план ${String(r.n).padStart(3)}: ${fmt(r.ms / 1000, 2)} с${r.findings ? `, находок ${r.findings}${r.timedOut ? ', бюджет вышел' : ''}` : ''}\n`) });
+  const per = unitsPerShot(L.ctx.resolved.shots.length);
+  const v = await solveEpisode(L.ctx, F, L.solveDir, { force: o.force, only: o.only, onShot: o.quiet ? undefined : (r) => process.stderr.write(`решение ${String(r.done).padStart(3)}/${r.of} план ${String(r.n).padStart(3)}: ${String(r.units).padStart(3)} из ${per} проб, ${fmt(r.ms / 1000, 2)} с${r.fused ? ', сработал предохранитель' : ''}${r.findings ? `, находок ${r.findings}${r.timedOut ? ', бюджет вышел' : ''}` : ''}\n`) });
   Object.assign(L, { solved: v, staging: v.staging, cameras: v.cameras, heroes: v.heroes, anchors: v.anchors });
   const un = v.unsolved.length ? `, не решено ${v.unsolved.length}: ${v.unsolved.map((u) => `${u.shot}${u.timedOut ? '*' : ''}`).join(', ')} (* бюджет вышел)` : '';
-  console.log(v.cached ? `решение: из версии ${path.basename(v.file)} (${fmt((performance.now() - t0) / 1000, 1)} с)` : `решение: ${o.only?.length ? `${o.only.length} планов из ${L.ctx.resolved.shots.length}` : `${v.shots.length} планов`} за ${fmt(v.seconds, 1)} с, потоков ${v.workers}${un} -> ${path.basename(v.file)}`);
+  // the wall clock is a fuse only: the report says when it fired (that solution depends on the machine's load)
+  const spent = (v.ms ?? []).reduce((a, m) => a + (m.units ?? 0), 0);
+  const fuse = v.fuse ? `, предохранитель сработал в ${v.fuse} планах (решение зависит от загрузки машины)` : '';
+  const wall = !v.cached && v.seconds > SOLVE_BUDGET.totalMs / 1000 ? `, дольше ${SOLVE_BUDGET.totalMs / 1000} с` : '';
+  console.log(v.cached ? `решение: из версии ${path.basename(v.file)} (${fmt((performance.now() - t0) / 1000, 1)} с)` : `решение: ${o.only?.length ? `${o.only.length} планов из ${L.ctx.resolved.shots.length}` : `${v.shots.length} планов`} за ${fmt(v.seconds, 1)} с${wall}, проб ${spent} (до ${per} на план), потоков ${v.workers}${fuse}${un} -> ${path.basename(v.file)}`);
   return v;
 }
 
@@ -83,7 +88,7 @@ async function main() {
   } else if (cmd === 'solve') {
     const L = load(a[0]);
     const v = await solveStage(L, { force: a.includes('--force') });
-    for (const u of v.unsolved) console.log(u.findings < 0 ? `  план ${u.shot}: время ролика вышло, план не решался` : `  план ${u.shot}: находок ${u.findings}, ${fmt(u.ms / 1000, 2)} с${u.timedOut ? ', бюджет вышел' : ''}`);
+    for (const u of v.unsolved) console.log(u.findings < 0 ? `  план ${u.shot}: время ролика вышло, план не решался` : `  план ${u.shot}: находок ${u.findings}, проб ${u.units ?? '?'}, ${fmt(u.ms / 1000, 2)} с${u.timedOut ? ', бюджет вышел' : ''}`);
     process.exitCode = 0;
   } else if (cmd === 'build') {
     const r = await build(a[0], { skipPicture: a.includes('--no-picture'), draft: a.includes('--draft') });
