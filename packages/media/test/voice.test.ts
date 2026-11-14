@@ -4,7 +4,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { assembleVoice, assertSpeed, ElevenLabs, generateTakes, StubVoice, takeKey, PLAN_DEFAULTS, type VoicePlan, type Take } from '../src/voice.ts';
 import { pace, pauseGates, pauseStats, classify } from '../src/pace.ts';
-import { wordsFromWhisperJson } from '../src/asr.ts';
+import fs from 'node:fs';
+import path from 'node:path';
+import { vendorDir } from '@sancho/platform';
+import { recognize, wordsFromWhisperJson } from '../src/asr.ts';
+import { systemTools } from '../src/tools.ts';
 import { SR } from '../src/audio.ts';
 
 const plan = (over: Partial<VoicePlan> = {}): VoicePlan => ({
@@ -115,4 +119,13 @@ test('whisper.cpp JSON: one word per segment with probability, or words from tok
     { text: ' They', p: 0.9, offsets: { from: 0, to: 200 } }, { text: '\'re', p: 0.8, offsets: { from: 200, to: 300 } },
     { text: ' loud', p: 0.95, offsets: { from: 350, to: 700 } }, { text: '.', p: 0.99, offsets: { from: 700, to: 720 } }, { text: '[_TT_45]', p: 1, offsets: { from: 900, to: 900 } }] }] };
   assert.deepEqual(wordsFromWhisperJson(tokens), [{ word: 'They\'re', start: 0, end: 0.3, p: 0.8 }, { word: 'loud.', start: 0.35, end: 0.72, p: 0.95 }]);
+});
+
+test('whisper.cpp from the bundle hears the bundled sample word by word, times in order', { skip: (() => { const t = systemTools(); return t.has('whisper') && t.whisperModel && fs.existsSync(path.join(vendorDir(), 'samples', 'jfk.wav')) ? false : 'нет whisper.cpp, модели или образца'; })() }, () => {
+  const r = recognize(systemTools(), path.join(vendorDir(), 'samples', 'jfk.wav'), { threads: 2 });
+  const text = r.words.map((w) => w.word.toLowerCase().replace(/[^a-z]/g, '')).join(' ');
+  assert.match(text, /ask not what your country can do for you/);
+  assert.ok(r.words.length >= 20 && r.words.length <= 26, `words ${r.words.length}`);
+  for (let i = 1; i < r.words.length; i++) assert.ok(r.words[i].start >= r.words[i - 1].start && r.words[i].end >= r.words[i].start, `word ${i}`);
+  assert.ok(r.words.every((w) => w.p === undefined || (w.p > 0 && w.p <= 1)));
 });
