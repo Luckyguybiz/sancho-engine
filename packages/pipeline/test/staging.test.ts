@@ -39,6 +39,8 @@ test('the Price plan passes 4.6, 5.1, 5.5 and 5.6 after the staging solver, with
   assert.ok(before > 20, `before the solver: ${before} pass-through findings`);
   assert.ok(moves.length > 0);
   for (const r of ['4.6', '5.1', '5.5', '5.6']) assert.deepEqual(after.filter((f) => f.requirement === r).map((f) => `${f.shot} ${f.text}`), [], `requirement ${r}`);
+  // and nothing else of the frame and world gates either (5.2, 5.3, 5.4 with the cheat to the lens, 5.7)
+  assert.deepEqual(after.map((f) => `${f.requirement} ${f.shot} ${f.text}`), []);
 });
 
 test('no body part goes under the floor on any frame', () => {

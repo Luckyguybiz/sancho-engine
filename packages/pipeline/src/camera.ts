@@ -8,7 +8,10 @@ import { measure, judge, worldMeasure, judgeWorld, sampleTimes, type World, type
 export interface CameraChoice { shot: number; az: number; dist: number; rig: string; before: number; after: number }
 
 const AZ = [0, 20, -20, 40, -40, 60, -60];
-const DIST = [1, 1.25, 0.85, 1.5];
+const DIST = [1, 1.25, 0.85, 1.5, 0.7];
+/** other rigs a shot may fall back to, in order: a giant reads from below (4.5), a top view of one actor on the floor
+ *  becomes a wide shot with the place in it (5.6), a face too big becomes a medium (5.2) */
+const FALLBACK: Record<string, string[]> = { high: ['wide'], top: ['high', 'wide'], face: ['close', 'medium'], close: ['medium'] };
 
 /** error findings of one shot (frame and world gates, without 4.6 which the staging solver owns) */
 export function shotFindings(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules): GateFinding[] {
@@ -28,7 +31,8 @@ export function solveCameras(ctx: EvalContext, world: World, F: FrameRules): Cam
     if (!base) return;
     const cam0 = { ...s.cam };
     const scale = ctx.episode.cast[s.cam.on]?.scale ?? 1;
-    const rigs = scale > 1.5 ? [cam0.rig as string, ...['low', 'worm'].filter((r) => r !== cam0.rig)] : [cam0.rig as string];
+    const own = cam0.rig as string;
+    const rigs = [own, ...(scale > 1.5 ? ['low', 'worm'] : FALLBACK[own] ?? [])].filter((r, i, a) => a.indexOf(r) === i);
     let best = { az: (cam0.az as number) ?? 0, dist: (cam0.dist as number) ?? 1, rig: cam0.rig as string, n: base, rank: 0 };
     let rank = 0;
     search: for (const rig of rigs) for (const dist of DIST) for (const daz of AZ) {

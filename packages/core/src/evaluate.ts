@@ -239,7 +239,42 @@ export function shotIndexAt(shots: ResolvedShot[], t: number): number {
  *  gets its own */
 const punchSides = new WeakMap<object, number>();
 
+/** the turn of a head from the lens on the ground plane, degrees (as the frame gate 5.4 measures it) */
+function headTurn(st: SceneState, who: string): { turn: number; sign: number } {
+  const a = st.actors.find((x) => x.id === who && x.visible && x.parts?.Head);
+  if (!a) return { turn: 0, sign: 0 };
+  const hc = a.parts!.Head as CFrame;
+  const look: Vec3 = [-hc[5], -hc[8], -hc[11]];
+  const to: Vec3 = [st.camera.cf[0] - hc[0], 0, st.camera.cf[2] - hc[2]];
+  const lf = Math.hypot(look[0], look[2]), lt = Math.hypot(to[0], to[2]);
+  if (Math.abs(look[1]) > 0.6 || lf < 1e-6 || lt < 1e-6) return { turn: 0, sign: 0 };
+  const cosA = (look[0] * to[0] + look[2] * to[2]) / (lf * lt);
+  const crossY = look[2] * to[0] - look[0] * to[2]; // > 0: the lens is to the head's left (a positive yaw turns it there)
+  return { turn: (Math.acos(Math.max(-1, Math.min(1, cosA))) * 180) / Math.PI, sign: crossY > 0 ? 1 : -1 };
+}
+
+/** The frame at time t. Off ctx.compat, the camera subject "cheats" to the lens like an actor on a set: when its face
+ *  turns more than 30 degrees from the camera (a look off screen, a camera orbiting from the side), the neck and then the
+ *  torso turn it back to 30 (gate 5.4 allows 35). */
 export function evaluate(ctx: EvalContext, t: number): SceneState {
+  const st = evaluateRaw(ctx, t, 0);
+  if (ctx.compat) return st;
+  const subj = ctx.resolved.shots[Number(st.shot) - 1]?.cam.on;
+  const { turn, sign } = headTurn(st, subj);
+  const limit = 30;
+  if (turn <= limit) return st;
+  let cheat = sign * (turn - limit);
+  for (let i = 0; i < 2; i++) {
+    const st2 = evaluateRaw(ctx, t, cheat);
+    const r = headTurn(st2, subj);
+    if (r.turn <= limit + 0.5) return st2;
+    cheat += r.sign * (r.turn - limit);
+    if (i === 1) return headTurn(evaluateRaw(ctx, t, cheat), subj).turn < r.turn ? evaluateRaw(ctx, t, cheat) : st2;
+  }
+  return st;
+}
+
+function evaluateRaw(ctx: EvalContext, t: number, cheat: number): SceneState {
   const { episode: ep, resolved, poses, frame: Fz } = ctx;
   const shots = resolved.shots;
   const si = shotIndexAt(shots, t);
@@ -325,6 +360,13 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
     }
     const neckAdd = (spec as { neck?: number[] }).neck;
     if (neckAdd) { const q = mix(pose, pose, 0); for (let i = 0; i < 3; i++) q.neck[i] += neckAdd[i] ?? 0; pose = q; }
+    if (cheat && name === s.cam.on) {
+      // the cheat to the lens: the neck turns up to 50 degrees more, the torso takes the rest
+      const q = mix(pose, pose, 0);
+      const neckPart = Math.max(-50, Math.min(50, cheat));
+      q.neck[1] += neckPart; q.torso[1] += cheat - neckPart;
+      pose = q;
+    }
     // the drop of a sitting or kneeling pose blends with the pose (ShotRig switched it at once: the body fell 1.25 studs in a frame)
     const dropOf = (n?: string) => ((poses[n ?? 'rest']?.drop as number) || 0);
     let drop = dropOf(spec.pose);
@@ -522,32 +564,55 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
     const floorY = (sat[1] ?? 0) + 0.3 * k;
     const limit = Fz.top + 0.02;
     const lowRig = c.rig === 'low' || c.rig === 'worm' || c.rig === 'high' || c.rig === 'top';
-    const fitVertical = () => { for (let it = 0; it < 4; it++) {
-      let worst = Infinity, depth = 1, tanH = 1;
-      let need = 0;
-      for (const mm of [0, 0.5, 1]) {
-        const [e1, l1, f1] = moved(eye, look, fov, mm);
+    const measureV = (): { need: number; depth: number; tanH: number; valid: number } => {
+      let need = 0, depth = 1, tanH = 1, valid = 0;
+      // the punch from its word on (often the first word of the shot): the same cut-in as the frame, with its side
+      const pm = c.punch && c.punch_t !== undefined ? clamp(c.punch_t / dur, 0, 1) : 2;
+      let side: number | undefined;
+      if (pm <= 1 && c.punch_cut) { const [pe, pl, pf] = moved(eye, look, fov, pm); side = punchCut(pe, pl, pf)[3]; }
+      for (const mm of [0, 0.5, 1, ...(pm <= 1 ? [pm] : [])]) {
+        let [e1, l1, f1] = moved(eye, look, fov, mm);
+        if (mm >= pm - 1e-9) {
+          if (c.punch_cut) [e1, l1, f1] = punchCut(e1, l1, f1, side);
+          else f1 = f1 * (1 - (c.punch ?? 0));
+        }
         const e: Vec3 = e1[1] < floorY ? [e1[0], floorY, e1[2]] : e1;
-        // the punch narrows the lens from its word on (often the first word of the shot)
         const at = mm * dur;
-        const punched = c.punch && c.punch_t !== undefined && at >= c.punch_t - 0.05;
-        const fv = punched ? f1 * (1 - (c.punch ?? 0)) : f1;
+        const fv = f1;
         const fwd = unit(sub(l1, e)), rv = unit(cross(fwd, UP)), upv = cross(rv, fwd);
-        const q = sub(P, e), z = dot(q, fwd);
+        // the highest of the head box corners as the gates measure it (seen from below the near top corner rises), or
+        // the tag's top
+        let q = sub(P, e), z = dot(q, fwd), yq = dot(q, upv) / Math.max(z, 1e-6);
+        for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+          const cq = sub(point(b.parts.Head, [sx * b.headSizeY * 0.625, b.headSizeY * 0.6, sz * b.headSizeY * 0.625]), e), cz = dot(cq, fwd);
+          if (cz > 0.1 && dot(cq, upv) / cz > yq) { q = cq; z = cz; yq = dot(cq, upv) / cz; }
+        }
         if (z <= 0.1) continue;
+        valid++;
         const th2 = Math.tan(rad(fv) / 2);
         // a little room for the shake on the key word (0.6 of its swing, at most 5% of the frame): a full swing lowered the
         // whole shot so far that heads under a price tag went under the captions; a tag keeps its own room above the head
         const shakeRoom = !tagText[subj] && c.shake && c.shake_t !== undefined && Math.abs(at - c.shake_t) < 0.6 ? Math.min((0.6 * c.shake * k) / (2 * z * th2), 0.05) : 0;
         const y = 0.5 - dot(q, upv) / (z * 2 * th2);
         const n = limit + shakeRoom - y;
-        if (n > need) { need = n; worst = y; depth = lowRig ? len(sub(l1, e)) : z; tanH = th2; }
+        if (n > need) { need = n; depth = lowRig ? len(sub(l1, e)) : z; tanH = th2; }
       }
-      if (need <= 0 || !Number.isFinite(worst)) break;
-      const d = (need + 0.004) * 2 * depth * tanH;
-      look = add(look, [0, d, 0]);
-      if (!lowRig) eye = add(eye, [0, d, 0]);
-    } };
+      return { need, depth, tanH, valid };
+    };
+    const fitVertical = () => {
+      // move the aim (and for an eye-level rig the lens) up until the head clears the line; a step that loses the head
+      // (a worm camera turned past it) or makes it worse is taken back and halved
+      let cur = measureV(), scale1 = 1;
+      for (let it = 0; it < 8 && cur.need > 0 && cur.valid > 0; it++) {
+        const d = (cur.need + 0.004) * 2 * cur.depth * cur.tanH * scale1;
+        const keep: [Vec3, Vec3] = [look, eye];
+        look = add(look, [0, d, 0]);
+        if (!lowRig) eye = add(eye, [0, d, 0]);
+        const next = measureV();
+        if (next.valid < cur.valid || next.need > cur.need) { [look, eye] = keep; scale1 *= 0.5; continue; }
+        cur = next;
+      }
+    };
     // across: the head and its tag stay between the left and right safe lines over the path (the sweep, the orbit and the
     // punch's side shift carried a head 0.6 of the width across and out on the right, 5.1 and 5.5)
     const tagW = tagText[subj] ? Math.max(1.4, 0.3 + 0.3 * (tagText[subj] as string).length) * k * (ep.cast[subj].tag_scale ?? 1) : 0;
