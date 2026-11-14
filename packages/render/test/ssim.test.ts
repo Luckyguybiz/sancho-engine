@@ -48,7 +48,7 @@ test('acceptance SSIM at 135 x 240: brick phase does not count, a moved silhouet
       const v = inBox ? 30 : brick;
       data.set([v, v, v], (y * W + x) * 3);
     }
-    return { width: W, height: H, channels: 3, data };
+    return { width: W, height: H, channels: 3, data } as Image;
   };
   const a = make(0, 300), shifted = make(3, 300), moved = make(0, 520);
   assert.equal(acceptanceSsim(a, a), 1);
