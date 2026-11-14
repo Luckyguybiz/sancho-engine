@@ -303,6 +303,7 @@ export function videoModel(ctx: EvalContext, t0: number, t1: number, R = VIDEO_M
     const stillAt = h.map((f) => !f.cut && !f.fx && f.act < (R.sceneActor * 108) / 30 && Math.hypot(f.dx, f.dy) < R.scenePx && f.spread - Math.hypot(f.dx, f.dy) < R.sceneSpread);
     Object.assign(trace, { px, jump: big, cut: h.map((f) => f.cut), still: stillAt, dx: h.map((f) => found(f)[0]), dy: h.map((f) => found(f)[1]), area: h.map((f) => f.area),
       cam: h.map((f) => [+f.dx.toFixed(2), +f.dy.toFixed(2)]), spread60: fr.map((f) => +f.spread.toFixed(2)), net60: fr.map((f) => +Math.hypot(f.dx, f.dy).toFixed(2)), cut60: fr.map((f) => f.cut),
+      cand30: h.map((f) => (f.cand ?? []).map((c) => c.map((x) => +x.toFixed(3)))),
       act30: h.map((f) => +f.act.toFixed(3)), net30: h.map((f) => +Math.hypot(f.dx, f.dy).toFixed(3)), spread30: h.map((f) => +f.spread.toFixed(3)) });
   }
   const hook = t0 <= 1e-6 && t1 >= R.hookSeconds ? shots.filter((s) => s.t0 < R.hookSeconds).length + big.filter((b, i) => b && px[i] >= R.cutPx && i / 30 < R.hookSeconds).length : null;
