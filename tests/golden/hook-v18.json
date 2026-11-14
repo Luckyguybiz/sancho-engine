@@ -23,11 +23,7 @@
   "SanchoBlack": "fonts/Montserrat-Black.ttf",
   "SanchoBold": "fonts/Montserrat-Bold.ttf"
  },
- "accept_note": "Три объединения домов в чанке выгрузки хука нарисованы коробкой: их сетка CSG зашифрована (CSGK), операндов в кэше Studio нет. Эталон SSIM снят с ними; любой другой пропуск останавливает тест (DEFECTS A4, D4).",
- "accept": [
-  "approx Workspace.City_v003.Suburban_House_2.Union",
-  "approx Workspace.City_v003.Suburban_House_4.Union",
-  "approx Workspace.City_v003.Suburban_House_6.Union"
- ],
+ "accept_note": "Пусто с 14 ноября 2026: три объединения домов чанка хука собраны из дерева CSG Studio (assets/csg.ts) и рисуются своей геометрией; любой пропуск останавливает тест (DEFECTS A4, D4).",
+ "accept": [],
  "min_note": "14 ноября 2026: материалы рисуются по граням детали в полную силу, как в Studio (кирпич, доски, черепица); узор не совпадает со Studio по фазе, и SSIM полного кадра упал с 0,906 / 0,895 / 0,888 до 0,879 / 0,878 / 0,873. Координатор снял SSIM 0,93 как приёмку (приёмка по ID-маскам, облику против Gneef и просмотру), SSIM остаётся числом для слежения; пороги стоят чуть ниже новых значений и ловят поломку рендера."
 }

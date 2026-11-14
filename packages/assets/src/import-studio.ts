@@ -241,6 +241,22 @@ if (import.meta.main) {
     }
     out.csg = res;
   }
+  if (arg('--accepted')) {
+    // approximations accepted by name with a reason (packages/assets/accepted-approximations.json): drawn as boxes,
+    // not a gap; anything else that is approximate stays a gap
+    const items = (JSON.parse(fs.readFileSync(arg('--accepted')!, 'utf8')) as { items: { path: string; reason: string }[] }).items;
+    const why = new Map(items.map((x) => [x.path, x.reason]));
+    const res: Record<string, number> = {};
+    const zd = path.join(lib, 'zones');
+    for (const f of fs.readdirSync(zd)) {
+      if (!/^hub-v003-[a-z0-9_-]+\.json$/.test(f) || f.endsWith('.lights.json')) continue;
+      const z = JSON.parse(fs.readFileSync(path.join(zd, f), 'utf8')) as ZoneChunk;
+      let n = 0;
+      for (const p of z.parts) if (p.path && why.has(p.path) && p.approx && !p.approx.startsWith('accepted') && p.approx !== 'union operand') { p.approx = `accepted: ${why.get(p.path)}`; n++; }
+      if (n) { fs.writeFileSync(path.join(zd, f), JSON.stringify(z)); res[f] = n; }
+    }
+    out.accepted = res;
+  }
   writeManifest(lib);
   console.log(JSON.stringify(out, null, 1));
 }

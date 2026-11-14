@@ -22,6 +22,8 @@ function library(): { dir: string; state: SceneState } {
   const extra: PartRecord[] = [
     { cls: 'MeshPart', shape: 'mesh', cf: [3, 1, -4, ...I] as unknown as PartRecord['cf'], size: [1, 1, 1], color: [200, 200, 200], material: 'Plastic', transparency: 0, reflectance: 0, castShadow: true, mesh: { id: 'rbxassetid://1', scale: [1, 1, 1], offset: [0, 0, 0] }, path: 'Workspace.T.Lost' },
     { cls: 'UnionOperation', shape: 'box', cf: [-3, 1, -4, ...I] as unknown as PartRecord['cf'], size: [2, 2, 2], color: [120, 80, 40], material: 'Wood', transparency: 0, reflectance: 0, castShadow: true, approx: 'union', mesh: { id: 'union:Workspace.T.Bench', scale: [1, 1, 1], offset: [0, 0, 0] }, path: 'Workspace.T.Bench' },
+    // an approximation accepted by name with its reason is drawn and is not a gap
+    { cls: 'UnionOperation', shape: 'box', cf: [-1, 1, -6, ...I] as unknown as PartRecord['cf'], size: [0.4, 0.2, 0.55], color: [160, 160, 160], material: 'Metal', transparency: 0, reflectance: 0, castShadow: true, approx: 'accepted: звено цепи качелей', path: 'Workspace.T.Link' },
   ];
   const z: ZoneChunk = { ...zone, parts: [...zone.parts, ...extra] };
   fs.mkdirSync(path.join(dir, 'zones'), { recursive: true });
@@ -53,6 +55,7 @@ test('a final frame that lacks assets stops with 4.2 and names every gap', { ski
       assert.ok(e instanceof MissingAssetsError, String(e));
       assert.match(e.message, /^4\.2: /);
       for (const k of ['mesh rbxassetid://1', 'union Workspace.T.Bench', 'mesh rbxasset://avatar/heads/head.mesh', 'face hero/fear', 'character ghost']) assert.ok(e.missing.includes(k), `нет ${k} в ${e.missing.join(', ')}`);
+      assert.ok(!e.missing.some((m) => m.includes('T.Link')), 'принятое приближение не пропуск');
       return true;
     });
     // an accepted gap is named exactly; the others still stop the frame

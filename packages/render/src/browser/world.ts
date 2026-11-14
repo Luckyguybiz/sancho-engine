@@ -299,6 +299,8 @@ export class World {
     const parts: PartRecord[] = [];
     for (const p of parts0) {
       const visible = p.transparency < 0.999;
+      // an approximation accepted by name with its reason (accepted-approximations.json): a box, not a gap
+      if (p.approx?.startsWith('accepted')) { parts.push(p); continue; }
       if (p.approx?.startsWith('union') && p.approx !== 'union operand') {
         if (p.mesh && (await this.lib.hasMesh(p.mesh.id))) { parts.push({ ...p, shape: 'mesh' }); continue; }
         if (visible) { gaps.add(`union ${p.path ?? p.mesh?.id ?? '?'}`); if (this.preview) { stand.push(p); continue; } }

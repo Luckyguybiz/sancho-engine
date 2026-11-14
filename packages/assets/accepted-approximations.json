@@ -1,0 +1,8 @@
+{
+ "_doc": "Детали, которые библиотека рисует приближённо, и почему это принято (решение координатора 14 ноября 2026). Импорт (`import-studio.ts --accepted`) помечает их approx «accepted: причина», рендер рисует их коробкой по размеру детали и не считает пропуском 4.2. Всё, чего нет в этом списке, остаётся пропуском. Пункт удаляется, как только деталь получает свою геометрию.",
+ "items": [
+  { "path": "Workspace.Hub.Zones.yard.Set.Playground.Playground.Swing Set.Swing1.Union", "reason": "звено цепи качелей 0,4 x 0,2 x 0,55 ст: Studio не разбирает это объединение (CSG -6)" },
+  { "path": "Workspace.Hub.Zones.yard.Set.Playground.Playground.Swing Set.Swing2.Union", "reason": "звено цепи качелей 0,4 x 0,2 x 0,55 ст: Studio не разбирает это объединение (CSG -6)" },
+  { "path": "Workspace.Hub.Zones.yard.Set.Playground.Playground.(DOESN'T WORK).Swing2.Union", "reason": "звено цепи качелей 0,4 x 0,2 x 0,55 ст: Studio не разбирает это объединение (CSG -6)" }
+ ]
+}
