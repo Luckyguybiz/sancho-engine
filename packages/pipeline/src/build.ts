@@ -15,7 +15,7 @@ import { captionGates, NEEDS_WORD, type FrameRules } from '@sancho/gates';
 import { finish, finishKey, mediaTools, readCues, recognize, type FinishInput } from '@sancho/media';
 import type { GateFinding } from '@sancho/schema';
 import type { ShotRange } from '@sancho/backend-own/video';
-import { REPO_ROOT, requireLibrary } from '@sancho/assets/library-dir';
+import { requireLibrary } from '@sancho/assets/library-dir';
 import { heavySlot } from '@sancho/platform';
 import { loadConfig, loadEpisode, type Loaded } from './load.ts';
 import { loadScriptEpisode, scriptStageGates, parseScriptId, type ScriptLoaded } from './script.ts';
@@ -120,10 +120,6 @@ export function segmentStates(L: Pick<Loaded, 'ctx'>, r: FrameRange): { id: stri
   });
 }
 
-/** the segment cache shared by every tool that draws with the own renderer (render-episode, the build): SANCHO_SEGMENTS
- *  (the installed program points it into its working folder), else .cache/segments of the code's tree, as backend-own */
-export const segmentsDir = () => (process.env.SANCHO_SEGMENTS ? path.resolve(process.env.SANCHO_SEGMENTS) : path.join(REPO_ROOT, '.cache', 'segments'));
-
 /** the finish input of a range: the caption words and the voice of its frames, the episode's sound and look */
 export function finishInput(L: Loaded, r: FrameRange, picture: string, root: string, o: { draft: boolean }): FinishInput {
   const ep = L.ctx.episode;
@@ -193,7 +189,9 @@ export async function build(id: string, o: BuildOptions = {}): Promise<BuildResu
   let picture = '';
   let drawn: string[] = [], cachedShots: string[] = [];
   try {
-    const { renderVideo } = await import('@sancho/backend-own/video');
+    // the segment cache is backend-own's (segmentsDir: SANCHO_SEGMENTS, else .cache/segments of the tree), shared with
+    // render-episode, so segments either draws are the same entries
+    const { renderVideo, segmentsDir } = await import('@sancho/backend-own/video');
     const tmp = path.join(dir, `picture-${tag}.tmp-${process.pid}.mp4`);
     const res = await renderVideo({
       library: requireLibrary(), hide: ep.hide, frames: job.frames, fps: job.fps, state: job.state, shots: job.shots, out: tmp,
