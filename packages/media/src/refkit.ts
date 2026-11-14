@@ -5,6 +5,7 @@
 import { fft2, hanning } from './fft.ts';
 import { streamFrames } from './frames.ts';
 import { probe } from './probe.ts';
+import { gradeRgb, type Lut3d } from './lut.ts';
 import { mean, median, percentile, std } from './stats.ts';
 import type { MediaTools } from './tools.ts';
 
@@ -267,4 +268,34 @@ export function acceptMarkdown(r: AcceptResult, title: string): string {
   for (const c of r.checks) L.push(`| ${c.name} | ${c.ref} | ${c.ours} | ${c.ref ? Math.round((c.ours / c.ref) * 100) : 0}% | ${c.rule} | ${c.pass ? 'да' : 'НЕТ'} |`);
   L.push('', `Итог: ${r.pass ? 'пройдено' : 'не пройдено'}. План медиана ${r.ours.shot_len_median} с (образец ${r.ref.shot_len_median} с).`);
   return L.join('\n') + '\n';
+}
+
+// ---------------------------------------------------------------- the look under candidate grades
+
+export interface LookStats { saturation: number; contrast: number; luma: number }
+
+/** refkit saturation and contrast of RGB frames (contrast on BT.601 luma of the 216 x 384 frame, as refkit's grey) */
+export function lookOf(small: Uint8Array[], big: Uint8Array[]): LookStats {
+  const sat = small.map(saturation);
+  const con: number[] = [], lum: number[] = [];
+  for (const f of big) {
+    const n = f.length / 3, y = new Float64Array(n);
+    for (let i = 0; i < n; i++) y[i] = Math.round(0.299 * f[i * 3] + 0.587 * f[i * 3 + 1] + 0.114 * f[i * 3 + 2]);
+    con.push(std(y) / 2.55); lum.push(mean(y));
+  }
+  return { saturation: r1(mean(sat)), contrast: r1(mean(con)), luma: r1(mean(lum)) };
+}
+
+/**
+ * Saturation and contrast of a video as it is and under each LUT (applied on the CPU to the sampled frames), to choose
+ * the grade that puts the look inside the reference corridor (1.2: within 15%).
+ */
+export async function lookUnderLuts(tools: MediaTools, file: string, luts: Record<string, Lut3d | null>, o: { start?: number; dur?: number; fps?: number } = {}): Promise<Record<string, LookStats>> {
+  const fps = o.fps ?? 6;
+  const small: Uint8Array[] = [], big: Uint8Array[] = [];
+  await streamFrames(tools, file, { start: o.start, dur: o.dur, fps, w: 54, h: 96, fmt: 'rgb24' }, (f) => small.push(Uint8Array.from(f)));
+  await streamFrames(tools, file, { start: o.start, dur: o.dur, fps, w: DW, h: DH, fmt: 'rgb24' }, (f) => big.push(Uint8Array.from(f)));
+  const out: Record<string, LookStats> = {};
+  for (const [name, L] of Object.entries(luts)) out[name] = L ? lookOf(small.map((f) => gradeRgb(L, f)), big.map((f) => gradeRgb(L, f))) : lookOf(small, big);
+  return out;
 }

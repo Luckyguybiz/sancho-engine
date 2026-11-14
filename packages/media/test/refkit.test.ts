@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { MotionTrack, summarize, camJumps, detailContrast, saturation, MW, MH, analyzeVideo } from '../src/refkit.ts';
+import { MotionTrack, summarize, camJumps, detailContrast, saturation, lookOf, MW, MH, analyzeVideo } from '../src/refkit.ts';
+import { parseCube, gradeRgb } from '../src/lut.ts';
 import { systemTools } from '../src/tools.ts';
 
 /** a smooth random texture (sum of a few sines) sampled at an offset: shifts are whole grid pixels */
@@ -96,4 +97,16 @@ test('through ffmpeg: an encoded pan reads its speed and a cut', { skip: tools.h
     assert.deepEqual(a.curves.cuts, [Number((40 / 30).toFixed(3))]);
     assert.ok(Math.abs(a.shots[0].camera_speed - 55.56) < 3, `camera ${a.shots[0].camera_speed}`);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the look under a LUT: identity changes nothing, a desaturating LUT lowers saturation, contrast follows luma', () => {
+  const small = [new Uint8Array(54 * 96 * 3).map((_, i) => (i % 3 === 0 ? 200 : 50))];
+  const big = [new Uint8Array(216 * 384 * 3).map((_, i) => (Math.floor(i / 3) % 216 < 108 ? 30 : 220))];
+  const id = parseCube('LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n');
+  const grey = parseCube('LUT_3D_SIZE 2\n' + [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1]].map(([r, g, b]) => { const y = 0.299 * r + 0.587 * g + 0.114 * b; return `${y} ${y} ${y}`; }).join('\n') + '\n');
+  const a = lookOf(small, big), b = lookOf(small.map((f) => gradeRgb(id, f)), big.map((f) => gradeRgb(id, f)));
+  assert.deepEqual(a, b);
+  assert.equal(a.saturation, 75); // (200 - 50) / 200
+  assert.ok(Math.abs(a.contrast - 95 / 2.55) < 0.1); // half 30, half 220: std 95
+  assert.equal(lookOf(small.map((f) => gradeRgb(grey, f)), big).saturation, 0);
 });
