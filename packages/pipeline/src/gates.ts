@@ -50,7 +50,27 @@ export interface GateReport {
   samples: number;
 }
 
-export function runGates(L: Loaded, o: { place?: string } = {}): GateReport {
+/** the build's report judges the frame every 1/30 s along the camera's whole path, plus the cut frames (coordinator
+ *  15 Nov; the solver keeps its probes 0.35 s apart for speed) */
+export const GATE_STEP = 1 / 30;
+
+/** the same finding (requirement, severity and words without numbers) on consecutive probes of a shot is one finding of
+ *  the stretch: its first text, «от a до b с, проб k» */
+export function mergeSpans<T extends GateFinding>(probes: (T & { t?: number })[], step = GATE_STEP): T[] {
+  const key = (f: GateFinding) => `${f.shot}|${f.requirement}|${f.severity}|${f.text.replace(/[\d.,]+/g, '#')}`;
+  const open = new Map<string, { f: T; a: number; b: number; k: number }>();
+  const out: { f: T; a: number; b: number; k: number }[] = [];
+  for (const p of [...probes].sort((x, y) => (x.t ?? 0) - (y.t ?? 0))) {
+    const k = key(p), t = p.t ?? 0, cur = open.get(k);
+    if (cur && t - cur.b <= step * 2.5 + 1e-9) { cur.b = t; cur.k++; continue; }
+    const e = { f: p, a: t, b: t, k: 1 };
+    open.set(k, e); out.push(e);
+  }
+  const s2 = (x: number) => x.toFixed(2).replace('.', ',');
+  return out.sort((x, y) => x.a - y.a).map((e) => (e.k > 1 ? { ...e.f, text: `${e.f.text} (от ${s2(e.a)} до ${s2(e.b)} с, проб ${e.k})` } : e.f));
+}
+
+export function runGates(L: Loaded, o: { place?: string; step?: number } = {}): GateReport {
   const { ctx } = L;
   const ep = ctx.episode, shots = ctx.resolved.shots;
   const F = L.rules.frame as unknown as FrameRules;
@@ -66,14 +86,16 @@ export function runGates(L: Loaded, o: { place?: string } = {}): GateReport {
   if (!assetErr) {
     for (const s of shots) {
       const ms = [];
-      for (const t of sampleTimes(s)) {
+      const probes: (GateFinding & { t?: number })[] = [];
+      for (const t of sampleTimes(s, o.step ?? GATE_STEP)) {
         const st = evaluate(ctx, t);
         samples++;
-        findings.push(...judge(measure(st, s, ctx.rigs, ep.cast), s, F));
+        for (const f of [...judge(measure(st, s, ctx.rigs, ep.cast), s, F)]) probes.push({ ...f, t });
         const wm = worldMeasure(st, s, world, ctx.rigs, ep.cast);
         ms.push(wm);
-        findings.push(...judgeWorld(wm, s));
+        for (const f of judgeWorld(wm, s)) probes.push({ ...f, t });
       }
+      findings.push(...mergeSpans(probes, o.step ?? GATE_STEP));
       findings.push(...phraseCastFindings(ms, s, ep.cast));
     }
   }
