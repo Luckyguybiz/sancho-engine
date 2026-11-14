@@ -9,6 +9,7 @@ import path from 'node:path';
 import { MotionTrack, summarize, camJumps, detailContrast, saturation, lookOf, MW, MH, analyzeVideo, SceneTrack, summarizeScene, unzoom, acceptChecks, sceneChecks } from '../src/refkit.ts';
 import { parseCube, gradeRgb } from '../src/lut.ts';
 import { systemTools } from '../src/tools.ts';
+import { cameraFrames } from '../src/synthetic.ts';
 
 /** a smooth random texture (sum of a few sines) sampled at an offset: shifts are whole grid pixels */
 function texture(seed: number, base = 128, amp = 20, grain = 24) {
@@ -63,8 +64,8 @@ test('an object moving on a still background is motion in the frame, not camera'
   const t = texture(3, 128, 30), o = texture(8, 40, 30), m = new MotionTrack();
   for (let i = 0; i < 30; i++) {
     const f = frame(t, 0, 0);
-    // a dark textured figure of 24 x 40 walking 2 px a frame across a still set
-    for (let y = 70; y < 110; y++) for (let x = 10 + 2 * i; x < 34 + 2 * i && x < MW; x++) f[y * MW + x] = o(x - 2 * i, y);
+    // a dark textured figure of 40 x 70 (a hero of a medium shot) walking 2 px a frame across a still set
+    for (let y = 60; y < 130; y++) for (let x = 5 + 2 * i; x < 45 + 2 * i && x < MW; x++) f[y * MW + x] = o(x - 2 * i, y);
     m.push(f);
   }
   const a = summarize(m, 30, look(30));
@@ -201,4 +202,46 @@ test('scene corridors on both sides (B5): the frozen probe fails, the swaying St
   assert.deepEqual(failed(v3), ['scene_median', 'scene_p90', 'still_share', 'longest_still_s', 'hook_cuts_10s']);
   // fewer than 5 is a refusal
   assert.deepEqual(failed(sceneChecks({ ...base, scene_median: 1, scene_p90: 3, still_share: 0.2, longest_still_s: 1, still_shot_share: 0.1, hook_cuts_10s: 4 })), ['hook_cuts_10s']);
+});
+
+// B4 again (coordinator 15 Nov): the camera of known speed on a sharp set. refkit took whole grid pixels a frame, so a pan
+// of 2-10 %/s read 0 and one of 20-40 %/s read 27.8; a push-in read 0. Measured over a third of a second, to a fraction
+// of a pixel, with the zoom, on lightly blurred frames.
+function cameraClip(cam: { panPctPerS?: number; zoomPctPerS?: number }, seconds = 1.5, fps = 30) {
+  // rendered at twice the grid and averaged down, as a decoder averages a 1080 wide frame down to refkit's 108
+  const Z = 2, W = MW * Z, H = MH * Z, raw = cameraFrames(W, H, fps, seconds, cam), n = Math.round(fps * seconds), m = new MotionTrack(fps), sc = new SceneTrack(undefined, undefined, fps);
+  for (let k = 0; k < n; k++) {
+    const f = new Uint8Array(MW * MH), o = k * W * H;
+    for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) { let v = 0; for (let j = 0; j < Z; j++) for (let i = 0; i < Z; i++) v += raw[o + (Z * y + j) * W + Z * x + i]; f[y * MW + x] = Math.round(v / (Z * Z)); }
+    m.push(f); sc.push(f);
+  }
+  return { j: camJumps(m, fps, seconds), a: summarize(m, fps, look(n)), s: summarizeScene(sc, fps) };
+}
+
+test('B4: pans of 2, 10 and 40 %/s and push-ins of 5 and 15 %/s read their speed within 10%', () => {
+  for (const v of [2, 10, 40]) {
+    const r = cameraClip({ panPctPerS: v });
+    assert.ok(Math.abs(r.j.smooth - v) <= 0.1 * v, `pan ${v}: smooth ${r.j.smooth}`);
+    assert.ok(Math.abs(r.a.summary.camera_speed - v) <= 0.1 * v, `pan ${v}: camera ${r.a.summary.camera_speed}`);
+    assert.equal(r.j.jumps, 0);
+  }
+  for (const z of [5, 15]) {
+    const r = cameraClip({ zoomPctPerS: z });
+    assert.ok(Math.abs(r.j.zoom - z) <= 0.1 * z, `push-in ${z}: zoom ${r.j.zoom}`);
+    assert.ok(r.j.pan < 0.2 * z, `push-in ${z}: no pan ${r.j.pan}`);
+  }
+});
+
+test('B4: a slow turn of 3 %/s is neither frozen nor 28 %/s; the camera alone is not the heroes moving', () => {
+  const r = cameraClip({ panPctPerS: 3 });
+  assert.ok(Math.abs(r.j.smooth - 3) < 0.3, `smooth ${r.j.smooth}`);
+  assert.equal(r.a.summary.frozen_share, 0); // the camera moves
+  assert.ok(r.s.summary.scene_median < 0.35 && r.s.summary.still_share > 0.8, `heroes ${r.s.summary.scene_median} still ${r.s.summary.still_share}`);
+  for (const cam of [{ panPctPerS: 20 }, { zoomPctPerS: 15 }]) {
+    const q = cameraClip(cam);
+    assert.ok(q.s.summary.scene_median < 0.35, `${JSON.stringify(cam)}: heroes ${q.s.summary.scene_median}`);
+  }
+  const still = cameraClip({});
+  assert.equal(still.a.summary.frozen_share, 1);
+  assert.ok(still.j.smooth < 0.1);
 });

@@ -19,7 +19,7 @@ function win(): Float64Array {
 }
 
 /** the windowed spectrum of a 108 x 192 grey frame (refkit phase_shift input) */
-export function spectrum(f: Uint8Array): { re: Float64Array; im: Float64Array } {
+export function spectrum(f: ArrayLike<number>): { re: Float64Array; im: Float64Array } {
   const W = win(), n = MW * MH;
   let m = 0;
   for (let i = 0; i < n; i++) m += f[i];
@@ -79,30 +79,203 @@ export function residual(a: Uint8Array, b: Uint8Array, dx: number, dy: number, w
   return s / n / 2.55;
 }
 
-/** per-frame motion values of a 108 x 192 grey stream */
+/** a light Gaussian blur (sigma 1 grid pixel) of a 108 x 192 frame: a sharp set downscaled to the grid aliases, and an
+ *  aliased picture does not shift as a whole by a fraction of a pixel; blurred, it does (B4, coordinator 15 Nov) */
+export function blurGrid(f: ArrayLike<number>, w = MW, h = MH): Float32Array {
+  const k = [0.00443, 0.05400, 0.24197, 0.39894, 0.24197, 0.05400, 0.00443], r = 3, s = k.reduce((a, b) => a + b, 0);
+  const tmp = new Float32Array(w * h), out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let v = 0;
+    for (let i = -r; i <= r; i++) v += f[y * w + Math.min(w - 1, Math.max(0, x + i))] * k[i + r];
+    tmp[y * w + x] = v / s;
+  }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let v = 0;
+    for (let i = -r; i <= r; i++) v += tmp[Math.min(h - 1, Math.max(0, y + i)) * w + x] * k[i + r];
+    out[y * w + x] = v / s;
+  }
+  return out;
+}
+
+/**
+ * The shift of b against a to a fraction of a pixel: phase correlation for the whole pixels, then the smallest
+ * difference (bilinear) on a quarter-pixel grid around it with a parabola through the best and its neighbours.
+ * a and b are blurred frames; rows [r0, r1) are compared (the caption band can be left out).
+ */
+export function subpixelShift(a: ArrayLike<number>, b: ArrayLike<number>, A: { re: Float64Array; im: Float64Array }, B: { re: Float64Array; im: Float64Array }, r0 = 0, r1 = MH, sc = 1): { dx: number; dy: number; c: number } {
+  const p = phaseShiftSub(A, B);
+  let bx = p.dx, by = p.dy, br = Infinity;
+  for (const ddy of [-0.5, -0.25, 0, 0.25, 0.5]) for (const ddx of [-0.5, -0.25, 0, 0.25, 0.5]) {
+    const r = zoneResidual(a, b, p.dx + ddx, p.dy + ddy, r0, r1, sc, MW, MH, 2);
+    if (r < br) { br = r; bx = p.dx + ddx; by = p.dy + ddy; }
+  }
+  const par = (l: number, c: number, r: number) => { const d = l - 2 * c + r; return d > 1e-12 ? Math.max(-0.5, Math.min(0.5, (l - r) / (2 * d))) : 0; };
+  const R = (x: number, y: number) => zoneResidual(a, b, x, y, r0, r1, sc, MW, MH, 2);
+  const q = 0.25, c0 = R(bx, by);
+  const fx = par(R(bx - q, by), c0, R(bx + q, by)) * q, fy = par(R(bx, by - q), c0, R(bx, by + q)) * q;
+  return { dx: bx + fx, dy: by + fy, c: p.c };
+}
+
+/** Catmull-Rom (bicubic) sample of a w x h image at (x, y), edges clamped */
+function cubicAt(img: ArrayLike<number>, x: number, y: number, w: number, h: number): number {
+  const x0 = Math.floor(x), y0 = Math.floor(y), tx = x - x0, ty = y - y0;
+  const wgt = (t: number) => { const t2 = t * t, t3 = t2 * t; return [(-t3 + 2 * t2 - t) / 2, (3 * t3 - 5 * t2 + 2) / 2, (-3 * t3 + 4 * t2 + t) / 2, (t3 - t2) / 2]; };
+  const wx = wgt(tx), wy = wgt(ty);
+  let v = 0;
+  for (let j = 0; j < 4; j++) {
+    const yy = Math.min(h - 1, Math.max(0, y0 - 1 + j)), row = yy * w;
+    let r = 0;
+    for (let i = 0; i < 4; i++) r += img[row + Math.min(w - 1, Math.max(0, x0 - 1 + i))] * wx[i];
+    v += r * wy[j];
+  }
+  return v;
+}
+
+/**
+ * The difference left after a camera (shift and zoom of b against a), % of brightness, in rows [r0, r1): b sampled
+ * bicubically at the point that the camera maps each pixel of a to. The final number of the scene and of refkit's motion
+ * (a bilinear sample of a sharp set read a pure pan of 10 %/s as motion 0.6; bicubic does not).
+ */
+export function cameraResidual(a: ArrayLike<number>, b: ArrayLike<number>, dx: number, dy: number, ln: number, r0 = 0, r1 = MH, w = MW, h = MH): number {
+  const sc = Math.exp(ln), cx = (w - 1) / 2, cy = (h - 1) / 2;
+  let sum = 0, n = 0;
+  for (let y = r0; y < r1; y++) for (let x = 0; x < w; x++) {
+    // pixel (x, y) of b, brought back to a's size, sits at (x - dx, y - dy) of a: compare b at its own coordinates
+    const ax = x - dx, ay = y - dy;
+    if (ax < 1 || ay < 1 || ax > w - 2 || ay > h - 2) continue;
+    const bx = cx + (x - cx) * sc, by = cy + (y - cy) * sc;
+    if (bx < 1 || by < 1 || bx > w - 2 || by > h - 2) continue;
+    sum += Math.abs(cubicAt(b, bx, by, w, h) - cubicAt(a, ax, ay, w, h)); n++;
+  }
+  return n ? sum / n / 2.55 : NaN;
+}
+
+/**
+ * The camera between two blurred frames: zoom (ln of the scale of b over a) and shift to a fraction of a pixel. A zoom
+ * blurs the correlation peak, so the zoom is searched first (seeded by the correlation shift and by no shift), the shift
+ * is then found again on b brought back to a's size, and the zoom refined at that shift by a parabola.
+ */
+export function cameraBetween(a: ArrayLike<number>, b: ArrayLike<number>, A: { re: Float64Array; im: Float64Array }, B: { re: Float64Array; im: Float64Array }, r0 = 0, r1 = MH, maxLn = 0.1, priors: [number, number][] = []): { dx: number; dy: number; ln: number; c: number } {
+  // a repeating set (rows of windows) gives the correlation a false peak a few pixels off: the camera of the last
+  // frames is offered as well, and the shift with the smaller difference wins
+  let p = subpixelShift(a, b, A, B, r0, r1);
+  for (const [x, y] of priors) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const q = refineShift(a, b, x, y, r0, r1);
+    if (zoneResidual(a, b, q.dx, q.dy, r0, r1, 1, MW, MH, 2) < zoneResidual(a, b, p.dx, p.dy, r0, r1, 1, MW, MH, 2)) p = { ...q, c: p.c };
+  }
+  const steps = 4, lns: number[] = [];
+  for (let k = -steps; k <= steps; k++) lns.push((k / steps) * maxLn);
+  let best = { r: zoneResidual(a, b, p.dx, p.dy, r0, r1, 1, MW, MH, 2), ln: 0, dx: p.dx, dy: p.dy };
+  for (const ln of lns) {
+    const sc = Math.exp(ln), bz = unzoom(b, sc);
+    for (const [sx, sy] of [[p.dx, p.dy], [0, 0]]) for (const ddy of [-0.5, 0, 0.5]) for (const ddx of [-0.5, 0, 0.5]) {
+      const r = zoneResidual(a, bz, sx + ddx, sy + ddy, r0, r1, sc, MW, MH, 2);
+      if (r < best.r) best = { r, ln, dx: sx + ddx, dy: sy + ddy };
+    }
+  }
+  // the shift refined around the best point by the smallest difference (a correlation on b brought back to a's size
+  // is fooled by the border the zoom pulls in), then the zoom refined at that shift, then the shift once more
+  let h = maxLn / steps / 2;
+  let ln = best.ln, q = refineShift(a, unzoom(b, Math.exp(ln)), best.dx, best.dy, r0, r1, Math.exp(ln));
+  const R = (l: number) => { const s2 = Math.exp(l); return zoneResidual(a, unzoom(b, s2), q.dx, q.dy, r0, r1, s2, MW, MH, 2); };
+  // two parabola steps around the best scale, the second at half the step
+  for (let it = 0; it < 2; it++, h /= 2) {
+    const f0 = R(ln - h), f1 = R(ln), f2 = R(ln + h), d = f0 - 2 * f1 + f2;
+    ln += d > 1e-12 ? Math.max(-1, Math.min(1, (f0 - f2) / (2 * d))) * h : 0;
+  }
+  if (Math.abs(ln) < 1e-4) ln = 0;
+  q = refineShift(a, unzoom(b, Math.exp(ln)), q.dx, q.dy, r0, r1, Math.exp(ln));
+  return { dx: q.dx, dy: q.dy, ln, c: p.c };
+}
+
+/** the shift near (x0, y0) with the smallest difference: a quarter-pixel grid a pixel either way, then a parabola */
+export function refineShift(a: ArrayLike<number>, b: ArrayLike<number>, x0: number, y0: number, r0 = 0, r1 = MH, sc = 1): { dx: number; dy: number } {
+  const R = (x: number, y: number) => zoneResidual(a, b, x, y, r0, r1, sc, MW, MH, 2);
+  let bx = x0, by = y0, br = Infinity;
+  for (const ddy of [-1, -0.5, 0, 0.5, 1]) for (const ddx of [-1, -0.5, 0, 0.5, 1]) {
+    const r = R(x0 + ddx, y0 + ddy);
+    if (r < br) { br = r; bx = x0 + ddx; by = y0 + ddy; }
+  }
+  const par = (l: number, c: number, r: number) => { const d = l - 2 * c + r; return d > 1e-12 ? Math.max(-0.5, Math.min(0.5, (l - r) / (2 * d))) : 0; };
+  // a parabola at half a pixel, then at a quarter around its result
+  let cx = bx, cy = by;
+  for (const q of [0.5, 0.25]) { const c0 = R(cx, cy); const nx = cx + par(R(cx - q, cy), c0, R(cx + q, cy)) * q, ny = cy + par(R(cx, cy - q), c0, R(cx, cy + q)) * q; cx = nx; cy = ny; }
+  return { dx: cx, dy: cy };
+}
+
+/**
+ * Per-frame camera and motion of a 108 x 192 grey stream (refkit, measured again 15 Nov). Per frame: the shift to a
+ * fraction of a pixel (jumps are judged on it) and the motion left after it; over a baseline of a third of a second:
+ * the shift and the zoom, so a slow pan or push-in reads its speed instead of rounding to nothing or to a whole pixel.
+ */
 export class MotionTrack {
   raw: number[] = [0]; hist: number[] = [0]; dx: number[] = [0]; dy: number[] = [0]; conf: number[] = [0]; res: number[] = [0];
-  private prev: Uint8Array | null = null;
-  private prevS: { re: Float64Array; im: Float64Array } | null = null;
-  private prevH: Float64Array | null = null;
+  /** baseline (K frames back) shift in grid pixels and ln of the zoom, at the frame that ends it; NaN before K frames */
+  bdx: number[] = [NaN]; bdy: number[] = [NaN]; bzoom: number[] = [NaN];
+  readonly K: number;
+  private ring: { f: Uint8Array; b: Float32Array; S: { re: Float64Array; im: Float64Array }; h: Float64Array }[] = [];
+  constructor(fps = 30) { this.K = Math.max(1, Math.round(fps / 3)); }
   push(f: Uint8Array): void {
     const n = MW * MH;
     const h = new Float64Array(32);
     for (let i = 0; i < n; i++) h[Math.min(31, Math.floor((f[i] * 32) / 255))]++;
     for (let k = 0; k < 32; k++) h[k] /= n;
-    const S = spectrum(f);
-    if (this.prev && this.prevS && this.prevH) {
+    const b = blurGrid(f), S = spectrum(b);
+    const prev = this.ring[this.ring.length - 1];
+    if (prev) {
       let d = 0, hd = 0;
-      for (let i = 0; i < n; i++) d += Math.abs(f[i] - this.prev[i]);
-      for (let k = 0; k < 32; k++) hd += Math.abs(h[k] - this.prevH[k]);
-      const p = phaseShift(this.prevS, S);
+      for (let i = 0; i < n; i++) d += Math.abs(f[i] - prev.f[i]);
+      for (let k = 0; k < 32; k++) hd += Math.abs(h[k] - prev.h[k]);
+      const lastB = this.bdx.length > 1 ? [this.bdx[this.bdx.length - 1] / this.K, this.bdy[this.bdy.length - 1] / this.K] as [number, number] : [NaN, NaN] as [number, number];
+      const p = cameraBetween(prev.b, b, prev.S, S, 0, MH, 0.06, [[this.dx[this.dx.length - 1], this.dy[this.dy.length - 1]], lastB]);
       this.raw.push(d / n / 255); this.hist.push(hd / 2);
       this.dx.push(p.dx); this.dy.push(p.dy); this.conf.push(p.c);
-      this.res.push(residual(this.prev, f, p.dx, p.dy));
+      this.res.push(cameraResidual(prev.b, b, p.dx, p.dy, p.ln));
+      if (this.ring.length >= this.K) {
+        const base = this.ring[this.ring.length - this.K];
+        // offered: the per-frame shifts of the window summed (jumps included: the window holds them)
+        let sx = 0, sy = 0;
+        for (let j = this.dx.length - this.K; j < this.dx.length; j++) { sx += this.dx[j]; sy += this.dy[j]; }
+        const q = cameraBetween(base.b, b, base.S, S, 0, MH, 0.1, [[sx, sy], [this.bdx[this.bdx.length - 1], this.bdy[this.bdy.length - 1]]]);
+        this.bdx.push(q.dx); this.bdy.push(q.dy); this.bzoom.push(q.ln);
+      } else { this.bdx.push(NaN); this.bdy.push(NaN); this.bzoom.push(NaN); }
     }
-    this.prev = Uint8Array.from(f); this.prevS = S; this.prevH = h;
+    this.ring.push({ f: Uint8Array.from(f), b, S, h });
+    if (this.ring.length > this.K + 1) this.ring.shift();
   }
-  get n(): number { return this.prev ? this.raw.length : 0; }
+  get n(): number { return this.raw.length; }
+}
+
+/** refkit jump rule on the per-frame shift: at least 4 grid pixels while both neighbours move less than half of it */
+export function jumpFrames(m: MotionTrack): boolean[] {
+  const n = m.n, px = m.dx.map((x, i) => (i === 0 ? 0 : Math.hypot(x, m.dy[i])));
+  return px.map((v, i) => {
+    if (i === 0) return false;
+    const nb = [i - 1, i + 1].filter((j) => j > 0 && j < n).map((j) => px[j]);
+    return v >= 4 && nb.length > 0 && Math.max(...nb) < v / 2;
+  });
+}
+
+/**
+ * Camera speed per frame, %/s: the baseline shift without the jumps inside it (pan, % of width a second) and the
+ * baseline zoom (% of size a second), together as their hypotenuse; 0 on a window that crosses a cut.
+ */
+export function cameraPerFrame(m: MotionTrack, fps: number, cuts: number[]): { pan: number[]; zoom: number[]; cam: number[] } {
+  const n = m.n, K = m.K, jump = jumpFrames(m), cutSet = new Set(cuts.slice(1));
+  const pan = new Array(n).fill(0), zoom = new Array(n).fill(0), cam = new Array(n).fill(0);
+  for (let i = 1; i < n; i++) {
+    // the window ending at i (or, before K frames, the one starting at K)
+    const e = Math.max(i, Math.min(n - 1, K));
+    if (!Number.isFinite(m.bdx[e])) continue;
+    let crosses = false, jx = 0, jy = 0, nj = 0;
+    for (let j = e - K + 1; j <= e; j++) { if (cutSet.has(j)) crosses = true; if (jump[j]) { jx += m.dx[j]; jy += m.dy[j]; nj++; } }
+    if (crosses) continue;
+    pan[i] = ((Math.hypot(m.bdx[e] - jx, m.bdy[e] - jy) / Math.max(1, K - nj)) / MW) * 100 * fps;
+    zoom[i] = nj ? 0 : (Math.exp((Math.abs(m.bzoom[e]) * fps) / K) - 1) * 100;
+    cam[i] = Math.hypot(pan[i], zoom[i]);
+  }
+  return { pan, zoom, cam };
 }
 
 /** refkit cut rule: a jump against the neighbours with a change of the brightness distribution */
@@ -154,9 +327,9 @@ export function summarize(m: MotionTrack, fps: number, look: { detail: number[];
   const cuts = findCuts(m.raw, m.hist);
   const res = [...m.res], conf = [...m.conf], cdx = [...m.dx], cdy = [...m.dy];
   for (const c of cuts.slice(1)) { res[c] = 0; conf[c] = 0; cdx[c] = 0; cdy[c] = 0; }
-  const cs0 = cdx.map((x, i) => (conf[i] < 0.08 ? 0 : (Math.hypot(x, cdy[i]) / MW) * 100 * fps));
-  // a lone jump (a caption word changing, a flash) is not camera movement: median of 5 with edge padding
-  const cam = cs0.map((_, i) => median([-2, -1, 0, 1, 2].map((k) => cs0[Math.min(n - 1, Math.max(0, i + k))])));
+  // camera per frame over a third of a second, to a fraction of a pixel, with the zoom; jumps and cuts left out
+  const cam = cameraPerFrame(m, fps, cuts).cam;
+  void conf;
   const dstep = fps / Math.max(1, Math.floor(fps / 5));
   const bounds = [...cuts, n];
   const shots: Shot[] = [];
@@ -189,17 +362,13 @@ export function summarize(m: MotionTrack, fps: number, look: { detail: number[];
   return { summary, shots, curves: { t: Array.from({ length: n }, (_, i) => r3(start + i / fps)), camera: cam.map(r2), motion: res.map(r3), cuts: cuts.slice(1).map((c) => r3(start + c / fps)) } };
 }
 
-/** camjumps.py: camera split into smooth movement and one-frame jumps (soft cuts and punch-ins on words) */
-export function camJumps(m: MotionTrack, fps: number, durS: number): { smooth: number; all: number; jumps: number; jumps_per_min: number } {
-  const n = m.n;
-  const px = m.dx.map((x, i) => (i === 0 ? 0 : m.conf[i] >= 0.08 ? Math.hypot(x, m.dy[i]) : 0));
-  const jump = px.map((v, i) => {
-    if (i === 0) return false;
-    const nb = [i - 1, i + 1].filter((j) => j > 0 && j < n).map((j) => px[j]);
-    return v >= 4 && nb.length > 0 && Math.max(...nb) < v / 2;
-  });
-  const k = (100 * fps) / MW;
-  return { smooth: r2(mean(px.slice(1).map((v, i) => (jump[i + 1] ? 0 : v))) * k), all: r2(mean(px.slice(1)) * k), jumps: jump.filter(Boolean).length, jumps_per_min: r1((jump.filter(Boolean).length / durS) * 60) };
+/** camjumps.py, measured again (15 Nov): the camera split into smooth movement (pan and zoom over a third of a second,
+ *  to a fraction of a pixel) and one-frame jumps (soft cuts and punch-ins on words) */
+export function camJumps(m: MotionTrack, fps: number, durS: number): { smooth: number; pan: number; zoom: number; all: number; jumps: number; jumps_per_min: number } {
+  const cuts = findCuts(m.raw, m.hist), jump = jumpFrames(m), c = cameraPerFrame(m, fps, cuts);
+  const px = m.dx.map((x, i) => (i === 0 ? 0 : Math.hypot(x, m.dy[i])));
+  const nj = jump.filter(Boolean).length;
+  return { smooth: r2(mean(c.cam.slice(1))), pan: r2(mean(c.pan.slice(1))), zoom: r2(mean(c.zoom.slice(1))), all: r2((mean(px.slice(1)) * 100 * fps) / MW), jumps: nj, jumps_per_min: r1((nj / durS) * 60) };
 }
 
 /** the caption band both styles put their words in (y 0.62-0.78), covered the same way in both videos */
@@ -213,7 +382,7 @@ export async function analyzeVideo(tools: MediaTools, file: string, o: AnalyzeOp
   const fps = o.fps ?? (Math.round(info.fps) || 30);
   const start = o.start ?? 0, dur = o.dur ?? Math.max(0.1, info.durationS - start);
   const pre = o.mask ? CAPTION_BAND : undefined;
-  const m = new MotionTrack();
+  const m = new MotionTrack(fps);
   await streamFrames(tools, file, { start, dur, fps, w: MW, h: MH, fmt: 'gray', pre }, (f) => m.push(f));
   if (m.n < 3) throw new Error(`${file}: слишком короткий отрезок`);
   const look = { detail: [] as number[], contrast: [] as number[], sat: [] as number[] };
@@ -367,9 +536,9 @@ export const SCENE_SCALES = [0.95, 0.9625, 0.975, 0.9875, 1, 1.0125, 1.025, 1.03
 export const STILL_THR = 0.35; // % of brightness after the camera, as refkit's frozen frames
 
 /** frame b scaled by s around the centre (bilinear), so that a zoom of s between a and b is undone */
-export function unzoom(b: Uint8Array, s: number, w = MW, h = MH): Uint8Array {
+export function unzoom(b: ArrayLike<number>, s: number, w = MW, h = MH): ArrayLike<number> {
   if (s === 1) return b;
-  const out = new Uint8Array(w * h), cx = (w - 1) / 2, cy = (h - 1) / 2;
+  const out = new Float32Array(w * h), cx = (w - 1) / 2, cy = (h - 1) / 2;
   for (let y = 0; y < h; y++) {
     let sy = cy + (y - cy) * s;
     if (sy < 0) sy = 0; else if (sy > h - 1) sy = h - 1;
@@ -379,7 +548,7 @@ export function unzoom(b: Uint8Array, s: number, w = MW, h = MH): Uint8Array {
       if (sx < 0) sx = 0; else if (sx > w - 1) sx = w - 1;
       const x0 = Math.min(w - 2, Math.floor(sx)), fx = sx - x0;
       const top = b[r0 + x0] + (b[r0 + x0 + 1] - b[r0 + x0]) * fx, bot = b[r1 + x0] + (b[r1 + x0 + 1] - b[r1 + x0]) * fx;
-      out[y * w + x] = Math.round(top + (bot - top) * fy);
+      out[y * w + x] = top + (bot - top) * fy;
     }
   }
   return out;
@@ -387,7 +556,7 @@ export function unzoom(b: Uint8Array, s: number, w = MW, h = MH): Uint8Array {
 
 /** mean |b - a shifted by (dx, dy)| in rows [r0, r1) of b, % of brightness; a fractional shift samples a bilinearly;
  *  the border a zoom or a shift leaves undefined is skipped */
-export function zoneResidual(a: Uint8Array, b: Uint8Array, dx: number, dy: number, r0: number, r1: number, s = 1, w = MW, h = MH, step = 1): number {
+export function zoneResidual(a: ArrayLike<number>, b: ArrayLike<number>, dx: number, dy: number, r0: number, r1: number, s = 1, w = MW, h = MH, step = 1): number {
   // the border a zoom pulls in from outside the frame, per axis
   const mx = s > 1 ? Math.ceil(((s - 1) * w) / 2) + 1 : 0, my = s > 1 ? Math.ceil(((s - 1) * h) / 2) + 1 : 0;
   const x0 = Math.max(0, Math.ceil(dx), mx), x1 = Math.min(w, Math.floor(w + dx) - 1, w - mx), y0 = Math.max(r0, Math.ceil(dy), my), y1 = Math.min(r1, Math.floor(h + dy) - 1, h - my);
@@ -413,53 +582,42 @@ export interface SceneFrame { scene: number; raw: number; dx: number; dy: number
 export class SceneTrack {
   frames: SceneFrame[] = [{ scene: NaN, raw: NaN, dx: 0, dy: 0, s: 1 }];
   rawFull: number[] = [0]; hist: number[] = [0];
-  private prev: Uint8Array | null = null;
-  private prevS: { re: Float64Array; im: Float64Array } | null = null;
-  private prevH: Float64Array | null = null;
+  private prev: { f: Uint8Array; b: Float32Array; S: { re: Float64Array; im: Float64Array }; h: Float64Array } | null = null;
+  private ring: { b: Float32Array; S: { re: Float64Array; im: Float64Array } }[] = [];
+  private base: [number, number] = [NaN, NaN];
   readonly zone: [number, number];
-  readonly coarse: number[];
-  readonly fineStep: number;
-  constructor(zone: [number, number] = SCENE_ZONE, coarse: number[] = SCENE_SCALES, fineStep = 0.00625) { this.zone = zone; this.coarse = coarse; this.fineStep = fineStep; }
+  readonly K: number;
+  constructor(zone: [number, number] = SCENE_ZONE, _coarse?: number[], fps = 30) { this.zone = zone; void _coarse; this.K = Math.max(2, Math.round(fps / 3)); }
   push(f: Uint8Array): void {
     const n = MW * MH, r0 = Math.round(this.zone[0] * MH), r1 = Math.round(this.zone[1] * MH);
     const h = new Float64Array(32);
     for (let i = 0; i < n; i++) h[Math.min(31, Math.floor((f[i] * 32) / 255))]++;
     for (let k = 0; k < 32; k++) h[k] /= n;
-    const S = spectrum(f);
-    if (this.prev && this.prevS && this.prevH) {
+    const b = blurGrid(f), S = spectrum(b);
+    if (this.prev) {
       const a = this.prev;
       let d = 0, hd = 0, raw = 0, rn = 0;
-      for (let i = 0; i < n; i++) d += Math.abs(f[i] - a[i]);
-      for (let k = 0; k < 32; k++) hd += Math.abs(h[k] - this.prevH[k]);
-      for (let y = r0; y < r1; y++) for (let x = 0; x < MW; x++) { raw += Math.abs(f[y * MW + x] - a[y * MW + x]); rn++; }
-      // the camera: the shift by phase correlation (to a fraction of a pixel), the zoom by the smallest difference over
-      // the scales, then the shift refined by half a pixel around it
-      const p = phaseShiftSub(this.prevS, S);
-      let best: SceneFrame = { scene: Infinity, raw: raw / rn, dx: p.dx, dy: p.dy, s: 1 };
-      // a zoom blurs the correlation peak and a repeating set can fool it: the shift is searched around the peak and
-      // around the camera of the last frame, at coarse scales on every other pixel, then the scale and the shift are
-      // refined on every pixel
+      for (let i = 0; i < n; i++) d += Math.abs(f[i] - a.f[i]);
+      for (let k = 0; k < 32; k++) hd += Math.abs(h[k] - a.h[k]);
+      for (let y = r0; y < r1; y++) for (let x = 0; x < MW; x++) { raw += Math.abs(f[y * MW + x] - a.f[y * MW + x]); rn++; }
+      // the camera (shift to a fraction of a pixel and zoom) found on the zone, on blurred frames (B4, 15 Nov)
       const last = this.frames[this.frames.length - 1];
-      const seeds = [[p.dx, p.dy], [last.dx, last.dy]];
-      const grid = [-0.5, 0, 0.5];
-      let cs = 1, cdx = p.dx, cdy = p.dy, cr = Infinity;
-      for (const s of this.coarse) {
-        const b = unzoom(f, s);
-        for (const [sx, sy] of seeds) for (const ddy of grid) for (const ddx of grid) {
-          const r = zoneResidual(a, b, sx + ddx, sy + ddy, r0, r1, s, MW, MH, 2);
-          if (r < cr) { cr = r; cs = s; cdx = sx + ddx; cdy = sy + ddy; }
-        }
+      // the camera over a third of a second, a frame's share of it offered next to the last frame's camera: a repeating
+      // set does not fool a longer shift the way it fools a one-frame shift
+      if (this.ring.length >= this.K) {
+        const o = this.ring[this.ring.length - this.K];
+        let sx = 0, sy = 0;
+        for (let j = this.frames.length - this.K + 1; j < this.frames.length; j++) { sx += this.frames[j].dx; sy += this.frames[j].dy; }
+        const q = cameraBetween(o.b, b, o.S, S, r0, r1, 0.1, [[sx + last.dx, sy + last.dy], [this.base[0] * this.K, this.base[1] * this.K]]);
+        this.base = [q.dx / this.K, q.dy / this.K];
       }
-      for (const s of [cs - this.fineStep, cs, cs + this.fineStep]) {
-        const b = unzoom(f, s);
-        for (const ddy of [-0.25, 0, 0.25]) for (const ddx of [-0.25, 0, 0.25]) {
-          const r = zoneResidual(a, b, cdx + ddx, cdy + ddy, r0, r1, s);
-          if (r < best.scene) best = { ...best, scene: r, s, dx: cdx + ddx, dy: cdy + ddy };
-        }
-      }
-      this.frames.push(best); this.rawFull.push(d / n / 255); this.hist.push(hd / 2);
+      const c = cameraBetween(a.b, b, a.S, S, r0, r1, 0.06, [[last.dx, last.dy], this.base]);
+      const scene = cameraResidual(a.b, b, c.dx, c.dy, c.ln, r0, r1);
+      this.frames.push({ scene, raw: raw / rn, dx: c.dx, dy: c.dy, s: Math.exp(c.ln) }); this.rawFull.push(d / n / 255); this.hist.push(hd / 2);
     }
-    this.prev = Uint8Array.from(f); this.prevS = S; this.prevH = h;
+    this.prev = { f: Uint8Array.from(f), b, S, h };
+    this.ring.push({ b, S });
+    if (this.ring.length > this.K + 1) this.ring.shift();
   }
 }
 
@@ -509,7 +667,7 @@ export function summarizeScene(t: SceneTrack, fps: number, o: { start?: number; 
 /** scene motion of a file at 30 frames a second (the rate camjumps uses) */
 export async function sceneMotion(tools: MediaTools, file: string, o: { start?: number; dur?: number; fps?: number; zone?: [number, number]; stillThr?: number } = {}): Promise<ReturnType<typeof summarizeScene>> {
   const fps = o.fps ?? 30;
-  const t = new SceneTrack(o.zone ?? SCENE_ZONE);
+  const t = new SceneTrack(o.zone ?? SCENE_ZONE, undefined, fps);
   await streamFrames(tools, file, { start: o.start, dur: o.dur, fps, w: MW, h: MH, fmt: 'gray' }, (f) => t.push(f));
   return summarizeScene(t, fps, { start: o.start ?? 0, stillThr: o.stillThr });
 }
