@@ -7,7 +7,10 @@ import { saturation } from './refkit.ts';
 import type { Lut3d } from './lut.ts';
 
 /** luma_gamma 1: the gamma acts on luma and scales the channels together, so no hue moves (grade.py: per channel, 0) */
-export interface GradeParams { wb_r: number; wb_b: number; gamma: number; contrast: number; pivot: number; sat: number; vib_boost: number; black: number; luma_gamma?: number }
+/** blue_mute, red_mute: extra desaturation of strongly saturated blue (around 220 degrees) and red-orange (around 15
+ *  degrees), growing with the colour's own saturation; a mix towards luma, so the hue stays (coordinator 15 Nov: the
+ *  hook is the brightest part, sky and orange-red heroes; yellow skin and green keep their saturation) */
+export interface GradeParams { wb_r: number; wb_b: number; gamma: number; contrast: number; pivot: number; sat: number; vib_boost: number; black: number; luma_gamma?: number; blue_mute?: number; red_mute?: number }
 export const GRADE_DEFAULT: GradeParams = { wb_r: 1, wb_b: 1, gamma: 1, contrast: 0, pivot: 0.45, sat: 1, vib_boost: 1.25, black: 0 };
 
 /** the S-curve of grade.py: logistic around pivot with strength k, 0 -> 0 and 1 -> 1; k < 0 mirrors it */
@@ -34,7 +37,17 @@ export function gradeColor(r: number, g: number, b: number, P: GradeParams, out:
   c0 *= ratio; c1 *= ratio; c2 *= ratio;
   const mx = Math.max(c0, c1, c2), mn = Math.min(c0, c1, c2);
   const s = mx > 1e-4 ? (mx - mn) / Math.max(mx, 1e-4) : 0;
-  const k = P.sat * (1 + (P.vib_boost - 1) * (1 - cl(s)));
+  let k = P.sat * (1 + (P.vib_boost - 1) * (1 - cl(s)));
+  if (P.blue_mute || P.red_mute) {
+    const d = mx - mn;
+    if (d > 1e-6) {
+      let h = mx === c0 ? ((c1 - c2) / d) % 6 : mx === c1 ? (c2 - c0) / d + 2 : (c0 - c1) / d + 4;
+      h = (h * 60 + 360) % 360;
+      const near = (a: number, sd: number) => { const x = Math.abs(((h - a + 540) % 360) - 180); return Math.exp(-(x * x) / (2 * sd * sd)); };
+      const m = (P.blue_mute ?? 0) * near(220, 25) + (P.red_mute ?? 0) * near(15, 12);
+      k *= 1 - Math.min(0.9, m * cl(s) * cl(s));
+    }
+  }
   c0 = y2 + (c0 - y2) * k; c1 = y2 + (c1 - y2) * k; c2 = y2 + (c2 - y2) * k;
   const over = Math.max(c0, c1, c2);
   if (over > 1) { const t = cl((1 - y2) / Math.max(over - y2, 1e-4)); c0 = y2 + (c0 - y2) * t; c1 = y2 + (c1 - y2) * t; c2 = y2 + (c2 - y2) * t; }
@@ -132,4 +145,55 @@ export function hueOf(rgb: Uint8Array, pick: (r: number, g: number, b: number) =
   }
   const hue = ((Math.atan2(sy, sx) * 180) / Math.PI + 360) % 360;
   return { hue: n ? hue : NaN, sat: n ? ss / n : NaN, n };
+}
+
+/** a 64^3 table of the grade (8-bit in, 8-bit out) for fast fitting; nearest cell of the 6-bit grid */
+export function gradeTable(P: GradeParams): Uint8Array {
+  const t = new Uint8Array(64 * 64 * 64 * 3), o = new Float64Array(3);
+  let i = 0;
+  for (let r = 0; r < 64; r++) for (let g = 0; g < 64; g++) for (let b = 0; b < 64; b++) {
+    gradeColor((r * 4 + 2) / 255, (g * 4 + 2) / 255, (b * 4 + 2) / 255, P, o);
+    t[i++] = Math.round(o[0] * 255); t[i++] = Math.round(o[1] * 255); t[i++] = Math.round(o[2] * 255);
+  }
+  return t;
+}
+
+/** look numbers of frames through a grade table (fitting; the delivered numbers go through the .cube itself) */
+export function lookNumbersTable(frames: LookSample[], T: Uint8Array | null): LookNumbers {
+  const map = (f: Uint8Array) => {
+    if (!T) return f;
+    const out = new Uint8Array(f.length);
+    for (let i = 0; i < f.length; i += 3) { const j = (((f[i] >> 2) * 64 + (f[i + 1] >> 2)) * 64 + (f[i + 2] >> 2)) * 3; out[i] = T[j]; out[i + 1] = T[j + 1]; out[i + 2] = T[j + 2]; }
+    return out;
+  };
+  const sats: number[] = [], cons: number[] = [], lums: number[] = [];
+  for (const f of frames) {
+    sats.push(saturation(map(f.small)));
+    const bg = map(f.big), n = bg.length / 3, y = new Float64Array(n);
+    for (let i = 0; i < n; i++) y[i] = 0.299 * bg[i * 3] + 0.587 * bg[i * 3 + 1] + 0.114 * bg[i * 3 + 2];
+    cons.push(std(y) / 2.55); lums.push(median(y) / 2.55);
+  }
+  return { saturation: mean(sats), contrast: mean(cons), luma_p50: mean(lums) };
+}
+
+/** coordinate descent over the named parameters inside their bounds, halving the steps each round */
+export function descend(start: GradeParams, keys: { key: keyof GradeParams; lo: number; hi: number; step: number }[], err: (P: GradeParams) => number, rounds = 6): { params: GradeParams; error: number } {
+  let P = { ...start }, cur = err(P);
+  const steps = keys.map((k) => k.step);
+  for (let r = 0; r < rounds; r++) {
+    keys.forEach((k, i) => {
+      let improved = true;
+      while (improved) {
+        improved = false;
+        for (const sgn of [1, -1]) {
+          const v = Math.min(k.hi, Math.max(k.lo, ((P[k.key] as number | undefined) ?? 0) + sgn * steps[i]));
+          const Q = { ...P, [k.key]: v };
+          const e = err(Q);
+          if (e < cur - 1e-7) { P = Q; cur = e; improved = true; break; }
+        }
+      }
+    });
+    for (let i = 0; i < steps.length; i++) steps[i] /= 2;
+  }
+  return { params: P, error: cur };
 }

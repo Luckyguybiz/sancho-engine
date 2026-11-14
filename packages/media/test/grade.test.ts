@@ -56,3 +56,16 @@ test('with the gamma on luma no hue moves: skin and sky keep their hue under gam
     assert.ok(Math.abs(hue(per[0], per[1], per[2]) - hue(c[0], c[1], c[2])) > 0.3, 'the per-channel gamma of grade.py does move it');
   }
 });
+
+test('muting saturated blue and red-orange: their saturation drops, their hue stays, yellow skin and green keep theirs', () => {
+  const hue = (c: Float64Array | number[]) => { const [r, g, b] = c; const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn; const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return ((h * 60) + 360) % 360; };
+  const sat = (c: Float64Array | number[]) => { const mx = Math.max(...c), mn = Math.min(...c); return (mx - mn) / mx; };
+  const P = { ...GRADE_DEFAULT, vib_boost: 1, luma_gamma: 1, blue_mute: 0.6, red_mute: 0.6 };
+  const N = { ...P, blue_mute: 0, red_mute: 0 };
+  for (const [name, c, muted] of [['sky', [0.2, 0.45, 0.95], true], ['orange shirt', [0.95, 0.35, 0.1], true], ['skin', [0.95, 0.82, 0.15], false], ['grass', [0.25, 0.75, 0.2], false]] as const) {
+    const a = gradeColor(c[0], c[1], c[2], N, new Float64Array(3)), b = gradeColor(c[0], c[1], c[2], P, new Float64Array(3));
+    assert.ok(Math.abs(hue(b) - hue(c as unknown as number[])) < 0.05, `${name} hue`);
+    if (muted) assert.ok(sat(b) < sat(a) - 0.1, `${name} muted ${sat(a)} -> ${sat(b)}`);
+    else assert.ok(Math.abs(sat(b) - sat(a)) < 0.02, `${name} kept ${sat(a)} -> ${sat(b)}`);
+  }
+});
