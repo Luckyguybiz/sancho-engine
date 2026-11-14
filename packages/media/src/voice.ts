@@ -5,13 +5,17 @@
 // printed, takes are cached under the hash of text and settings so an unchanged block is never generated again.
 import crypto from 'node:crypto';
 import type { GateFinding } from '@sancho/schema';
-import { voiceGates, VOICE_RULES, type VoiceRules } from '@sancho/gates';
+import { voiceGates, voiceSettingsGates, VOICE_RULES, type VoiceRules, type VoiceSettings as EpisodeVoice } from '@sancho/gates';
 import { SR, type Pcm } from './audio.ts';
 
 export interface VoiceSettings { voiceId: string; model: string; stability: number; similarity: number; speed: 1 }
 
-/** the channel voice (Nikita, 6 November: "roblox истории"): one config, the rules gate 3.1 checks (gates VOICE_RULES) */
-export const CHANNEL_VOICE: VoiceSettings = { voiceId: VOICE_RULES.voiceId, model: 'eleven_v4', stability: VOICE_RULES.stability, similarity: VOICE_RULES.similarity, speed: 1 };
+/**
+ * The voice an episode gets when its document says nothing (coordinator, 14 Nov: stability 0.38, as granny-loud was
+ * voiced): the channel voice and similarity of the channel rule (gates VOICE_RULES), speed always 1.0. The channel rule
+ * itself stays Nikita's decision in gates; an episode that departs from it waits for his word (gate 3.1, NEEDS_WORD).
+ */
+export const CHANNEL_VOICE: VoiceSettings = { voiceId: VOICE_RULES.voiceId, model: 'eleven_v4', stability: 0.38, similarity: VOICE_RULES.similarity, speed: 1 };
 
 export interface Alignment { characters: string[]; character_start_times_seconds: number[]; character_end_times_seconds: number[] }
 export interface Take { pcm: Float32Array; rate: number; alignment: Alignment }
@@ -124,6 +128,9 @@ export interface GenerateRequest {
   save: (name: string, key: string, take: Take, meta: { text: string; ids: number[]; tag: string }) => void;
   reserve?: number;                                   // characters to keep for fixes (3000)
   rules?: VoiceRules;
+  /** the voice settings the episode document declares (null: none) and whether Nikita's word is written there */
+  episodeVoice?: EpisodeVoice | null;
+  word?: boolean;
 }
 
 /**
@@ -136,9 +143,15 @@ export async function generateTakes(provider: VoiceProvider, r: GenerateRequest)
   const names = Object.keys(plan.blocks);
   const todo = names.filter((n) => !r.have(n, takeKey(plan, r.lang, blockText(plan, r.texts, n))));
   const cached = names.filter((n) => !todo.includes(n));
-  // 3.1 on the whole text the plan would send (tags are delivery, not words of the script)
-  const spoken = names.map((n) => plan.blocks[n].lines.map((i) => r.texts[i]).join(' ')).join(' ');
-  const findings = voiceGates({ text: spoken, voiceId: plan.voice_id, model: plan.model, settings: plan.settings }, r.script, r.rules ?? VOICE_RULES);
+  // 3.1 on the whole text the plan would send (tags are delivery, not words of the script): words, voice and speed
+  // against the channel; the settings against the episode document and the channel rule (a departure waits for Nikita's
+  // word: a warning, a draft may be voiced, a release may not pass)
+  const spoken = names.map((n) => plan.blocks[n].lines.map((i) => r.texts[i]).join(' ')).join(' ').replace(/\s*\[[^\]]*\]\s*/g, ' ').trim();
+  const R = r.rules ?? VOICE_RULES;
+  const findings = [
+    ...voiceGates({ text: spoken, voiceId: plan.voice_id, model: plan.model, settings: { speed: plan.settings.speed } }, r.script, R),
+    ...voiceSettingsGates(plan.settings, r.episodeVoice ?? null, { word: r.word }, R),
+  ];
   if (findings.some((f) => f.severity === 'error')) return { findings, generated: [], cached, chars: 0 };
   assertSpeed(v);
   const chars = todo.reduce((s, n) => s + blockText(plan, r.texts, n).length, 0);
