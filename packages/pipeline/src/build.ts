@@ -133,6 +133,23 @@ export function episodeLook(L: Loaded): string | null {
   return f;
 }
 
+/**
+ * The sound catalog for the finish. The asset library's catalog names its files from its own folder (audio/sources/...,
+ * ADR 0009), while media's catalogFile still reads a path from the project root (two folders up): until media takes both,
+ * a library catalog goes to the finish as a copy with absolute paths (written next to the episode's engine folder, named
+ * by its content), the project's as it is.
+ */
+export function finishCatalog(file: string, near: string): string {
+  const d = JSON.parse(fs.readFileSync(file, 'utf8')) as { assets: { path: string }[] };
+  const base = path.dirname(file);
+  if (!d.assets.some((a) => !path.isAbsolute(a.path) && fs.existsSync(path.join(base, a.path)))) return file;
+  for (const a of d.assets) if (!path.isAbsolute(a.path)) a.path = path.join(base, a.path);
+  const body = JSON.stringify(d);
+  const out = path.join(near, 'engine', `sound-catalog-${sha(body).slice(0, 12)}.json`);
+  if (!fs.existsSync(out)) { fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(`${out}.tmp-${process.pid}`, body); fs.renameSync(`${out}.tmp-${process.pid}`, out); }
+  return out;
+}
+
 /** the finish input of a range: the caption words and the voice of its frames, the episode's sound and look */
 export function finishInput(L: Loaded, r: FrameRange, picture: string, root: string, o: { draft: boolean }): FinishInput {
   const ep = L.ctx.episode;
@@ -149,7 +166,7 @@ export function finishInput(L: Loaded, r: FrameRange, picture: string, root: str
     // one music, ours by default (the media catalog's numbers-temporex-loop18); another only when the plan names it
     music: rel(ep.audio.music),
     sfxCues: cues ? readCues(JSON.parse(fs.readFileSync(cues, 'utf8'))) : undefined,
-    catalog: dataFile('audioCatalog', root),
+    catalog: finishCatalog(dataFile('audioCatalog', root), path.join(path.dirname(L.planPath), '..')),
     font: CAPTION_FONT,
     // the look of the own render: the plan's lut, else the episode's (script.json look: own-look fitted by media over the
     // whole episode against the whole of Gneef, checked by its sha256), else none; never a path of one machine.
