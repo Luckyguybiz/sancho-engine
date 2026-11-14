@@ -11,8 +11,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { evaluate, shotIndexAt, shotLabel } from '@sancho/core';
-import { captionGates, NEEDS_WORD, type FrameRules } from '@sancho/gates';
-import { finish, finishKey, mediaTools, readCues, recognize, type FinishInput } from '@sancho/media';
+import { captionGates, cameraPath, pathGates, NEEDS_WORD, type FrameRules, type PathMeasure } from '@sancho/gates';
+import { finish, finishKey, mediaTools, readCues, recognize, accept, probe, type FinishInput, type AcceptResult } from '@sancho/media';
 import type { GateFinding } from '@sancho/schema';
 import type { ShotRange } from '@sancho/backend-own/video';
 import { requireLibrary } from '@sancho/assets/library-dir';
@@ -181,6 +181,22 @@ export async function build(id: string, o: BuildOptions = {}): Promise<BuildResu
     } catch (e) { return fail(name, t0, out, e); }
   };
 
+  // 0. the camera path against the corridors of the reference (B5), before anything is drawn: a dead camera stops here
+  emit({ stage: 'path', status: 'start' });
+  const tPath = Date.now();
+  const path0 = cameraPath(L.ctx, r.from / r.fps, r.to / r.fps, 30);
+  const pathFindings = pathGates(path0);
+  const pathNote = `плавная камера ${path0.smooth} %/с, рывков ${path0.jumpsPerMin} в минуту, замерло ${Math.round(path0.frozen * 100)}%${path0.hookShots !== null ? `, планов за первые 10 с ${path0.hookShots}` : ''}`;
+  log.push({ stage: 'path', key: '', cached: false, seconds: (Date.now() - tPath) / 1000, out: '', note: pathNote });
+  const dead = pathFindings.filter((f) => f.severity === 'error');
+  if (dead.length) {
+    const error = `до рендера: ${dead.map((f) => f.text).join('; ')}`;
+    emit({ stage: 'path', status: 'error', error, note: pathNote });
+    writeLog({ release: null, reason: error, path: path0, pathFindings });
+    throw new Error(`1.2 ${error}`);
+  }
+  emit({ stage: 'path', status: 'done', seconds: (Date.now() - tPath) / 1000, note: pathNote });
+
   // 1. picture: the own renderer draws the shots whose states changed and takes the rest from the segment cache; the
   //    joined picture is named by its segments (their names are the content keys of their pixels)
   const tPic = Date.now();
@@ -225,7 +241,7 @@ export async function build(id: string, o: BuildOptions = {}): Promise<BuildResu
   const inSlot = async <T>(stage: string, needed: boolean, run: () => T): Promise<T> => {
     if (!needed) return run();
     const slot = await heavySlot(`sancho build ${stage}`, { gb: 2, onWait: (why) => emit({ stage, status: 'progress', note: `ждёт очереди тяжёлых задач: ${why}` }) });
-    try { return run(); } finally { slot.release(); }
+    try { return await run(); } finally { slot.release(); }
   };
 
   // 2. finish on own code: captions by words, the voice of the clip, one music, catalog sounds, flashes, LUT, one encode
@@ -250,6 +266,23 @@ export async function build(id: string, o: BuildOptions = {}): Promise<BuildResu
   }));
   emit({ stage: 'gates', status: 'start' });
   const report = gateReport(L, B.isScript, finalOut, asrOut, r);
+  // the camera path's corridors (before the render) and the acceptance of the finished file next to the reference
+  report.path = path0;
+  report.findings.push(...pathFindings);
+  const refVideo = referenceVideo(root);
+  if (refVideo) {
+    emit({ stage: 'accept', status: 'start' });
+    const tAcc = Date.now();
+    const dur = Math.min(probe(tools, finalOut, false).videoS, probe(tools, refVideo, false).videoS);
+    const acc = await inSlot('accept', true, () => accept(tools, finalOut, refVideo, { dur, loudness: report.loudness?.lufs ?? null }));
+    report.accept = acc;
+    report.findings.push(...acceptFindings(acc));
+    log.push({ stage: 'accept', key: '', cached: false, seconds: (Date.now() - tAcc) / 1000, out: path.relative(root, refVideo), note: acc.pass ? 'в коридорах' : `вне коридоров: ${acc.checks.filter((c) => !c.pass).map((c) => c.key).join(', ')}` });
+    emit({ stage: 'accept', status: 'done', seconds: (Date.now() - tAcc) / 1000 });
+  } else report.findings.push({ gate: 'accept', requirement: '1.2', severity: 'warning', text: 'нет референса для приёмки (referenceVideo): коридоры готового файла не проверены' });
+  report.counts = {};
+  for (const f of report.findings) if (f.severity === 'error') report.counts[f.requirement] = (report.counts[f.requirement] ?? 0) + 1;
+  report.pass = !report.findings.some((f) => f.severity === 'error');
   const reportOut = path.join(dir, `gates-${finalSha.slice(0, 12)}.json`);
   const rtmp = `${reportOut}.tmp-${process.pid}`;
   fs.writeFileSync(rtmp, JSON.stringify({ final: path.basename(finalOut), sha256: finalSha, range: r, ...report }, null, 1));
@@ -321,7 +354,20 @@ export function releaseBlocked(r: { draft: boolean; lost: number[]; pass: boolea
   return null;
 }
 
-export interface BuildGateReport { pass: boolean; counts: Record<string, number>; findings: GateFinding[]; wer: number; loudness: { lufs: number; tp: number } | null; media: MediaInfo; seconds: number }
+export interface BuildGateReport { pass: boolean; counts: Record<string, number>; findings: GateFinding[]; wer: number; loudness: { lufs: number; tp: number } | null; media: MediaInfo; seconds: number; path?: PathMeasure; accept?: AcceptResult }
+
+/** the reference video of the acceptance (config referenceVideo, from the project folder), when it is there */
+export function referenceVideo(root: string): string | null {
+  const rel = loadConfig().referenceVideo;
+  if (!rel) return null;
+  const p = path.isAbsolute(rel) ? rel : path.join(root, rel);
+  return fs.existsSync(p) ? p : null;
+}
+
+/** 1.2 after the finish: every corridor the finished file misses next to the reference is a finding (a release waits) */
+export function acceptFindings(a: Pick<AcceptResult, 'checks'>): GateFinding[] {
+  return a.checks.filter((c) => !c.pass).map((c) => ({ gate: 'accept', requirement: '1.2', severity: 'error' as const, text: `${c.name}: ${c.ours} при ${c.ref} у референса (${c.rule})` }));
+}
 
 /** every gate of a finished build, with requirement numbers; a range is judged on its own shots and words */
 export function gateReport(L: Loaded, isScript: boolean, finalOut: string, asrFile: string, r: FrameRange): BuildGateReport {

@@ -1,0 +1,128 @@
+// B5 before the render (coordinator, 14 Nov): the camera of a plan against the corridors of the reference, computed from
+// the camera path of SceneState, so a plan with a dead camera never reaches the renderer. The same quantities media
+// measures on the finished video (refkit camJumps and frozen stretches, requirement 1.2), estimated from the states:
+//   smooth camera, % of the frame width a second: the net shift of the picture between frames of one shot, as phase
+//     correlation sees it on the video: a grid of points at the depth of the camera's target, projected in one frame and
+//     the next, their mean shift (a dolly or a zoom moves them apart and nets out, an orbit around the target moves the
+//     target plane little, a sweep or a pan moves everything); one-frame jumps left out;
+//   jumps a minute: one-frame jumps inside a shot (a punch cut, a whip); a cut is not a jump (refkit zeroes cuts);
+//   frozen share: runs of 10 frames and more where the camera moves less than 1 %/s and no actor part moves on screen;
+//   hook: shots that start in the first 10 s (A26).
+import type { CFrame, SceneState, GateFinding, Vec3 } from '@sancho/schema';
+import { evaluate, shotIndexAt, type EvalContext } from '@sancho/core';
+
+export interface PathMeasure { seconds: number; fps: number; smooth: number; jumpsPerMin: number; frozen: number; hookShots: number | null; shots: number }
+
+/** Gneef (research/refs-video/IbGoMtWk6-0.mp4, 0-18.8 s, measured by media 14 Nov) and the corridors of 1.2 */
+export const PATH_RULES = {
+  ref: { smooth: 31.2, jumpsPerMin: 76.6, frozen: 0.08, hookShots: 10 },
+  smooth: [0.8, 1.3] as [number, number],
+  jumps: [60, 90] as [number, number],
+  frozenPlus: 0.05,
+  hook: [0.8, 1.2] as [number, number],
+  hookSeconds: 10,
+  /** far outside the corridors: a dead camera, which never goes to the renderer */
+  dead: { smooth: 0.4, frozen: 0.3 },
+  /** a one-frame jump: at least this share of the width in one frame, its neighbours under half of it (camjumps.py) */
+  jump: 4 / 108,
+  /** frozen: the camera under 1 %/s and every actor part moving less than this share of the width a frame */
+  stillCamera: 0.01, stillChange: 0.03, stillActor: 0.001, stillRun: 10,
+} as const;
+
+const ASPECT = 1080 / 1920;
+/** the grid over the picture, in frame widths from its middle (heights scaled by the aspect) */
+const GRID = [-0.35, 0, 0.35];
+const BODY = ['Head', 'Torso', 'Right Arm', 'Left Arm', 'Right Leg', 'Left Leg'] as const;
+
+type View = { p: Vec3; right: Vec3; up: Vec3; look: Vec3; tanW: number };
+const view = (st: SceneState): View => {
+  const c = st.camera.cf as unknown as number[];
+  const tanH = Math.tan(((st.camera.fovY ?? 70) * Math.PI) / 360);
+  return { p: [c[0], c[1], c[2]], right: [c[3], c[6], c[9]], up: [c[4], c[7], c[10]], look: [-c[5], -c[8], -c[11]], tanW: tanH * ASPECT };
+};
+const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+/** a world point on the screen, in frame widths (both axes in the same unit, as pixels are) */
+const screen = (v: View, q: Vec3): [number, number] | null => {
+  const r = sub(q, v.p), z = dot(r, v.look);
+  if (z < 0.05) return null;
+  return [dot(r, v.right) / z / (2 * v.tanW), dot(r, v.up) / z / (2 * v.tanW)];
+};
+const moved = (a: [number, number] | null, b: [number, number] | null) => (a && b ? Math.hypot(b[0] - a[0], b[1] - a[1]) : 0);
+const partsOf = (st: SceneState) => new Map(st.actors.filter((a) => a.visible && a.parts).flatMap((a) => BODY.map((b) => [`${a.id}/${b}`, (a.parts as Record<string, CFrame>)[b]] as const).filter(([, c]) => !!c)));
+const pos = (c: CFrame): Vec3 => [c[0], c[1], c[2]];
+
+/** the camera path of clip seconds [t0, t1) of the episode, sampled at fps */
+export function cameraPath(ctx: EvalContext, t0: number, t1: number, fps = 30, R = PATH_RULES): PathMeasure {
+  const shots = ctx.resolved.shots;
+  const n = Math.max(0, Math.round((t1 - t0) * fps));
+  const disp: number[] = [];      // background motion a frame, frame widths (0 at a cut)
+  const still: boolean[] = [];
+  let prev: { st: SceneState; si: number; v: View; parts: Map<string, CFrame> } | null = null;
+  for (let i = 0; i < n; i++) {
+    const t = t0 + i / fps;
+    const st = evaluate(ctx, t);
+    const si = shotIndexAt(shots, t);
+    const v = view(st);
+    const parts = partsOf(st);
+    if (!prev) { disp.push(0); still.push(false); }
+    else if (prev.si !== si) {
+      // a cut is not camera motion
+      disp.push(0); still.push(false);
+    } else {
+      const target = (prev.st.camera.target as Vec3 | undefined) ?? [prev.v.p[0] + prev.v.look[0] * 10, prev.v.p[1] + prev.v.look[1] * 10, prev.v.p[2] + prev.v.look[2] * 10];
+      const D = Math.max(1, dot(sub(target, prev.v.p), prev.v.look));
+      // the grid over the picture at the target's depth, in the previous frame, and where the next frame sees it
+      let sx = 0, sy = 0, spread = 0, k = 0;
+      for (const gx of GRID) for (const gy of GRID) {
+        const q = [0, 1, 2].map((a) => prev!.v.p[a] + D * (prev!.v.look[a] + gx * 2 * prev!.v.tanW * prev!.v.right[a] + gy * 2 * prev!.v.tanW * prev!.v.up[a] * (1 / ASPECT))) as unknown as Vec3;
+        const a0 = screen(prev.v, q), a1 = screen(v, q);
+        if (a0 && a1) { sx += a1[0] - a0[0]; sy += a1[1] - a0[1]; spread += Math.hypot(a1[0] - a0[0], a1[1] - a0[1]); k++; }
+      }
+      const d = k ? Math.hypot(sx / k, sy / k) : 0;
+      // a dolly or a zoom shifts nothing on the whole but changes every pixel: the picture is not frozen
+      const change = k ? spread / k : 0;
+      disp.push(d);
+      // actors seen by the same camera: what moves in the picture besides the camera
+      let act = 0;
+      for (const [k, c] of parts) { const c0 = prev.parts.get(k); if (c0) act = Math.max(act, moved(screen(v, pos(c0)), screen(v, pos(c)))); }
+      still.push(d * fps < R.stillCamera && change * fps < R.stillChange && act < R.stillActor);
+    }
+    prev = { st, si, v, parts };
+  }
+  const jump = disp.map((d, i) => {
+    if (i === 0 || d < R.jump) return false;
+    const nb = [i - 1, i + 1].filter((j) => j > 0 && j < n).map((j) => disp[j]);
+    return nb.length > 0 && Math.max(...nb) < d / 2;
+  });
+  const seconds = n / fps;
+  const smooth = n > 1 ? (disp.slice(1).reduce((s, d, k) => s + (jump[k + 1] ? 0 : d), 0) / (n - 1)) * fps * 100 : 0;
+  let frozen = 0, run = 0;
+  for (const s of still) { run = s ? run + 1 : 0; if (run >= R.stillRun) frozen += run > R.stillRun ? 1 : R.stillRun; }
+  const starts = shots.map((s) => s.t0).filter((x) => x >= t0 - 1e-6 && x < t1);
+  return {
+    seconds: +seconds.toFixed(3), fps, smooth: +smooth.toFixed(2),
+    jumpsPerMin: +((jump.filter(Boolean).length / Math.max(seconds, 1e-6)) * 60).toFixed(1),
+    frozen: +(frozen / Math.max(1, n)).toFixed(3),
+    hookShots: t0 <= 1e-6 && t1 >= R.hookSeconds ? starts.filter((x) => x < R.hookSeconds).length : null,
+    shots: new Set(starts).size,
+  };
+}
+
+/** 1.2 before the render: a corridor missed is a warning; a dead camera (far below) is an error, the render waits for it */
+export function pathGates(m: PathMeasure, R = PATH_RULES): GateFinding[] {
+  const out: GateFinding[] = [];
+  const add = (severity: GateFinding['severity'], text: string) => out.push({ gate: 'camera-path', requirement: '1.2', severity, text });
+  const pct = (x: number) => `${Math.round(x * 100)}%`;
+  const [s0, s1] = R.smooth.map((k) => k * R.ref.smooth);
+  if (m.smooth < R.dead.smooth * R.ref.smooth) add('error', `мёртвая камера: плавная камера ${m.smooth} %/с при ${R.ref.smooth} у Gneef (ниже ${pct(R.dead.smooth)})`);
+  else if (m.smooth < s0 || m.smooth > s1) add('warning', `плавная камера ${m.smooth} %/с вне коридора от ${s0.toFixed(1)} до ${s1.toFixed(1)} (Gneef ${R.ref.smooth})`);
+  if (m.frozen > R.dead.frozen) add('error', `мёртвая камера: замерло ${pct(m.frozen)} кадров (Gneef ${pct(R.ref.frozen)})`);
+  else if (m.frozen > R.ref.frozen + R.frozenPlus) add('warning', `замерло ${pct(m.frozen)} кадров, больше ${pct(R.ref.frozen + R.frozenPlus)}`);
+  if (m.jumpsPerMin < R.jumps[0] || m.jumpsPerMin > R.jumps[1]) add('warning', `рывков и мягких склеек ${m.jumpsPerMin} в минуту вне коридора от ${R.jumps[0]} до ${R.jumps[1]}`);
+  if (m.hookShots !== null) {
+    const [h0, h1] = R.hook.map((k) => k * R.ref.hookShots);
+    if (m.hookShots < h0 || m.hookShots > h1) add('warning', `хук: ${m.hookShots} планов за первые ${R.hookSeconds} с, коридор от ${Math.ceil(h0)} до ${Math.floor(h1)} (Gneef ${R.ref.hookShots})`);
+  }
+  return out;
+}
