@@ -43,6 +43,8 @@ export interface WarehouseProp { scale: number; box_center: Vec3; box_size: Vec3
 const JOINTS = ['neck', 'rshoulder', 'lshoulder', 'rhip', 'lhip', 'torso', 'root'] as const;
 type FullPose = Record<(typeof JOINTS)[number], Joint3>;
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
+/** the share of the turn (pan, tilt, sweep) spread evenly over a shot whose move holds, so its hold creeps on */
+const HOLD_CREEP = 0.08;
 const lua = (x: unknown) => x !== undefined && x !== null && x !== false;
 
 function mix(a: Pose, b: Pose, w: number): FullPose {
@@ -654,17 +656,19 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
   else if (mv === 'orbit') orbit += (c.deg as number) ?? 14;
   let sweepAmt = (c.sweep as number) ?? 0;
   /** the camera of the shot at move phase mm (0 start, 1 end), before the punch, whip and shake */
-  const moved = (e0: Vec3, l0: Vec3, fov0: number, mm: number): [Vec3, Vec3, number] => {
+  /** mm moves the lens (orbit, dolly, rise, zoom: what makes parallax), mr turns it (pan, tilt, sweep): a hold stops the
+   *  move and lets the turn run on, so the picture never freezes while the scene holds still (coordinator 15 Nov) */
+  const moved = (e0: Vec3, l0: Vec3, fov0: number, mm: number, mr = mm): [Vec3, Vec3, number] => {
     let back = sub(e0, l0);
     const dist = len(back);
     const right = unit(cross(back, UP));
     back = rotY(orbit * (mm - 0.5), back);
     back = scale(back, 1 - push * mm);
     const e = add(add(l0, back), [0, dist * rise * (mm - 0.5), 0]);
-    let l = add(add(l0, scale(right, dist * pan * (mm - 0.5))), [0, dist * tilt * (mm - 0.5), 0]);
+    let l = add(add(l0, scale(right, dist * pan * (mr - 0.5))), [0, dist * tilt * (mr - 0.5), 0]);
     if (c.sweep && c.sweep !== 0) {
       const hfw = 2 * dist * Math.tan(rad(fov0) / 2) * 9 / 16;
-      l = add(l, scale(right, hfw * (sweepAmt * (mm - 0.5) + ((c.sweep_bias as number) ?? 0.04))));
+      l = add(l, scale(right, hfw * (sweepAmt * (mr - 0.5) + ((c.sweep_bias as number) ?? 0.04))));
     }
     return [e, l, fov0 * (1 - zoom * mm)];
   };
@@ -863,7 +867,10 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     const lowest = Math.min(moved(eye, look, fov, 0)[0][1], moved(eye, look, fov, 1)[0][1]);
     if (lowest < floor0) eye = add(eye, [0, floor0 - lowest, 0]);
   }
-  [eye, look, fov] = moved(eye, look, fov, m);
+  // in a hold the turn keeps creeping (a twelfth of its way spread over the whole shot, about 3% of the width a second):
+  // the picture does not freeze, and a slow turn leaves the scene still (the video measures both)
+  const mr = hold > 0 ? m * (1 - HOLD_CREEP) + HOLD_CREEP * clamp(u / dur, 0, 1) : m;
+  [eye, look, fov] = moved(eye, look, fov, m, mr);
   if (c.punch && c.punch_t !== undefined && u >= c.punch_t) {
     if (c.punch_cut) {
       // the side is the one at the punch moment for the whole shot (ShotRig chose it every frame: a moving subject flipped
