@@ -33,6 +33,8 @@ const renderMode = value('--render-spec');
 const buildMode = value('--build');
 const headless = selftestMode || !!renderMode || !!buildMode;
 if (value('--config-dir')) process.env.SANCHO_CONFIG_DIR = path.resolve(value('--config-dir')!);
+// pipeline finds the working folder through platform's workspaceDir(): the one of the command line, not the settings'
+if (value('--workspace')) process.env.SANCHO_WORKSPACE = path.resolve(value('--workspace')!);
 
 app.setName('Sancho Engine');
 // Chromium's own profile (caches, GPU shader cache) lives with our settings; a self-test run gets a throwaway one so it
