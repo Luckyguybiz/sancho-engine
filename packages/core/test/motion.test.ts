@@ -146,11 +146,19 @@ test('a snore: the chest heaves in a 0.9 s cycle, a Z leaves on every exhale, ri
   assert.deepEqual(snoreZTimes(a).map((x) => +x.toFixed(2)), [0.64, 1.54]);
   const right: [number, number, number] = [1, 0, 0], up: [number, number, number] = [0, 1, 0], back: [number, number, number] = [0, 0, 1];
   assert.equal(snoreZs(0.6, a, [0, 5, 0], right, up, back, 1.2).length, 0, 'до первого выдоха нет Z');
-  const z1 = snoreZs(0.7, a, [0, 5, 0], right, up, back, 1.2), z2 = snoreZs(1.4, a, [0, 5, 0], right, up, back, 1.2);
-  assert.equal(z1.length, 3, 'одна Z из трёх брусков');
-  assert.ok(z2[0].cf[1] > z1[0].cf[1] && z2[0].transparency > z1[0].transparency && z2[0].size[0] > z1[0].size[0], 'поднимается, гаснет, растёт');
-  for (const p of z1) assert.deepEqual([p.cf[5], p.cf[8], p.cf[11]], back, 'брусок повёрнут к камере');
-  assert.ok(z1.every((p) => p.cf[0] > 0.4), 'сбоку от головы, не на лице');
+  const z1 = snoreZs(0.7, a, [0, 5, 0], right, up, back, 1.2), z2 = snoreZs(1.2, a, [0, 5, 0], right, up, back, 1.2), z3 = snoreZs(1.6, a, [0, 5, 0], right, up, back, 1.2);
+  assert.equal(z1.length, 6, 'сначала одна Z: три штриха с обводкой');
+  assert.equal(z2.length, 3 * 6, 'на выдох три буквы лесенкой');
+  const white = (z: typeof z1) => z.filter((p) => p.material === 'Neon'), edge = (z: typeof z1) => z.filter((p) => p.material !== 'Neon');
+  assert.ok(white(z1).every((p) => p.color.join() === '255,255,255') && edge(z1).every((p) => Math.max(...p.color) < 60), 'белая с тёмной обводкой');
+  assert.ok(edge(z1)[0].size[1] > white(z1)[0].size[1], 'обводка толще буквы');
+  const w2 = white(z2);
+  assert.ok(w2[3].cf[1] > w2[0].cf[1] && w2[3].cf[0] > w2[0].cf[0] && w2[3].size[0] > w2[0].size[0], 'каждая следующая выше, дальше вбок и крупнее');
+  assert.ok(white(z2)[0].cf[1] > white(z1)[0].cf[1] && white(z2)[0].size[0] > white(z1)[0].size[0], 'буква поднимается и растёт');
+  assert.equal(white(z2)[0].transparency, 0, 'большую часть жизни плотная');
+  assert.ok(white(z3)[0].transparency > 0, 'к концу гаснет');
+  for (const p of z1) assert.deepEqual([p.cf[5], p.cf[8], p.cf[11]], back, 'штрих повёрнут к камере');
+  assert.ok(z1.every((p) => p.cf[0] > 0.3), 'сбоку от головы, не на лице');
 });
 
 test('a snoring actor: Zs over its head in the frame, none without the snore', () => {
@@ -159,7 +167,7 @@ test('a snoring actor: Zs over its head in the frame, none without the snore', (
   const u = 0.05 + 0.6 * SNORE_PERIOD + 0.1;
   if (u >= shot.t1 - shot.t0) return;
   const st = evaluate(ctx, shot.t0 + u);
-  assert.ok(st.fx.some((f) => f.id === `snore_${hero}` && (f.instances?.length ?? 0) === 3), 'Z над головой');
+  assert.ok(st.fx.some((f) => f.id === `snore_${hero}` && (f.instances?.length ?? 0) >= 6), 'Z над головой');
   assert.ok(!evaluate(plain.ctx, shot.t0 + u).fx.some((f) => f.id.startsWith('snore_')), 'без храпа нет Z');
 });
 

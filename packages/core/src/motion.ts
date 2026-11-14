@@ -135,10 +135,10 @@ export function actionOffsets(u: number, actions: readonly BodyAction[]): JointO
     if (a.do === 'snore') {
       // the chest heaves and the head goes back on the snore, then down over the exhale
       const b = snoreBreath(u, a) * env;
-      add('torso', [-5 * b, 0, 0]);
-      add('neck', [-10 * b, 0, 0]);
-      add('rshoulder', [4 * b, 0, 0]);
-      add('lshoulder', [4 * b, 0, 0]);
+      add('torso', [-7.5 * b, 0, 0]);
+      add('neck', [-15 * b, 0, 0]);
+      add('rshoulder', [6 * b, 0, 0]);
+      add('lshoulder', [6 * b, 0, 0]);
     } else if (a.do === 'shout') {
       const p = actionPulse(u, a);
       // a burst on the word, not a slow sway (the references peak hard between pauses): measured on the 1b and 3a stills
@@ -184,25 +184,33 @@ export function snoreZTimes(a: BodyAction): number[] {
 }
 
 /** A box of length `l` along `dir`, facing the camera (its Z axis is the camera's back vector). */
-function bar(center: Vec3, dir: Vec3, back: Vec3, l: number, th: number, color: [number, number, number], transparency: number): PartRecord {
+function bar(center: Vec3, dir: Vec3, back: Vec3, l: number, th: number, color: [number, number, number], material: string, transparency: number): PartRecord {
   const X = unit(dir), Z = back, Y = unit(cross(Z, X));
   const cf = [center[0], center[1], center[2], X[0], Y[0], Z[0], X[1], Y[1], Z[1], X[2], Y[2], Z[2]] as unknown as CFrame;
-  return { shape: 'box', cf, size: [l, th, th * 0.4], color, material: 'Neon', transparency, reflectance: 0, castShadow: false } as PartRecord;
+  return { shape: 'box', cf, size: [l, th, th * 0.4], color, material, transparency, reflectance: 0, castShadow: false } as PartRecord;
 }
 
-/** The Zs of a snore at u over the head: each a Z of three thin glowing bars turned to the camera (right, up, back are
- *  the camera's axes), rising 1.2 head heights to the side over its life, growing and fading. hh is the head height. */
+/** Three letters a snore, one after another up a staircase (each later, higher, further aside and bigger). */
+export const Z_LETTERS = 3, Z_STEP = 0.14;
+const Z_WHITE: [number, number, number] = [255, 255, 255], Z_EDGE: [number, number, number] = [25, 25, 35];
+
+/** The Zs of a snore at u over the head, as the references draw them: bold white letters with a dark outline, turned
+ *  to the camera (right, up, back are its axes), three on every exhale up a staircase beside the head (not on the face),
+ *  each rising, growing as it rises, solid most of its life and fading at the end. hh is the head height. */
 export function snoreZs(u: number, a: BodyAction, head: Vec3, right: Vec3, up: Vec3, back: Vec3, hh: number): PartRecord[] {
   const out: PartRecord[] = [];
-  for (const t of snoreZTimes(a)) {
-    const e = (u - t) / Z_LIFE;
-    if (e < 0 || e >= 1) continue;
-    const z = hh * (0.28 + 0.2 * e);
-    const p = add(add(head, scale(up, hh * (0.6 + 1.2 * e))), scale(right, hh * (0.45 + 0.35 * e)));
-    const col: [number, number, number] = [215, 230, 255], tr = 0.15 + 0.85 * e, th = 0.13 * z;
-    out.push(bar(add(p, scale(up, z / 2)), right, back, z, th, col, tr));
-    out.push(bar(add(p, scale(up, -z / 2)), right, back, z, th, col, tr));
-    out.push(bar(p, add(right, up), back, z * Math.SQRT2, th, col, tr));
+  for (const t0 of snoreZTimes(a)) {
+    for (let i = 0; i < Z_LETTERS; i++) {
+      const e = (u - t0 - i * Z_STEP) / Z_LIFE;
+      if (e < 0 || e >= 1) continue;
+      const z = hh * (0.8 + 0.25 * i) * (0.32 + 0.25 * e);
+      const p = add(add(head, scale(up, hh * (0.55 + 0.5 * i + 0.9 * e))), scale(right, hh * (0.4 + 0.45 * i + 0.25 * e)));
+      const tr = e < 0.6 ? 0 : (e - 0.6) / 0.4, th = 0.24 * z, o = 0.07 * z;
+      const behind = scale(back, -th * 0.5);
+      const strokes: [Vec3, Vec3, number][] = [[add(p, scale(up, z / 2)), right, z], [add(p, scale(up, -z / 2)), right, z], [p, add(right, up), z * Math.SQRT2]];
+      for (const [c, d, l] of strokes) out.push(bar(add(c, behind), d, back, l + 2 * o, th + 2 * o, Z_EDGE, 'SmoothPlastic', tr));
+      for (const [c, d, l] of strokes) out.push(bar(c, d, back, l, th, Z_WHITE, 'Neon', tr));
+    }
   }
   return out;
 }
