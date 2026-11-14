@@ -14,6 +14,7 @@ import '@sancho/render/node/chrome'; // the default render host when the program
 import { renderHost } from '@sancho/render/node/host';
 import { Encoder, codecArgs, concat, countFrames, ffmpegVersion, type Quality } from '@sancho/render/node/encode';
 import { budget } from '@sancho/render/node/resources';
+import { heavySlot, webgpuFlags } from '@sancho/platform';
 import { REPO_ROOT } from '@sancho/assets/library-dir';
 
 export interface ShotRange { id: string; start: number; end: number } // frames [start, end)
@@ -52,7 +53,24 @@ export interface VideoResult {
 
 const RENDER_SRC = path.resolve(path.dirname(fileURLToPath(import.meta.resolve('@sancho/render/node/headless'))), '..');
 const KEYS_SRC = fileURLToPath(import.meta.resolve('@sancho/assets/keys'));
-const OWN_SRC = path.dirname(fileURLToPath(import.meta.url));
+
+/** The sources that make the pixels of a frame (DEFECTS К2, narrowed after the probes): the page and the scene
+ *  (render/src/browser), how a frame gets out of the page and into the stream (headless, server, encode, chrome), the
+ *  library's asset keys. Orchestration (own/src), sheets, comparisons and tools do not change a pixel, so an edit to
+ *  them keeps the segments. */
+export function rendererSources(): string[] {
+  const out: string[] = [];
+  const walk = (d: string) => {
+    for (const f of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const p = path.join(d, f.name);
+      if (f.isDirectory()) walk(p); else if (f.name.endsWith('.ts')) out.push(p);
+    }
+  };
+  walk(path.join(RENDER_SRC, 'browser'));
+  for (const f of ['headless.ts', 'server.ts', 'encode.ts', 'chrome.ts']) out.push(path.join(RENDER_SRC, 'node', f));
+  out.push(KEYS_SRC);
+  return out;
+}
 
 /** three's version from its package.json (the module entry sits under build/). */
 function threeVersion(): string {
@@ -63,19 +81,13 @@ function threeVersion(): string {
   throw new Error('не найдена версия three');
 }
 
-/** Hash of everything that changes pixels or the stream besides the states: the renderer, its page and this module's
- *  sources, the library manifest and index, three, Chrome, ffmpeg and the encoder settings (audit К2). */
+/** Hash of everything that changes pixels or the stream besides the states: the sources that make the pixels
+ *  (rendererSources), the GPU switches Chrome starts with, the library manifest and index, three, Chrome, ffmpeg and the
+ *  encoder settings (audit К2). */
 export function rendererKey(library: string, v: { browser: string; ffmpeg: string; encoder: string; three?: string }): string {
   const h = createHash('sha256');
-  const walk = (d: string) => {
-    for (const f of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-      const p = path.join(d, f.name);
-      if (f.isDirectory()) walk(p); else if (f.name.endsWith('.ts')) h.update(path.relative(RENDER_SRC, p)).update(fs.readFileSync(p));
-    }
-  };
-  walk(RENDER_SRC);
-  walk(OWN_SRC);
-  h.update(fs.readFileSync(KEYS_SRC));
+  for (const p of rendererSources()) h.update(path.relative(path.dirname(RENDER_SRC), p)).update(fs.readFileSync(p));
+  h.update(webgpuFlags().join(' '));
   const m = path.join(library, 'manifest.json');
   if (!fs.existsSync(m)) throw new Error(`4.2: у библиотеки ${library} нет manifest.json, рендер без него не кэшируется`);
   h.update(fs.readFileSync(m));
@@ -146,7 +158,12 @@ export async function renderVideo(job: VideoJob): Promise<VideoResult> {
       await r.close();
     }
   };
-  await Promise.all(Array.from({ length: todo.length ? n : 0 }, () => worker()));
+  // one heavy job on the machine (platform heavySlot): the pages only once the slot is ours; the number of pages is the
+  // budget's above, so the slot does not wait for memory again
+  if (todo.length) {
+    const slot = await heavySlot('рендер ролика');
+    try { await Promise.all(Array.from({ length: n }, () => worker())); } finally { slot.release(); }
+  }
   const segments = plan.map((p) => p.file);
   fs.mkdirSync(path.dirname(path.resolve(job.out)), { recursive: true });
   concat(segments, job.out, path.join(job.cacheDir, `concat-${process.pid}.txt`));

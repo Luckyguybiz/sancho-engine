@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { rendererKey } from '@sancho/backend-own/video';
+import { rendererKey, rendererSources } from '@sancho/backend-own/video';
 import { concat } from '@sancho/render/node/encode';
 import { hasProgram, programPath } from '@sancho/platform';
 
@@ -35,6 +35,12 @@ test('the segment key follows Chrome, ffmpeg, the encoder and the library manife
 });
 
 const haveFfmpeg = hasProgram('ffmpeg') && hasProgram('ffprobe');
+test('the segment key takes the sources that make pixels, not the tools around them', () => {
+  const rel = rendererSources().map((p) => p.split('packages/')[1]);
+  for (const f of ['render/src/browser/world.ts', 'render/src/browser/materials.ts', 'render/src/node/headless.ts', 'render/src/node/encode.ts', 'render/src/node/server.ts', 'assets/src/keys.ts']) assert.ok(rel.includes(f), `в ключе ${f}`);
+  for (const f of ['render/src/node/compare-videos.ts', 'render/src/node/motion-strip.ts', 'render/src/node/runs.ts', 'backends/own/src/video.ts', 'backends/own/src/stills.ts']) assert.ok(!rel.includes(f), `не в ключе ${f}`);
+});
+
 test('segments of different encoders do not join by stream copy', { skip: haveFfmpeg ? false : 'нет ffmpeg' }, () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-concat-'));
   try {
