@@ -7,7 +7,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { buildData, buildSupport, currentJob, listPlans, startBuild } from '../src/build-job.ts';
 
-test('plans of the working folder are pipeline ids <episode>/<plan>, one or two levels deep', () => {
+test('plans of the working folder are pipeline ids <episode>/<plan>, one or two levels deep, script variants as <id>:<variant>', () => {
   const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-build-test-'));
   try {
     const put = (rel: string) => { const f = path.join(ws, 'episodes', rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, '{}'); };
@@ -17,7 +17,10 @@ test('plans of the working folder are pipeline ids <episode>/<plan>, one or two 
     put('_rejected/old/shots/a.json');
     put('price-009/story/notes.json');
     put('scripts-2026-11-13/granny-loud/script.json');
-    assert.deepEqual(listPlans(ws), ['price-009/full-70s', 'scripts-2026-11-13/granny-loud', 'scripts-2026-11-13/granny-loud/plan-auto']);
+    put('scripts-2026-11-13/granny-loud/engine/plan-auto.json');
+    put('scripts-2026-11-13/granny-loud/engine/plan-director.json');
+    put('scripts-2026-11-13/granny-loud/engine/plan-director.json.bak');
+    assert.deepEqual(listPlans(ws), ['price-009/full-70s', 'scripts-2026-11-13/granny-loud', 'scripts-2026-11-13/granny-loud/plan-auto', 'scripts-2026-11-13/granny-loud:director']);
   } finally { fs.rmSync(ws, { recursive: true, force: true }); }
 });
 

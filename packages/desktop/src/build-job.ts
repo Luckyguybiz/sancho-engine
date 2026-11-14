@@ -64,7 +64,8 @@ export async function buildData(ws: string | null, load: () => Promise<PipelineD
   return { ok: from.none.length === 0, detail: parts.join(' · '), from };
 }
 
-/** What the working folder can build, as pipeline ids: a script episode (a folder with script.json) by its path,
+/** What the working folder can build, as pipeline ids: a script episode (a folder with script.json) by its path and
+ *  each of its plan variants as "<path>:<variant>" (engine/plan-<variant>.json, the autoplan's plan-auto excluded),
  *  a SHOTS plan (episodes/<episode>/shots/<plan>.json) as "<episode>/<plan>". */
 export function listPlans(workspace: string): string[] {
   const root = path.join(workspace, 'episodes');
@@ -74,7 +75,16 @@ export function listPlans(workspace: string): string[] {
     if (!fs.existsSync(dir) || depth > 3) return;
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       if (!e.isDirectory() || e.name.startsWith('.') || e.name.startsWith('_')) continue;
-      if (fs.existsSync(path.join(dir, e.name, 'script.json'))) out.push(path.join(rel, e.name).split(path.sep).join('/'));
+      if (fs.existsSync(path.join(dir, e.name, 'script.json'))) {
+        const id = path.join(rel, e.name).split(path.sep).join('/');
+        out.push(id);
+        // plan variants of a script episode (pipeline parseScriptId): engine/plan-director.json is "<id>:director"
+        const engine = path.join(dir, e.name, 'engine');
+        for (const f of fs.existsSync(engine) ? fs.readdirSync(engine) : []) {
+          const v = /^plan-([a-z][a-z0-9-]*)\.json$/.exec(f)?.[1];
+          if (v && v !== 'auto') out.push(`${id}:${v}`);
+        }
+      }
       if (e.name === 'shots') {
         for (const f of fs.readdirSync(path.join(dir, 'shots'))) if (f.endsWith('.json') && !f.startsWith('.')) out.push(`${rel.split(path.sep).join('/')}/${f.slice(0, -5)}`);
       } else walk(path.join(rel, e.name), depth + 1);
