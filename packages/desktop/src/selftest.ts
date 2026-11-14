@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { decodePng, encodePng, toRgb, type Image } from '@sancho/assets/png';
 import {
   appRoot, buildStamp, codeVersion, currentOs, isPackaged, locate, machineProfile, profileLine, runProgram, target, tryProgram,
@@ -35,7 +36,8 @@ export interface SelftestOptions {
   onCheck?: (c: Check) => void;
 }
 
-const HERE = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+// fileURLToPath, not URL.pathname: the installed program lives under «Sancho Engine.app» and «Programs\Sancho Engine»
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REFERENCE_DIR = path.resolve(HERE, '..', 'selftest');
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 const n1 = (x: number) => x.toFixed(1).replace('.', ',');

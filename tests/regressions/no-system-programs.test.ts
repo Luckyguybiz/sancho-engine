@@ -30,6 +30,7 @@ const KNOWN: Record<string, string> = {
   'packages/render/src/node/compare-videos.ts: процессы': 'render: ffmpeg (runProgram)',
   'packages/render/src/node/encode.ts: процессы': 'render: ffmpeg и ffprobe (spawnProgram, runProgram)',
   'packages/assets/src/platform.ts: домашняя папка': 'render (assets): сводится в @sancho/platform/studio',
+  'packages/render/src/node/selftest.ts: путь из адреса модуля через pathname': 'render: fileURLToPath (путь с пробелом)',
 };
 
 const RULES: [string, RegExp][] = [
@@ -39,6 +40,9 @@ const RULES: [string, RegExp][] = [
   // a program named straight in a process call or as the head of a command array (run(['ffmpeg', ...])), not the
   // program names platform's own runProgram('ffmpeg', ...) takes
   ['системная программа по имени', /\b(execFileSync|execFile|spawnSync|spawn|execSync|exec)\(\s*['"](python3?|ffmpeg|ffprobe|whisper-cli|google-chrome|chrome\.exe)['"]|\b\w+\(\s*\[\s*['"](python3?|ffmpeg|ffprobe|whisper-cli)['"]\s*,/],
+  // the installed program lives under «Sancho Engine.app» and «Programs\Sancho Engine»: URL.pathname keeps %20 and a
+  // leading slash before the drive letter, fileURLToPath does not (DEFECTS E17)
+  ['путь из адреса модуля через pathname', /URL\(\s*import\.meta\.url\s*\)\.pathname/],
 ];
 
 function sources(): string[] {
@@ -76,6 +80,8 @@ test('the check itself catches a direct ffmpeg call and a machine path, and lets
   const hits = RULES.filter(([, re]) => re.test(bad)).map(([w]) => w);
   assert.deepEqual(hits, ['процессы', 'путь одной машины', 'системная программа по имени']);
   assert.ok(RULES[3][1].test("run(['python3', script, 'rec'])"));
+  assert.ok(RULES[4][1].test('const HERE = path.dirname(new URL(import.meta.url).pathname);'));
+  assert.ok(!RULES[4][1].test('const HERE = path.dirname(fileURLToPath(import.meta.url));'));
   const good = "import { runProgram } from '@sancho/platform';\nrunProgram('ffmpeg', ['-hide_banner', '-version']);\ntryProgram('whisper', ['-m', model]);\nfor (const p of ['ffmpeg', 'ffprobe']) locate(p);\n";
   assert.deepEqual(RULES.filter(([, re]) => re.test(good)).map(([w]) => w), []);
 });
