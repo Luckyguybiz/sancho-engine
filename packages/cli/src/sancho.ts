@@ -62,6 +62,7 @@ function main() {
     const sg = scriptStageGates(S);
     const r = runGates(S);
     fs.writeFileSync(`${S.outDir}/gates.json`, JSON.stringify({ script: sg, plan: r }, null, 1));
+    fs.writeFileSync(`${S.outDir}/solved.json`, JSON.stringify({ staging: S.staging, cameras: S.cameras, shots: S.ctx.resolved.shots }, null, 1));
     if (sg.locked) fs.writeFileSync(`${S.outDir}/voice-text.txt`, sg.voiceText + '\n');
     else if (fs.existsSync(`${S.outDir}/voice-text.txt`)) fs.rmSync(`${S.outDir}/voice-text.txt`); // no approved text, no voice text
     if (a.includes('--json')) { console.log(JSON.stringify({ script: sg, plan: r }, null, 1)); return; }
@@ -75,6 +76,7 @@ function main() {
     printGroups(r.findings);
     const m = r.motion;
     console.log(`\n${r.samples} проб кадра, ${m.frames} кадров движения: склеек и рывков ${m.jumps.length} (${fmt(m.jumpsPerMin, 1)} в минуту), замерло ${fmt(m.frozenShare * 100, 0)}%`);
+    console.log(`решатели: сдвинуто героев ${S.staging?.length ?? 0}, ракурс подобран в ${S.cameras?.length ?? 0} планах (${S.outDir}/solved.json)`);
     console.log(`отчёт: ${S.outDir}/gates.json, текст на озвучку: ${S.outDir}/voice-text.txt`);
     process.exitCode = r.pass && !sg.findings.some((f) => f.severity === 'error') ? 0 : 1;
   } else if (cmd === 'gates') {
