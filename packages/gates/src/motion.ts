@@ -112,7 +112,14 @@ export function motionGates(ctx: EvalContext, R: MotionRules = MOTION_RULES): { 
         }
         if (!a.visible || !b?.visible || !a.parts || !b.parts) continue;
         const kk = k(a.id);
-        const d = cut ? 0 : len(sub([a.root[0], a.root[1], a.root[2]], [b.root[0], b.root[1], b.root[2]]));
+        // the pelvis (the tops of both legs) is where the body is: a bend of the torso on a snap is a gesture, not a jump
+        const pelvis = (x: typeof a): Vec3 => {
+          const l = [x.parts!['Right Leg'], x.parts!['Left Leg']].filter((c): c is NonNullable<typeof c> => !!c);
+          if (!l.length) return [x.root[0], x.root[1], x.root[2]];
+          const kk = k(x.id);
+          return [l.reduce((m, c) => m + c[0] + c[4] * kk, 0) / l.length, l.reduce((m, c) => m + c[1] + c[7] * kk, 0) / l.length, l.reduce((m, c) => m + c[2] + c[10] * kk, 0) / l.length];
+        };
+        const d = cut ? 0 : len(sub(pelvis(a), pelvis(b)));
         // the frame before this one: a pop when it moved far and many times more than the frames on both sides
         const h = moves.get(a.id);
         if (h && h.si === si && h.d1 > R.teleport * kk && h.d1 > R.pop_ratio * Math.max(h.d0, d, 1e-3) && !popped.has(`${si}:${a.id}:jump`)) {

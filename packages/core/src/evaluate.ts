@@ -235,7 +235,9 @@ export function shotIndexAt(shots: ResolvedShot[], t: number): number {
   return 0;
 }
 
-const punchSides = new WeakMap<EvalContext, Map<number, number>>();
+/** the punch side of a shot, chosen once at its punch; keyed by the shot's camera object so a camera tried by the solver
+ *  gets its own */
+const punchSides = new WeakMap<object, number>();
 
 export function evaluate(ctx: EvalContext, t: number): SceneState {
   const { episode: ep, resolved, poses, frame: Fz } = ctx;
@@ -281,10 +283,20 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
     const acts = spec.act ?? [];
     for (const a of acts) {
       const at_ = (a.t ?? 0);
+      const prevPose = pose;
       if (u >= at_) {
         const w = ease((u - at_) / Math.max((a.dur as number) ?? 0.22, 0.01), (a.ease as string) ?? 'out');
         // Lua truth: only nil and false are false (0 and "" count), as in ShotRig
-        if (lua(a.pose)) pose = mix(pose, poseOf(a.pose), w);
+        if (lua(a.pose)) {
+          pose = mix(pose, poseOf(a.pose), w);
+          if (!ctx.compat && ((a.ease as string) ?? 'out') === 'snap') {
+            // the legs carry the body: they turn on an S curve over at least 0.3 s even on a snap (a kneel to stand
+            // on a snap lifted a tiny Lily 0.3 studs in one frame, gate 4.6); the arms and the head keep the snap
+            const wl = ease((u - at_) / Math.max((a.dur as number) ?? 0.22, 0.3), 'smooth');
+            const legs = mix(prevPose, poseOf(a.pose), wl);
+            pose = { ...pose, rhip: legs.rhip, lhip: legs.lhip, root: legs.root };
+          }
+        }
         if (lua(a.face)) face = a.face;
         if (lua(a.tag)) tag = a.tag;
         if (lua(a.move)) { const mv = a.move as number[]; place = [place[0] + mv[0] * w, place[1] + mv[1] * w, (place[2] ?? 0) + (mv[2] ?? 0) * w, place[3]]; }
@@ -318,8 +330,9 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
     let drop = dropOf(spec.pose);
     for (const a of acts) {
       const at_ = a.t ?? 0;
-      // the body goes down with an ease out over at least 0.3 s: a snap moved it 80% in one frame (a pop, gate 4.6)
-      if (lua(a.pose) && u >= at_) drop += (dropOf(a.pose) - drop) * (ctx.compat ? 1 : ease((u - at_) / Math.max((a.dur as number) ?? 0.22, 0.3), 'out'));
+      // the body goes down and up on an S curve over at least 0.3 s: a snap moved it 80% in one frame, an ease out 30%
+      // (a pop, gate 4.6)
+      if (lua(a.pose) && u >= at_) drop += (dropOf(a.pose) - drop) * (ctx.compat ? 1 : ease((u - at_) / Math.max((a.dur as number) ?? 0.22, 0.3), 'smooth'));
     }
     const y = (sat[1] ?? 0) + (place[3] ?? 0) - drop * (rig.headSizeY / 1.2);
     const yaw = (sat[3] ?? 0) + (place[2] ?? 0);
@@ -581,18 +594,23 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
     } };
     fitVertical(); fitAcross(); fitVertical();
   }
+  if (!ctx.compat && (rise < 0 || rise > 0)) {
+    // a rise or sink that would start (or end) under the floor is lifted as a whole: the clamp below held a worm camera
+    // still for half the shot (6.2)
+    const floor0 = (sat[1] ?? 0) + 0.3 * k;
+    const lowest = Math.min(moved(eye, look, fov, 0)[0][1], moved(eye, look, fov, 1)[0][1]);
+    if (lowest < floor0) eye = add(eye, [0, floor0 - lowest, 0]);
+  }
   [eye, look, fov] = moved(eye, look, fov, m);
   if (c.punch && c.punch_t !== undefined && u >= c.punch_t) {
     if (c.punch_cut) {
       // the side is chosen once, at the punch (ShotRig chose it every frame: a moving subject flipped the camera mid-shot)
-      const sides = punchSides.get(ctx) ?? new Map<number, number>();
-      punchSides.set(ctx, sides);
       let side: number | undefined;
-      if (!ctx.compat && !(u - c.punch_t < 1e-5) && !sides.has(si)) evaluate(ctx, s.t0 + c.punch_t + 1e-6);
-      if (!ctx.compat) side = sides.get(si);
+      if (!ctx.compat && !(u - c.punch_t < 1e-5) && !punchSides.has(c)) evaluate(ctx, s.t0 + c.punch_t + 1e-6);
+      if (!ctx.compat) side = punchSides.get(c);
       const r = punchCut(eye, look, fov, side);
       [eye, look, fov] = r;
-      if (!ctx.compat && !sides.has(si)) sides.set(si, r[3]);
+      if (!ctx.compat && !punchSides.has(c)) punchSides.set(c, r[3]);
     } else {
       const pu = clamp((u - c.punch_t) / 0.12, 0, 1);
       fov = fov * (1 - c.punch * (1 - (1 - pu) ** 3));

@@ -5,6 +5,7 @@ import type { ScriptJson } from '@sancho/core';
 
 export interface Catalogs {
   zones: string[]; roles: string[]; poses: string[]; props: string[]; effects: string[];
+  marks?: Record<string, string[]>; // zone -> its marks (an unknown mark put the actor in the middle of the zone in silence)
   sounds?: string[];        // ids of library/audio/sources-catalog.json
   music?: string[];         // allowed music files (basename), by Nikita's decisions
 }
@@ -58,6 +59,7 @@ export function scriptGates(s: ScriptJson & { words?: number }, cat: Catalogs, R
     if (!has(cat.zones, p.zone)) out.push(f('2.7', `зоны ${p.zone} нет на складе`, p.n));
     for (const a of p.actors) {
       if (!has(cat.roles, a.role)) out.push(f('2.7', `роли ${a.role} нет на складе`, p.n));
+      if (a.mark && cat.marks?.[p.zone] && !cat.marks[p.zone].includes(a.mark)) out.push(f('2.7', `метки ${a.mark} нет в зоне ${p.zone} (есть: ${cat.marks[p.zone].join(', ')})`, p.n));
       for (const pose of [a.pose, a.act]) if (!has(cat.poses, pose)) out.push(f('2.7', `позы ${pose} нет на складе`, p.n));
       if (!has(cat.props, a.prop)) out.push(f('2.7', `предмета ${a.prop} нет на складе`, p.n));
     }
