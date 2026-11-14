@@ -355,6 +355,11 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
   const shareOf = (key: string) => (hits.get(key) ?? 0) / total;
   const inPicture = (a: ActorState) => inFrame(a) || shareOf(`a:${a.id}`) >= R.ref_share;
   const known = new RegExp(R.ref_kinds, 'i');
+  const inside = (p: Vec3) => { const [x, y, f] = project(state, p); return f && x > 0 && x < 1 && y > 0 && y < 1; };
+  const recognisable = (o: ActorState) => inFrame(o) || (['Right Leg', 'Left Leg'] as const).some((l) => {
+    const c = o.parts?.[l] as CFrame | undefined;
+    return !!c && inside([c[0] - c[4] * rig[o.id].k, c[1] - c[7] * rig[o.id].k, c[2] - c[10] * rig[o.id].k]);
+  });
   const scale: WorldMeasure['scale'] = [];
   for (const a of vis) {
     const s = cast[a.id].scale ?? 1;
@@ -369,7 +374,9 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
     };
     for (const o of vis) {
       const so = cast[o.id].scale ?? 1;
-      if (o.id === a.id || so >= R.giant_min || so <= R.tiny_max || !inPicture(o)) continue;
+      // a reference reads when something recognisable of it is in the frame: its head or a foot (a patch of trousers
+      // behind a tiny one read as a dark wall)
+      if (o.id === a.id || so >= R.giant_min || so <= R.tiny_max || !recognisable(o)) continue;
       take(o.id, screen(o));
     }
     // a thing of known size (a bus, a car, a door, a bench): read as a person-sized reference at its own depth

@@ -208,11 +208,13 @@ function fxFire(center: Vec3, u: number, sc: number): PartRecord[] {
 const lerpRGB = (a: RGB, b: RGB, w: number): RGB => [a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w, a[2] + (b[2] - a[2]) * w];
 /** a puff of smoke; k scales it with the actor it comes from (a tiny one's puff is tiny: at the size of a person it
  *  filled the close-up of a tiny one with pink) */
-function fxPoof(center: Vec3, u: number, col: RGB, sc = 1): PartRecord[] {
+function fxPoof(center: Vec3, u: number, col: RGB, sc = 1, ctxCompatPoof = true): PartRecord[] {
   if (u < 0) return [];
   const out: PartRecord[] = [];
-  const fs = (1 + u * 30) * sc;
-  out.push(part('ball', at(add(center, [0, 2.6 * sc, 0])), [fs, fs, fs], [255, 235, 255], 'Neon', clamp(0.15 + u / 0.25, 0, 1)));
+  // the bright core: ShotRig's grew to 30 studs a second and covered the hero on the key word; off ShotRig mode it stays
+  // under two head heights and is gone in 0.13 s
+  const fs = (sc === 1 && ctxCompatPoof ? 1 + u * 30 : 0.6 + u * 8) * sc;
+  out.push(part('ball', at(add(center, [0, 2.6 * sc, 0])), [fs, fs, fs], [255, 235, 255], 'Neon', clamp(ctxCompatPoof ? 0.15 + u / 0.25 : 0.4 + u / 0.2, 0, 1)));
   for (let i = 1; i <= 60; i++) {
     const dir = unit([rnd(i) - 0.25, rnd(i * 2) * 0.9, (rnd(i * 3) - 0.5) * 0.6]);
     const speed = (2.5 + rnd(i * 4) * 3.5) * sc;
@@ -766,7 +768,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     else if (e.type === 'fire') { inst = fxFire(atp, eu, (e.scale as number) ?? 1); kind = 'fire'; }
     else if (e.type === 'flash') { inst = fxFlash(atp, eu, ek, e.color ? col : [255, 250, 225]); kind = 'flash'; }
     else if (e.type === 'dust') { inst = fxDust(e.on ? position(placed[e.on]) : atp, eu, ek); kind = 'smoke'; }
-    else if (e.type === 'poof') { inst = fxPoof(sub(atp, [0, 2.2 * fk, 0]), eu, col, fk); kind = 'smoke'; }
+    else if (e.type === 'poof') { inst = fxPoof(sub(atp, [0, 2.2 * fk, 0]), eu, col, fk, !!ctx.compat); kind = 'smoke'; }
     else if (e.type === 'sparkles') { inst = fxSparkles(sub(atp, [0, 2.6 * ek, 0]), eu, (e.grow as number) ?? 0.5, col, ((e.r as number) ?? 1.4) * ek); kind = 'sparks'; }
     fx.push({ id: `${e.type}${si + 1}_${n + 1}`, kind, cf: at(atp), age: eu, seed: si * 100 + n, params: { u: eu }, instances: inst });
   });

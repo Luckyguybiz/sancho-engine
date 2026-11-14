@@ -118,7 +118,7 @@ export function autoplan(script: ScriptJson, words: Word[], zones: Record<string
       if (p.extra) {
         // an extra of ordinary size stands in as the scale reference, reacting on the key word
         if (!cast[p.key]) cast[p.key] = { role: p.role as string, outfit: 1 };
-        actors[p.key] = { place: [p.dx, p.dz, p.yaw, 0], pose: 'stand_neutral', face: 'calm', act: [{ w: keyW, dur: 0.2, ease: 'snap', pose: C.scheme === 'macro_tiny' ? 'look_down_at_tiny' : 'look_up_at_giant', face: 'surprise' }] };
+        actors[p.key] = { place: [p.dx, p.dz, p.yaw, 0], pose: 'stand_neutral', face: 'calm', act: [{ w: keyW, dur: 0.2, ease: 'snap', pose: C.scheme === 'macro_tiny' ? 'look_down_at_tiny' : 'look_up_at_giant', face: C.scheme === 'macro_tiny' ? 'confusion' : 'fear' }] };
         continue;
       }
       const pl = actors[p.key].place as number[];
