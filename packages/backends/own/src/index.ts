@@ -75,3 +75,5 @@ export class OwnBackend implements RenderBackend {
     this.r = null;
   }
 }
+
+export { renderStills, type StillPick, type StillsOptions, type StillsResult } from './stills.ts';

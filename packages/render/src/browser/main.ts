@@ -11,7 +11,7 @@ let world: World | null = null;
 async function loadFonts(fonts: Record<string, string>): Promise<void> {
   await Promise.all(Object.entries(fonts).map(async ([family, url]) => {
     const f = new FontFace(family, `url(${url})`);
-    await f.load();
+    try { await f.load(); } catch { throw new Error(`4.2: нет шрифта ${family} (${url}) в библиотеке`); }
     (document.fonts as unknown as { add(f: FontFace): void }).add(f);
   }));
 }
