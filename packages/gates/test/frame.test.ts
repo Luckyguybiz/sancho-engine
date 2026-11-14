@@ -54,3 +54,10 @@ test('5.3: an establishing shot up to 1 s may hold the head down to 12%, other s
   assert.ok(judge({ ...m, headH: 0.11 }, s, F as never).some((f) => f.requirement === '5.3' && f.text.includes('12%')));
   assert.ok(judge(m, { ...s, t1: 1.6 }, F as never).some((f) => f.requirement === '5.3' && f.text.includes('15%')));
 });
+
+test('5.4: the face of someone lying is seen from at most 65 degrees (a lying giant from the ground showed no face)', () => {
+  const s = resolved.shots[0];
+  const m = measure(evaluate(ctx, 0.04), s, rigs, ep.cast);
+  assert.ok(judge({ ...m, faceAway: 88 }, s, F as never).some((f) => f.requirement === '5.4' && f.text.includes('лежащего')));
+  assert.ok(!judge({ ...m, faceAway: 30 }, s, F as never).some((f) => f.text.includes('лежащего')));
+});

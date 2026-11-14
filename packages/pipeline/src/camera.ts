@@ -7,34 +7,26 @@
 // pass, the one nearest the plan's own wins. Runs after the staging solver.
 import type { ResolvedShot, GateFinding } from '@sancho/schema';
 import { evaluate, heroesOf, isGroupShot, splitShot, splitTimes, type EvalContext } from '@sancho/core';
-import { measure, judge, worldMeasure, judgeWorld, phraseCastFindings, sampleTimes, type World, type FrameRules, type WorldMeasure } from '@sancho/gates';
+import { measure, judge, worldMeasure, judgeWorld, phraseCastFindings, sampleTimes, WORLD_RULES, type World, type FrameRules, type WorldMeasure, type WorldRules } from '@sancho/gates';
 
 export interface CameraChoice {
   shot: number; part?: 'a' | 'b'; az: number; dist: number; rig: string; up?: number; orbit?: number; sweep?: number;
   hero?: string; split?: number; before: number; after: number;
 }
 
-const AZ = [0, 20, -20, 40, -40, 60, -60];
-const DIST = [1, 1.25, 0.85, 1.5, 0.7];
-/** a group shot moves in finer steps (the whole group has to stay inside the frame while the hero grows): the azimuth in
- *  5 degree steps near the plan's, the dolly in 2.5% steps down to half the distance */
-const AZ_GROUP = [0, 5, -5, 10, -10, 20, -20, 30, -30, 45, -45, 60, -60];
-const DIST_GROUP = [...Array.from({ length: 21 }, (_, i) => +(1 - i * 0.025).toFixed(3)), 1.1, 1.25];
-/** the sweep across the group kept, halved or dropped (a full sweep carried the edge actor's head out of the zone) */
-const SWEEP = [1, 0.5, 0];
 /** other rigs a shot may fall back to, in order: a giant reads from below (4.5), a top view of one actor on the floor
  *  becomes a wide shot with the place in it (5.6), a face too big becomes a medium (5.2) */
 const FALLBACK: Record<string, string[]> = { high: ['wide', 'medium'], top: ['high', 'wide'], face: ['close', 'medium'], close: ['medium'] };
-/** the lens raised by this many rig units, tried only when azimuth, distance and rig found no clean camera */
-const UP = [0, 0.6, 1.2];
-/** the orbit kept (a long orbit at ground level ran the lens along a wall), tried last */
-const ORBIT = [1, 0.5, 0];
 /** the hand camera's dolly: the lens moved this fraction of the way to its aim point, in 2% steps down to 40% */
 const DOLLY = Array.from({ length: 30 }, (_, i) => +(0.98 - i * 0.02).toFixed(2));
 /** at most this many cameras tried for one shot in one search (a shot with no clean camera keeps the best found) */
 const BUDGET = 700;
 
 type Cam = ResolvedShot['cam'];
+/** the time a shot may take (performance.now() milliseconds): every search stops at it and keeps the best camera so far */
+export interface Clock { end: number }
+const NO_LIMIT: Clock = { end: Infinity };
+const late = (c: Clock) => performance.now() > c.end;
 
 /** error findings of one shot (frame and world gates, without 4.6 which the staging solver owns) */
 export function shotFindings(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules): GateFinding[] {
@@ -50,30 +42,34 @@ export function shotFindings(ctx: EvalContext, s: ResolvedShot, world: World, F:
   return out.filter((f) => f.severity === 'error' && f.requirement !== '4.6');
 }
 
-/** every participant's head inside the frame at every sample (an establishing shot shows the whole group) */
-function groupInFrame(ctx: EvalContext, s: ResolvedShot): boolean {
-  for (const t of sampleTimes(s)) {
-    const m = measure(evaluate(ctx, t), s, ctx.rigs, ctx.episode.cast);
-    for (const b of [m.head, ...m.others.map((o) => o.head)]) if (!b[4] || b[0] < 0 || b[2] > 1 || b[1] < 0 || b[3] > 1) return false;
-  }
-  return true;
-}
+/** a coarse look for the search (profile of 14 Nov: every try evaluated all actors' poses at every sample and cast 144
+ *  rays through the map): the start, the end and the key word, and a 5 x 9 grid of rays; a camera that passes it is
+ *  measured again in full before it is taken */
+const COARSE_RULES: WorldRules = { ...WORLD_RULES, view: { ...WORLD_RULES.view, cols: 5, rows: 9 } };
 
 /**
  * Findings of a shot's current camera (the same as shotFindings), and an establishing part that loses part of the group
  * counts one more. With a cap the count stops once it reaches the cap: a search only needs to know that a camera is no
  * better than the best so far, and the frame gates (cheap) come before the rays through the map (dear).
  */
-function score(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, wholeGroup: boolean, cap = Infinity): number {
-  const times = sampleTimes(s);
-  const states = times.map((t) => evaluate(ctx, t));
+function score(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, wholeGroup: boolean, cap = Infinity, coarse = false, clock: Clock = NO_LIMIT): number {
+  const times = coarse ? sampleTimes(s).slice(0, 3) : sampleTimes(s);
+  const states: ReturnType<typeof evaluate>[] = [];
+  // the clock is looked at between the samples too: a try under way when the shot's time runs out is dropped
+  for (const t of times) { if (late(clock)) return cap; states.push(evaluate(ctx, t)); }
   const err = (fs: GateFinding[]) => fs.filter((f) => f.severity === 'error' && f.requirement !== '4.6').length;
-  let n = 0;
-  for (const st of states) { n += err(judge(measure(st, s, ctx.rigs, ctx.episode.cast), s, F)); if (n >= cap) return n; }
-  if (wholeGroup && !groupInFrame(ctx, s)) { n++; if (n >= cap) return n; }
+  let n = 0, groupOut = false;
+  for (const st of states) {
+    const m = measure(st, s, ctx.rigs, ctx.episode.cast);
+    n += err(judge(m, s, F));
+    if (wholeGroup && !groupOut) for (const b of [m.head, ...m.others.map((o) => o.head)]) if (!b[4] || b[0] < 0 || b[2] > 1 || b[1] < 0 || b[3] > 1) groupOut = true;
+    if (n >= cap) return n;
+  }
+  if (groupOut) { n++; if (n >= cap) return n; }
   const ms: WorldMeasure[] = [];
   for (const st of states) {
-    const wm = worldMeasure(st, s, world, ctx.rigs, ctx.episode.cast);
+    if (late(clock)) return cap;
+    const wm = worldMeasure(st, s, world, ctx.rigs, ctx.episode.cast, coarse ? COARSE_RULES : WORLD_RULES);
     ms.push(wm);
     n += err(judgeWorld(wm, s));
     if (n >= cap) return n;
@@ -81,18 +77,23 @@ function score(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, w
   return n + err(phraseCastFindings(ms, s, ctx.episode.cast));
 }
 
+/** a try of the search: the coarse look first, the full one only when the coarse one beats the best so far */
+const tryScore = (ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, wholeGroup: boolean, best: number, clock: Clock) =>
+  score(ctx, s, world, F, wholeGroup, best, true, clock) < best ? score(ctx, s, world, F, wholeGroup, best, false, clock) : best;
+
 const dollied = (c: Cam, f: number): Cam => {
   const e = c.eye as number[], l = c.look as number[];
   return { ...c, eye: e.map((x, i) => +(l[i] + (x - l[i]) * f).toFixed(3)) } as Cam;
 };
 
 /** a hand camera dollies along its line of sight; the first step that passes, else the step with the fewest findings */
-function dolly(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, wholeGroup: boolean): number {
+function dolly(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, wholeGroup: boolean, clock: Clock): number {
   const cam0 = s.cam;
   let best = { f: 1, n: score(ctx, s, world, F, wholeGroup) };
   if (best.n) for (const f of DOLLY) {
+    if (late(clock)) break;
     s.cam = dollied(cam0, f);
-    const n = score(ctx, s, world, F, wholeGroup, best.n);
+    const n = tryScore(ctx, s, world, F, wholeGroup, best.n, clock);
     if (n < best.n) best = { f, n };
     if (n === 0) break;
   }
@@ -100,36 +101,58 @@ function dolly(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, w
   return best.n;
 }
 
-/** a rig camera: azimuth, distance (the dolly), rig, height, orbit and for a group the sweep; the first that passes, else
- *  the fewest findings; on a tie the one nearest the plan's own camera */
-function search(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, rigs: string[], o: { group: boolean; wholeGroup: boolean }): number {
+/**
+ * A rig camera, coarse to fine (coordinator, 14 Nov): a coarse grid of azimuth, distance (the dolly), rig and height,
+ * nearest the plan's own camera first; then around the best of it finer azimuths and distances, the sweep and the orbit
+ * halved or dropped and the lens raised. The first camera that passes wins, else the one with the fewest findings.
+ */
+function search(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, rigs: string[], o: { group: boolean; wholeGroup: boolean }, clock: Clock): number {
   const cam0 = { ...s.cam };
   const base = score(ctx, s, world, F, o.wholeGroup);
   if (!base) return 0;
-  const azs = o.group ? AZ_GROUP : AZ, dists = o.group ? DIST_GROUP : DIST, sweeps = o.group && cam0.sweep ? SWEEP : [1];
-  let best: { cam: Cam; n: number } = { cam: cam0, n: base };
-  // a group dollies along each azimuth (the distance inside), any other shot keeps the old order (the azimuth inside)
-  const pairs = o.group ? azs.flatMap((daz) => dists.map((dist) => [daz, dist])) : dists.flatMap((dist) => azs.map((daz) => [daz, dist]));
-  let first = true, tries = 0;
-  search: for (const ok of ORBIT) for (const up of UP) for (const rig of rigs) for (const sw of sweeps) for (const [daz, dist] of pairs) {
-    if (first) { first = false; continue; } // the plan's own camera, measured above
-    if (ok !== 1 && !cam0.orbit) continue;
-    if (++tries > BUDGET) break search;
-    const orbit = cam0.orbit === undefined ? undefined : (cam0.orbit as number) * ok;
-    const sweep = cam0.sweep === undefined ? undefined : +((cam0.sweep as number) * sw).toFixed(3);
-    s.cam = { ...cam0, rig, az: ((cam0.az as number) ?? 0) + daz, dist: +(((cam0.dist as number) ?? 1) * dist).toFixed(3), up: ((cam0.up as number) ?? 0) + up, orbit, sweep } as Cam;
-    const n = score(ctx, s, world, F, o.wholeGroup, best.n);
-    if (n < best.n) best = { cam: s.cam, n };
-    if (best.n === 0) break search;
+  interface P { rig: string; daz: number; dist: number; up: number; sw: number; ok: number }
+  const make = (p: P): Cam => ({ ...cam0, rig: p.rig, az: ((cam0.az as number) ?? 0) + p.daz, dist: +(((cam0.dist as number) ?? 1) * p.dist).toFixed(3), up: ((cam0.up as number) ?? 0) + p.up,
+    orbit: cam0.orbit === undefined ? undefined : (cam0.orbit as number) * p.ok, sweep: cam0.sweep === undefined ? undefined : +((cam0.sweep as number) * p.sw).toFixed(3) }) as Cam;
+  let best: { cam: Cam; n: number; p: P } = { cam: cam0, n: base, p: { rig: cam0.rig as string, daz: 0, dist: 1, up: 0, sw: 1, ok: 1 } };
+  let tries = 0;
+  /** one camera; true when the search is over (a camera passed, the budget or the clock ran out) */
+  const tryCam = (p: P): boolean => {
+    if (++tries > BUDGET || late(clock)) return true;
+    s.cam = make(p);
+    const n = tryScore(ctx, s, world, F, o.wholeGroup, best.n, clock);
+    if (n < best.n) best = { cam: s.cam, n, p };
+    return best.n === 0;
+  };
+  const dists = o.group ? [1, 0.85, 0.7, 0.55, 1.25] : [1, 0.8, 1.25, 1.5];
+  const azs = [0, 20, -20, 45, -45];
+  let over = false;
+  coarse: for (const up of [0, 0.6]) for (const rig of rigs) for (const dist of dists) for (const daz of azs) {
+    if (up === 0 && rig === cam0.rig && dist === 1 && daz === 0) continue; // the plan's own camera, measured above
+    if ((over = tryCam({ rig, daz, dist, up, sw: 1, ok: 1 }))) break coarse;
+  }
+  // fine: rounds around the best so far, the steps halving each round; the sweep, the orbit and the height once
+  for (let round = 0, step = 1; round < 4 && !over && best.n; round++, step /= 2) {
+    const b = best.p;
+    const fine: P[] = [
+      ...[10, -10].map((d) => ({ ...b, daz: b.daz + d * step })),
+      ...[0.9, 1.1, 0.8].map((f) => ({ ...b, dist: +(b.dist * (1 + (f - 1) * step)).toFixed(4) })),
+      ...(round === 0 ? [...(cam0.sweep ? [{ ...b, sw: 0.5 }, { ...b, sw: 0 }] : []), ...(cam0.orbit ? [{ ...b, ok: 0.5 }, { ...b, ok: 0 }] : []), { ...b, up: b.up + 1.2 }] : []),
+    ];
+    for (const p of fine) if ((over = tryCam(p))) break;
   }
   s.cam = best.cam;
   return best.n;
 }
 
-const rigsFor = (ctx: EvalContext, cam: Cam): string[] => {
+/** someone lying in the shot (the pose or an action on it): the face looks up, a camera from above sees it (5.4) */
+const LYING = /lying|sleep|faint|collapse/;
+const lyingIn = (s: ResolvedShot, who: string) => { const a = s.actors[who]; return !!a && [a.pose, ...(a.act ?? []).map((x) => x.pose)].some((p) => LYING.test(String(p ?? ''))); };
+
+const rigsFor = (ctx: EvalContext, cam: Cam, s?: ResolvedShot, faceUp = false): string[] => {
   const own = cam.rig as string;
   const scale = ctx.episode.cast[cam.on]?.scale ?? 1;
-  return [own, ...(scale > 1.5 ? ['low', 'worm'] : FALLBACK[own] ?? [])].filter((r, i, a) => a.indexOf(r) === i);
+  const lying = faceUp || (s && lyingIn(s, cam.on)) ? ['high', 'top', 'low', 'worm'] : [];
+  return [own, ...lying, ...(scale > 1.5 ? ['low', 'worm'] : FALLBACK[own] ?? [])].filter((r, i, a) => a.indexOf(r) === i);
 };
 
 /** the dolly fraction of a hand camera against the plan's */
@@ -174,24 +197,25 @@ function onHeroes(ctx: EvalContext, s: ResolvedShot, heroes: string[], world: Wo
  * the whole group in the frame, the medium part frames its hero. Returns the choices when both parts pass, leaving the
  * parts in place of the shot; otherwise puts the shot back and returns null.
  */
-function trySplit(ctx: EvalContext, si: number, plan: Cam, world: World, F: FrameRules, before: number): CameraChoice[] | null {
+function trySplit(ctx: EvalContext, si: number, plan: Cam, world: World, F: FrameRules, before: number, clock: Clock): CameraChoice[] | null {
   const shots = ctx.resolved.shots;
   const orig = shots[si];
   const src = { ...orig, cam: { ...plan } };
   const ep = ctx.episode;
   for (const at of splitTimes(src, ep.words, ep.start ?? 0, ep.lead ?? 0.06, F.establish_max_s ?? 1)) {
+    if (late(clock)) break;
     const [A, B] = splitShot(src, at, src.n as number);
     shots.splice(si, 1, A, B);
     // the establishing part: the hero by the rule inside its own time, the whole group in the frame; the plan's camera
     // first (a hand camera dollied, a rig searched), then a group rig on the hero
     const a0 = A.cam, heroesA = heroesNow(ctx, A);
     let nA = onHeroes(ctx, A, heroesA, world, F, (h) => ({ ...a0, on: h, ...(a0.eye ? {} : { group: true }) }) as Cam,
-      () => (A.cam.eye ? dolly(ctx, A, world, F, true) : search(ctx, A, world, F, [...new Set([A.cam.rig as string, 'wide', 'medium'])], { group: true, wholeGroup: true }))).n;
-    if (nA && a0.eye) nA = onHeroes(ctx, A, heroesA, world, F, (h) => rigCam(a0, 'wide', h, true), () => search(ctx, A, world, F, ['wide', 'medium'], { group: true, wholeGroup: true })).n;
+      () => (A.cam.eye ? dolly(ctx, A, world, F, true, clock) : search(ctx, A, world, F, [...new Set([A.cam.rig as string, 'wide', 'medium'])], { group: true, wholeGroup: true }, clock))).n;
+    if (nA && a0.eye) nA = onHeroes(ctx, A, heroesA, world, F, (h) => rigCam(a0, 'wide', h, true), () => search(ctx, A, world, F, ['wide', 'medium'], { group: true, wholeGroup: true }, clock)).n;
     if (nA === 0) {
       // the medium part: a medium on its hero (the actor on the key word when it falls here, else the nearest)
       const b0 = B.cam;
-      const nB = onHeroes(ctx, B, heroesNow(ctx, B), world, F, (h) => rigCam(b0, 'medium', h, false), () => search(ctx, B, world, F, ['medium', 'close'], { group: false, wholeGroup: false })).n;
+      const nB = onHeroes(ctx, B, heroesNow(ctx, B), world, F, (h) => rigCam(b0, 'medium', h, false), () => search(ctx, B, world, F, ['medium', 'close'], { group: false, wholeGroup: false }, clock)).n;
       if (nB === 0) return [choiceOf(A, plan, before, 0, { split: at }), choiceOf(B, plan, before, 0, { split: at })];
     }
     shots.splice(si, 2, orig);
@@ -199,7 +223,7 @@ function trySplit(ctx: EvalContext, si: number, plan: Cam, world: World, F: Fram
   return null;
 }
 
-export function solveCameras(ctx: EvalContext, world: World, F: FrameRules, only?: Set<ResolvedShot>): CameraChoice[] {
+export function solveCameras(ctx: EvalContext, world: World, F: FrameRules, only?: Set<ResolvedShot>, clock: Clock = NO_LIMIT, report?: (n: number, findings: number) => void): CameraChoice[] {
   const out: CameraChoice[] = [];
   const shots = ctx.resolved.shots;
   shots.forEach((s, i) => { if (s.n === undefined) s.n = i + 1; });
@@ -211,27 +235,31 @@ export function solveCameras(ctx: EvalContext, world: World, F: FrameRules, only
     // the hero by the rule: a group shot is judged (and cheats to the lens) by the actor on the key word or the nearest
     const heroes = heroesNow(ctx, s);
     if (heroes[0] !== s.cam.on) s.cam = { ...s.cam, on: heroes[0] };
-    const before = shotFindings(ctx, s, world, F).length;
-    if (!before) { if (s.cam.on !== plan.on) out.push(choiceOf(s, plan, 0, 0)); continue; }
-    if (s.cam.rig_locked && !s.cam.eye) continue; // a rig the plan locked stays
+    const found = shotFindings(ctx, s, world, F);
+    const before = found.length;
+    // a face turned up (lying, or looking up with the arms up) is seen from above
+    const faceUp = found.some((f) => f.text.includes('лежащего'));
+    if (!before) { if (s.cam.on !== plan.on) out.push(choiceOf(s, plan, 0, 0)); report?.(s.n as number, 0); continue; }
+    if (s.cam.rig_locked && !s.cam.eye) { report?.(s.n as number, before); continue; } // a rig the plan locked stays
     // the plan's own camera on each hero: a hand camera dollies along its line, a rig searches around the hero
     const own = onHeroes(ctx, s, heroes, world, F, (h) => ({ ...plan, on: h }) as Cam,
-      () => (s.cam.eye ? dolly(ctx, s, world, F, false) : search(ctx, s, world, F, rigsFor(ctx, s.cam), { group, wholeGroup: false })));
-    if (own.n === 0) { out.push(choiceOf(s, plan, before, 0)); continue; }
+      () => (s.cam.eye ? dolly(ctx, s, world, F, false, clock) : search(ctx, s, world, F, rigsFor(ctx, s.cam, s, faceUp), { group, wholeGroup: false }, clock)));
+    if (own.n === 0) { out.push(choiceOf(s, plan, before, 0)); report?.(s.n as number, 0); continue; }
     // the dolly cannot keep the hero big and the group inside: split into an establishing and a medium part
-    if (group) {
-      const parts = trySplit(ctx, si, plan, world, F, before);
-      if (parts) { out.push(...parts); si++; continue; }
+    if (group && !late(clock)) {
+      const parts = trySplit(ctx, si, plan, world, F, before, clock);
+      if (parts) { out.push(...parts); report?.(s.n as number, 0); si++; continue; }
     }
     // no split passes: a hand camera gives way to a rig on its hero (a wish, not a licence to fail the gates)
     let best = own;
-    if (plan.eye) {
+    if (plan.eye && !late(clock)) {
       const rigs = group && s.establish ? ['wide', 'medium', 'close', 'face'] : ['medium', 'close', 'face'];
-      const r = onHeroes(ctx, s, heroes, world, F, (h) => rigCam(plan, rigs[0], h, false), () => search(ctx, s, world, F, rigs, { group: false, wholeGroup: false }));
+      const r = onHeroes(ctx, s, heroes, world, F, (h) => rigCam(plan, rigs[0], h, false), () => search(ctx, s, world, F, rigs, { group: false, wholeGroup: false }, clock));
       if (r.n < best.n) best = r;
     }
     s.cam = best.cam;
     if (JSON.stringify(s.cam) !== JSON.stringify(plan)) out.push(choiceOf(s, plan, before, best.n));
+    report?.(s.n as number, best.n);
   }
   return out;
 }

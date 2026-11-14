@@ -13,7 +13,8 @@ import { loadScriptEpisode, scriptStageGates, type ScriptLoaded } from './script
 import { runStage, stageDone, writeManifest, tempPath } from './stage.ts';
 import { probeMedia, loudness, finalFindings, type MediaInfo } from './media.ts';
 import { runGates } from './gates.ts';
-import { captionGates } from '@sancho/gates';
+import { captionGates, type FrameRules } from '@sancho/gates';
+import { solveEpisode } from './solve.ts';
 import type { GateFinding } from '@sancho/schema';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -138,17 +139,21 @@ const shaIf = (p?: string | null) => (p && fs.existsSync(p) ? fileSha(p) : 'none
 
 export interface BuildOptions { backend?: 'studio'; studioState?: string; skipPicture?: boolean; draft?: boolean }
 
-export function build(id: string, o: BuildOptions = {}): BuildResult {
+export async function build(id: string, o: BuildOptions = {}): Promise<BuildResult> {
   const cfg = loadConfig();
   // a script (production/<scripts>/<slug>/script.json) builds from its autoplan into <slug>/engine/build; a SHOTS plan
   // (production/<episode>/shots/<plan>.json) into <episode>/engine/<plan>
   const isScript = !id.endsWith('.json') && fs.existsSync(path.join(cfg.projectRoot, cfg.productionDir, id, 'script.json'));
   const L: Loaded = isScript ? loadScriptEpisode(id, cfg) : loadEpisode(id, cfg);
+  // 0. the solve stage: the solved version of the inputs, read back or made within the budget
+  const tSolve = Date.now();
+  const sv = await solveEpisode(L.ctx, L.rules.frame as unknown as FrameRules, L.solveDir);
+  Object.assign(L, { solved: sv, staging: sv.staging, cameras: sv.cameras, heroes: sv.heroes, anchors: sv.anchors });
   const ep = L.ctx.episode;
   const [epName, planName] = isScript ? [id, path.basename(id)] : id.endsWith('.json') ? [path.basename(path.dirname(path.dirname(L.planPath))), path.basename(L.planPath, '.json')] : id.split('/');
   const dir = isScript ? path.join(cfg.projectRoot, cfg.productionDir, id, 'engine', 'build') : path.join(cfg.projectRoot, cfg.productionDir, epName, 'engine', planName);
   fs.mkdirSync(path.join(dir, 'release'), { recursive: true });
-  const log: BuildLog[] = [];
+  const log: BuildLog[] = [{ stage: 'solve', key: sv.key.slice(0, 12), cached: sv.cached, seconds: (Date.now() - tSolve) / 1000, out: path.relative(cfg.projectRoot, sv.file) }];
   const writeLog = (extra: Record<string, unknown>) => fs.writeFileSync(path.join(dir, 'build-log.json'), JSON.stringify({ id, at: new Date().toISOString(), ...extra, log }, null, 1));
   const timed = (name: string, key: string, out: string, make: (tmp: string) => Record<string, unknown>) => {
     const t0 = Date.now();

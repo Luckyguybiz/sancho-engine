@@ -268,10 +268,34 @@ function headTurn(st: SceneState, who: string): { turn: number; sign: number } {
 /** The frame at time t. Off ctx.compat, the camera subject "cheats" to the lens like an actor on a set: when its face
  *  turns more than 30 degrees from the camera (a look off screen, a camera orbiting from the side), the neck and then the
  *  torso turn it back to 30 (gate 5.4 allows 35). */
+/** the angle in space between a face turned up or down and the way to the lens (as gate 5.4 measures it), else null */
+function faceAway(st: SceneState, who: string): number | null {
+  const a = st.actors.find((x) => x.id === who && x.visible && x.parts?.Head);
+  if (!a) return null;
+  const hc = a.parts!.Head as CFrame;
+  const look: Vec3 = [-hc[5], -hc[8], -hc[11]];
+  if (Math.abs(look[1]) <= 0.6) return null;
+  const to: Vec3 = [st.camera.cf[0] - hc[0], st.camera.cf[1] - hc[1], st.camera.cf[2] - hc[2]];
+  const l = Math.hypot(...look), d = Math.hypot(...to);
+  return l < 1e-6 || d < 1e-6 ? null : (Math.acos(Math.max(-1, Math.min(1, (look[0] * to[0] + look[1] * to[1] + look[2] * to[2]) / (l * d)))) * 180) / Math.PI;
+}
+
 export function evaluate(ctx: EvalContext, t: number): SceneState {
   const st = evaluateRaw(ctx, t, 0);
   if (ctx.compat) return st;
   const subj = ctx.resolved.shots[Number(st.shot) - 1]?.cam.on;
+  // a face turned up or down (arms up to the sky, lying) tilts back towards the lens, the neck up to 35 degrees: a tiny
+  // one cheering at the sky showed its chin (5.4)
+  const away = faceAway(st, subj);
+  if (away !== null && away > 50) {
+    let best = { st, away };
+    for (const p of [35, -35, 20, -20]) {
+      const st2 = evaluateRaw(ctx, t, 0, undefined, p);
+      const a2 = faceAway(st2, subj) ?? 0;
+      if (a2 < best.away) best = { st: st2, away: a2 };
+    }
+    return best.st;
+  }
   const { turn, sign } = headTurn(st, subj);
   const limit = 30;
   if (turn <= limit) return st;
@@ -287,7 +311,7 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
 }
 
 /** one frame; `sink` receives the punch side when t is the punch moment of its shot (no state is kept between calls) */
-function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?: number }): SceneState {
+function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?: number }, pitch = 0): SceneState {
   const { episode: ep, resolved, poses, frame: Fz } = ctx;
   const shots = resolved.shots;
   const si = shotIndexAt(shots, t);
@@ -377,6 +401,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       q.neck[1] += neckPart; q.torso[1] += cheat - neckPart;
       pose = q;
     }
+    if (pitch && name === s.cam.on) { const q = mix(pose, pose, 0); q.neck[0] += pitch; pose = q; }
     // the drop of a sitting or kneeling pose blends with the pose (ShotRig switched it at once: the body fell 1.25 studs in a frame)
     const dropOf = (n?: string) => ((poses[n ?? 'rest']?.drop as number) || 0);
     let drop = dropOf(spec.pose);

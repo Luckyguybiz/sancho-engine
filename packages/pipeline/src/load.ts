@@ -8,7 +8,7 @@ import { importShots, resolveEpisode, wordsFromVoiceMap, type Rules, type ShotsJ
 
 import type { StagingMove } from './staging.ts';
 import type { CameraChoice } from './camera.ts';
-import { solvePlanCached, type HeroChange } from './solve.ts';
+import { readSolved, type HeroChange, type SolvedVersion } from './solve.ts';
 import type { FrameRules } from '@sancho/gates';
 import { loadWorldFor } from './gates.ts';
 
@@ -26,7 +26,7 @@ export function loadConfig(): Config {
 
 const readJson = <T>(p: string): T => JSON.parse(fs.readFileSync(p, 'utf8')) as T;
 
-export interface Loaded { ctx: EvalContext; planPath: string; plan: ShotsJson; words: Word[]; rules: Rules; root: string; staging?: StagingMove[]; cameras?: CameraChoice[]; heroes?: HeroChange[]; anchors?: { shot: number; anchor: string }[] }
+export interface Loaded { ctx: EvalContext; planPath: string; plan: ShotsJson; words: Word[]; rules: Rules; root: string; solveDir: string; solved: SolvedVersion | null; staging?: StagingMove[]; cameras?: CameraChoice[]; heroes?: HeroChange[]; anchors?: { shot: number; anchor: string }[] }
 
 /** id: "<episode>/<plan stem>" (production/<episode>/shots/<stem>.json) or a path to a SHOTS file */
 export function planPathOf(id: string, cfg = loadConfig()): string {
@@ -53,6 +53,13 @@ export function loadWhProps(): Record<string, WarehouseProp> {
   return readJson<{ props: Record<string, WarehouseProp> }>(path.join(REPO, 'packages/backends/studio/data/props-hub-v003.json')).props;
 }
 
+/** where the solved versions of an episode live: next to its engine output */
+export function solveDirOf(id: string, cfg: ReturnType<typeof loadConfig>, planPath: string): string {
+  if (id.endsWith('.json')) return path.join(path.dirname(planPath), 'solved');
+  const [ep, plan] = id.split('/');
+  return path.join(cfg.projectRoot, cfg.productionDir, ep, 'engine', plan ?? '', 'solved');
+}
+
 export function loadEpisode(id: string, cfg = loadConfig(), o: { solve?: boolean } = {}): Loaded {
   const root = cfg.projectRoot;
   const planPath = planPathOf(id, cfg);
@@ -66,11 +73,11 @@ export function loadEpisode(id: string, cfg = loadConfig(), o: { solve?: boolean
   const F = rules.frame;
   const ctx: EvalContext = { episode, resolved, poses: loadPoses(root), rigs: loadRigs(), whProps: loadWhProps(),
     frame: { top: F.safe.top, right: F.safe.right, left: F.safe.left, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min, caption_band: (F as { caption_band?: number[] }).caption_band } };
-  // 4.6: the staging solver moves actors out of walls, furniture and each other before anything is baked or gated
-  const world = o.solve === false ? null : loadWorldFor();
-  // 5.1 to 5.7: the hero rule, the staging and the camera solvers (solve.ts)
-  const solved = world ? solvePlanCached(ctx, world, rules.frame as unknown as FrameRules) : undefined;
-  return { ctx, planPath, plan, words, rules, root, staging: solved?.staging, cameras: solved?.cameras, heroes: solved?.heroes, anchors: solved?.anchors };
+  // loading solves nothing (coordinator, 14 Nov): the solved version of these inputs is read back when `sancho solve` (or a
+  // build) wrote it; otherwise the shots stay as the rules resolved them and L.solved is null
+  const solveDir = solveDirOf(id, cfg, planPath);
+  const solved = o.solve === false ? null : readSolved(ctx, rules.frame as unknown as FrameRules, solveDir);
+  return { ctx, planPath, plan, words, rules, root, solveDir, solved, staging: solved?.staging, cameras: solved?.cameras, heroes: solved?.heroes, anchors: solved?.anchors };
 }
 
 export interface FaceRef { key: string; id: number; kind: string }

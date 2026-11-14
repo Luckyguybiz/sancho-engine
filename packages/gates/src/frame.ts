@@ -30,11 +30,13 @@ const union = (a: Box, b: Box): Box => [Math.min(a[0], b[0]), Math.min(a[1], b[1
 export interface FrameRules {
   safe: { top: number; bottom: number; right: number; left: number }; head_max: number; hero_head_max: number; head_min: number; establish_max_s: number;
   turn_max: number; cover_max: number; caption_band?: number[]; body_min?: number; establish_head_min?: number;
+  /** 5.4 a face turned up or down (lying) is seen from at most this angle */
+  lying_face_max?: number;
 }
 
 /** head: the bare head box (as ShotRig measured it); zone: the head with the hat and hair that follow it, for its place
  *  in the frame (5.1, 5.5) */
-export interface FrameMeasure { t: number; shot: number; who: string; head: Box; zone?: Box; tag: Box | null; body: Box; headH: number; bodyH: number; turn: number; cover: number; coverBy: string | null;
+export interface FrameMeasure { t: number; shot: number; who: string; head: Box; zone?: Box; tag: Box | null; body: Box; headH: number; bodyH: number; turn: number; faceAway?: number; cover: number; coverBy: string | null;
   others: { who: string; head: Box; zone?: Box; tag: Box | null }[]; texts: Record<string, string> }
 
 /** the measures of R.check for the shot's camera subject at state.t */
@@ -97,6 +99,11 @@ export function measure(state: SceneState, shot: ResolvedShot, rigs: Record<stri
   const to: Vec3 = [eye[0] - hc[0], 0, eye[2] - hc[2]];
   const lf = Math.hypot(look[0], look[2]), lt = Math.hypot(to[0], to[2]);
   const turn = Math.abs(look[1]) > 0.6 || lf < 1e-6 || lt < 1e-6 ? 0 : (Math.acos(Math.max(-1, Math.min(1, (look[0] * to[0] + look[2] * to[2]) / (lf * lt)))) * 180) / Math.PI;
+  // a face turned up or down (someone lying): the angle in space between the face and the way to the lens (a lying giant
+  // shot from the ground showed its body and no face, and the turn on the ground plane counted as 0)
+  const to3: Vec3 = [eye[0] - hc[0], eye[1] - hc[1], eye[2] - hc[2]];
+  const l3 = Math.hypot(look[0], look[1], look[2]), t3 = Math.hypot(to3[0], to3[1], to3[2]);
+  const faceAway = Math.abs(look[1]) > 0.6 && l3 > 1e-6 && t3 > 1e-6 ? (Math.acos(Math.max(-1, Math.min(1, (look[0] * to3[0] + look[1] * to3[1] + look[2] * to3[2]) / (l3 * t3)))) * 180) / Math.PI : undefined;
   const dSubj = Math.hypot(hc[0] - eye[0], hc[1] - eye[1], hc[2] - eye[2]);
   let cover = 0, coverBy: string | null = null;
   const others: FrameMeasure['others'] = [];
@@ -111,7 +118,7 @@ export function measure(state: SceneState, shot: ResolvedShot, rigs: Record<stri
     others.push({ who: n, head: bareHead(n), zone: headBox(n), tag: tagBox(n) });
   }
   const texts = Object.fromEntries(state.labels.filter((l) => l.visible).map((l) => [l.id.replace(/^Tag_/, ''), l.text]));
-  return { t: state.t, shot: Number(state.shot), who, head, zone, tag: tagBox(who), body, headH: head[3] - head[1], bodyH: body[3] - body[1], turn, cover, coverBy, others, texts };
+  return { t: state.t, shot: Number(state.shot), who, head, zone, tag: tagBox(who), body, headH: head[3] - head[1], bodyH: body[3] - body[1], turn, faceAway, cover, coverBy, others, texts };
 }
 
 /** findings for one measure, worded like shots.py check (Russian, for the app) */
@@ -143,6 +150,7 @@ export function judge(m: FrameMeasure, shot: ResolvedShot, F: FrameRules): GateF
     if (b && b[4] && b[3] > cb[0] && b[1] < cb[1] && b[2] > 0 && b[0] < 1) add('5.5', `${name} под титром`);
   }
   if (m.turn > F.turn_max) add('5.4', `отвернулся на ${Math.round(m.turn)}°`);
+  if (m.faceAway !== undefined && m.faceAway > (F.lying_face_max ?? 65)) add('5.4', `лицо лежащего не видно: камера в ${Math.round(m.faceAway)}° от лица`);
   if (m.cover > F.cover_max) add('5.4', `${m.coverBy} перед героем закрывает ${Math.round(m.cover * 100)}% кадра`);
   const inframe = (b: Box | null) => !!b && b[4] && b[2] > 0 && b[0] < 1 && b[3] > 0 && b[1] < 1;
   for (const o of m.others) {

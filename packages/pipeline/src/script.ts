@@ -11,7 +11,7 @@ import { autoplan, estimateWords, importShots, resolveEpisode, wordsFromVoiceMap
 import { scriptGates, voiceGates, similarityGates, rigFor, VOICE_RULES, type Catalogs, type RefTranscript, type FrameRules } from '@sancho/gates';
 import { loadConfig, loadPoses, loadRigs, loadWhProps, type Loaded } from './load.ts';
 import { loadAudioCatalog, loadWorldFor } from './gates.ts';
-import { solvePlanCached } from './solve.ts';
+import { readSolved } from './solve.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const readJson = <T>(p: string): T => JSON.parse(fs.readFileSync(p, 'utf8')) as T;
@@ -113,9 +113,10 @@ export function loadScriptEpisode(id: string, cfg = loadConfig()): ScriptLoaded 
     }
   }
   fs.writeFileSync(planPath, JSON.stringify(plan, null, 1));
-  const world = loadWorldFor();
-  const { staging, cameras, heroes, anchors } = solvePlanCached(ctx, world, rules.frame as unknown as FrameRules);
-  return { ctx, planPath, plan, words, rules, root, script, staged, scriptPath, outDir, estimated, staging, cameras, heroes, anchors };
+  // loading solves nothing: the solved version of these inputs is read back if `sancho solve` wrote it
+  const solveDir = path.join(outDir, 'solved');
+  const solved = readSolved(ctx, rules.frame as unknown as FrameRules, solveDir);
+  return { ctx, planPath, plan, words, rules, root, script, staged, scriptPath, outDir, estimated, solveDir, solved, staging: solved?.staging, cameras: solved?.cameras, heroes: solved?.heroes, anchors: solved?.anchors };
 }
 
 /** what the warehouse has, for the script gate 2.7 (library/warehouse/catalog.json, the engine's poses, the audio catalog) */
