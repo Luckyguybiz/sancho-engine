@@ -168,16 +168,17 @@ test('B5: the corridors of 1.2 on numbers: the probe v19 against Gneef as accept
   const gneef = { camera_smooth: 37.09, jumps_per_min: 89.8, motion_mean: 2.14, frozen_share: 0.05, cuts_per_min: 73.4, saturation: 53.7, contrast: 18.5 };
   const v8 = { camera_smooth: 34.5, jumps_per_min: 65.3, motion_mean: 3.5, frozen_share: 0, cuts_per_min: 73.5, saturation: 53.9, contrast: 20.2 };
   const r = acceptChecks(gneef, v8, { loudness: -15.1 });
-  assert.equal(r.pass, true);
-  assert.equal(r.checks.length, 8);
+  assert.equal(r.pass, true); // accepted on 13 Nov
+  assert.deepEqual(r.checks.filter((c) => c.severity === 'warning').map((c) => c.key), ['motion_mean_max']); // 164%: a note now
+  assert.equal(r.checks.length, 9);
   const v7 = { ...v8, camera_smooth: 20.34, jumps_per_min: 40.8 };
-  assert.deepEqual(acceptChecks(gneef, v7).checks.filter((c) => !c.pass).map((c) => c.key), ['camera_smooth', 'jumps_per_min']);
+  assert.deepEqual(acceptChecks(gneef, v7).checks.filter((c) => !c.pass && c.severity !== 'warning').map((c) => c.key), ['camera_smooth', 'jumps_per_min']);
   // before a render: camera, jumps and cuts only
   const plan = acceptChecks(gneef, { camera_smooth: 3.2, jumps_per_min: 3.2, cuts_per_min: 35.1 });
   assert.deepEqual(plan.checks.map((c) => [c.key, c.pass]), [['camera_smooth', false], ['jumps_per_min', false], ['cuts_per_min', false]]);
 });
 
-test('scene corridors on both sides (B5): the frozen probe fails, the swaying Studio draft fails, Gneef passes', () => {
+test('scene corridors on both sides (B5): the frozen probe fails, the swaying Studio draft fails, the flickering v3 fails, Gneef passes', () => {
   const base = { fps: 30, dur: 18.8, zone: [0.14, 0.62] as [number, number], still_thr: 0.35, raw_median_levels: 0, shots: 16, shot_len_median: 1.2 };
   const failed = (x: ReturnType<typeof sceneChecks>) => x.checks.filter((c) => !c.pass && c.severity !== 'warning').map((c) => c.key);
   const warned = (x: ReturnType<typeof sceneChecks>) => x.checks.filter((c) => c.severity === 'warning').map((c) => c.key);
@@ -195,6 +196,9 @@ test('scene corridors on both sides (B5): the frozen probe fails, the swaying St
   assert.equal(g1.pass, true); assert.deepEqual(warned(g1), []);
   const g2 = sceneChecks({ ...base, scene_median: 0.87, scene_p90: 2.04, still_share: 0.06, longest_still_s: 0.43, still_shot_share: 0.11, hook_cuts_10s: 5 });
   assert.equal(g2.pass, true); assert.deepEqual(warned(g2), ['hook_cuts_ref']);
+  // granny-loud director shots 1-12 v3 (app 14 Nov): camera in the corridor, heroes grow and shout all the time
+  const v3 = sceneChecks({ ...base, scene_median: 2.09, scene_p90: 8.64, still_share: 0, longest_still_s: 0, still_shot_share: 0, hook_cuts_10s: 15 });
+  assert.deepEqual(failed(v3), ['scene_median', 'scene_p90', 'still_share', 'longest_still_s', 'hook_cuts_10s']);
   // fewer than 5 is a refusal
   assert.deepEqual(failed(sceneChecks({ ...base, scene_median: 1, scene_p90: 3, still_share: 0.2, longest_still_s: 1, still_shot_share: 0.1, hook_cuts_10s: 4 })), ['hook_cuts_10s']);
 });
