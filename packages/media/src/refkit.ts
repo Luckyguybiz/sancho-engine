@@ -229,7 +229,7 @@ export async function analyzeVideo(tools: MediaTools, file: string, o: AnalyzeOp
 
 export const ACCEPT = { cameraMin: 0.8, cameraMax: 1.3, motionMin: 0.8, frozenPlus: 0.05, cutsTol: 0.2, colorTol: 0.15, jumpsMin: 60, jumpsMax: 90, emptyStd: 6.0, lufs: -15, lufsTol: 1 };
 
-export interface AcceptCheck { key: string; name: string; ref: number; ours: number; rule: string; pass: boolean }
+export interface AcceptCheck { key: string; name: string; ref: number; ours: number; rule: string; pass: boolean; severity?: 'error' | 'warning' } // a warning never fails the result
 export interface AcceptResult { pass: boolean; checks: AcceptCheck[]; ref: Summary & Record<string, number>; ours: Summary & Record<string, number>; empty: [number, number][] }
 
 /** the numbers the corridors of 1.2 judge, from a finished video (accept) or from the camera path before a render */
@@ -370,8 +370,9 @@ export function unzoom(b: Uint8Array, s: number, w = MW, h = MH): Uint8Array {
 /** mean |b - a shifted by (dx, dy)| in rows [r0, r1) of b, % of brightness; a fractional shift samples a bilinearly;
  *  the border a zoom or a shift leaves undefined is skipped */
 export function zoneResidual(a: Uint8Array, b: Uint8Array, dx: number, dy: number, r0: number, r1: number, s = 1, w = MW, h = MH, step = 1): number {
-  const m = s === 1 ? 0 : Math.ceil((Math.abs(1 - s) * Math.max(w, h)) / 2) + 1; // margin a zoom pulls in from outside
-  const x0 = Math.max(0, Math.ceil(dx), m), x1 = Math.min(w, Math.floor(w + dx) - 1, w - m), y0 = Math.max(r0, Math.ceil(dy), m), y1 = Math.min(r1, Math.floor(h + dy) - 1, h - m);
+  // the border a zoom pulls in from outside the frame, per axis
+  const mx = s > 1 ? Math.ceil(((s - 1) * w) / 2) + 1 : 0, my = s > 1 ? Math.ceil(((s - 1) * h) / 2) + 1 : 0;
+  const x0 = Math.max(0, Math.ceil(dx), mx), x1 = Math.min(w, Math.floor(w + dx) - 1, w - mx), y0 = Math.max(r0, Math.ceil(dy), my), y1 = Math.min(r1, Math.floor(h + dy) - 1, h - my);
   const ix = Math.floor(dx), iy = Math.floor(dy), fx = dx - ix, fy = dy - iy;
   let sum = 0, n = 0;
   for (let y = y0; y < y1; y += step) {
@@ -448,11 +449,13 @@ export interface SceneShot { n: number; start: number; end: number; dur: number;
 export interface SceneSummary {
   fps: number; dur: number; zone: [number, number]; still_thr: number;
   scene_median: number; scene_p90: number; raw_median_levels: number; still_share: number; longest_still_s: number;
-  still_shot_share: number; hook_shots_10s: number; shots: number; shot_len_median: number;
+  still_shot_share: number; hook_cuts_10s: number; shots: number; shot_len_median: number;
+  /** shots the plan has in the first 10 s, when its boundaries are given (a video alone cannot tell a punch-in from a cut) */
+  hook_plan_shots_10s?: number;
 }
 
 /** scene motion per shot and per video (cut frames are left out: a cut is not motion) */
-export function summarizeScene(t: SceneTrack, fps: number, o: { start?: number; stillThr?: number; cuts?: number[] } = {}): { summary: SceneSummary; shots: SceneShot[]; curve: number[] } {
+export function summarizeScene(t: SceneTrack, fps: number, o: { start?: number; stillThr?: number; cuts?: number[]; planShots?: number[] } = {}): { summary: SceneSummary; shots: SceneShot[]; curve: number[] } {
   const n = t.frames.length, thr = o.stillThr ?? STILL_THR, start = o.start ?? 0;
   const cuts = o.cuts ?? findCuts(t.rawFull, t.hist);
   const cutSet = new Set(cuts);
@@ -479,8 +482,9 @@ export function summarizeScene(t: SceneTrack, fps: number, o: { start?: number; 
     scene_median: r2(median(all)), scene_p90: r2(percentile(all, 90)), raw_median_levels: r2(median(raws)),
     still_share: r2(stillAll / Math.max(1, countAll)), longest_still_s: r2(longestAll / fps),
     still_shot_share: r2(shots.filter((s) => s.still_share >= 0.5).length / Math.max(1, shots.length)),
-    hook_shots_10s: shots.filter((s) => s.start - start < 10).length, shots: shots.length, shot_len_median: r2(median(durs)),
+    hook_cuts_10s: shots.filter((s) => s.start - start < 10).length, shots: shots.length, shot_len_median: r2(median(durs)),
   };
+  if (o.planShots) summary.hook_plan_shots_10s = o.planShots.filter((f) => f / fps < 10).length;
   return { summary, shots, curve: t.frames.map((f) => (Number.isFinite(f.scene) ? r2(f.scene) : 0)) };
 }
 
@@ -493,20 +497,33 @@ export async function sceneMotion(tools: MediaTools, file: string, o: { start?: 
 }
 
 /**
- * Scene motion corridors (proposal of 14 Nov from Gneef IbGoMtWk6-0, 0qXh-DmUzYU, NY5Ma2qKmzM and SoyGelo 1klR6ZAp18c,
- * first 18.8 s and first minute; see docs/adr/0006): the heroes move as much as the references (median), there are
- * events (90th percentile), no hero stands still longer than the longest stop of the references, few shots are
- * mostly still, and the hook is cut fast enough.
+ * Scene motion corridors, both sides (coordinator 14 Nov: a one-sided floor let the swaying Studio draft through, B5).
+ * From the three Gneef videos of the channel style (IbGoMtWk6-0, 0qXh-DmUzYU, NY5Ma2qKmzM; first 18.8 s and first minute)
+ * with a margin; SoyGelo 1klR6ZAp18c is quieter (median 0.36-0.60) and would let a frozen probe through, so it is
+ * reported, not used. Frozen heroes fail the floor, a hero who never stops (continuous sway) fails the still floor.
+ * The hook counts visible cuts in the first 10 s, punch-ins included, the same way for the reference and for us.
  */
-export const SCENE_RULES = { medianMin: 0.7, p90Min: 2.0, longestStillMaxS: 2.5, stillShotShareMax: 0.2, hookShotsMin: 5 };
+export const SCENE_RULES = {
+  median: [0.65, 1.25] as [number, number],      // Gneef 0.69-1.10
+  p90: [2.0, 8.0] as [number, number],           // Gneef 2.02-7.25
+  stillShare: [0.05, 0.35] as [number, number],  // Gneef 0.06-0.30
+  longestStillS: [0.3, 2.5] as [number, number], // Gneef 0.43-2.07
+  stillShotShareMax: 0.2,                        // Gneef 0.08-0.16
+  hookCuts: [5, 14] as [number, number],         // all four 5-12
+  hookCutsRef: 12,                               // IbGoMtWk6-0, the video Nikita named: fewer is a note, not a refusal
+};
 
 export function sceneChecks(s: SceneSummary, R = SCENE_RULES): { pass: boolean; checks: AcceptCheck[] } {
+  const inR = (v: number, [lo, hi]: [number, number]) => v >= lo && v <= hi;
+  const span = ([lo, hi]: [number, number]) => `от ${lo} до ${hi}`;
   const checks: AcceptCheck[] = [
-    { key: 'scene_median', name: 'движение героев без камеры, медиана', ref: R.medianMin, ours: s.scene_median, rule: `не ниже ${R.medianMin} (образцы 0,6-1,1)`, pass: s.scene_median >= R.medianMin },
-    { key: 'scene_p90', name: 'события: движение героев, 90-й перцентиль', ref: R.p90Min, ours: s.scene_p90, rule: `не ниже ${R.p90Min} (образцы 2,0-7,3)`, pass: s.scene_p90 >= R.p90Min },
-    { key: 'longest_still_s', name: 'самый долгий неподвижный герой в плане, с', ref: R.longestStillMaxS, ours: s.longest_still_s, rule: `не дольше ${R.longestStillMaxS} (образцы до 2,2)`, pass: s.longest_still_s <= R.longestStillMaxS },
+    { key: 'scene_median', name: 'движение героев без камеры, медиана', ref: R.median[0], ours: s.scene_median, rule: `${span(R.median)} (Gneef 0,69-1,10)`, pass: inR(s.scene_median, R.median) },
+    { key: 'scene_p90', name: 'события: движение героев, 90-й перцентиль', ref: R.p90[0], ours: s.scene_p90, rule: `${span(R.p90)} (Gneef 2,02-7,25)`, pass: inR(s.scene_p90, R.p90) },
+    { key: 'still_share', name: 'доля времени, когда герой стоит', ref: R.stillShare[0], ours: s.still_share, rule: `${span(R.stillShare)} (Gneef 0,06-0,30; ноль это непрерывное качание)`, pass: inR(s.still_share, R.stillShare) },
+    { key: 'longest_still_s', name: 'самый долгий неподвижный герой в плане, с', ref: R.longestStillS[1], ours: s.longest_still_s, rule: `${span(R.longestStillS)} (Gneef 0,43-2,07)`, pass: inR(s.longest_still_s, R.longestStillS) },
     { key: 'still_shot_share', name: 'доля планов, где герой стоит больше половины времени', ref: R.stillShotShareMax, ours: s.still_shot_share, rule: `не больше ${R.stillShotShareMax} (Gneef 0,08-0,16)`, pass: s.still_shot_share <= R.stillShotShareMax },
-    { key: 'hook_shots_10s', name: 'планов за первые 10 с', ref: R.hookShotsMin, ours: s.hook_shots_10s, rule: `не меньше ${R.hookShotsMin} (образцы 5-12)`, pass: s.hook_shots_10s >= R.hookShotsMin },
+    { key: 'hook_cuts_10s', name: 'склеек и наездов за первые 10 с', ref: R.hookCuts[0], ours: s.hook_cuts_10s, rule: `${span(R.hookCuts)} (образцы 5-12)`, pass: inR(s.hook_cuts_10s, R.hookCuts) },
   ];
-  return { pass: checks.every((c) => c.pass), checks };
+  if (s.hook_cuts_10s < R.hookCutsRef && inR(s.hook_cuts_10s, R.hookCuts)) checks.push({ key: 'hook_cuts_ref', name: 'склеек и наездов за первые 10 с против IbGoMtWk6-0', ref: R.hookCutsRef, ours: s.hook_cuts_10s, rule: `как у IbGoMtWk6-0 (${R.hookCutsRef}), замечание без отказа`, pass: false, severity: 'warning' });
+  return { pass: checks.every((c) => c.pass || c.severity === 'warning'), checks };
 }
