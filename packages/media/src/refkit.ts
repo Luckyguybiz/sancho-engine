@@ -247,14 +247,29 @@ export class MotionTrack {
   get n(): number { return this.raw.length; }
 }
 
-/** refkit jump rule on the per-frame shift: at least 4 grid pixels while both neighbours move less than half of it */
+/** the frames of the camera jumps (jumpRuns) */
 export function jumpFrames(m: MotionTrack): boolean[] {
+  return jumpRuns(m).frames;
+}
+
+/**
+ * Jumps of the camera: a run of up to three frames each moved 4 grid pixels or more, the frames around it moved less
+ * than half the run's largest step. One frame is a jump or a punch; two or three are a shake on a word (app 15 Nov: a
+ * shake read as cuts). A longer run is a fast pan. count is the number of runs, frames marks every frame of a run.
+ */
+export function jumpRuns(m: MotionTrack): { frames: boolean[]; count: number } {
   const n = m.n, px = m.dx.map((x, i) => (i === 0 ? 0 : Math.hypot(x, m.dy[i])));
-  return px.map((v, i) => {
-    if (i === 0) return false;
-    const nb = [i - 1, i + 1].filter((j) => j > 0 && j < n).map((j) => px[j]);
-    return v >= 4 && nb.length > 0 && Math.max(...nb) < v / 2;
-  });
+  const frames = new Array(n).fill(false);
+  let count = 0;
+  for (let s = 1; s < n; ) {
+    if (!(px[s] >= 4)) { s++; continue; }
+    let e = s;
+    while (e + 1 < n && px[e + 1] >= 4) e++;
+    const top = Math.max(...px.slice(s, e + 1)), out = [s - 1, e + 1].filter((j) => j > 0 && j < n).map((j) => px[j]);
+    if (e - s < 3 && out.length > 0 && Math.max(...out) < top / 2) { for (let j = s; j <= e; j++) frames[j] = true; count++; }
+    s = e + 1;
+  }
+  return { frames, count };
 }
 
 /**
@@ -279,11 +294,16 @@ export function cameraPerFrame(m: MotionTrack, fps: number, cuts: number[]): { p
 }
 
 /** refkit cut rule: a jump against the neighbours with a change of the brightness distribution */
-export function findCuts(raw: number[], hist: number[]): number[] {
+export function findCuts(raw: number[], hist: number[], after?: number[]): number[] {
   const n = raw.length, cuts = [0];
   for (let i = 1; i < n; i++) {
     const med = median(raw.slice(Math.max(1, i - 15), Math.min(n, i + 16)));
-    if (((raw[i] > Math.max(0.05, 4 * med) && hist[i] > 0.12) || hist[i] > 0.35 || raw[i] > 0.2) && i - cuts[cuts.length - 1] >= 4) cuts.push(i);
+    if (!(((raw[i] > Math.max(0.05, 4 * med) && hist[i] > 0.12) || hist[i] > 0.35 || raw[i] > 0.2) && i - cuts[cuts.length - 1] >= 4)) continue;
+    // a cut changes what is in the frame; a camera shake or jump of a few pixels on a word moves the same picture, and
+    // the camera explains it: what is left after the camera is a fraction of the raw change (app 15 Nov: 5 of 7 extra
+    // cuts of v11 were shakes). after[i]: % of brightness left after the camera, raw[i] a share of 255
+    if (after && Number.isFinite(after[i]) && after[i] < 0.35 * raw[i] * 100) continue;
+    cuts.push(i);
   }
   return cuts;
 }
@@ -324,7 +344,7 @@ export function saturation(rgb: Uint8Array): number {
 /** refkit analyze on per-frame values (pure) */
 export function summarize(m: MotionTrack, fps: number, look: { detail: number[]; contrast: number[]; sat: number[] }, o: { start?: number; label?: string; size?: string } = {}): Analysis {
   const n = m.n, start = o.start ?? 0;
-  const cuts = findCuts(m.raw, m.hist);
+  const cuts = findCuts(m.raw, m.hist, m.res);
   const res = [...m.res], conf = [...m.conf], cdx = [...m.dx], cdy = [...m.dy];
   for (const c of cuts.slice(1)) { res[c] = 0; conf[c] = 0; cdx[c] = 0; cdy[c] = 0; }
   // camera per frame over a third of a second, to a fraction of a pixel, with the zoom; jumps and cuts left out
@@ -365,9 +385,9 @@ export function summarize(m: MotionTrack, fps: number, look: { detail: number[];
 /** camjumps.py, measured again (15 Nov): the camera split into smooth movement (pan and zoom over a third of a second,
  *  to a fraction of a pixel) and one-frame jumps (soft cuts and punch-ins on words) */
 export function camJumps(m: MotionTrack, fps: number, durS: number): { smooth: number; pan: number; zoom: number; all: number; jumps: number; jumps_per_min: number } {
-  const cuts = findCuts(m.raw, m.hist), jump = jumpFrames(m), c = cameraPerFrame(m, fps, cuts);
+  const cuts = findCuts(m.raw, m.hist, m.res), c = cameraPerFrame(m, fps, cuts);
   const px = m.dx.map((x, i) => (i === 0 ? 0 : Math.hypot(x, m.dy[i])));
-  const nj = jump.filter(Boolean).length;
+  const nj = jumpRuns(m).count;
   return { smooth: r2(mean(c.cam.slice(1))), pan: r2(mean(c.pan.slice(1))), zoom: r2(mean(c.zoom.slice(1))), all: r2((mean(px.slice(1)) * 100 * fps) / MW), jumps: nj, jumps_per_min: r1((nj / durS) * 60) };
 }
 
@@ -633,7 +653,8 @@ export interface SceneSummary {
 /** scene motion per shot and per video (cut frames are left out: a cut is not motion) */
 export function summarizeScene(t: SceneTrack, fps: number, o: { start?: number; stillThr?: number; cuts?: number[]; planShots?: number[] } = {}): { summary: SceneSummary; shots: SceneShot[]; curve: number[] } {
   const n = t.frames.length, thr = o.stillThr ?? STILL_THR, start = o.start ?? 0;
-  const cuts = o.cuts ?? findCuts(t.rawFull, t.hist);
+  // the zone's change left after the camera, against the zone's raw change (levels): a shake is not a cut
+  const cuts = o.cuts ?? findCuts(t.rawFull, t.hist, t.frames.map((f, i) => (Number.isFinite(f.raw) && f.raw > 0 ? (f.scene / (f.raw / 2.55)) * t.rawFull[i] * 100 : NaN)));
   const cutSet = new Set(cuts);
   const bounds = [...cuts, n];
   const shots: SceneShot[] = [];

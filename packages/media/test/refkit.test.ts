@@ -245,3 +245,24 @@ test('B4: a slow turn of 3 %/s is neither frozen nor 28 %/s; the camera alone is
   assert.equal(still.a.summary.frozen_share, 1);
   assert.ok(still.j.smooth < 0.1);
 });
+
+test('B4: a camera shake of several pixels on a word is not a cut; a change of what is in the frame is', async () => {
+  const { sharpSet } = await import('../src/synthetic.ts');
+  // the cut goes to a brighter set (refkit's rule wants the brightness distribution to change, as it does at real cuts)
+  const Z = 2, W = MW * Z, H = MH * Z, a = sharpSet(1, 0.4), b0 = sharpSet(2, 0.4), b = (x: number, y: number) => Math.min(255, b0(x, y) + 60);
+  const grid = (set: (x: number, y: number) => number, ox: number, oy: number) => {
+    const f = new Uint8Array(MW * MH);
+    for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) { let v = 0; for (let j = 0; j < Z; j++) for (let i = 0; i < Z; i++) v += set(Z * x + i + Z * ox, Z * y + j + Z * oy); f[y * MW + x] = Math.round(v / (Z * Z)); }
+    return f;
+  };
+  void W; void H;
+  // a shake on a word: three frames thrown 6, 5 and 3 grid pixels about, then still; a cut to another set at frame 40
+  const offs = (i: number): [number, number] => (i === 20 ? [6, -4] : i === 21 ? [-5, 3] : i === 22 ? [3, -2] : [0, 0]);
+  const m = new MotionTrack(30), sc = new SceneTrack(undefined, undefined, 30);
+  for (let i = 0; i < 55; i++) { const f = i < 40 ? grid(a, ...offs(i)) : grid(b, 0, 0); m.push(f); sc.push(f); }
+  const r = summarize(m, 30, look(55));
+  assert.deepEqual(r.curves.cuts, [Number((40 / 30).toFixed(3))], `cuts ${r.curves.cuts}`);
+  assert.equal(r.summary.shots, 2);
+  assert.equal(summarizeScene(sc, 30).summary.shots, 2);
+  assert.ok(camJumps(m, 30, 55 / 30).jumps >= 1, 'the shake is a jump of the camera');
+});
