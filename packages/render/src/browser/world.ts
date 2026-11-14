@@ -45,7 +45,9 @@ export interface Tune {
  *  of sancho-engine-app, then coordinate descent on mean SSIM (packages/render/src/node/calibrate.ts). */
 export const DEFAULT_TUNE: Tune = {
   sun: 1.55, hemi: 1.3, ambient: 0.7, env: 0.6, bg: 0.62, exposure: 2, toneMapping: 'neutral', bloomScale: 0.6, fog: 0.0022,
-  shadowRadius: 60, shadowMap: 4096, samples: 1, aa: 'fxaa', neon: 1.08, ccOrder: 'tint-first', maxLights: 16, localLight: 2, materialDetail: 1, materialTile: 1, debug: '',
+  // 8 nearest place lights and a 2048 shadow map: the classroom of granny-loud took 525 ms of GPU a frame with 16 and
+  // 4096, 254 ms with these and the same picture (SSIM 1.000); the city did not change (70 ms)
+  shadowRadius: 60, shadowMap: 2048, samples: 1, aa: 'fxaa', neon: 1.08, ccOrder: 'tint-first', maxLights: 8, localLight: 2, materialDetail: 1, materialTile: 1, debug: '',
 };
 
 const SRGB = THREE.SRGBColorSpace;
