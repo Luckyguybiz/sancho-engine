@@ -11,6 +11,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 // A tree's node_modules must match its package-lock.json: a workspace added by another session otherwise
 // has no link and the type check fails for a reason that is not the lander's change.
@@ -41,7 +42,33 @@ if (git(['-C', mainTree, 'rev-parse', '--abbrev-ref', 'HEAD']) !== 'main') fail(
 const rebase = spawnSync('git', ['rebase', 'main'], { cwd: here, stdio: 'inherit' });
 if (rebase.status !== 0) fail('Перенос на main остановился на конфликте: разреши, `git rebase --continue`, затем запусти посадку снова.');
 
+// The checks wait their turn on the machine: run next to a render build they starved each other, and sessions
+// stopped with "waiting for a free queue" until someone woke them (14 Nov). The landing does not hold the heavy
+// slot itself: tests that render take it on their own. `--no-wait` skips the wait.
+async function waitForQuietMachine() {
+  if (process.argv.includes('--no-wait')) return;
+  let slotHolder, availableGB;
+  try {
+    ({ slotHolder } = await import(pathToFileURL(join(here, 'packages/platform/src/slot.ts')).href));
+    ({ availableGB } = await import(pathToFileURL(join(here, 'packages/platform/src/machine.ts')).href));
+  } catch { return; } // a tree without the platform package has nothing to wait for
+  const NEED_GB = 2;
+  const deadline = Date.now() + 60 * 60_000;
+  let told = '';
+  for (;;) {
+    const h = slotHolder();
+    const free = availableGB();
+    const why = h ? `идёт тяжёлая задача «${h.name}» (процесс ${h.pid})`
+      : free < NEED_GB ? `свободной памяти ${free.toFixed(1)} ГБ, нужно ${NEED_GB}` : '';
+    if (!why) return;
+    if (Date.now() > deadline) fail(`Посадка не дождалась своей очереди за час: ${why}. main не тронут.`);
+    if (why !== told) { told = why; console.log(`Посадка ждёт: ${why}.`); }
+    await new Promise((r) => setTimeout(r, 5000));
+  }
+}
+
 ensureDeps(here);
+await waitForQuietMachine();
 for (const [name, cmd] of [['проверка типов', ['run', 'typecheck']], ['тесты', ['test']]]) {
   const r = spawnSync('npm', cmd, { cwd: here, stdio: 'inherit' });
   if (r.status !== 0) fail(`Посадка отменена: ${name} не прошли. main не тронут.`);
