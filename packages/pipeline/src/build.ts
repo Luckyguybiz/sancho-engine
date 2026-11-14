@@ -7,7 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { bake, type BakedHeader } from '@sancho/backend-studio';
+import { bake, lostFrames, repairRanges, frameMap, repairDriver, type BakedHeader } from '@sancho/backend-studio';
 import { loadConfig, loadEpisode, loadFaces, type Loaded } from './load.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -16,7 +16,7 @@ const sha = (x: string | Buffer) => crypto.createHash('sha256').update(x).digest
 const fileSha = (p: string) => sha(fs.readFileSync(p));
 
 export interface BuildLog { stage: string; key: string; cached: boolean; seconds: number; out: string }
-export interface BuildResult { dir: string; release: string | null; log: BuildLog[] }
+export interface BuildResult { dir: string; release: string | null; log: BuildLog[]; draft?: string; lost?: number[] }
 
 function run(cmd: string[], opts: { env?: Record<string, string>; heavy?: boolean; cwd?: string } = {}) {
   const full = opts.heavy ? ['python3', '/Users/lucky/Documents/Workspace/bin/workspace.py', 'run-heavy', '--', ...cmd] : cmd;
@@ -26,6 +26,46 @@ function run(cmd: string[], opts: { env?: Record<string, string>; heavy?: boolea
 export function countFrames(video: string): number {
   const out = execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', video], { encoding: 'utf8' });
   return Number(out.trim()) || 0;
+}
+
+/** one studio-rec run; returns the clip frames it lost. With lost frames the picture is encoded from what the capture has
+ * (each lost frame repeats the one before it) and the capture is removed either way. */
+function recordFrames(studioRec: string, driver: string, out: string, n: number, env: Record<string, string>): number[] {
+  const mov = out.replace(/\.mp4$/, '.capture.mov'), meta = out.replace(/\.mp4$/, '.capture.json');
+  let err: unknown = null;
+  try { run(['python3', studioRec, 'rec', driver, out], { env, heavy: true }); } catch (e) { err = e; }
+  try {
+    const cap = fs.existsSync(meta) ? JSON.parse(fs.readFileSync(meta, 'utf8')) : null;
+    const lost = cap?.arrival ? lostFrames(cap.arrival, n) : null;
+    if (lost === null || (err && !fs.existsSync(mov))) throw err ?? new Error(`picture: no capture map ${meta}`);
+    if (lost.length) {
+      if (fs.existsSync(out)) fs.rmSync(out); // studio-rec's own encode repeats frames silently at the gaps
+      run(['python3', path.join(REPO, 'packages/backends/studio/tools/encode_capture.py'), mov, meta, out, '--frames', String(n)], { heavy: true });
+    } else if (err) throw err;
+    const got = countFrames(out);
+    if (got !== n) { fs.renameSync(out, out.replace(/\.mp4$/, `.short-${got}.mp4`)); throw new Error(`picture: ${got} frames of ${n}`); }
+    return lost;
+  } finally {
+    if (fs.existsSync(mov)) fs.rmSync(mov);
+  }
+}
+
+/** record again only the shots with lost frames (one run through a frame map) and splice them in; returns frames still lost */
+export function repairPicture(dir: string, picture: string, lost: number[], L: Loaded, o: { studioRec: string; env: Record<string, string>; attempt: number }): number[] {
+  const ep = L.ctx.episode;
+  const n = countFrames(picture);
+  const map = frameMap(repairRanges(lost, L.ctx.resolved.shots, ep.fps, n));
+  const stem = path.join(dir, `repair-${o.attempt}`);
+  fs.writeFileSync(`${stem}.luau`, repairDriver(map, ep.fps));
+  const missed = recordFrames(o.studioRec, `${stem}.luau`, `${stem}.mp4`, map.length, o.env);
+  const use = map.map((_, i) => i).filter((i) => !missed.includes(i));
+  fs.writeFileSync(`${stem}.map.json`, JSON.stringify({ frames: map, use }));
+  const out = `${stem}.spliced.mp4`;
+  run(['python3', path.join(REPO, 'packages/backends/studio/tools/splice.py'), picture, `${stem}.mp4`, `${stem}.map.json`, out], { heavy: true });
+  if (countFrames(out) !== n) throw new Error(`repair: spliced picture has ${countFrames(out)} frames of ${n}`);
+  fs.renameSync(out, picture);
+  const fixed = new Set(use.map((i) => map[i]));
+  return lost.filter((f) => !fixed.has(f));
 }
 
 function nextVersion(dir: string, stem: string): number {
@@ -64,6 +104,7 @@ export function build(id: string, o: { backend?: 'studio'; studioState?: string;
   // 2. picture in Studio (second instance of the app), recorded by studio-rec through the heavy queue
   const kPic = sha(kBake + fileSha(path.join(REPO, 'packages/backends/studio/src/player.luau')));
   const picture = path.join(dir, `picture-${kPic.slice(0, 12)}.mp4`);
+  const gapsFile = picture.replace(/\.mp4$/, '.gaps.json');
   if (!o.skipPicture) {
     // a cached picture counts only when it plays and has every frame (a machine stop left one without moov, 13 Nov)
     if (fs.existsSync(picture)) {
@@ -72,25 +113,34 @@ export function build(id: string, o: { backend?: 'studio'; studioState?: string;
       try { got = countFrames(picture); } catch { got = 0; }
       if (got !== want) fs.renameSync(picture, picture.replace(/\.mp4$/, `.bad-${got}.mp4`));
     }
+    const env = { STUDIO_REC_STATE: o.studioState ?? path.join(process.env.HOME ?? '', '.cache/studio-app/state.json') };
+    const push = path.join(REPO, 'packages/backends/studio/tools/push_bake.py');
+    const studioRec = path.join(cfg.projectRoot, 'orchestration/sancho-engine/tools/studio-rec/studio_rec.py');
+    let pushed = false;
     stage('picture', kPic, picture, () => {
-      const env = { STUDIO_REC_STATE: o.studioState ?? path.join(process.env.HOME ?? '', '.cache/studio-app/state.json') };
-      const push = path.join(REPO, 'packages/backends/studio/tools/push_bake.py');
+      pushed = true;
       run(['python3', push, 'setup', L.planPath], { env });
       const driver = path.join(dir, `driver-${kPic.slice(0, 12)}.luau`);
       run(['python3', push, 'push', baked, driver], { env });
-      try {
-        run(['python3', path.join(cfg.projectRoot, 'orchestration/sancho-engine/tools/studio-rec/studio_rec.py'), 'rec', driver, picture], { env, heavy: true });
-      } finally {
-        for (const f of fs.readdirSync(dir)) if (f.endsWith('.capture.mov')) fs.rmSync(path.join(dir, f));
-      }
-      // a failed or short recording must not stay as a cached picture
       const want = JSON.parse(fs.readFileSync(baked, 'utf8')).header.frames as number;
-      const got = fs.existsSync(picture) ? countFrames(picture) : 0;
-      if (got !== want) {
-        if (fs.existsSync(picture)) fs.renameSync(picture, picture.replace(/\.mp4$/, `.short-${got}.mp4`));
-        throw new Error(`picture: recorded ${got} frames of ${want}`);
-      }
+      const lost = recordFrames(studioRec, driver, picture, want, env);
+      if (lost.length) fs.writeFileSync(gapsFile, JSON.stringify({ lost }));
     });
+    // 6.1: frames the capture lost are recorded again, only their shots, and spliced in; a picture with lost frames never
+    // reaches a release (each lost frame repeats the one before it until then)
+    for (let attempt = 1; attempt <= 2 && fs.existsSync(gapsFile); attempt++) {
+      const lost = JSON.parse(fs.readFileSync(gapsFile, 'utf8')).lost as number[];
+      const t0 = Date.now();
+      if (!pushed) { // the picture came from an earlier run: Studio needs the actors and the baked frames again
+        run(['python3', push, 'setup', L.planPath], { env });
+        run(['python3', push, 'push', baked, path.join(dir, `driver-${kPic.slice(0, 12)}.luau`)], { env });
+        pushed = true;
+      }
+      const left = repairPicture(dir, picture, lost, L, { studioRec, env, attempt });
+      if (left.length) fs.writeFileSync(gapsFile, JSON.stringify({ lost: left }));
+      else fs.rmSync(gapsFile);
+      log.push({ stage: `repair ${attempt}`, key: `${lost.length} -> ${left.length}`, cached: false, seconds: (Date.now() - t0) / 1000, out: path.relative(cfg.projectRoot, picture) });
+    }
   }
   // 3. finish with the existing tools (adapter): captions, mix, flash on location changes, LUT
   let release: string | null = null;
@@ -99,8 +149,13 @@ export function build(id: string, o: { backend?: 'studio'; studioState?: string;
     const kFin = sha(kPic + fileSha(picture) + JSON.stringify(ep.audio) + (voice ? fileSha(voice) : ''));
     const finalOut = path.join(dir, `final-${kFin.slice(0, 12)}.mp4`);
     stage('finish', kFin, finalOut, () => finish(L, picture, finalOut, dir));
-    // a new version only when the final changed
+    // a new version only when the final changed, and only with every frame recorded (6.1)
     const rel = path.join(dir, 'release');
+    if (fs.existsSync(gapsFile)) {
+      const lost = JSON.parse(fs.readFileSync(gapsFile, 'utf8')).lost as number[];
+      fs.writeFileSync(path.join(dir, 'build-log.json'), JSON.stringify({ id, at: new Date().toISOString(), release: null, draft: path.relative(cfg.projectRoot, finalOut), lost, log }, null, 1));
+      return { dir, release: null, log, draft: finalOut, lost };
+    }
     const same = fs.readdirSync(rel).find((f) => f.endsWith('.mp4') && fileSha(path.join(rel, f)) === fileSha(finalOut));
     release = same ? path.join(rel, same) : path.join(rel, `${planName}-v${nextVersion(rel, planName)}.mp4`);
     if (!same) fs.copyFileSync(finalOut, release);

@@ -54,7 +54,7 @@ function main() {
   } else if (cmd === 'build') {
     const r = build(a[0], { skipPicture: a.includes('--no-picture') });
     for (const l of r.log) console.log(`${l.stage.padEnd(8)} ${l.cached ? 'из кэша' : fmt(l.seconds, 1) + ' с'}  ${l.out}`);
-    console.log(r.release ? `версия: ${r.release}` : 'финала нет: нет записи');
+    console.log(r.release ? `версия: ${r.release}` : r.draft ? `черновик: ${r.draft}; в выпуск не идёт, потеряно кадров ${r.lost?.length} (${r.lost?.join(', ')}), они закрыты повтором` : 'финала нет: нет записи');
   } else if (cmd === 'finish') {
     console.log(finishDraft(a[0], a[1], a[2]));
   } else if (cmd === 'script') {
