@@ -232,3 +232,84 @@ export function knockedAt(u: number, a: BodyAction): { back: number; lift: numbe
   const tip = KNOCK_TIP * smooth((x - 0.12) / 0.5);  // onto the back
   return { back, lift, tip, joints: { rshoulder: [80 * fling, 0, 0], lshoulder: [80 * fling, 0, 0], torso: [-15 * fling, 0, 0], neck: [18 * fling, 0, 0] } };
 }
+
+// ---------------------------------------------------------------- walking and entering the frame
+
+/** A walk on a word: along a path of points of the location (x, z) from where the actor is, over dur (by default the
+ *  length over the gait's speed), facing the way it goes, speeding up and stopping; the steps go with the distance, so
+ *  the feet keep their pace (no sliding). enter is a walk from an offset of its place into the place. */
+export interface WalkKey { t: number; path: [number, number][]; dur?: number; gait: 'walk' | 'run' }
+
+/** Speed in studs a second at scale 1 and the swing of the hips, degrees. */
+export const GAIT = { walk: { speed: 8, swing: 26 }, run: { speed: 15, swing: 45 } } as const;
+
+/** The walk keys of an actor in a shot: `walk` ([x, z] or a list of them) and `enter` ([dx, dz] from its place), in time
+ *  order. `place` is the actor's place [x, z, yaw] at the start of the shot. */
+export function walkKeys(acts: readonly { t?: number; walk?: unknown; enter?: unknown; dur?: unknown; gait?: unknown }[] | undefined, place: [number, number, number]): WalkKey[] {
+  const keys: WalkKey[] = [];
+  for (const a of acts ?? []) {
+    const gait = a.gait === 'run' ? 'run' : 'walk';
+    const dur = typeof a.dur === 'number' && a.dur > 0 ? a.dur : undefined;
+    const pts = (v: unknown): [number, number][] | null => Array.isArray(v) && v.length ? (Array.isArray(v[0]) ? (v as [number, number][]) : [v as [number, number]]) : null;
+    const walk = pts(a.walk), enter = pts(a.enter);
+    if (walk) keys.push({ t: a.t ?? 0, path: walk, ...(dur ? { dur } : {}), gait });
+    else if (enter) keys.push({ t: a.t ?? 0, path: [[place[0] + enter[0][0], place[1] + enter[0][1]], [place[0], place[1]]], ...(dur ? { dur } : {}), gait, enter: true } as WalkKey);
+  }
+  return keys.sort((x, y) => x.t - y.t);
+}
+
+const pathLen = (p: [number, number][]) => p.slice(1).reduce((s, q, i) => s + Math.hypot(q[0] - p[i][0], q[1] - p[i][1]), 0);
+function pointAt(p: [number, number][], d: number): { x: number; z: number; dir: [number, number] } {
+  let left = d;
+  for (let i = 1; i < p.length; i++) {
+    const a = p[i - 1], b = p[i], l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (l < 1e-9) continue;
+    const dir: [number, number] = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+    if (left <= l || i === p.length - 1) { const f = Math.min(1, Math.max(0, left / l)); return { x: a[0] + (b[0] - a[0]) * f, z: a[1] + (b[1] - a[1]) * f, dir }; }
+    left -= l;
+  }
+  return { x: p[p.length - 1][0], z: p[p.length - 1][1], dir: [0, -1] };
+}
+
+/** Where a walking actor is at u: the place (x, z), the yaw it faces (degrees, yaw 0 looks to -Z), the distance gone
+ *  (the steps follow it) and how fast it goes now as a share of the gait's speed (0 standing). `from` is its place before
+ *  the walk, `size` its scale (a giant's stride is longer). Before the key: from, untouched. */
+export function walkAt(u: number, from: [number, number, number], key: WalkKey, size = 1): { x: number; z: number; yaw: number; dist: number; pace: number } {
+  const enter = (key as WalkKey & { enter?: boolean }).enter;
+  const path: [number, number][] = enter ? key.path : [[from[0], from[1]], ...key.path];
+  const L = pathLen(path);
+  const x = u - key.t;
+  const yawOf = (d: [number, number]) => (Math.atan2(-d[0], -d[1]) * 180) / Math.PI;
+  if (L < 1e-6) return { x: from[0], z: from[1], yaw: from[2], dist: 0, pace: 0 };
+  // an entering actor waits at its start (off the frame) until its word, facing the way in
+  if (x < 0) return enter ? { x: path[0][0], z: path[0][1], yaw: yawOf(pointAt(path, 0).dir), dist: 0, pace: 0 } : { x: from[0], z: from[1], yaw: from[2], dist: 0, pace: 0 };
+  const dur = key.dur ?? L / (GAIT[key.gait].speed * size);
+  // speed up over the first 15% and stop over the last 20%: the distance is the integral of a trapezoid of speed
+  const a = 0.15, b = 0.2, f = Math.min(1, x / dur), vmax = 1 / (1 - a / 2 - b / 2);
+  const s = f < a ? vmax * f * f / (2 * a) : f < 1 - b ? vmax * (a / 2 + (f - a)) : 1 - vmax * (1 - f) ** 2 / (2 * b);
+  const pace = x > dur ? 0 : (f < a ? f / a : f < 1 - b ? 1 : (1 - f) / b) * vmax * (L / dur) / (GAIT[key.gait].speed * size);
+  const at = pointAt(path, s * L);
+  // yaw 0 looks to -Z: the yaw of a direction (dx, dz) is atan2(-dx, -dz)
+  let yaw = yawOf(at.dir);
+  if (enter && x > dur) {
+    // arrived: turn to the place's own facing over 0.3 s (the short way round)
+    const w = Math.min(1, (x - dur) / 0.3), sm = w * w * (3 - 2 * w);
+    const d = ((((from[2] - yaw) % 360) + 540) % 360) - 180;
+    yaw += d * sm;
+  }
+  return { x: at.x, z: at.z, yaw, dist: s * L, pace: Math.min(1.6, pace) };
+}
+
+/** The steps of a walk: hips and arms swing against each other with a phase set by the distance gone (two steps a
+ *  stride of the swing's length, so the feet keep pace), the torso leans in a run, the body bobs; nothing standing.
+ *  legK is the rig's torso half size (a leg is 2 legK long). lift is in studs. */
+export function gaitOffsets(dist: number, pace: number, gait: 'walk' | 'run', legK: number): { joints: JointOffsets; lift: number } {
+  if (pace <= 0.01) return { joints: {}, lift: 0 };
+  const sw = GAIT[gait].swing, leg = 2 * legK;
+  const stride = 2 * leg * Math.sin((sw * Math.PI) / 180); // the feet's reach of one step
+  const ph = (dist / (2 * stride)) * 2 * Math.PI;
+  const k = Math.min(1, pace);
+  const s = Math.sin(ph) * sw * k;
+  const joints: JointOffsets = { rhip: [s, 0, 0], lhip: [-s, 0, 0], rshoulder: [-s * 1.1, 0, 0], lshoulder: [s * 1.1, 0, 0], ...(gait === 'run' ? { torso: [12 * k, 0, 0] } : {}) };
+  return { joints, lift: (gait === 'run' ? 0.25 : 0.08) * legK * Math.abs(Math.sin(ph)) * k };
+}

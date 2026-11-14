@@ -4,7 +4,7 @@
 // part effects (cash, flash, dust, fire, poof, sparkles). Pure: everything it needs comes in as arguments.
 import type { CFrame, Vec3, RGB, Episode, Resolved, ResolvedShot, SceneState, ActorState, PropState, LabelState, FxState, LightState, PartRecord, R6Joint, R6Part } from '@sancho/schema';
 import { add, sub, scale, dot, cross, len, unit, UP, cf, at, mul, chain, inv, point, position, rotation, angles, rad, deg, lookAt, fromAxisAngle, vector } from './cframe.ts';
-import { actionOffsets, beatPulse, bodyActions, cameraGrowth, ease, growKeys, growthAt, knockedAt, snoreZs } from './motion.ts';
+import { actionOffsets, beatPulse, bodyActions, cameraGrowth, ease, gaitOffsets, growKeys, growthAt, knockedAt, snoreZs, walkAt, walkKeys } from './motion.ts';
 
 // ---------------------------------------------------------------- inputs
 
@@ -442,6 +442,16 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       }
     }
     // body actions of the phrase on their words (shout ...): joint offsets over the pose, nothing outside them
+    // walking and entering the frame (ADR 0008): the place and the facing along the path, the steps with the distance
+    const start = spec.place ?? [0, 0, 0];
+    for (const wkey of walkKeys(acts, [start[0] ?? 0, start[1] ?? 0, start[2] ?? 0])) {
+      const w = walkAt(u, [place[0], place[1], place[2] ?? 0], wkey, (c.scale ?? 1) * gNow);
+      if (u < wkey.t && !(wkey as { enter?: boolean }).enter) continue;
+      place = [w.x, w.z, w.yaw, place[3]];
+      const g = gaitOffsets(w.dist, w.pace, wkey.gait, rig.k);
+      lift += g.lift;
+      if (Object.keys(g.joints).length) { const q = mix(pose, pose, 0); for (const [j, v] of Object.entries(g.joints)) for (let i = 0; i < 3; i++) q[j as keyof FullPose][i] += v![i]; pose = q; }
+    }
     const doing = bodyActions(acts, dur, shotWords);
     for (const a of doing) {
       if (a.do !== 'knocked') continue;

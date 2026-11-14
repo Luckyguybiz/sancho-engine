@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { actionOffsets, beatPulse, bodyActions, cameraGrowth, ease, KNOCK_BACK, KNOCK_TIP, knockedAt, snoreBreath, snoreZTimes, snoreZs, SNORE_PERIOD, evaluate, growKeys, growthAt, growthMax, importShots, popEase, resolveEpisode, type PoseLibrary, type RigMetrics, type Rules, type ShotsJson } from '../src/index.ts';
+import { actionOffsets, beatPulse, bodyActions, cameraGrowth, ease, GAIT, gaitOffsets, walkAt, walkKeys, KNOCK_BACK, KNOCK_TIP, knockedAt, snoreBreath, snoreZTimes, snoreZs, SNORE_PERIOD, evaluate, growKeys, growthAt, growthMax, importShots, popEase, resolveEpisode, type PoseLibrary, type RigMetrics, type Rules, type ShotsJson } from '../src/index.ts';
 import type { Word } from '@sancho/schema';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -188,4 +188,36 @@ test('knocked back by a sound: thrown back along its facing, off the ground, ont
   const t0 = torso(plain.ctx, 1), look: [number, number] = [-t0[5], -t0[11]];
   const moved: [number, number] = [h1[0] - h0[0], h1[2] - h0[2]];
   assert.ok(moved[0] * look[0] + moved[1] * look[1] < -1, 'отлетел назад от того, куда смотрел');
+});
+
+test('a walk: from where the actor is along its path, facing the way, speeding up and stopping on the spot', () => {
+  const keys = walkKeys([{ t: 0.5, walk: [0, -16], gait: 'run' }, { t: 0, pose: 'x' } as never], [0, 0, 0]);
+  assert.deepEqual(keys, [{ t: 0.5, path: [[0, -16]], gait: 'run' }]);
+  const k = keys[0];
+  assert.deepEqual(walkAt(0.2, [0, 0, 30], k), { x: 0, z: 0, yaw: 30, dist: 0, pace: 0 }, 'до слова стоит');
+  const dur = 16 / GAIT.run.speed, end = walkAt(0.5 + dur + 0.1, [0, 0, 30], k);
+  assert.ok(Math.abs(end.x) < 1e-9 && Math.abs(end.z + 16) < 1e-9 && end.pace === 0, 'дошёл и стоит');
+  const mid = walkAt(0.5 + dur / 2, [0, 0, 30], k);
+  assert.ok(Math.abs(mid.yaw) < 1e-9, `смотрит по ходу (−Z это yaw 0): ${mid.yaw}`);
+  assert.ok(mid.pace > 0.9 && walkAt(0.5 + 0.02, [0, 0, 0], k).pace < 0.5, 'разгоняется');
+  // the steps go with the distance: one stride of the swing's reach for each half turn of the phase, nothing standing
+  const legK = 1, reach = 2 * 2 * legK * Math.sin((GAIT.run.swing * Math.PI) / 180);
+  const at = (d: number) => gaitOffsets(d, 1, 'run', legK).joints.rhip![0];
+  assert.ok(Math.abs(at(0.5 * reach) - at(0.5 * reach + 2 * reach)) < 1e-9, 'шаг согласован с путём');
+  assert.deepEqual(gaitOffsets(3, 0, 'walk', legK), { joints: {}, lift: 0 }, 'стоя ног не качает');
+});
+
+test('entering the frame: waits at its start off the frame, comes in to its place and turns to its own facing', () => {
+  const k = walkKeys([{ t: 0.3, enter: [12, 0] }], [2, -3, 90])[0];
+  const before = walkAt(0.1, [2, -3, 90], k), after = walkAt(5, [2, -3, 90], k);
+  assert.deepEqual([before.x, before.z], [14, -3], 'ждёт за краем');
+  assert.ok(Math.abs(before.yaw - 90) < 1e-9, 'лицом в сторону входа');
+  assert.ok(Math.abs(after.x - 2) < 1e-9 && Math.abs(after.z + 3) < 1e-9 && Math.abs(after.yaw - 90) < 1e-9, 'на месте, лицом как задано');
+  const { ctx, shot, hero } = context({ keys: [{ t: 0.1, enter: [10, 0], gait: 'walk' } as never] });
+  const plain = context();
+  const torso = (c: typeof ctx, u: number) => evaluate(c, shot.t0 + u).actors.find((x) => x.id === hero)!.parts!.Torso!;
+  const far = torso(ctx, 0.05), home = torso(plain.ctx, 0.05);
+  assert.ok(Math.hypot(far[0] - home[0], far[2] - home[2]) > 8, 'в начале далеко от своего места');
+  const t1 = 0.1 + 10 / GAIT.walk.speed + 0.5;
+  if (t1 < shot.t1 - shot.t0) { const a = torso(ctx, t1), b = torso(plain.ctx, t1); assert.ok(Math.hypot(a[0] - b[0], a[2] - b[2]) < 0.05, 'пришёл на своё место'); }
 });
