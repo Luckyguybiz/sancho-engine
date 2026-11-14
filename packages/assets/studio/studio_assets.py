@@ -12,7 +12,8 @@ Studio does not hand catalog meshes and images to scripts (CreateEditable*Async:
   studio_assets.py images NEEDS.json OUTDIR [--only N]  -> OUTDIR/<id>.png (skips the ones already there)
   studio_assets.py meshsizes NEEDS.json OUT.json         MeshSize of every needed mesh id (AssetService:CreateMeshPartAsync);
                                                         it also makes Studio download the mesh into its cache, where import-studio.ts finds it
-  studio_assets.py materials OUTDIR [NAME ...]          flat-lit top views of material samples -> OUTDIR/<Material>.png
+  studio_assets.py materials OUTDIR [--studs 8] [--px 1024] [NAME ...]   flat-lit top views of material samples -> OUTDIR/<Material>.png
+  studio_assets.py close                               close the warehouse Studio and make sure the process is gone (E20)
   studio_assets.py ccprobe OUTDIR                       unlit colour grid with the place grade on and off -> OUTDIR/cc-on.png, cc-off.png
   studio_assets.py matprobe OUTDIR [MATERIAL]            how a material's texture is anchored: top and front views of one part
                                                         moved, resized and turned (Brick by default) -> OUTDIR/<case>.png
@@ -562,6 +563,35 @@ def cmd_images(needs, outdir, only=None):
     (outdir / 'images-report.json').write_text(json.dumps({'not_loaded': bad}, indent=1))
 
 
+def cmd_close():
+    """Close the warehouse Studio this tool opened and make sure it is gone (DEFECTS E20): studio_rec.py close does not
+    know a Studio that wh.py open recorded (twice on 15 Nov it stayed). Then a quit to Studio when no other Studio runs,
+    and as the last step the end of that pid only (the place is an unsaved copy). Never another Studio."""
+    import signal
+    pid = wh.state().get('pid')
+    if not pid:
+        print('склад Studio не открыт'); return
+    alive = lambda: subprocess.run(['kill', '-0', str(pid)], capture_output=True).returncode == 0
+    def wait(n):
+        for _ in range(n):
+            if not alive(): return True
+            time.sleep(1)
+        return not alive()
+    subprocess.run(['python3', str(W.parent / 'studio-rec' / 'studio_rec.py'), 'close'], cwd=str(W.parents[3]), timeout=120)
+    how = 'studio_rec.py close'
+    if not wait(15):
+        others = [p for p in subprocess.run(['pgrep', '-f', 'RobloxStudio -task'], capture_output=True, text=True).stdout.split() if p != str(pid)]
+        if not others:
+            subprocess.run(['osascript', '-e', 'tell application "RobloxStudio" to quit'], capture_output=True, timeout=20)
+            how = 'выход через AppleScript'
+        if not wait(10):
+            os.kill(pid, signal.SIGKILL); how = 'принудительно (свой pid)'
+            wait(5)
+    if alive():
+        raise SystemExit(f'Studio {pid} не закрылась')
+    print(f'Studio {pid} закрыта: {how}')
+
+
 def main():
     a = sys.argv[1:]
     only = int(a[a.index('--only') + 1]) if '--only' in a else None
@@ -571,6 +601,8 @@ def main():
         print(__doc__)
     elif a[0] == 'ui':
         cmd_ui()
+    elif a[0] == 'close':
+        cmd_close()
     elif a[0] == 'gltf':
         cmd_gltf(a[1], a[2], only)
     elif a[0] == 'images':

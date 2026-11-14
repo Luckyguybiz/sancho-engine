@@ -14,6 +14,7 @@ import path from 'node:path';
 import { decodePng, encodePng, toRgb } from '@sancho/assets/png';
 import { requireLibrary } from '@sancho/assets/library-dir';
 import { ACCEPT_SSIM, acceptanceSsim, ssim } from '@sancho/render/image/ssim';
+import { compareStats, regionStats } from '@sancho/render/image/stats';
 import { comparisonSheet, framesAt, type ShotRow } from '@sancho/render/node/compare-videos';
 import { HeadlessRenderer } from '@sancho/render/node/headless';
 import { dropFrames, startRun } from '@sancho/render/node/runs';
@@ -49,10 +50,17 @@ try {
     const own = toRgb({ width: f.width, height: f.height, channels: 4, data: f.rgba });
     fs.writeFileSync(path.join(out, `own-${n}.png`), encodePng(own));
     const studio = toRgb(decodePng(fs.readFileSync(path.join(out, `studio-${n}.png`))));
-    rows.push({ id: String(n), frame: n, label, ssim: ssim(studio, own).ssim, small: acceptanceSsim(studio, own), studio: `studio-${n}.png`, own: `own-${n}.png` });
+    // colour beside SSIM: the whole frame and the ground band (the lower 40%), own against Studio
+    const cs = { frame: { studio: regionStats(studio), own: regionStats(own) }, ground: { studio: regionStats(studio, 0.6, 1), own: regionStats(own, 0.6, 1) } };
+    const dFrame = compareStats(cs.frame.own, cs.frame.studio), dGround = compareStats(cs.ground.own, cs.ground.studio);
+    rows.push({ id: String(n), frame: n, label, ssim: ssim(studio, own).ssim, small: acceptanceSsim(studio, own), studio: `studio-${n}.png`, own: `own-${n}.png`, stats: { ...cs, dFrame, dGround } });
     console.log(label, n, 'полный', rows.at(-1)!.ssim.toFixed(3), '135x240', rows.at(-1)!.small.toFixed(3), rows.at(-1)!.small >= ACCEPT_SSIM ? 'да' : 'нет', f.missing.length ? `пропусков ${f.missing.length}` : '');
+    console.log('   кадр: яркость', dFrame.luma, 'контраст', dFrame.contrast, 'насыщенность', dFrame.saturation, '· земля: яркость', dGround.luma, 'контраст', dGround.contrast, 'насыщенность', dGround.saturation, 'усиление к Studio', dGround.gain.join('/'));
   }
 } finally { await r.close(); }
 fs.writeFileSync(path.join(out, 'gaps.json'), JSON.stringify(gaps, null, 1));
+// over all frames: how far own is from Studio in luma, contrast and saturation (own minus Studio)
+const avg = (k: 'luma' | 'contrast' | 'saturation', w: 'dFrame' | 'dGround') => (rows.reduce((s, r) => s + ((r.stats as Record<string, Record<string, number>>)[w][k]), 0) / rows.length).toFixed(1);
+console.log('в среднем по кадрам, свой минус Studio: кадр яркость', avg('luma', 'dFrame'), 'контраст', avg('contrast', 'dFrame'), 'насыщенность', avg('saturation', 'dFrame'), '· земля яркость', avg('luma', 'dGround'), 'контраст', avg('contrast', 'dGround'), 'насыщенность', avg('saturation', 'dGround'));
 console.log(await comparisonSheet({ rows, out, title: opt('--title') ?? `${path.basename(path.dirname(path.dirname(build)))} · Studio сверху, свой рендер снизу`, note: 'Те же запечённые кадры, что проигрывала Studio.' }));
 dropFrames(out, [...frames.flatMap(({ n }) => [`studio-${n}.png`, `own-${n}.png`]), 'sheet.html']);

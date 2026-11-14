@@ -12,7 +12,7 @@ import { runProgram } from '@sancho/platform';
 import { dropFrames, startRun } from './runs.ts';
 import { startServer } from './server.ts';
 
-export interface ShotRow { id: string; frame: number; ssim: number; small: number; studio: string; own: string; label?: string }
+export interface ShotRow { id: string; frame: number; ssim: number; small: number; studio: string; own: string; label?: string; stats?: Record<string, unknown> }
 
 /** Several frames of a video in one decoding pass (frames by number, files in the same order). */
 export function framesAt(video: string, ns: number[], outs: string[]): void {
