@@ -5,14 +5,31 @@
 //   sancho state ID T                    SceneState of one frame as JSON
 //   sancho bake ID OUT.json              every frame baked for the Studio backend (player.luau)
 //   sancho build ID [--no-picture]       plan, bake, picture in Studio, finish; a new release version only when it changed
+//   sancho finish ID PICTURE NAME        finish a picture that exists into engine/<plan>/NAME.mp4 (a draft, not a release)
+//   sancho script ID [--json]            script.json -> Episode (autoplan), script and voice-text gates, then the plan gates
 //   sancho gates ID [--json]             every gate computed from the plan and SceneState, with requirement numbers
 import fs from 'node:fs';
 import { evaluate } from '@sancho/core';
-import { loadEpisode, loadFaces, build, runGates } from '@sancho/pipeline';
+import { loadEpisode, loadFaces, build, runGates, finishDraft, loadScriptEpisode, scriptStageGates } from '@sancho/pipeline';
+import type { GateFinding } from '@sancho/schema';
 import { bake, type BakedHeader } from '@sancho/backend-studio';
 
 const [cmd, ...a] = process.argv.slice(2);
 const fmt = (x: number, d = 2) => x.toFixed(d).replace('.', ',');
+
+/** findings grouped by requirement and text, with the shots they occur in */
+function printGroups(findings: GateFinding[]) {
+  if (!findings.length) { console.log('  нет находок'); return; }
+  const byText = new Map<string, { req: string; shots: Set<number>; n: number; sev: string }>();
+  for (const f of findings) {
+    const k = `${f.requirement} ${f.text.replace(/\(?на [0-9,]+ ст\.\)?|[0-9]+%|[0-9]+°/g, '').trim()}`;
+    const e = byText.get(k) ?? { req: f.requirement, shots: new Set(), n: 0, sev: f.severity };
+    if (f.shot) e.shots.add(f.shot);
+    e.n++; byText.set(k, e);
+  }
+  for (const [k, e] of [...byText].sort((x, y) => x[1].req.localeCompare(y[1].req, 'ru', { numeric: true })))
+    console.log(`${e.sev === 'error' ? '×' : '·'} ${k}${e.shots.size ? `  [планы ${[...e.shots].join(', ')}]` : ''}${e.n > 1 ? ` ${e.n} раз` : ''}`);
+}
 
 function main() {
   if (cmd === 'plan') {
@@ -38,17 +55,30 @@ function main() {
     const r = build(a[0], { skipPicture: a.includes('--no-picture') });
     for (const l of r.log) console.log(`${l.stage.padEnd(8)} ${l.cached ? 'из кэша' : fmt(l.seconds, 1) + ' с'}  ${l.out}`);
     console.log(r.release ? `версия: ${r.release}` : 'финала нет: нет записи');
+  } else if (cmd === 'finish') {
+    console.log(finishDraft(a[0], a[1], a[2]));
+  } else if (cmd === 'script') {
+    const S = loadScriptEpisode(a[0]);
+    const sg = scriptStageGates(S);
+    const r = runGates(S);
+    fs.writeFileSync(`${S.outDir}/gates.json`, JSON.stringify({ script: sg, plan: r }, null, 1));
+    fs.writeFileSync(`${S.outDir}/voice-text.txt`, sg.voiceText + '\n');
+    if (a.includes('--json')) { console.log(JSON.stringify({ script: sg, plan: r }, null, 1)); return; }
+    const ep = S.ctx.episode;
+    console.log(`${S.script.title} · ${S.script.phrases.length} фраз · ${S.ctx.resolved.shots.length} планов · ${fmt(ep.end - ep.start, 1)} с${S.estimated ? ' (слова оценены, озвучки нет)' : ''}`);
+    console.log(`план: ${S.planPath}`);
+    console.log(`\nворота сценария и текста озвучки${sg.refs ? '' : ' (расшифровок референсов нет, 2.5 не проверялось)'}:`);
+    printGroups(sg.findings);
+    console.log('\nворота плана на SceneState:');
+    printGroups(r.findings);
+    const m = r.motion;
+    console.log(`\n${r.samples} проб кадра, ${m.frames} кадров движения: склеек и рывков ${m.jumps.length} (${fmt(m.jumpsPerMin, 1)} в минуту), замерло ${fmt(m.frozenShare * 100, 0)}%`);
+    console.log(`отчёт: ${S.outDir}/gates.json, текст на озвучку: ${S.outDir}/voice-text.txt`);
+    process.exitCode = r.pass && !sg.findings.some((f) => f.severity === 'error') ? 0 : 1;
   } else if (cmd === 'gates') {
     const r = runGates(loadEpisode(a[0]));
     if (a.includes('--json')) { console.log(JSON.stringify(r, null, 1)); return; }
-    const byText = new Map<string, { req: string; shots: Set<number>; n: number; sev: string }>();
-    for (const f of r.findings) {
-      const k = `${f.requirement} ${f.text.replace(/\(?на [0-9,]+ ст\.\)?|[0-9]+%|[0-9]+°/g, '').trim()}`;
-      const e = byText.get(k) ?? { req: f.requirement, shots: new Set(), n: 0, sev: f.severity };
-      if (f.shot) e.shots.add(f.shot);
-      e.n++; byText.set(k, e);
-    }
-    for (const [k, e] of [...byText].sort((x, y) => x[1].req.localeCompare(y[1].req, 'ru', { numeric: true }))) console.log(`${e.sev === 'error' ? '×' : '·'} ${k}  [планы ${[...e.shots].join(', ')}] ${e.n > 1 ? e.n + ' раз' : ''}`);
+    printGroups(r.findings);
     const m = r.motion;
     console.log(`\n${r.samples} проб кадра, ${m.frames} кадров движения: склеек и рывков ${m.jumps.length} (${fmt(m.jumpsPerMin, 1)} в минуту), замерло ${fmt(m.frozenShare * 100, 0)}%`);
     console.log(r.pass ? 'ворота пройдены' : `ворота не пройдены: ${Object.entries(r.counts).map(([k, v]) => `${k}: ${v}`).join(', ')}`);

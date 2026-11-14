@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import type { GateFinding } from '@sancho/schema';
 import { evaluate, PROP_KINDS, FX_TYPES } from '@sancho/core';
 import { measure, judge, sampleTimes, loadWorld, worldMeasure, judgeWorld, motionGates, assetGates, planAudioGates, type FrameRules, type World, type AssetLibrary, type MotionStats } from '@sancho/gates';
-import type { Loaded } from './load.ts';
+import { loadWarehouseFaces, type Loaded } from './load.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const readJson = <T>(p: string): T => JSON.parse(fs.readFileSync(p, 'utf8')) as T;
@@ -31,6 +31,7 @@ export function loadAssetLibrary(L: Loaded): AssetLibrary {
     rigs: Object.keys(L.ctx.rigs), effects: FX_TYPES,
     props: [...PROP_KINDS, ...Object.entries(L.ctx.whProps ?? {}).filter(([, p]) => p.hold).map(([k]) => k)],
     unheld: Object.entries(L.ctx.whProps ?? {}).filter(([, p]) => !p.hold).map(([k]) => k),
+    warehouseFaces: loadWarehouseFaces(root),
   };
 }
 

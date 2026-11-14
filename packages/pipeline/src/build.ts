@@ -65,6 +65,13 @@ export function build(id: string, o: { backend?: 'studio'; studioState?: string;
   const kPic = sha(kBake + fileSha(path.join(REPO, 'packages/backends/studio/src/player.luau')));
   const picture = path.join(dir, `picture-${kPic.slice(0, 12)}.mp4`);
   if (!o.skipPicture) {
+    // a cached picture counts only when it plays and has every frame (a machine stop left one without moov, 13 Nov)
+    if (fs.existsSync(picture)) {
+      const want = JSON.parse(fs.readFileSync(baked, 'utf8')).header.frames as number;
+      let got = 0;
+      try { got = countFrames(picture); } catch { got = 0; }
+      if (got !== want) fs.renameSync(picture, picture.replace(/\.mp4$/, `.bad-${got}.mp4`));
+    }
     stage('picture', kPic, picture, () => {
       const env = { STUDIO_REC_STATE: o.studioState ?? path.join(process.env.HOME ?? '', '.cache/studio-app/state.json') };
       const push = path.join(REPO, 'packages/backends/studio/tools/push_bake.py');
@@ -100,6 +107,18 @@ export function build(id: string, o: { backend?: 'studio'; studioState?: string;
   }
   fs.writeFileSync(path.join(dir, 'build-log.json'), JSON.stringify({ id, at: new Date().toISOString(), release: release && path.relative(cfg.projectRoot, release), log }, null, 1));
   return { dir, release, log };
+}
+
+/** finish a picture that exists (a re-encoded capture, a picture from another backend) into a draft final, never a release */
+export function finishDraft(id: string, picture: string, name: string): string {
+  const cfg = loadConfig();
+  const L = loadEpisode(id, cfg);
+  const [epName, planName] = id.split('/');
+  const dir = path.join(cfg.projectRoot, cfg.productionDir, epName, 'engine', planName);
+  const out = path.join(dir, `${name}.mp4`);
+  if (fs.existsSync(out)) throw new Error(`${out} уже есть: версии не затираются`);
+  finish(L, path.resolve(picture), out, dir);
+  return out;
 }
 
 function finish(L: Loaded, picture: string, out: string, dir: string) {

@@ -65,6 +65,12 @@ export function loadEpisode(id: string, cfg = loadConfig()): Loaded {
 
 export interface FaceRef { key: string; id: number; kind: string }
 
+/** faces of the warehouse catalog (library/warehouse/catalog.json): face id -> catalog asset id */
+export function loadWarehouseFaces(root: string): Record<string, number> {
+  const c = readJson<{ faces: { id: string; source_id: number }[] }>(path.join(root, 'library/warehouse/catalog.json'));
+  return Object.fromEntries(c.faces.map((f) => [f.id, f.source_id]));
+}
+
 /** Face per actor and emotion as shots.py timeline() resolves it: the character's own face for the emotion, else the
  * emotion table; key and catalog id from warehouse/faces-extra.json (Studio resolves the texture from WH.Data). */
 export function loadFaces(root: string, cast: Record<string, { role?: string }>, used: Record<string, Set<string>>): Record<string, Record<string, FaceRef>> {
@@ -73,9 +79,12 @@ export function loadFaces(root: string, cast: Record<string, { role?: string }>,
   table.calm = emo.calm.face;
   const chars = readJson<{ characters: Record<string, { faces?: Record<string, string> }> }>(path.join(root, 'library/cast/characters.json')).characters;
   const extra = readJson<Record<string, { id: number; kind?: string }>>(path.join(root, 'orchestration/sancho-engine/tools/warehouse/faces-extra.json'));
+  const whFaces = loadWarehouseFaces(root);
   const out: Record<string, Record<string, FaceRef>> = {};
   for (const [name, a] of Object.entries(cast)) {
     for (const f of used[name] ?? []) {
+      // a warehouse face named by the script (roar, tired): its key in WH.Data and its catalog id
+      if (!(f in table) && whFaces[f]) { (out[name] ??= {})[f] = { key: f, id: whFaces[f], kind: 'face' }; continue; }
       if (!(f in table)) throw new Error(`actor ${name}: unknown emotion "${f}"`);
       const key = chars[a.role ?? '']?.faces?.[f] ?? table[f];
       if (!extra[key]) throw new Error(`face ${key} missing in faces-extra.json`);
