@@ -24,7 +24,7 @@ export interface EvalContext {
   resolved: Resolved;
   poses: PoseLibrary;
   rigs: Record<string, RigMetrics>;      // by warehouse model name, role__outfit
-  frame: { top: number; head_target: number; hero_target: number; head_min?: number };
+  frame: { top: number; head_target: number; hero_target: number; head_min?: number; right?: number; left?: number };
   light?: LightState;
   /** reproduce ShotRig of 13 Nov 2026 exactly (golden tests against Studio): the pose drop switches at once and the punch
    *  side follows the subject every frame. Off by default: both made jumps the motion gates catch (6.2, 4.6). */
@@ -261,6 +261,7 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
   };
 
   // actors
+  const facing: Record<string, CFrame> = {};
   const bodies: Record<string, Body> = {}, placed: Record<string, CFrame> = {}, tagText: Record<string, string | null> = {}, faces: Record<string, string | undefined> = {};
   const actors: ActorState[] = [];
   for (const name of Object.keys(ep.cast)) {
@@ -327,6 +328,7 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
     const placeCF = chain(cf(p[0], y + lift, p[2]), angles(0, rad(yaw), 0), angles(rad(tip), 0, 0));
     const body = applyPose(rig, pose, placeCF);
     bodies[name] = body; placed[name] = placeCF; tagText[name] = tag ?? null; faces[name] = face;
+    facing[name] = chain(cf(p[0], y + lift, p[2]), angles(0, rad(yaw), 0)); // without the tip: where the actor faces on the ground
     actors.push({ id: name, character: c.role ?? name, outfit: String(c.outfit ?? 1), root: body.torso, scale: c.scale ?? 1, joints: body.joints,
       face: face ?? 'calm', visible: true, parts: body.parts });
   }
@@ -365,7 +367,9 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
   const k = bodies[subj].headSizeY / 1.2;
   const h = headPos(subj);
   const g = position(placed[subj]);
-  let f = vector(mul(placed[subj], angles(0, rad(c.az ?? 0), 0)), [0, 0, -1]);
+  // the rig stands in front of where the subject faces on the ground: a falling actor (tip 80) turned ShotRig's camera
+  // straight down onto the floor (a tiny hero on tiles, an empty frame, 5.6)
+  let f = vector(mul(ctx.compat ? placed[subj] : facing[subj], angles(0, rad(c.az ?? 0), 0)), [0, 0, -1]);
   const origin3 = mul(cf(sat[0], sat[1] ?? 0, sat[2]), angles(0, rad(sat[3] ?? 0), 0));
   if (c.toward) {
     const tw = c.toward as number[];
@@ -445,6 +449,7 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
   else if (mv === 'rise') rise += amt; else if (mv === 'sink') rise -= amt;
   else if (mv === 'tilt_up') tilt += amt * 1.6; else if (mv === 'zoom') zoom += amt;
   else if (mv === 'orbit') orbit += (c.deg as number) ?? 14;
+  let sweepAmt = (c.sweep as number) ?? 0;
   /** the camera of the shot at move phase mm (0 start, 1 end), before the punch, whip and shake */
   const moved = (e0: Vec3, l0: Vec3, fov0: number, mm: number): [Vec3, Vec3, number] => {
     let back = sub(e0, l0);
@@ -456,9 +461,33 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
     let l = add(add(l0, scale(right, dist * pan * (mm - 0.5))), [0, dist * tilt * (mm - 0.5), 0]);
     if (c.sweep && c.sweep !== 0) {
       const hfw = 2 * dist * Math.tan(rad(fov0) / 2) * 9 / 16;
-      l = add(l, scale(right, hfw * (c.sweep * (mm - 0.5) + ((c.sweep_bias as number) ?? 0.04))));
+      l = add(l, scale(right, hfw * (sweepAmt * (mm - 0.5) + ((c.sweep_bias as number) ?? 0.04))));
     }
     return [e, l, fov0 * (1 - zoom * mm)];
+  };
+  /** the cut-in punch: a narrower lens, the lens turned punch_az around the aim point, and moved to one side by punch_dx
+   *  of the frame width (side +1 when the subject sits right of 0.46); returns the camera and the side used */
+  const punchCut = (e0: Vec3, l0: Vec3, fv0: number, side?: number): [Vec3, Vec3, number, number] => {
+    const fv = fv0 * (1 - (c.punch ?? 0));
+    let e = add(l0, rotY(c.punch_az ?? 9, sub(e0, l0)));
+    let l = l0;
+    let sd = side ?? 0;
+    if (c.punch_dx && c.punch_dx !== 0) {
+      const b3 = sub(e, l);
+      const r3 = unit(cross(b3, UP));
+      const hw = Math.tan(rad(fv) / 2) * 9 / 16;
+      const wv = 2 * len(b3) * hw;
+      if (side === undefined) {
+        const fwd = unit(sub(l, e));
+        const rr = unit(cross(fwd, UP));
+        const hv = sub(headPos(subj), e);
+        const xf = 0.5 + (dot(hv, rr) / Math.max(dot(hv, fwd), 0.01)) / (2 * hw);
+        sd = xf > 0.46 ? 1 : -1;
+      }
+      const sh = scale(r3, -wv * Math.abs(c.punch_dx) * sd);
+      e = add(e, sh); l = add(l, sh);
+    }
+    return [e, l, fv, sd];
   };
   if (!ctx.compat && Fz && c.auto !== false && !c.eye) {
     // the whole path: the top of the subject's head (or tag) stays under the safe line at the start, the middle and the
@@ -469,7 +498,7 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
     const floorY = (sat[1] ?? 0) + 0.3 * k;
     const limit = Fz.top + 0.02;
     const lowRig = c.rig === 'low' || c.rig === 'worm' || c.rig === 'high' || c.rig === 'top';
-    for (let it = 0; it < 4; it++) {
+    const fitVertical = () => { for (let it = 0; it < 4; it++) {
       let worst = Infinity, depth = 1, tanH = 1;
       let need = 0;
       for (const mm of [0, 0.5, 1]) {
@@ -494,32 +523,65 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
       const d = (need + 0.004) * 2 * depth * tanH;
       look = add(look, [0, d, 0]);
       if (!lowRig) eye = add(eye, [0, d, 0]);
-    }
+    } };
+    // across: the head and its tag stay between the left and right safe lines over the path (the sweep, the orbit and the
+    // punch's side shift carried a head 0.6 of the width across and out on the right, 5.1 and 5.5)
+    const tagW = tagText[subj] ? Math.max(1.4, 0.3 + 0.3 * (tagText[subj] as string).length) * k * (ep.cast[subj].tag_scale ?? 1) : 0;
+    const headCF = b.parts.Head, hsY = b.headSizeY, tk = k * (ep.cast[subj].tag_scale ?? 1);
+    const lo = (Fz.left ?? 0) + 0.02, hi = 1 - (Fz.right ?? 0.12) - 0.02;
+    const across = (): [number, number] => {
+      let L = Infinity, R = -Infinity;
+      const pm = c.punch && c.punch_t !== undefined ? clamp(c.punch_t / dur, 0, 1) : 2;
+      let side: number | undefined;
+      if (pm <= 1 && c.punch_cut) { const [pe, pl, pf] = moved(eye, look, fov, pm); side = punchCut(pe, pl, pf)[3]; }
+      for (const mm of [0, 0.25, 0.5, 0.75, 1, ...(pm <= 1 ? [pm] : [])]) {
+        let [e1, l1, f1] = moved(eye, look, fov, mm);
+        if (mm >= pm - 1e-9) {
+          if (c.punch_cut) [e1, l1, f1] = punchCut(e1, l1, f1, side);
+          else f1 = f1 * (1 - (c.punch ?? 0));
+        }
+        const e: Vec3 = e1[1] < floorY ? [e1[0], floorY, e1[2]] : e1;
+        const fwd = unit(sub(l1, e)), rv = unit(cross(fwd, UP));
+        const tw = Math.tan(rad(f1) / 2) * 9 / 16;
+        const xOf = (pt: Vec3) => { const q = sub(pt, e), z = dot(q, fwd); return z > 0.05 ? 0.5 + dot(q, rv) / (z * 2 * tw) : NaN; };
+        // the head box as the gates measure it (8 corners, 1.25 x 1.2 x 1.25 of the head height), the tag facing the lens
+        for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+          const x = xOf(point(headCF, [sx * hsY * 0.625, sy * hsY * 0.6, sz * hsY * 0.625]));
+          if (Number.isFinite(x)) { L = Math.min(L, x); R = Math.max(R, x); }
+        }
+        if (tagW) {
+          const tc: Vec3 = [h[0], h[1] + hsY * 0.5 + 0.9 * tk, h[2]];
+          const q = sub(tc, e), z = dot(q, fwd);
+          if (z > 0.05) { const x = 0.5 + dot(q, rv) / (z * 2 * tw), half = tagW / 2 / (z * 2 * tw); L = Math.min(L, x - half); R = Math.max(R, x + half); }
+        }
+      }
+      return [L, R];
+    };
+    const fitAcross = () => { for (let it = 0; it < 5; it++) {
+      const [L, R] = across();
+      if (!Number.isFinite(L)) return;
+      if (R - L > hi - lo && sweepAmt !== 0) { sweepAmt *= Math.max(0, ((hi - lo) / (R - L)) * 0.9); continue; }
+      const shift = R > hi ? R - hi + 0.004 : L < lo ? -(lo - L + 0.004) : 0;
+      if (shift === 0) return;
+      // turn the lens (move the aim point), not the lens itself: the angle to the face stays (5.4)
+      const fwd0 = unit(sub(look, eye)), rv0 = unit(cross(fwd0, UP));
+      const d = shift * len(sub(look, eye)) * 2 * Math.tan(rad(fov) / 2) * 9 / 16;
+      look = add(look, scale(rv0, d));
+    } };
+    fitVertical(); fitAcross(); fitVertical();
   }
   [eye, look, fov] = moved(eye, look, fov, m);
   if (c.punch && c.punch_t !== undefined && u >= c.punch_t) {
     if (c.punch_cut) {
-      fov = fov * (1 - c.punch);
-      const back2 = sub(eye, look);
-      eye = add(look, rotY(c.punch_az ?? 9, back2));
-      if (c.punch_dx && c.punch_dx !== 0) {
-        const b3 = sub(eye, look);
-        const r3 = unit(cross(b3, UP));
-        const hw = Math.tan(rad(fov) / 2) * 9 / 16;
-        const wv = 2 * len(b3) * hw;
-        const fwd = unit(sub(look, eye));
-        const rr = unit(cross(fwd, UP));
-        const hv = sub(headPos(subj), eye);
-        const xf = 0.5 + (dot(hv, rr) / Math.max(dot(hv, fwd), 0.01)) / (2 * hw);
-        // the side is chosen once, at the punch (ShotRig chose it every frame: a moving subject flipped the camera mid-shot)
-        const sides = punchSides.get(ctx) ?? new Map<number, number>();
-        punchSides.set(ctx, sides);
-        if (!ctx.compat && u - c.punch_t < 1e-5) sides.set(si, xf > 0.46 ? 1 : -1);
-        else if (!ctx.compat && !sides.has(si)) evaluate(ctx, s.t0 + c.punch_t + 1e-6);
-        const dx = Math.abs(c.punch_dx) * ((ctx.compat ? undefined : sides.get(si)) ?? (xf > 0.46 ? 1 : -1));
-        const sh = scale(r3, -wv * dx);
-        eye = add(eye, sh); look = add(look, sh);
-      }
+      // the side is chosen once, at the punch (ShotRig chose it every frame: a moving subject flipped the camera mid-shot)
+      const sides = punchSides.get(ctx) ?? new Map<number, number>();
+      punchSides.set(ctx, sides);
+      let side: number | undefined;
+      if (!ctx.compat && !(u - c.punch_t < 1e-5) && !sides.has(si)) evaluate(ctx, s.t0 + c.punch_t + 1e-6);
+      if (!ctx.compat) side = sides.get(si);
+      const r = punchCut(eye, look, fov, side);
+      [eye, look, fov] = r;
+      if (!ctx.compat && !sides.has(si)) sides.set(si, r[3]);
     } else {
       const pu = clamp((u - c.punch_t) / 0.12, 0, 1);
       fov = fov * (1 - c.punch * (1 - (1 - pu) ** 3));

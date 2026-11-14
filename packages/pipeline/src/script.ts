@@ -46,7 +46,7 @@ export function loadScriptEpisode(id: string, cfg = loadConfig()): ScriptLoaded 
   const resolved = resolveEpisode(episode, rules);
   const F = rules.frame;
   const ctx: EvalContext = { episode, resolved, poses: loadPoses(root), rigs: loadRigs(), whProps: loadWhProps(),
-    frame: { top: F.safe.top, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min } };
+    frame: { top: F.safe.top, right: F.safe.right, left: F.safe.left, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min } };
   return { ctx, planPath, plan, words, rules, root, script, scriptPath, outDir, estimated };
 }
 
