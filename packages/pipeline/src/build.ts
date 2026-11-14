@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { bake, lostFrames, repairRanges, frameMap, repairDriver, type BakedHeader } from '@sancho/backend-studio';
 import { loadConfig, loadEpisode, loadFaces, type Loaded } from './load.ts';
+import { loadScriptEpisode } from './script.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const TOOL_VERSION = 'build-1';
@@ -77,10 +78,13 @@ function nextVersion(dir: string, stem: string): number {
 
 export function build(id: string, o: { backend?: 'studio'; studioState?: string; skipPicture?: boolean } = {}): BuildResult {
   const cfg = loadConfig();
-  const L: Loaded = loadEpisode(id, cfg);
+  // a script (production/<scripts>/<slug>/script.json) builds from its autoplan into <slug>/engine/build; a SHOTS plan
+  // (production/<episode>/shots/<plan>.json) into <episode>/engine/<plan>
+  const isScript = !id.endsWith('.json') && fs.existsSync(path.join(cfg.projectRoot, cfg.productionDir, id, 'script.json'));
+  const L: Loaded = isScript ? loadScriptEpisode(id, cfg) : loadEpisode(id, cfg);
   const ep = L.ctx.episode;
-  const [epName, planName] = id.endsWith('.json') ? [path.basename(path.dirname(path.dirname(L.planPath))), path.basename(L.planPath, '.json')] : id.split('/');
-  const dir = path.join(cfg.projectRoot, cfg.productionDir, epName, 'engine', planName);
+  const [epName, planName] = isScript ? [id, path.basename(id)] : id.endsWith('.json') ? [path.basename(path.dirname(path.dirname(L.planPath))), path.basename(L.planPath, '.json')] : id.split('/');
+  const dir = isScript ? path.join(cfg.projectRoot, cfg.productionDir, id, 'engine', 'build') : path.join(cfg.projectRoot, cfg.productionDir, epName, 'engine', planName);
   fs.mkdirSync(path.join(dir, 'release'), { recursive: true });
   const log: BuildLog[] = [];
   const stage = <T>(name: string, key: string, out: string, fn: () => T): string => {
@@ -91,7 +95,10 @@ export function build(id: string, o: { backend?: 'studio'; studioState?: string;
     return out;
   };
   // 1. episode and baked frames (core evaluate; the key covers the plan, words, rules, poses and rigs)
-  const epJson = JSON.stringify({ ep, rules: L.rules, poses: L.ctx.poses, rigs: L.ctx.rigs, v: TOOL_VERSION });
+  // the key covers the solved shots (staging and camera solvers) and the core's own source: a change in either bakes again
+  const coreDir = path.join(REPO, 'packages/core/src');
+  const coreSha = sha(fs.readdirSync(coreDir).sort().map((f) => fileSha(path.join(coreDir, f))).join(''));
+  const epJson = JSON.stringify({ ep, shots: L.ctx.resolved.shots, rules: L.rules, poses: L.ctx.poses, rigs: L.ctx.rigs, whProps: L.ctx.whProps, core: coreSha, v: TOOL_VERSION });
   const kBake = sha(epJson);
   const baked = stage('bake', kBake, path.join(dir, `baked-${kBake.slice(0, 12)}.json`), () => {
     const b = bake(L.ctx);
