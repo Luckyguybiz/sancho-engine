@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { CharacterAsset, Manifest, ManifestEntry, PartRecord, SceneState, ZoneChunk } from './contract.ts';
-import { studioResources } from './platform.ts';
+import { studioResources } from '@sancho/platform';
 import { parseMesh, type ParsedMesh } from './roblox-mesh.ts';
 import { readCacheMesh } from './studio-cache.ts';
 import { inside, safeId } from './safe-path.ts';

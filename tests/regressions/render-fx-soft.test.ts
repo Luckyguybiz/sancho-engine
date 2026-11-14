@@ -9,10 +9,10 @@ import os from 'node:os';
 import path from 'node:path';
 import type { PartRecord, SceneState } from '@sancho/assets/contract';
 import { HeadlessRenderer } from '@sancho/render/node/headless';
-import { machineInfo } from '@sancho/render/node/platform';
+import { hasProgram } from '@sancho/platform';
 import { testScene } from '@sancho/render/node/selftest';
 
-const haveChrome = !!machineInfo().chrome;
+const haveChrome = hasProgram('chrome');
 if (!haveChrome && process.env.SANCHO_ACCEPTANCE === '1') test('acceptance: Chrome for the effect checks', () => assert.fail('нет Chrome'));
 const skip = haveChrome ? false : 'нет Chrome';
 

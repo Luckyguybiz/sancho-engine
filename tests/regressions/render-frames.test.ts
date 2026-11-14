@@ -12,10 +12,10 @@ import path from 'node:path';
 import type { SceneState } from '@sancho/assets/contract';
 import { Encoder, countFrames } from '@sancho/render/node/encode';
 import { HeadlessRenderer } from '@sancho/render/node/headless';
-import { machineInfo } from '@sancho/render/node/platform';
+import { hasProgram } from '@sancho/platform';
 import { testScene } from '@sancho/render/node/selftest';
 
-const m = machineInfo();
+const m = { chrome: hasProgram('chrome'), ffmpeg: hasProgram('ffmpeg') && hasProgram('ffprobe') };
 if (process.env.SANCHO_ACCEPTANCE === '1' && (!m.chrome || !m.ffmpeg)) test('acceptance: Chrome and ffmpeg for the render checks', () => assert.fail('нет Chrome или ffmpeg'));
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 const I = [1, 0, 0, 0, 1, 0, 0, 0, 1];

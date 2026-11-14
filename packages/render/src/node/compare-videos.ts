@@ -2,14 +2,13 @@
 // and a sheet with Studio on top and the own render below, captioned with the shot number and SSIM.
 //
 //   node packages/render/src/node/compare-videos.ts --studio A.mp4 --own B.mp4 --shots shots.json --out DIR [--title ...]
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { decodePng, toRgb } from '@sancho/assets/png';
 import { ACCEPT_SSIM, acceptanceSsim, ssim } from '../image/ssim.ts';
 import './chrome.ts';
 import { renderHost } from './host.ts';
-import { ffmpegPath } from './platform.ts';
+import { runProgram } from '@sancho/platform';
 import { dropFrames, startRun } from './runs.ts';
 import { startServer } from './server.ts';
 
@@ -21,12 +20,12 @@ export function framesAt(video: string, ns: number[], outs: string[]): void {
   const order = ns.map((n, i) => ({ n, out: outs[i] })).sort((a, b) => a.n - b.n);
   const dir = path.dirname(outs[0]), tmp = path.join(dir, `.frames-${process.pid}-%05d.png`);
   const sel = order.map((x) => `eq(n\\,${x.n})`).join('+');
-  execFileSync(ffmpegPath(), ['-v', 'error', '-y', '-i', video, '-vf', `select='${sel}'`, '-fps_mode', 'passthrough', tmp]);
+  runProgram('ffmpeg', ['-v', 'error', '-y', '-i', video, '-vf', `select='${sel}'`, '-fps_mode', 'passthrough', tmp]);
   order.forEach((x, i) => fs.renameSync(path.join(dir, `.frames-${process.pid}-${String(i + 1).padStart(5, '0')}.png`), x.out));
 }
 
 export function frameAt(video: string, n: number, out: string): void {
-  execFileSync(ffmpegPath(), ['-v', 'error', '-y', '-i', video, '-vf', `select=eq(n\\,${n})`, '-frames:v', '1', out]);
+  runProgram('ffmpeg', ['-v', 'error', '-y', '-i', video, '-vf', `select=eq(n\\,${n})`, '-frames:v', '1', out]);
 }
 
 export async function compareVideos(o: { studio: string; own: string; shots: { id: string; start: number; end: number }[]; out: string; title: string }): Promise<ShotRow[]> {

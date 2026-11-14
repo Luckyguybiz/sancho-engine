@@ -2,10 +2,8 @@
 // one headless Chrome with a 1080x1920 WebGPU page (measured about 0.6 GB resident on the M1 Pro, plus encoder). The
 // Mac lesson of 20 Oct (three heavy processes took 33 GB on 16 GB and shut the machine down) is the reason for the reserve.
 
-import { execFileSync } from 'node:child_process';
-import fs from 'node:fs';
 import os from 'node:os';
-import { currentOs } from './platform.ts';
+import { availableGB, diskSpace } from '@sancho/platform';
 
 export interface Budget { workers: number; reason: string; freeGB: number; totalGB: number; cpus: number; diskFreeGB: number | null }
 
@@ -13,21 +11,11 @@ export const WORKER_GB = 0.9;     // page + GPU buffers + ffmpeg share, rounded 
 export const RESERVE_GB = 2.5;    // never planned for: system, Studio, the app (starting value, to be checked against swap on long runs)
 export const MIN_DISK_GB = 8;     // project rule: at least 8 GB free on disk
 
-/** Memory that can be taken without swapping. macOS frees inactive and purgeable pages on demand, so they count. */
-export function availableGB(): number {
-  if (currentOs() === 'mac') {
-    try {
-      const vm = execFileSync('vm_stat', { encoding: 'utf8' });
-      const page = Number(/page size of (\d+)/.exec(vm)?.[1] ?? 16384);
-      const get = (k: string) => Number(new RegExp(`${k}:\\s+(\\d+)`).exec(vm)?.[1] ?? 0);
-      return ((get('Pages free') + get('Pages inactive') + get('Pages purgeable') + get('Pages speculative')) * page) / 2 ** 30;
-    } catch { /* fall through */ }
-  }
-  return os.freemem() / 2 ** 30;
-}
+/** Memory that can be taken without swapping (platform: on a Mac inactive, purgeable and speculative pages count). */
+export { availableGB } from '@sancho/platform';
 
 export function diskFreeGB(dir: string): number | null {
-  try { const s = fs.statfsSync(dir); return (s.bavail * s.bsize) / 2 ** 30; } catch { return null; }
+  return diskSpace(dir)?.freeGB ?? null;
 }
 
 export function budget(o: { want?: number; dir?: string; maxWorkers?: number } = {}): Budget {

@@ -139,7 +139,10 @@ if (import.meta.main) {
   const cli = path.join(buildDir(), 'node_modules', 'electron-builder', 'cli.js');
   const flags = t === 'mac-arm64' ? ['--mac', '--arm64'] : ['--win', '--x64'];
   const r = spawnSync(process.execPath, [cli, '--config', cfgFile, ...flags, '--publish', 'never'], {
-    cwd: app, stdio: 'inherit', env: { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: 'false', ELECTRON_BUILDER_CACHE: path.join(buildDir(), 'cache') },
+    cwd: app, stdio: 'inherit',
+    // 7z of the NSIS installer is -mx=9 unless this is set: level 5 keeps the shared heavy-task queue for minutes instead
+    // of twenty (the program is mostly compressed binaries and a quantised model, so the installer grows only a little)
+    env: { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: 'false', ELECTRON_BUILDER_CACHE: path.join(buildDir(), 'cache'), ELECTRON_BUILDER_COMPRESSION_LEVEL: process.env.ELECTRON_BUILDER_COMPRESSION_LEVEL ?? '5' },
   });
   if (r.status !== 0) throw new Error(`electron-builder: код ${r.status}`);
   const out = path.join(distRoot(t), 'out');

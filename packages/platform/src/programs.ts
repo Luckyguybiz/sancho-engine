@@ -104,7 +104,7 @@ export function spawnProgram(name: Program, args: string[], o: SpawnOptions = {}
   return spawn(programPath(name), args, { windowsHide: true, ...o });
 }
 
-export type SystemTool = 'vm_stat' | 'system_profiler' | 'security' | 'reg' | 'nvidia-smi' | 'git';
+export type SystemTool = 'vm_stat' | 'system_profiler' | 'security' | 'reg' | 'nvidia-smi' | 'git' | 'cp';
 
 /** Absolute paths of the system tools platform asks, so a planted file of the same name in the current folder or on
  *  PATH is never run. git is a development tool of a source tree (the installed program has its build stamp). */
@@ -115,6 +115,7 @@ export function systemToolPath(tool: SystemTool, sys: Os = currentOs()): string 
     case 'vm_stat': return sys === 'mac' ? '/usr/bin/vm_stat' : null;
     case 'system_profiler': return sys === 'mac' ? '/usr/sbin/system_profiler' : null;
     case 'security': return sys === 'mac' ? '/usr/bin/security' : null;
+    case 'cp': return sys === 'mac' ? '/bin/cp' : null;
     case 'reg': return sys === 'win' ? path.join(root, 'System32', 'reg.exe') : null;
     case 'nvidia-smi':
       if (sys === 'win') return first([path.join(root, 'System32', 'nvidia-smi.exe'), path.join(process.env.ProgramW6432 ?? process.env.PROGRAMFILES ?? 'C:\\Program Files', 'NVIDIA Corporation', 'NVSMI', 'nvidia-smi.exe')]);

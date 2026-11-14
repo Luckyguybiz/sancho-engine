@@ -22,14 +22,6 @@ const KNOWN: Record<string, string> = {
   'packages/pipeline/src/doctor.ts: системная программа по имени': 'app (pipeline): locate из platform',
   'packages/pipeline/src/media.ts: системная программа по имени': 'app (pipeline): runProgram из platform',
   'packages/pipeline/src/reference.ts: процессы': 'app (pipeline): git',
-  'packages/render/src/node/chrome.ts: процессы': 'render: запуск Chrome (spawnProgram)',
-  'packages/render/src/node/resources.ts: процессы': 'render: vm_stat (availableGB из platform)',
-  'packages/render/src/node/platform.ts: процессы': 'render: сводится в @sancho/platform',
-  'packages/render/src/node/platform.ts: домашняя папка': 'render: сводится в @sancho/platform',
-  'packages/render/src/node/selftest.ts: процессы': 'render: git (codeVersion из platform)',
-  'packages/render/src/node/compare-videos.ts: процессы': 'render: ffmpeg (runProgram)',
-  'packages/render/src/node/encode.ts: процессы': 'render: ffmpeg и ffprobe (spawnProgram, runProgram)',
-  'packages/assets/src/platform.ts: домашняя папка': 'render (assets): сводится в @sancho/platform/studio',
 };
 
 const RULES: [string, RegExp][] = [

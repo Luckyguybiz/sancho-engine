@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { meshBody, parseMesh, type ParsedMesh } from './roblox-mesh.ts';
-import { robloxStorage } from './platform.ts';
+import { robloxStorage } from '@sancho/platform';
 
 export interface CacheMesh { key: string; atime: number; version: string; verts: number; tris: number; size: [number, number, number]; min: [number, number, number] }
 

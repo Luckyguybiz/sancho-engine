@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { currentOs, target, type Os } from './os.ts';
+import { systemTool } from './programs.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -82,4 +83,29 @@ export function diskSpace(dir: string): { freeGB: number; totalGB: number } | nu
   } catch {
     return null;
   }
+}
+
+/** Copy a folder tree to a new place that must not exist yet. On a Mac the copy is an APFS clone (`cp -c`: the files
+ *  share their blocks until one side changes, so a 150 MB library snapshot costs nothing); Node itself cannot clone
+ *  there (copyFile with FICLONE_FORCE gives ENOSYS, cpSync copies fully). Elsewhere, and on a Mac volume that cannot
+ *  clone, a plain copy. The tree appears at dst whole or not at all (copy beside, then rename). */
+export function cloneTree(src: string, dst: string): { cloned: boolean } {
+  const from = path.resolve(src), to = path.resolve(dst);
+  if (!fs.statSync(from).isDirectory()) throw new Error(`${from} не папка`);
+  if (fs.existsSync(to)) throw new Error(`${to} уже есть: клон делается только в новое место`);
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  const tmp = `${to}.part-${process.pid}`;
+  fs.rmSync(tmp, { recursive: true, force: true });
+  let cloned = false;
+  try {
+    if (currentOs() === 'mac' && systemTool('cp', ['-c', '-R', from, tmp]) !== null) cloned = true;
+    else {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.cpSync(from, tmp, { recursive: true, verbatimSymlinks: true });
+    }
+    fs.renameSync(tmp, to);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  return { cloned };
 }

@@ -2,20 +2,19 @@
 // own throwaway profile and returns a page session. chromeHost() wraps it as the render host (host.ts) the rest of the
 // code uses; the packaged program will register a hidden Electron window instead.
 
-import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { setDefaultRenderHost, type RenderHost, type RenderPage } from './host.ts';
-import { chromePath, webgpuFlags } from './platform.ts';
+import { programPath, spawnProgram, webgpuFlags } from '@sancho/platform';
 
 export interface Page {
   send<T = unknown>(method: string, params?: object, ms?: number): Promise<T>;
   on(method: string, f: (p: Record<string, unknown>) => void): void;
   evaluate<T = unknown>(expr: string, timeoutMs?: number): Promise<T>;
   close(): Promise<void>;
-  proc: ChildProcess;
+  proc: ReturnType<typeof spawnProgram>;
   console: string[];
   /** product and version, e.g. "HeadlessChrome/157.0.7465.12" */
   browser: string;
@@ -24,7 +23,7 @@ export interface Page {
 export async function launch(opts: { headless?: boolean; args?: string[]; width?: number; height?: number } = {}): Promise<Page> {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'sancho-chrome-'));
   const portFile = path.join(dir, 'DevToolsActivePort');
-  const proc = spawn(chromePath(), [
+  const proc = spawnProgram('chrome', [
     opts.headless === false ? null : '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`,
     '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio', '--disable-background-timer-throttling',
     '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-extensions', '--disable-sync',
@@ -100,9 +99,9 @@ export async function launch(opts: { headless?: boolean; args?: string[]; width?
 
 /** Every Chrome this process started and has not seen exit: killed when the process ends, so a test stopped by its
  *  timeout or a failed run leaves no browser behind (it kept node --test waiting, 14 Nov). */
-const live = new Set<ChildProcess>();
+const live = new Set<ReturnType<typeof spawnProgram>>();
 let exitHook = false;
-function track(p: ChildProcess): void {
+function track(p: ReturnType<typeof spawnProgram>): void {
   live.add(p);
   p.once('exit', () => live.delete(p));
   if (!exitHook) { exitHook = true; process.once('exit', () => { for (const c of live) c.kill('SIGKILL'); }); }
@@ -144,7 +143,7 @@ export function chromeHost(): RenderHost {
     },
     version: chromeVersion,
     available() {
-      try { return { ok: true, detail: chromePath() }; } catch (e) { return { ok: false, detail: (e as Error).message }; }
+      try { return { ok: true, detail: programPath('chrome') }; } catch (e) { return { ok: false, detail: (e as Error).message }; }
     },
   };
 }

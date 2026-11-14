@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import type { CharacterAsset, SceneState } from '@sancho/assets/contract';
 import { boxesFromIds } from '../src/node/boxes.ts';
 import { HeadlessRenderer } from '../src/node/headless.ts';
-import { machineInfo } from '../src/node/platform.ts';
+import { hasProgram } from '@sancho/platform';
 import { testScene } from '../src/node/selftest.ts';
 
 test('boxes: head with its hat, bare head, body, labels from an ID buffer', () => {
@@ -22,7 +22,7 @@ test('boxes: head with its hat, bare head, body, labels from an ID buffer', () =
   assert.deepEqual(b.props, {}, 'предмет без пикселей не попадает в рамки');
 });
 
-const skip = machineInfo().chrome ? false : 'нет Chrome';
+const skip = hasProgram('chrome') ? false : 'нет Chrome';
 test('boxes: the ID buffer of a real frame has exact colours, an actor and its price tag', { skip, timeout: 120000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-ids-'));
   const { zone, state } = testScene();

@@ -10,7 +10,7 @@ import type { SceneState } from '@sancho/assets/contract';
 import { decodePng, toRgb } from '@sancho/assets/png';
 import { ssim } from '@sancho/render/image/ssim';
 import { HeadlessRenderer } from '@sancho/render/node/headless';
-import { machineInfo } from '@sancho/render/node/platform';
+import { hasProgram } from '@sancho/platform';
 import { libraryDir } from '@sancho/assets/library-dir';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -20,7 +20,7 @@ const golden = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/golden/hook-v18
 // the library the code is locked to (.cache/libraries/<hash>), never whatever the build area holds right now
 const lib = libraryDir();
 const haveData = golden.pairs.every((p) => fs.existsSync(path.join(lib, p.state)) && fs.existsSync(path.join(ROOT, p.ref)));
-const haveChrome = !!machineInfo().chrome;
+const haveChrome = !!hasProgram('chrome');
 const why = !haveData ? 'нет библиотеки или эталонов хука (.cache): npm run assets:hook' : !haveChrome ? 'нет Chrome' : '';
 // on the acceptance machine (SANCHO_ACCEPTANCE=1) a render check without its data fails instead of skipping (audit В5)
 const acceptance = process.env.SANCHO_ACCEPTANCE === '1';

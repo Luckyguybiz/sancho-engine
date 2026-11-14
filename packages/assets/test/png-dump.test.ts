@@ -6,7 +6,7 @@ import { assetId, convertCamera, convertDump, type Dump } from '../src/studio-du
 import { maxDiff, type CFrame } from '../src/cframe.ts';
 import { partCFrames } from '../src/r6.ts';
 import { parseMesh } from '../src/roblox-mesh.ts';
-import { studioResources } from '../src/platform.ts';
+import { studioResources } from '@sancho/platform';
 
 test('PNG: encode then decode gives the same pixels (RGB and RGBA)', () => {
   for (const ch of [3, 4] as const) {

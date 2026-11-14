@@ -2,9 +2,8 @@
 // NVENC on Windows) for drafts and segments, libx264 for the final when asked. Frame count is checked after encoding:
 // an incomplete file never passes as done.
 
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
-import { ffmpegPath, ffprobePath, hardwareEncoder } from './platform.ts';
+import { ffmpegVersion as platformFfmpegVersion, hardwareEncoder, runProgram, spawnProgram } from '@sancho/platform';
 
 export type Quality = 'final' | 'draft';
 
@@ -19,7 +18,7 @@ export function codecArgs(o: { quality: Quality; hardware: boolean }): string[] 
 }
 
 export class Encoder {
-  private proc: ChildProcess;
+  private proc: ReturnType<typeof spawnProgram>;
   private err = '';
   private frames = 0;
   private done: Promise<number>;
@@ -30,7 +29,7 @@ export class Encoder {
     this.opts = { quality: 'draft', hardware: true, ...o };
     const args = codecArgs({ quality: this.opts.quality, hardware: this.opts.hardware });
     this.codec = args[args.indexOf('-c:v') + 1];
-    this.proc = spawn(ffmpegPath(), [
+    this.proc = spawnProgram('ffmpeg', [
       '-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${o.width}x${o.height}`, '-r', String(o.fps), '-i', 'pipe:0',
       ...args, '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
       '-r', String(o.fps), '-movflags', '+faststart', o.out,
@@ -65,20 +64,20 @@ export class Encoder {
 let ffmpegOnce = '';
 /** First line of `ffmpeg -version` (part of the render cache key). */
 export function ffmpegVersion(): string {
-  ffmpegOnce ||= execFileSync(ffmpegPath(), ['-hide_banner', '-version'], { encoding: 'utf8' }).split('\n')[0].replace(/\s+Copyright.*$/, '').trim();
+  ffmpegOnce ||= platformFfmpegVersion();
   return ffmpegOnce;
 }
 
 /** What has to match for a join without re-encoding: codec, profile, size, pixel format, rate, time base, encoder. */
 export function segmentFormat(file: string): string {
-  const out = execFileSync(ffprobePath(), ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,profile,width,height,pix_fmt,r_frame_rate,time_base:stream_tags=encoder', '-of', 'json', file], { encoding: 'utf8' });
+  const out = runProgram('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,profile,width,height,pix_fmt,r_frame_rate,time_base:stream_tags=encoder', '-of', 'json', file]);
   const s = (JSON.parse(out) as { streams: Record<string, unknown>[] }).streams[0] ?? {};
   const tags = (s.tags ?? {}) as { encoder?: string };
   return [s.codec_name, s.profile, s.width, s.height, s.pix_fmt, s.r_frame_rate, s.time_base, tags.encoder ?? ''].join('|');
 }
 
 export function countFrames(file: string): number {
-  const out = execFileSync(ffprobePath(), ['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', file], { encoding: 'utf8' });
+  const out = runProgram('ffprobe', ['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', file]);
   return Number(out.trim());
 }
 
@@ -89,5 +88,5 @@ export function concat(segments: string[], out: string, listFile: string): void 
   for (const s of segments) { const f = segmentFormat(s); formats.set(f, [...(formats.get(f) ?? []), s]); }
   if (formats.size > 1) throw new Error(`склейка без перекодирования невозможна, сегменты разного формата: ${[...formats].map(([f, l]) => `${f} (${l.length})`).join('; ')}`);
   fs.writeFileSync(listFile, segments.map((s) => `file '${s.replace(/'/g, "'\\''")}'`).join('\n') + '\n');
-  execFileSync(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-c', 'copy', '-movflags', '+faststart', out]);
+  runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-c', 'copy', '-movflags', '+faststart', out]);
 }

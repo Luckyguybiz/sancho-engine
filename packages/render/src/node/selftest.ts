@@ -5,12 +5,12 @@
 //
 //   node packages/render/src/node/selftest.ts [--library DIR] [--json]
 
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { codeVersion as platformCodeVersion, hardwareEncoder, hasProgram } from '@sancho/platform';
 import type { SceneState, ZoneChunk } from '@sancho/schema';
 import { decodePng, toRgb } from '@sancho/assets/png';
 import { libraryGaps, libraryHash, lockedLibrary, verifyLibrary } from '@sancho/assets/pack';
@@ -19,22 +19,19 @@ import './chrome.ts';
 import { renderHost } from './host.ts';
 import { Encoder, ffmpegVersion } from './encode.ts';
 import { HeadlessRenderer } from './headless.ts';
-import { machineInfo } from './platform.ts';
 import { budget } from './resources.ts';
 
 export interface Check { name: string; ok: boolean; required: boolean; detail: string }
 
-const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
+// fileURLToPath: the installed program lives in a folder with a space (DEFECTS E17)
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO = path.resolve(HERE, '../../../..');
 
-/** package.json version and the commit: from Git in a checkout, from the VERSION stamp in a release archive
- *  (git archive fills it through export-subst). */
+/** package.json version and the commit: the build stamp of the installed program, Git in a checkout, the VERSION
+ *  stamp in a release archive (git archive fills it through export-subst); platform reads them. */
 export function codeVersion(root = REPO): { version: string; commit: string | null } {
-  const version = (JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as { version?: string }).version ?? '?';
-  if (fs.existsSync(path.join(root, '.git'))) {
-    try { return { version, commit: execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim() }; } catch { /* no git on this machine */ }
-  }
-  const stamp = fs.existsSync(path.join(root, 'VERSION')) ? fs.readFileSync(path.join(root, 'VERSION'), 'utf8').trim() : '';
-  return { version, commit: stamp && !stamp.includes('$Format') ? stamp.split(/\s+/)[0] : null };
+  const v = platformCodeVersion(root);
+  return { version: v.version, commit: v.commit };
 }
 
 const I: [number, number, number, number, number, number, number, number, number] = [1, 0, 0, 0, 1, 0, 0, 0, 1];
@@ -65,10 +62,10 @@ export async function selftest(o: { library?: string } = {}): Promise<Check[]> {
   add('Версия кода', !!v.commit, true, v.commit ? `${v.version}, коммит ${v.commit}` : `${v.version}, коммит неизвестен: нет Git и штампа VERSION, ставь из архива выпуска`);
   const major = Number(process.versions.node.split('.')[0]);
   add('Node 24 и новее', major >= 24, true, `Node ${process.versions.node}`);
-  const m = machineInfo();
+  const ffmpeg = hasProgram('ffmpeg') && hasProgram('ffprobe');
   const host = renderHost(), ha = host.available();
   add('Страница рендера', ha.ok, true, `${host.name}: ${ha.ok ? ha.detail : `${ha.detail}; поставь Chrome или укажи путь в SANCHO_CHROME`}`);
-  add('ffmpeg', m.ffmpeg, true, m.ffmpeg ? `аппаратный кодек: ${m.hwEncoder ?? 'нет, будет libx264'}` : 'не найден; поставь ffmpeg или укажи SANCHO_FFMPEG');
+  add('ffmpeg', ffmpeg, true, ffmpeg ? `аппаратный кодек: ${hardwareEncoder() ?? 'нет, будет libx264'}` : 'не найден; node packages/desktop/tools/vendor.ts fetch или путь в SANCHO_FFMPEG');
   const b = budget({ dir: os.tmpdir() });
   add('Ресурсы машины', b.workers > 0, false, `рабочих рендера сейчас: ${b.workers} (${b.reason})`);
   if (!ha.ok) return checks;
@@ -89,8 +86,8 @@ export async function selftest(o: { library?: string } = {}): Promise<Check[]> {
       for (let i = 0; i < f1.rgba.length; i += 4 * 97) { const k = (f1.rgba[i] << 16) | (f1.rgba[i + 1] << 8) | f1.rgba[i + 2]; if (!seen.has(k)) { seen.add(k); distinct++; } }
       add('Тестовая сцена рисуется', distinct > 20, true, `${distinct} разных цветов в выборке, кадр ${f2.timing.totalMs.toFixed(0)} мс`);
       add('Детерминизм', h1 === h2, true, h1 === h2 ? `хеш ${h1.slice(0, 12)}` : 'два рендера дали разные байты');
-      add('Окружение', true, false, `${os.platform()} ${os.arch()}, Node ${process.versions.node}, ${renderHost().name} ${await renderHost().version()}, ${m.ffmpeg ? ffmpegVersion() : 'без ffmpeg'}`);
-      if (m.ffmpeg) {
+      add('Окружение', true, false, `${os.platform()} ${os.arch()}, Node ${process.versions.node}, ${renderHost().name} ${await renderHost().version()}, ${ffmpeg ? ffmpegVersion() : 'без ffmpeg'}`);
+      if (ffmpeg) {
         const enc = new Encoder({ out: path.join(tmp, 'test.mp4'), width: 270, height: 480, fps: 30 });
         try {
           for (let i = 0; i < 10; i++) await enc.write(f1.rgba);
@@ -113,7 +110,7 @@ export async function selftest(o: { library?: string } = {}): Promise<Check[]> {
       add('Библиотека от этой версии кода', have === want, true, have === want ? `хеш ${have}` : `хеш ${have}, а код сделан с ${want}: поставь архив sancho-assets-${want}.zip`);
       const gaps = libraryGaps(lib);
       add('Библиотека против каталога склада', gaps.length === 0, true, gaps.length ? `${gaps.length}: ${gaps.slice(0, 3).join('; ')}` : 'зоны, метки, роли, наряды, лица и предметы на месте');
-      const golden = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../tests/golden/hook-v18.json');
+      const golden = path.resolve(HERE, '../../../../tests/golden/hook-v18.json');
       if (fs.existsSync(golden)) {
         const g = JSON.parse(fs.readFileSync(golden, 'utf8')) as { pairs: { state: string; ref: string; min: number }[]; accept?: string[] };
         const p = g.pairs[0];

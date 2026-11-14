@@ -5,11 +5,11 @@ import path from 'node:path';
 import { test } from 'node:test';
 import type { SceneState } from '@sancho/schema';
 import { MissingAssetsError } from '@sancho/render/node/headless';
-import { machineInfo } from '@sancho/render/node/platform';
+import { hasProgram } from '@sancho/platform';
 import { testScene } from '@sancho/render/node/selftest';
 import { renderStills } from '../src/index.ts';
 
-const skip = machineInfo().chrome ? false : 'нет Chrome';
+const skip = hasProgram('chrome') ? false : 'нет Chrome';
 
 function library(): { dir: string; state: SceneState } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-stills-'));

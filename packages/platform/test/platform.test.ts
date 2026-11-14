@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
-  KNOWN_SECRETS, MissingProgramError, configDir, encryptedFileStore, exe, gpuSwitches, hardwareEncoder, isPackaged, locate, loadSettings, machineKind,
+  KNOWN_SECRETS, MissingProgramError, cloneTree, configDir, encryptedFileStore, exe, gpuSwitches, hardwareEncoder, isPackaged, locate, loadSettings, machineKind,
   machineProfile, memoryStore, parseMacDisplays, parseNvidiaSmi, parseRegistryAdapters, parseVmStat, profileLine, redactor, saveSettings, target,
   vendorDir, webgpuFlags, workspaceDir, writeFileAtomic, type Cipher, type MachineProfile,
 } from '@sancho/platform';
@@ -190,5 +190,22 @@ test('atomic write leaves no temporary file', () => {
     writeFileAtomic(f, '{"x":2}');
     assert.equal(fs.readFileSync(f, 'utf8'), '{"x":2}');
     assert.deepEqual(fs.readdirSync(path.dirname(f)), ['b.json']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a folder tree is cloned whole into a new place (APFS clone on a Mac), never over an existing one', () => {
+  const dir = tmp();
+  try {
+    const src = path.join(dir, 'lib');
+    fs.mkdirSync(path.join(src, 'zones', 'a'), { recursive: true });
+    fs.writeFileSync(path.join(src, 'manifest.json'), '{"entries":[]}');
+    fs.writeFileSync(path.join(src, 'zones', 'a', 'z.bin'), Buffer.alloc(70000, 7));
+    const r = cloneTree(src, path.join(dir, 'snap', 'abc'));
+    if (process.platform === 'darwin') assert.equal(r.cloned, true, 'на Mac клон APFS');
+    assert.deepEqual(fs.readFileSync(path.join(dir, 'snap', 'abc', 'zones', 'a', 'z.bin')), Buffer.alloc(70000, 7));
+    fs.writeFileSync(path.join(dir, 'snap', 'abc', 'manifest.json'), '{"changed":1}');
+    assert.equal(fs.readFileSync(path.join(src, 'manifest.json'), 'utf8'), '{"entries":[]}', 'правка клона не трогает источник');
+    assert.throws(() => cloneTree(src, path.join(dir, 'snap', 'abc')), /уже есть/);
+    assert.deepEqual(fs.readdirSync(path.join(dir, 'snap')), ['abc'], 'временных папок не осталось');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

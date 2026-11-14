@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { rendererKey } from '@sancho/backend-own/video';
 import { concat } from '@sancho/render/node/encode';
-import { ffmpegPath, machineInfo } from '@sancho/render/node/platform';
+import { hasProgram, programPath } from '@sancho/platform';
 
 const lib = () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-key-'));
@@ -34,13 +34,13 @@ test('the segment key follows Chrome, ffmpeg, the encoder and the library manife
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
 
-const haveFfmpeg = machineInfo().ffmpeg;
+const haveFfmpeg = hasProgram('ffmpeg') && hasProgram('ffprobe');
 test('segments of different encoders do not join by stream copy', { skip: haveFfmpeg ? false : 'нет ffmpeg' }, () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-concat-'));
   try {
     const seg = (name: string, args: string[]) => {
       const f = path.join(d, name);
-      execFileSync(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=64x64:rate=30:duration=0.2', ...args, '-pix_fmt', 'yuv420p', f]);
+      execFileSync(programPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=64x64:rate=30:duration=0.2', ...args, '-pix_fmt', 'yuv420p', f]);
       return f;
     };
     const a = seg('a.mp4', ['-c:v', 'libx264', '-profile:v', 'high']);
