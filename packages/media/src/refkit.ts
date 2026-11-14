@@ -47,6 +47,26 @@ export function phaseShift(A: { re: Float64Array; im: Float64Array }, B: { re: F
   return { dx: -x, dy: -y, c: re[best] };
 }
 
+/** phase correlation with the peak refined to a fraction of a pixel (a parabola through the peak and its neighbours) */
+export function phaseShiftSub(A: { re: Float64Array; im: Float64Array }, B: { re: Float64Array; im: Float64Array }): { dx: number; dy: number; c: number } {
+  const n = MW * MH, re = new Float64Array(n), im = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const r = A.re[i] * B.re[i] + A.im[i] * B.im[i], q = A.im[i] * B.re[i] - A.re[i] * B.im[i];
+    const m = Math.hypot(r, q) + 1e-6;
+    re[i] = r / m; im[i] = q / m;
+  }
+  fft2(re, im, MH, MW, true);
+  let best = 0;
+  for (let i = 1; i < n; i++) if (re[i] > re[best]) best = i;
+  const py = Math.floor(best / MW), px = best % MW;
+  const at = (y: number, x: number) => re[((y + MH) % MH) * MW + ((x + MW) % MW)];
+  const par = (l: number, c: number, r: number) => { const d = l - 2 * c + r; return d < 0 ? Math.max(-0.5, Math.min(0.5, (l - r) / (2 * d))) : 0; };
+  let y = py + par(at(py - 1, px), at(py, px), at(py + 1, px)), x = px + par(at(py, px - 1), at(py, px), at(py, px + 1));
+  if (y > MH / 2) y -= MH;
+  if (x > MW / 2) x -= MW;
+  return { dx: -x, dy: -y, c: re[best] };
+}
+
 /** refkit residual: motion inside the frame after removing the camera shift, % of brightness */
 export function residual(a: Uint8Array, b: Uint8Array, dx: number, dy: number, w = MW, h = MH): number {
   const x0 = Math.max(0, dx), x1 = Math.min(w, w + dx), y0 = Math.max(0, dy), y1 = Math.min(h, h + dy);
@@ -298,4 +318,158 @@ export async function lookUnderLuts(tools: MediaTools, file: string, luts: Recor
   const out: Record<string, LookStats> = {};
   for (const [name, L] of Object.entries(luts)) out[name] = L ? lookOf(small.map((f) => gradeRgb(L, f)), big.map((f) => gradeRgb(L, f))) : lookOf(small, big);
   return out;
+}
+
+// ---------------------------------------------------------------- scene motion without the camera (coordinator 14 Nov)
+// The probe was not accepted for frozen heroes: refkit's motion_mean mixes a slow camera drift with the people. Here the
+// camera is taken out first (global shift by phase correlation and zoom by a search over scales), then the difference
+// of neighbouring frames is measured only in the zone above the caption band, where the heroes are. Per shot: how much
+// of the time the hero is still and the longest still stretch; per video: the hook pace (shots in the first 10 s).
+
+export const SCENE_ZONE: [number, number] = [0.14, 0.62]; // under the top interface, above the caption band
+export const SCENE_SCALES = [0.95, 0.9625, 0.975, 0.9875, 1, 1.0125, 1.025, 1.0375, 1.05]; // coarse zooms between frames; refined by 0.625%
+export const STILL_THR = 0.35; // % of brightness after the camera, as refkit's frozen frames
+
+/** frame b scaled by s around the centre (bilinear), so that a zoom of s between a and b is undone */
+export function unzoom(b: Uint8Array, s: number, w = MW, h = MH): Uint8Array {
+  if (s === 1) return b;
+  const out = new Uint8Array(w * h), cx = (w - 1) / 2, cy = (h - 1) / 2;
+  for (let y = 0; y < h; y++) {
+    let sy = cy + (y - cy) * s;
+    if (sy < 0) sy = 0; else if (sy > h - 1) sy = h - 1;
+    const y0 = Math.min(h - 2, Math.floor(sy)), fy = sy - y0, r0 = y0 * w, r1 = r0 + w;
+    for (let x = 0; x < w; x++) {
+      let sx = cx + (x - cx) * s;
+      if (sx < 0) sx = 0; else if (sx > w - 1) sx = w - 1;
+      const x0 = Math.min(w - 2, Math.floor(sx)), fx = sx - x0;
+      const top = b[r0 + x0] + (b[r0 + x0 + 1] - b[r0 + x0]) * fx, bot = b[r1 + x0] + (b[r1 + x0 + 1] - b[r1 + x0]) * fx;
+      out[y * w + x] = Math.round(top + (bot - top) * fy);
+    }
+  }
+  return out;
+}
+
+/** mean |b - a shifted by (dx, dy)| in rows [r0, r1) of b, % of brightness; a fractional shift samples a bilinearly;
+ *  the border a zoom or a shift leaves undefined is skipped */
+export function zoneResidual(a: Uint8Array, b: Uint8Array, dx: number, dy: number, r0: number, r1: number, s = 1, w = MW, h = MH, step = 1): number {
+  const m = s === 1 ? 0 : Math.ceil((Math.abs(1 - s) * Math.max(w, h)) / 2) + 1; // margin a zoom pulls in from outside
+  const x0 = Math.max(0, Math.ceil(dx), m), x1 = Math.min(w, Math.floor(w + dx) - 1, w - m), y0 = Math.max(r0, Math.ceil(dy), m), y1 = Math.min(r1, Math.floor(h + dy) - 1, h - m);
+  const ix = Math.floor(dx), iy = Math.floor(dy), fx = dx - ix, fy = dy - iy;
+  let sum = 0, n = 0;
+  for (let y = y0; y < y1; y += step) {
+    const ya = y - iy - 1, w00 = fx * fy, w10 = (1 - fx) * fy, w01 = fx * (1 - fy), w11 = (1 - fx) * (1 - fy);
+    for (let x = x0; x < x1; x += step) {
+      const xa = x - ix - 1;
+      // a at (x - dx, y - dy) = (xa + 1 - fx, ya + 1 - fy)
+      const v = ya >= 0 && xa >= 0 && ya + 1 < h && xa + 1 < w
+        ? a[ya * w + xa] * w00 + a[ya * w + xa + 1] * w10 + a[(ya + 1) * w + xa] * w01 + a[(ya + 1) * w + xa + 1] * w11
+        : a[Math.min(h - 1, Math.max(0, Math.round(y - dy))) * w + Math.min(w - 1, Math.max(0, Math.round(x - dx)))];
+      sum += Math.abs(b[y * w + x] - v); n++;
+    }
+  }
+  return n ? sum / n / 2.55 : NaN;
+}
+
+export interface SceneFrame { scene: number; raw: number; dx: number; dy: number; s: number }
+
+/** per-frame scene motion of a 108 x 192 grey stream with the camera (shift and zoom) taken out */
+export class SceneTrack {
+  frames: SceneFrame[] = [{ scene: NaN, raw: NaN, dx: 0, dy: 0, s: 1 }];
+  rawFull: number[] = [0]; hist: number[] = [0];
+  private prev: Uint8Array | null = null;
+  private prevS: { re: Float64Array; im: Float64Array } | null = null;
+  private prevH: Float64Array | null = null;
+  readonly zone: [number, number];
+  readonly coarse: number[];
+  readonly fineStep: number;
+  constructor(zone: [number, number] = SCENE_ZONE, coarse: number[] = SCENE_SCALES, fineStep = 0.00625) { this.zone = zone; this.coarse = coarse; this.fineStep = fineStep; }
+  push(f: Uint8Array): void {
+    const n = MW * MH, r0 = Math.round(this.zone[0] * MH), r1 = Math.round(this.zone[1] * MH);
+    const h = new Float64Array(32);
+    for (let i = 0; i < n; i++) h[Math.min(31, Math.floor((f[i] * 32) / 255))]++;
+    for (let k = 0; k < 32; k++) h[k] /= n;
+    const S = spectrum(f);
+    if (this.prev && this.prevS && this.prevH) {
+      const a = this.prev;
+      let d = 0, hd = 0, raw = 0, rn = 0;
+      for (let i = 0; i < n; i++) d += Math.abs(f[i] - a[i]);
+      for (let k = 0; k < 32; k++) hd += Math.abs(h[k] - this.prevH[k]);
+      for (let y = r0; y < r1; y++) for (let x = 0; x < MW; x++) { raw += Math.abs(f[y * MW + x] - a[y * MW + x]); rn++; }
+      // the camera: the shift by phase correlation (to a fraction of a pixel), the zoom by the smallest difference over
+      // the scales, then the shift refined by half a pixel around it
+      const p = phaseShiftSub(this.prevS, S);
+      let best: SceneFrame = { scene: Infinity, raw: raw / rn, dx: p.dx, dy: p.dy, s: 1 };
+      // a zoom blurs the correlation peak and a repeating set can fool it: the shift is searched around the peak and
+      // around the camera of the last frame, at coarse scales on every other pixel, then the scale and the shift are
+      // refined on every pixel
+      const last = this.frames[this.frames.length - 1];
+      const seeds = [[p.dx, p.dy], [last.dx, last.dy]];
+      const grid = [-0.5, 0, 0.5];
+      let cs = 1, cdx = p.dx, cdy = p.dy, cr = Infinity;
+      for (const s of this.coarse) {
+        const b = unzoom(f, s);
+        for (const [sx, sy] of seeds) for (const ddy of grid) for (const ddx of grid) {
+          const r = zoneResidual(a, b, sx + ddx, sy + ddy, r0, r1, s, MW, MH, 2);
+          if (r < cr) { cr = r; cs = s; cdx = sx + ddx; cdy = sy + ddy; }
+        }
+      }
+      for (const s of [cs - this.fineStep, cs, cs + this.fineStep]) {
+        const b = unzoom(f, s);
+        for (const ddy of [-0.25, 0, 0.25]) for (const ddx of [-0.25, 0, 0.25]) {
+          const r = zoneResidual(a, b, cdx + ddx, cdy + ddy, r0, r1, s);
+          if (r < best.scene) best = { ...best, scene: r, s, dx: cdx + ddx, dy: cdy + ddy };
+        }
+      }
+      this.frames.push(best); this.rawFull.push(d / n / 255); this.hist.push(hd / 2);
+    }
+    this.prev = Uint8Array.from(f); this.prevS = S; this.prevH = h;
+  }
+}
+
+export interface SceneShot { n: number; start: number; end: number; dur: number; scene_median: number; still_share: number; longest_still_s: number }
+export interface SceneSummary {
+  fps: number; dur: number; zone: [number, number]; still_thr: number;
+  scene_median: number; scene_p90: number; raw_median_levels: number; still_share: number; longest_still_s: number;
+  still_shot_share: number; hook_shots_10s: number; shots: number; shot_len_median: number;
+}
+
+/** scene motion per shot and per video (cut frames are left out: a cut is not motion) */
+export function summarizeScene(t: SceneTrack, fps: number, o: { start?: number; stillThr?: number; cuts?: number[] } = {}): { summary: SceneSummary; shots: SceneShot[]; curve: number[] } {
+  const n = t.frames.length, thr = o.stillThr ?? STILL_THR, start = o.start ?? 0;
+  const cuts = o.cuts ?? findCuts(t.rawFull, t.hist);
+  const cutSet = new Set(cuts);
+  const bounds = [...cuts, n];
+  const shots: SceneShot[] = [];
+  const all: number[] = [], raws: number[] = [];
+  let stillAll = 0, countAll = 0, longestAll = 0;
+  for (let k = 0; k < cuts.length; k++) {
+    const a = bounds[k], b = bounds[k + 1];
+    const vals: number[] = [];
+    let run = 0, longest = 0, still = 0;
+    for (let i = a; i < b; i++) {
+      const fr = t.frames[i];
+      if (i === 0 || cutSet.has(i) || !Number.isFinite(fr.scene)) continue;
+      vals.push(fr.scene); all.push(fr.scene); raws.push(fr.raw * 2.55);
+      if (fr.scene < thr) { still++; run++; longest = Math.max(longest, run); } else run = 0;
+    }
+    stillAll += still; countAll += vals.length; longestAll = Math.max(longestAll, longest);
+    shots.push({ n: k + 1, start: r3(start + a / fps), end: r3(start + b / fps), dur: r3((b - a) / fps), scene_median: r2(vals.length ? median(vals) : 0), still_share: r2(vals.length ? still / vals.length : 0), longest_still_s: r2(longest / fps) });
+  }
+  const durs = shots.map((s) => s.dur);
+  const summary: SceneSummary = {
+    fps, dur: r3(n / fps), zone: t.zone, still_thr: thr,
+    scene_median: r2(median(all)), scene_p90: r2(percentile(all, 90)), raw_median_levels: r2(median(raws)),
+    still_share: r2(stillAll / Math.max(1, countAll)), longest_still_s: r2(longestAll / fps),
+    still_shot_share: r2(shots.filter((s) => s.still_share >= 0.5).length / Math.max(1, shots.length)),
+    hook_shots_10s: shots.filter((s) => s.start - start < 10).length, shots: shots.length, shot_len_median: r2(median(durs)),
+  };
+  return { summary, shots, curve: t.frames.map((f) => (Number.isFinite(f.scene) ? r2(f.scene) : 0)) };
+}
+
+/** scene motion of a file at 30 frames a second (the rate camjumps uses) */
+export async function sceneMotion(tools: MediaTools, file: string, o: { start?: number; dur?: number; fps?: number; zone?: [number, number]; stillThr?: number } = {}): Promise<ReturnType<typeof summarizeScene>> {
+  const fps = o.fps ?? 30;
+  const t = new SceneTrack(o.zone ?? SCENE_ZONE);
+  await streamFrames(tools, file, { start: o.start, dur: o.dur, fps, w: MW, h: MH, fmt: 'gray' }, (f) => t.push(f));
+  return summarizeScene(t, fps, { start: o.start ?? 0, stillThr: o.stillThr });
 }

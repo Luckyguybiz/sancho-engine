@@ -6,18 +6,18 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { MotionTrack, summarize, camJumps, detailContrast, saturation, lookOf, MW, MH, analyzeVideo } from '../src/refkit.ts';
+import { MotionTrack, summarize, camJumps, detailContrast, saturation, lookOf, MW, MH, analyzeVideo, SceneTrack, summarizeScene, unzoom } from '../src/refkit.ts';
 import { parseCube, gradeRgb } from '../src/lut.ts';
 import { systemTools } from '../src/tools.ts';
 
 /** a smooth random texture (sum of a few sines) sampled at an offset: shifts are whole grid pixels */
-function texture(seed: number, base = 128, amp = 20) {
+function texture(seed: number, base = 128, amp = 20, grain = 24) {
   const k = Array.from({ length: 12 }, (_, i) => ({ fx: ((seed * 7 + i * 13) % 17) / 90 + 0.02, fy: ((seed * 11 + i * 5) % 19) / 90 + 0.02, ph: (seed + i) * 1.7 }));
   return (x: number, y: number) => {
     let v = 0;
     for (const q of k) v += Math.sin(x * q.fx + y * q.fy + q.ph);
     const h = Math.sin(x * 12.9898 + y * 78.233 + seed) * 43758.5453; // per-pixel grain, fixed to the scene
-    return Math.max(0, Math.min(255, Math.round(base + amp * v + 24 * (h - Math.floor(h) - 0.5))));
+    return Math.max(0, Math.min(255, Math.round(base + amp * v + grain * (h - Math.floor(h) - 0.5))));
   };
 }
 function frame(tex: (x: number, y: number) => number, ox: number, oy: number, w = MW, h = MH): Uint8Array {
@@ -109,4 +109,51 @@ test('the look under a LUT: identity changes nothing, a desaturating LUT lowers 
   assert.equal(a.saturation, 75); // (200 - 50) / 200
   assert.ok(Math.abs(a.contrast - 95 / 2.55) < 0.1); // half 30, half 220: std 95
   assert.equal(lookOf(small.map((f) => gradeRgb(grey, f)), big).saturation, 0);
+});
+
+// scene motion with the camera taken out (coordinator, 14 Nov: frozen heroes under a drifting camera)
+function zoomFrame(tex: (x: number, y: number) => number, z: number, ox = 0): Uint8Array {
+  const f = new Uint8Array(MW * MH), cx = (MW - 1) / 2, cy = (MH - 1) / 2;
+  for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) f[y * MW + x] = tex(cx + (x - cx) / z + ox, cy + (y - cy) / z);
+  return f;
+}
+
+test('scene motion: a camera push-in and drift over a still set is still; a walking figure is motion; the camera alone is not', () => {
+  const t = texture(11, 128, 30, 0);
+  const push = new SceneTrack();
+  for (let i = 0; i < 40; i++) push.push(zoomFrame(t, 1.0125 ** i, i * 0.5)); // a 1.25% zoom and half a grid pixel of drift a frame
+  const a = summarizeScene(push, 30);
+  assert.equal(a.summary.shots, 1);
+  assert.ok(a.summary.scene_median < 0.35, `push-in scene ${a.summary.scene_median}`);
+  assert.ok(a.summary.still_share > 0.8, `still ${a.summary.still_share}`);
+  assert.ok(a.summary.raw_median_levels > 2, `uncompensated difference ${a.summary.raw_median_levels}`);
+  const walk = new SceneTrack(), o = texture(8, 40, 30);
+  for (let i = 0; i < 40; i++) {
+    const f = zoomFrame(t, 1.0125 ** i);
+    for (let y = 70; y < 110; y++) for (let x = 10 + 2 * i; x < 34 + 2 * i && x < MW; x++) f[y * MW + x] = o(x - 2 * i, y);
+    walk.push(f);
+  }
+  const b = summarizeScene(walk, 30);
+  assert.ok(b.summary.scene_median > 0.5, `walk scene ${b.summary.scene_median}`);
+  assert.ok(b.summary.still_share < 0.2);
+});
+
+test('the longest still stretch per shot in seconds, the hook pace in the first 10 s', () => {
+  const t = texture(12, 128, 30), u = texture(13, 200, 30);
+  const tr = new SceneTrack();
+  // shot 1: 45 still frames then a figure moves for 15; shot 2 (a cut to a brighter set): 30 still frames
+  for (let i = 0; i < 60; i++) { const f = frame(t, 0, 0); if (i >= 45) for (let y = 70; y < 110; y++) for (let x = 10 + 3 * i - 135; x < 40 + 3 * i - 135; x++) if (x >= 0 && x < MW) f[y * MW + x] = 30; tr.push(f); }
+  for (let i = 0; i < 30; i++) tr.push(frame(u, 0, 0));
+  const r = summarizeScene(tr, 30);
+  assert.equal(r.summary.shots, 2);
+  assert.ok(Math.abs(r.shots[0].longest_still_s - 44 / 30) < 0.05, `shot 1 longest ${r.shots[0].longest_still_s}`);
+  assert.ok(Math.abs(r.shots[1].longest_still_s - 29 / 30) < 0.05);
+  assert.equal(r.summary.hook_shots_10s, 2);
+  assert.equal(r.summary.still_shot_share, 1); // both shots still at least half the time
+  // the pace: shots every 15 frames for 12 s at 30 fps give 20 shots in the first 10 s
+  const pace = new SceneTrack(), cuts: number[] = [];
+  pace.frames = Array.from({ length: 360 }, () => ({ scene: 1, raw: 0.01, dx: 0, dy: 0, s: 1 }));
+  for (let i = 0; i < 360; i += 15) cuts.push(i);
+  assert.equal(summarizeScene(pace, 30, { cuts }).summary.hook_shots_10s, 20);
+  assert.deepEqual(Array.from(unzoom(new Uint8Array(MW * MH).fill(7), 1.05)).every((v) => v === 7), true);
 });
