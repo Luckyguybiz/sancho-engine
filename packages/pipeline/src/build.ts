@@ -74,6 +74,52 @@ export function repairPicture(dir: string, picture: string, lost: number[], L: L
   return lost.filter((f) => !fixed.has(f));
 }
 
+/** frame ranges of whole shots, about `seconds` each (a shot longer than that is a part of its own) */
+export function pictureParts(shots: { t0: number; t1: number }[], fps: number, n: number, seconds = 25): [number, number][] {
+  const parts: [number, number][] = [];
+  let a = 0;
+  for (let i = 0; i < shots.length; i++) {
+    const end = i === shots.length - 1 ? n - 1 : Math.min(n - 1, Math.ceil(shots[i].t1 * fps - 1e-6) - 1);
+    if ((end - a + 1) / fps >= seconds || i === shots.length - 1) { parts.push([a, end]); a = end + 1; }
+  }
+  if (a <= n - 1 && parts.length && parts[parts.length - 1][1] < n - 1) parts.push([a, n - 1]);
+  return parts.filter(([x, y]) => y >= x);
+}
+
+/** the disk must keep 8 GB free after a capture of this many seconds (36 MB a second, a margin of a third) */
+export function diskReserve(seconds: number, freeBytes = freeDisk(), minFreeGB = 8): void {
+  const need = minFreeGB * 1e9 + seconds * 36e6 * 1.33;
+  if (freeBytes < need) throw new Error(`диск: свободно ${(freeBytes / 1e9).toFixed(1)} ГБ, для записи ${seconds.toFixed(0)} с нужно ${(need / 1e9).toFixed(1)} ГБ (8 ГБ остаются свободными)`);
+}
+function freeDisk(): number {
+  const out = execFileSync('df', ['-k', REPO], { encoding: 'utf8' }).trim().split('\n').pop() as string;
+  return Number(out.split(/\s+/)[3]) * 1024;
+}
+
+/**
+ * E3: after a build only what the current build stands on stays in its folder: the current baked frames, picture, final,
+ * recognised speech and their manifests, the lost-frame list, every gate report (small, one per judged final), the log,
+ * the reference and the releases. Older stage outputs, temporary and failed files, capture leftovers and the finish work
+ * folder go. Returns the bytes freed.
+ */
+export function pruneBuild(dir: string, keep: string[]): number {
+  const keepSet = new Set(keep.flatMap((f) => [path.basename(f), `${path.basename(f)}.manifest.json`]));
+  let freed = 0;
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) {
+      if (e.name === 'finish-work') { freed += dirSize(p); fs.rmSync(p, { recursive: true }); }
+      continue;
+    }
+    if (keepSet.has(e.name) || /^gates-.*\.json$/.test(e.name) || e.name === 'build-log.json' || e.name.endsWith('.log')) continue;
+    if (/^(baked|picture|final|asr|driver|repair)-/.test(e.name) || /\.(tmp|failed)-\d+/.test(e.name) || /\.(short|bad)-\d+\.mp4$/.test(e.name)) {
+      freed += fs.statSync(p).size; fs.rmSync(p);
+    }
+  }
+  return freed;
+}
+const dirSize = (d: string): number => fs.readdirSync(d, { withFileTypes: true }).reduce((n, e) => n + (e.isDirectory() ? dirSize(path.join(d, e.name)) : fs.statSync(path.join(d, e.name)).size), 0);
+
 function nextVersion(dir: string, stem: string): number {
   if (!fs.existsSync(dir)) return 1;
   let n = 0;
@@ -140,26 +186,55 @@ export function build(id: string, o: BuildOptions = {}): BuildResult {
   const gapsFile = picture.replace(/\.mp4$/, '.gaps.json');
   if (!o.skipPicture) {
     let pushed = false;
-    timed('picture', kPic, picture, (tmp) => {
-      pushed = true;
+    const ensurePushed = () => {
+      if (pushed) return;
       run(['python3', push, 'setup', L.planPath], { env });
-      const driver = path.join(dir, `driver-${kPic.slice(0, 12)}.luau`);
-      run(['python3', push, 'push', baked, driver], { env });
-      const lost = recordFrames(studioRec, driver, tmp, want, env);
+      run(['python3', push, 'push', baked, path.join(dir, `driver-${kPic.slice(0, 12)}.luau`)], { env });
+      pushed = true;
+    };
+    timed('picture', kPic, picture, (tmp) => {
+      // recorded in parts of whole shots (about 25 s): a capture takes 36 MB a second and a long one was stopped by the
+      // system (B2), each part is its own stage (a restart goes on from the first part not recorded, E2), the disk is
+      // checked before each part and its capture is removed once encoded (E3); the parts are joined without re-encoding
+      const parts = pictureParts(L.ctx.resolved.shots, ep.fps, want);
+      const files: string[] = [];
+      const lost: number[] = [];
+      parts.forEach(([a, b], i) => {
+        const part = picture.replace(/\.mp4$/, `.part${String(i + 1).padStart(2, '0')}.mp4`);
+        const m = timed(`part ${i + 1}/${parts.length}`, sha(`${kPic}:${a}:${b}`), part, (ptmp) => {
+          diskReserve((b - a + 1) / ep.fps);
+          ensurePushed();
+          const map = Array.from({ length: b - a + 1 }, (_, k) => a + k);
+          const drv = part.replace(/\.mp4$/, '.luau');
+          fs.writeFileSync(drv, repairDriver(map, ep.fps));
+          let missed = recordFrames(studioRec, drv, ptmp, map.length, env);
+          if (missed.length) { // one more take of the whole part before the shots are repaired one by one
+            fs.rmSync(ptmp);
+            missed = recordFrames(studioRec, drv, ptmp, map.length, env);
+          }
+          return { frames: countFrames(ptmp), from: a, to: b, lost: missed.map((k) => a + k) };
+        });
+        files.push(part);
+        lost.push(...((m.checks.lost as number[]) ?? []));
+      });
+      const list = `${tmp}.parts.txt`;
+      fs.writeFileSync(list, files.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join('\n') + '\n');
+      run(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', tmp]);
+      fs.rmSync(list);
+      const got = countFrames(tmp);
+      if (got !== want) throw new Error(`picture: the joined parts have ${got} frames of ${want}`);
       if (lost.length) fs.writeFileSync(gapsFile, JSON.stringify({ lost }));
       else if (fs.existsSync(gapsFile)) fs.rmSync(gapsFile);
-      return { frames: countFrames(tmp), lost };
+      return { frames: got, lost, parts: parts.length };
     });
+    // the parts are not needed once the whole picture is checked and in place
+    for (const f of fs.readdirSync(dir)) if (/^picture-.*\.part\d+\.(mp4|luau|mp4\.manifest\.json)$/.test(f) && f.startsWith(path.basename(picture, '.mp4'))) fs.rmSync(path.join(dir, f));
     // 6.1: frames the capture lost are recorded again, only their shots, and spliced in; a picture with lost frames never
     // reaches a release (each lost frame repeats the one before it until then)
     for (let attempt = 1; attempt <= 2 && fs.existsSync(gapsFile); attempt++) {
       const lost = JSON.parse(fs.readFileSync(gapsFile, 'utf8')).lost as number[];
       const t0 = Date.now();
-      if (!pushed) { // the picture came from an earlier run: Studio needs the actors and the baked frames again
-        run(['python3', push, 'setup', L.planPath], { env });
-        run(['python3', push, 'push', baked, path.join(dir, `driver-${kPic.slice(0, 12)}.luau`)], { env });
-        pushed = true;
-      }
+      ensurePushed(); // the picture may come from an earlier run: Studio needs the actors and the baked frames again
       const left = repairPicture(dir, picture, lost, L, { studioRec, env, attempt });
       if (left.length) fs.writeFileSync(gapsFile, JSON.stringify({ lost: left }));
       else fs.rmSync(gapsFile);
@@ -201,6 +276,8 @@ export function build(id: string, o: BuildOptions = {}): BuildResult {
   log.push({ stage: 'gates', key: finalSha.slice(0, 12), cached: false, seconds: report.seconds, out: path.relative(root, reportOut) });
   const lost = fs.existsSync(gapsFile) ? (JSON.parse(fs.readFileSync(gapsFile, 'utf8')).lost as number[]) : [];
   // 5. a release only for a full set of frames that passed every gate, never for a draft; versions are never overwritten
+  const freed = pruneBuild(dir, [baked, picture, finalOut, asrOut, reportOut, gapsFile, path.join(dir, `driver-${kPic.slice(0, 12)}.luau`)]);
+  if (freed) log.push({ stage: 'prune', key: `${(freed / 1e6).toFixed(0)} MB`, cached: false, seconds: 0, out: path.relative(root, dir) });
   const why = releaseBlocked({ draft: !!o.draft, lost, pass: report.pass, counts: report.counts });
   if (why) { writeLog({ release: null, draft: path.relative(root, finalOut), reason: why, gates: path.relative(root, reportOut), lost }); return { dir, release: null, log, draft: finalOut, lost, gates: report }; }
   const rel = path.join(dir, 'release');
