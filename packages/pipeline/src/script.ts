@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { GateFinding, Word } from '@sancho/schema';
 import { autoplan, estimateWords, importShots, resolveEpisode, wordsFromVoiceMap, evaluate, type Rules, type ScriptJson, type ZoneInfo, type EvalContext, type VoiceMap, type ShotsJson } from '@sancho/core';
-import { scriptGates, voiceGates, similarityGates, rigFor, VOICE_RULES, type Catalogs, type RefTranscript, type FrameRules } from '@sancho/gates';
+import { scriptGates, voiceGates, voiceSettingsGates, similarityGates, rigFor, VOICE_RULES, type Catalogs, type RefTranscript, type FrameRules, type VoiceSettings } from '@sancho/gates';
 import { loadConfig, loadPoses, loadRigs, loadWhProps, type Loaded } from './load.ts';
 import { loadAudioCatalog, loadWorldFor } from './gates.ts';
 import { readSolved } from './solve.ts';
@@ -216,6 +216,12 @@ export function scriptStageGates(S: ScriptLoaded): { findings: GateFinding[]; vo
     if (locked.phrases.length !== S.script.phrases.length) findings.push({ gate: 'voice', requirement: '3.1', severity: 'error', text: `фраз в утверждённом тексте ${locked.phrases.length}, в script.json ${S.script.phrases.length}` });
     findings.push(...voiceGates({ text: voiceText, voiceId: VOICE_RULES.voiceId, settings: { stability: VOICE_RULES.stability, similarity_boost: VOICE_RULES.similarity, speed: VOICE_RULES.speed } }, S.script));
   }
+  // the settings the take was made with (the voice report of engine/voice-ep), against the episode's own (script.json
+  // voice_settings) and the channel rule; Nikita's word on a departure is script.json voice_word
+  const report = path.join(path.dirname(S.scriptPath), 'engine', 'voice-ep', 'VOICE-REPORT.json');
+  const take = fs.existsSync(report) ? ((JSON.parse(fs.readFileSync(report, 'utf8')) as { voice?: { settings?: VoiceSettings } }).voice?.settings ?? null) : null;
+  const doc = S.script as { voice_settings?: VoiceSettings; voice_word?: { by?: string; at?: string } };
+  findings.push(...voiceSettingsGates(take, doc.voice_settings ?? null, { word: !!doc.voice_word?.by }));
   const refs = loadRefTranscripts();
   if (refs.length) findings.push(...similarityGates(S.script, refs).findings);
   return { findings, voiceText, refs: refs.length, locked };
