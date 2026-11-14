@@ -46,6 +46,14 @@ const api = {
     if (!res.ok) throw new Error(`кадр ${id}: приёмник ответил ${res.status}`);
     return { setupMs: t1 - t0, gpuMs: r.gpuMs, renderMs: t2 - t1, postMs: performance.now() - t2, missing: r.missing };
   },
+  /** ID buffer of a state: 24-bit colour per object, posted like a frame; returns the legend */
+  async ids(state: SceneState, id: string, postUrl: string, token: string) {
+    await world!.setState(state);
+    const r = await world!.renderIds();
+    const res = await fetch(`${postUrl}/${encodeURIComponent(id)}?w=${r.width}&h=${r.height}`, { method: 'POST', headers: { 'x-sancho-token': token }, body: r.pixels as unknown as BodyInit });
+    if (!res.ok) throw new Error(`ID-кадр ${id}: приёмник ответил ${res.status}`);
+    return { legend: r.legend };
+  },
   tune(t: Partial<Tune>) { world?.setTune(t); },
   hide(names: string[]) { world?.setHidden(names); },
 };

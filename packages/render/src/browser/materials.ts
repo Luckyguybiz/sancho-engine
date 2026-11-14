@@ -68,5 +68,7 @@ export function makeMaterial(o: MaterialOptions): THREE.MeshStandardNodeMaterial
     m.userData.neon = l.emissive;
   }
   if (o.side !== undefined) m.side = o.side;
+  // CSG union meshes carry the colour of every operand per vertex; the instance colour is white for them
+  if (o.vertexColors) m.vertexColors = true;
   return m;
 }

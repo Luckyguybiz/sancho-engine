@@ -48,7 +48,12 @@ export class OwnBackend implements RenderBackend {
 
   async capabilities(): Promise<BackendCapabilities> {
     const r = await this.renderer();
-    return { id: 'own', headless: true, maxFps: 60, width: r.width, height: r.height, deterministic: true, idBuffer: false, gpu: r.info };
+    return { id: 'own', headless: true, maxFps: 60, width: r.width, height: r.height, deterministic: true, idBuffer: true, gpu: r.info };
+  }
+
+  /** Per pixel the index of the object drawn there (0 the world): actors' heads, hats and bodies, labels, props, effects. */
+  async idBuffer(state: SceneState): Promise<Uint32Array> {
+    return (await (await this.renderer()).renderIds(state)).ids;
   }
 
   async prepare(assets: { zones?: ZoneChunk[]; characters?: CharacterAsset[] }): Promise<void> {
@@ -77,3 +82,4 @@ export class OwnBackend implements RenderBackend {
 }
 
 export { renderStills, type StillPick, type StillsOptions, type StillsResult } from './stills.ts';
+export type { Box, ActorBoxes, FrameBoxes } from '@sancho/render/node/boxes';

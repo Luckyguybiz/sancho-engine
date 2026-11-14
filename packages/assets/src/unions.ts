@@ -8,6 +8,7 @@ import type { PartRecord, ZoneChunk } from './contract.ts';
 import { partFromInst } from './hub-export.ts';
 import { readPlace, type Inst } from './rbxl.ts';
 import { rows } from './studio-cache.ts';
+import { toMesh, unionPieces, type CsgLeaf, type CsgTree } from './csg.ts';
 
 export interface UnionDef { size: Vec3; parts: PartRecord[] }  // parts in the union's own frame at its initial size
 
@@ -115,4 +116,90 @@ export function expandUnions(z: ZoneChunk, defs: UnionDef[]): { replaced: number
   }
   z.parts = out;
   return { replaced, left };
+}
+
+/** A union separated in Studio (studio_assets.py separate): its plain operands in the union's own frame at its size. */
+export interface SeparatedUnion {
+  path: string; pos?: number[]; size: number[]; usePartColor?: boolean; negative?: number; intersect?: number; error?: string;
+  ops?: { cls: string; shape: string; cf: number[]; size: number[]; color: number[]; material: string; transparency: number; meshId?: string }[];
+}
+
+const SHAPES: Record<string, PartRecord['shape']> = { Block: 'box', Ball: 'ball', Cylinder: 'cylinder', Wedge: 'wedge', CornerWedge: 'cornerwedge', WedgePart: 'wedge', CornerWedgePart: 'cornerwedge', TrussPart: 'truss' };
+
+/** Replace box-drawn unions by their separated operands. Zone parts are found by path and position, prop parts (in
+ *  the prop's own frame) by path and size. The union's material and transparency apply to every operand; the colour
+ *  is the operand's own unless the union uses its part colour. Holes (negative operands) are not drawn; an
+ *  intersection or a mesh operand stays a box and so a gap. */
+export function applySeparated(parts: PartRecord[], seps: SeparatedUnion[], by: 'position' | 'size'): { parts: PartRecord[]; replaced: number; left: number } {
+  const byPath = new Map<string, SeparatedUnion[]>();
+  for (const s of seps) if (s.ops?.length && !s.intersect && !s.error && s.ops.every((o) => SHAPES[o.shape])) byPath.set(s.path, [...(byPath.get(s.path) ?? []), s]);
+  const dist = (a: readonly number[], b: readonly number[]) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
+  const out: PartRecord[] = [];
+  let replaced = 0, left = 0;
+  for (const p of parts) {
+    if (!p.approx || p.approx === 'union operand' || !p.path) { out.push(p); continue; }
+    const s = (byPath.get(p.path) ?? []).find((x) => by === 'position' ? x.pos && dist(x.pos, p.cf as unknown as number[]) < 0.05 : dist(x.size, p.size) < 0.01);
+    if (!s) { out.push(p); if (p.approx.startsWith('union')) left++; continue; }
+    for (const o of s.ops!) {
+      out.push({
+        cls: o.cls, shape: SHAPES[o.shape], cf: orthonormalize(mul(p.cf, o.cf as unknown as CFrame)), size: [o.size[0], o.size[1], o.size[2]],
+        color: s.usePartColor ? p.color : (o.color as unknown as PartRecord['color']), material: p.material, transparency: Math.max(p.transparency, o.transparency),
+        reflectance: p.reflectance, castShadow: p.castShadow, path: `${p.path}#op`, approx: 'union operand',
+      });
+    }
+    replaced++;
+  }
+  return { parts: out, replaced, left };
+}
+
+/** A union's CSG tree from Studio (studio_assets.py separate). */
+export interface UnionTree { path: string; pos?: number[]; size: number[]; usePartColor?: boolean; tree?: CsgTree; error?: string }
+
+/** Library mesh id of a union instance: by path and position in a zone (several unions share a name), by path in a prop. */
+export function unionMeshId(t: { path: string; pos?: number[] }): string {
+  return t.pos ? `union:${t.path}@${t.pos.map((v) => v.toFixed(2)).join(',')}` : `union:${t.path}`;
+}
+
+export interface UnionMesh { id: string; positions: number[]; normals: number[]; colors: number[] | null; indices: number[] }
+export interface UnionBuild { tree: UnionTree; pieces: { leaf: CsgLeaf; mesh: UnionMesh | null }[] }
+
+/** Pieces of every union: plain operands as they are, operands a hole touches as meshes (union frame, a colour per
+ *  vertex: the cut faces take the colour of the part that cut them, unless the union paints itself). */
+export function unionBuilds(trees: UnionTree[]): UnionBuild[] {
+  const out: UnionBuild[] = [];
+  for (const t of trees) {
+    if (!t.tree) continue;
+    const pieces = unionPieces(t.tree, t.usePartColor ? [1, 1, 1] : undefined).map((p, k) => {
+      if (!p.cut) return { leaf: p.leaf, mesh: null };
+      const m = toMesh(p.cut);
+      return { leaf: p.leaf, mesh: m.indices.length ? { id: `${unionMeshId(t)}#${k}`, ...m, colors: t.usePartColor ? null : m.colors } : null };
+    });
+    out.push({ tree: t, pieces });
+  }
+  return out;
+}
+
+const LEAF_SHAPES: Record<string, PartRecord['shape']> = { Block: 'box', Ball: 'ball', Cylinder: 'cylinder', Wedge: 'wedge', CornerWedge: 'cornerwedge', WedgePart: 'wedge', CornerWedgePart: 'cornerwedge' };
+
+/** Replace box-drawn unions by their pieces (zone parts by path and position, prop parts by path and size). Plain
+ *  pieces become parts of their own shape in the operand's colour; cut pieces point at their mesh. The union's
+ *  material and transparency hold for every piece. */
+export function useUnionBuilds(parts: PartRecord[], builds: UnionBuild[], by: 'position' | 'size'): { parts: PartRecord[]; replaced: number } {
+  const dist = (a: readonly number[], b: readonly number[]) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
+  let replaced = 0;
+  const out: PartRecord[] = [];
+  for (const p of parts) {
+    const b = p.approx && p.approx !== 'union operand' && p.path
+      ? builds.find((x) => x.tree.path === p.path && (by === 'position' ? x.tree.pos && dist(x.tree.pos, p.cf as unknown as number[]) < 0.05 : dist(x.tree.size, p.size) < 0.01))
+      : undefined;
+    if (!b) { out.push(p); continue; }
+    replaced++;
+    const { approx: _a, mesh: _m, ...base } = p;
+    for (const [k, pc] of b.pieces.entries()) {
+      const own = (b.tree.usePartColor ? p.color : pc.leaf.color) as PartRecord['color'];
+      if (pc.mesh) out.push({ ...base, cls: 'UnionOperation', shape: 'mesh', path: `${p.path}#${k}`, color: (pc.mesh.colors ? [255, 255, 255] : own) as PartRecord['color'], mesh: { id: pc.mesh.id, scale: [1, 1, 1] as PartRecord['size'], offset: [0, 0, 0] as PartRecord['size'] } });
+      else out.push({ ...base, cls: 'Part', shape: LEAF_SHAPES[pc.leaf.shape], cf: orthonormalize(mul(p.cf, pc.leaf.cf as unknown as CFrame)), size: [pc.leaf.size[0], pc.leaf.size[1], pc.leaf.size[2]], color: own, path: `${p.path}#${k}`, approx: 'union operand' });
+    }
+  }
+  return { parts: out, replaced };
 }

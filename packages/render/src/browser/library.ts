@@ -8,7 +8,7 @@ import { libraryKey } from '@sancho/assets/keys';
 /** Library file stem of an asset id (see packages/assets/src/keys.ts). */
 export const assetKey = libraryKey;
 
-interface MeshJson { positions: number[]; normals: number[] | null; uvs: number[] | null; indices: number[] }
+interface MeshJson { positions: number[]; normals: number[] | null; uvs: number[] | null; colors?: number[] | null; indices: number[] }
 
 const SRGB_TO_LINEAR = Float32Array.from({ length: 256 }, (_, i) => { const v = i / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
 const linearToSrgb = (v: number) => Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055));
@@ -137,6 +137,12 @@ export class Library {
           const uv = Float32Array.from(m.uvs);
           for (let i = 1; i < uv.length; i += 2) uv[i] = 1 - uv[i];
           g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+        }
+        if (m.colors) {
+          // sRGB colours of CSG operands, linear for the shader
+          const c = new Float32Array(m.colors.length), tmp = new THREE.Color();
+          for (let i = 0; i < c.length; i += 3) { tmp.setRGB(m.colors[i], m.colors[i + 1], m.colors[i + 2], THREE.SRGBColorSpace); c[i] = tmp.r; c[i + 1] = tmp.g; c[i + 2] = tmp.b; }
+          g.setAttribute('color', new THREE.BufferAttribute(c, 3));
         }
         g.setIndex(new THREE.Uint32BufferAttribute(m.indices, 1));
         if (!m.normals) g.computeVertexNormals();

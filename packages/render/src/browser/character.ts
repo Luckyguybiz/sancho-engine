@@ -203,6 +203,15 @@ export class CharacterView {
 
   get headDimensions(): readonly number[] { return this.headSize; }
 
+  /** ID buffer keys of the meshes: "<prefix>/head" the bare head and its face, "<prefix>/hat" what sits on the head
+   *  (hair, hats, glasses), "<prefix>/body" limbs, torso and the other accessories. */
+  tagIds(prefix: string): void {
+    for (const p of R6_PARTS) if (p !== 'Head') this.parts[p].userData.idKey = `${prefix}/body`;
+    this.headMesh.userData.idKey = `${prefix}/head`;
+    this.faceMesh.userData.idKey = `${prefix}/head`;
+    for (const a of this.accessories) a.mesh.userData.idKey = `${prefix}/${a.attach === 'Head' ? 'hat' : 'body'}`;
+  }
+
   /** What the character lacks for the current outfit and face (requirement 4.2). */
   get missing(): string[] { return this.faceGap ? [...this.gaps, this.faceGap] : [...this.gaps]; }
 }

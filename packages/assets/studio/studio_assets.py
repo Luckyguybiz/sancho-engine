@@ -14,6 +14,12 @@ Studio does not hand catalog meshes and images to scripts (CreateEditable*Async:
                                                         it also makes Studio download the mesh into its cache, where import-studio.ts finds it
   studio_assets.py materials OUTDIR [NAME ...]          flat-lit top views of material samples -> OUTDIR/<Material>.png
   studio_assets.py ccprobe OUTDIR                       unlit colour grid with the place grade on and off -> OUTDIR/cc-on.png, cc-off.png
+  studio_assets.py matprobe OUTDIR [MATERIAL]            how a material's texture is anchored: top and front views of one part
+                                                        moved, resized and turned (Brick by default) -> OUTDIR/<case>.png
+  studio_assets.py separate LIST.json OUT.json          operands of CSG unions the library draws as boxes: a clone of each union
+                                                        (by full name and position, or size for props) is separated with
+                                                        Plugin:Separate and Plugin:Negate into its CSG tree (union, negate,
+                                                        intersect, parts); operands in the union's frame
 Run only while no engine recording is going (pgrep -f "studio_rec.py rec") and after `wh.py open`.
 """
 import json, os, re, subprocess, sys, time
@@ -276,6 +282,54 @@ end
 for _, n in {"SanchoMat", "SanchoCC", "SanchoExport"} do local f = workspace:FindFirstChild(n) if f then f:Destroy() end end
 out("restored")
 '''
+PROBE = r'''
+-- one part far from every zone, flat light as STAGE; view straight at its top (face "top") or its front (face "front")
+local f = workspace:FindFirstChild("SanchoMat") f:ClearAllChildren()
+local p = Instance.new("Part") p.Anchored = true p.Color = Color3.new(1, 1, 1) p.Material = Enum.Material[__MAT__]
+p.TopSurface = Enum.SurfaceType.Smooth p.FrontSurface = Enum.SurfaceType.Smooth
+local sz = __SIZE__
+p.Size = Vector3.new(sz[1], sz[2], sz[3])
+p.CFrame = CFrame.new(__DX__, 5000, 0) * CFrame.Angles(0, math.rad(__ROT__), 0)
+p.Parent = f
+local cam = workspace.CurrentCamera cam.FieldOfView = 20
+local d = 8 / math.tan(math.rad(10))
+if __FACE__ == "top" then cam.CFrame = CFrame.new(Vector3.new(0, 5000 + sz[2] / 2 + d, 0), Vector3.new(0, 5000 + sz[2] / 2, 0))
+else cam.CFrame = CFrame.new(Vector3.new(0, 5000, -sz[3] / 2 - d), Vector3.new(0, 5000, -sz[3] / 2)) end
+game:GetService("ContentProvider"):PreloadAsync({p})
+local R = game:GetService("RunService") for _ = 1, 20 do R.Heartbeat:Wait() end
+out("ok")
+'''
+PROBE_CASES = [
+    # name, size, dx, rotation about Y, face
+    ('top-base', [64, 1, 64], 0, 0, 'top'), ('top-dx1', [64, 1, 64], 1, 0, 'top'), ('top-dx2_5', [64, 1, 64], 2.5, 0, 'top'),
+    ('top-size65', [65, 1, 64], 0, 0, 'top'), ('top-size66', [66, 1, 64], 0, 0, 'top'), ('top-rot90', [64, 1, 64], 0, 90, 'top'),
+    ('front-base', [64, 64, 1], 0, 0, 'front'), ('front-dx1', [64, 64, 1], 1, 0, 'front'), ('front-size65', [65, 64, 1], 0, 0, 'front'),
+    ('front-h65', [64, 65, 1], 0, 0, 'front'),
+]
+
+
+def cmd_matprobe(outdir, mat='Brick'):
+    import numpy as np
+    from PIL import Image
+    if not re.fullmatch(r'[A-Za-z]+', mat):
+        raise SystemExit(f'недопустимое имя материала {mat!r}')
+    outdir = Path(outdir); outdir.mkdir(parents=True, exist_ok=True)
+    try:
+        wh.call(STAGE.replace('__MAT__', lua_str(mat)), 120)
+        for name, size, dx, rot, face in PROBE_CASES:
+            code = (PROBE.replace('__MAT__', lua_str(mat)).replace('__SIZE__', '{' + ','.join(map(str, size)) + '}')
+                    .replace('__DX__', str(dx)).replace('__ROT__', str(rot)).replace('__FACE__', lua_str(face)))
+            wh.call(code, 120)
+            img = grab()
+            h, w = img.shape[:2]
+            c = img[:, (w - h) // 2:(w - h) // 2 + h]
+            Image.fromarray(np.clip(c, 0, 255).astype(np.uint8)).resize((512, 512), Image.LANCZOS).save(outdir / f'{mat}-{name}.png')
+            print(mat, name, flush=True)
+        (outdir / f'{mat}-probe.json').write_text(json.dumps({'studs': 16, 'cases': PROBE_CASES}, indent=1))
+    finally:
+        print(wh.call(RESTORE, 60).strip())
+
+
 HUB_MATERIALS = ['SmoothPlastic', 'Plastic', 'Wood', 'WoodPlanks', 'Brick', 'Concrete', 'Slate', 'Grass', 'Asphalt', 'Fabric', 'Metal', 'DiamondPlate',
                  'Marble', 'Granite', 'Sand', 'Pebble', 'Ice', 'Cobblestone', 'CorrodedMetal', 'Foil', 'Pavement', 'Basalt', 'Carpet', 'Plaster', 'RoofShingles']
 
@@ -372,6 +426,85 @@ def cmd_meshsizes(needs, out):
         print(f'сетки {j + len(part)}/{len(todo)}: размер есть у {ok} из {len(part)}', flush=True)
 
 
+SEPARATE = r'''
+local P = PluginManager():CreatePlugin()
+local H = game:GetService("HttpService")
+local want = H:JSONDecode(__LIST__)
+local index = {}
+local function scan(root) for _, d in root:GetDescendants() do if d:IsA("PartOperation") then local k = d:GetFullName() index[k] = index[k] or {} table.insert(index[k], d) end end end
+scan(workspace)
+local wh = game.ServerStorage:FindFirstChild("WH")
+if wh and wh:FindFirstChild("Props") then scan(wh.Props) end
+local function near(a, b) return math.abs(a[1] - b.X) + math.abs(a[2] - b.Y) + math.abs(a[3] - b.Z) end
+local function pick(w)
+  local best, bd = nil, 0.1
+  for _, d in index[w.path] or {} do
+    local e = w.pos and near(w.pos, d.Position) or near(w.size, d.Size)
+    if e < bd then best, bd = d, e end
+  end
+  return best
+end
+local function rgb(c) return { math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5) } end
+-- the CSG tree of a union, operands in the frame of the top union u: union and intersect nodes come from Separate,
+-- a negated operand from Negate (it gives back the part or the union it negated)
+local count
+local function tree(u, x)
+  count += 1
+  if count > 600 then error("too many operands") end
+  if x:IsA("NegateOperation") then
+    local res = P:Negate({ x })
+    local kids = {}
+    for _, r in res do table.insert(kids, tree(u, r)) end
+    return { kind = "negate", children = kids }
+  elseif x:IsA("UnionOperation") or x:IsA("IntersectOperation") then
+    local kind = x:IsA("IntersectOperation") and "intersect" or "union"
+    local res = P:Separate({ x })
+    local kids = {}
+    for _, r in res do table.insert(kids, tree(u, r)) end
+    return { kind = kind, children = kids }
+  else
+    local shape = x.ClassName
+    if x:IsA("Part") then shape = x.Shape.Name end
+    local leaf = { kind = "part", cls = x.ClassName, shape = shape, cf = { u.CFrame:ToObjectSpace(x.CFrame):GetComponents() }, size = { x.Size.X, x.Size.Y, x.Size.Z },
+      color = rgb(x.Color), material = x.Material.Name, transparency = x.Transparency, meshId = x:IsA("MeshPart") and x.MeshId or nil }
+    x:Destroy()
+    return leaf
+  end
+end
+for _, w in want do
+  local u = pick(w)
+  local rec = { path = w.path, pos = w.pos, size = w.size }
+  if not u then rec.error = "not found"
+  else
+    rec.usePartColor = u.UsePartColor
+    local c = u:Clone()
+    c.Parent = workspace
+    count = 0
+    local ok, t = pcall(tree, u, c)
+    if ok then rec.tree = t else rec.error = tostring(t) end
+    for _, d in workspace:GetChildren() do if d:GetAttribute("SanchoSep") then d:Destroy() end end
+    if c.Parent then c:Destroy() end
+  end
+  out(H:JSONEncode(rec))
+end
+'''
+
+
+def cmd_separate(lst, out):
+    items = json.loads(Path(lst).read_text())
+    res = json.loads(Path(out).read_text()) if Path(out).exists() else []
+    done = {(r['path'], json.dumps(r.get('pos')), json.dumps(r.get('size'))) for r in res if 'tree' in r}
+    todo = [w for w in items if (w['path'], json.dumps(w.get('pos')), json.dumps(w.get('size'))) not in done]
+    for j in range(0, len(todo), 25):
+        part = todo[j:j + 25]
+        lines = wh.call(SEPARATE.replace('__LIST__', lua_str(json.dumps(part))), 300).strip().splitlines()
+        got = [json.loads(x) for x in lines if x.startswith('{')]
+        res += got
+        Path(out).write_text(json.dumps(res))
+        bad = sum(1 for r in got if r.get('error') or not r.get('tree'))
+        print(f'объединения {j + len(part)}/{len(todo)}: разобрано {len(got) - bad}, без операндов {bad}', flush=True)
+
+
 def key(asset):
     """Same file stem as packages/assets/src/keys.ts libraryKey: the numeric id, else a plain sanitised name."""
     m = re.search(r'(?:id=|rbxassetid://)(\d+)', asset)
@@ -432,6 +565,10 @@ def main():
         cmd_materials(a[1], a[2:])
     elif a[0] == 'ccprobe':
         cmd_ccprobe(a[1])
+    elif a[0] == 'matprobe':
+        cmd_matprobe(a[1], *(a[2:3] or []))
+    elif a[0] == 'separate':
+        cmd_separate(a[1], a[2])
     else:
         print(__doc__)
 

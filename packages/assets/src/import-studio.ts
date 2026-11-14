@@ -13,7 +13,7 @@ import { libraryKey } from './keys.ts';
 import { writeManifest } from './manifest.ts';
 import { inside } from './safe-path.ts';
 import { listCacheMeshes, readCacheMesh } from './studio-cache.ts';
-import { cachedUnions, expandUnions } from './unions.ts';
+import { applySeparated, cachedUnions, expandUnions, unionBuilds, useUnionBuilds, type SeparatedUnion, type UnionTree } from './unions.ts';
 
 interface MapItem { name: string; key: string; path: string; size?: number[]; meshSize?: number[]; cls?: string }
 
@@ -180,13 +180,63 @@ if (import.meta.main) {
     const res: Record<string, unknown> = { cached: defs.length };
     const zd = path.join(lib, 'zones');
     for (const f of fs.readdirSync(zd)) {
-      if (!/^hub-v003-[a-z_-]+\.json$/.test(f) || f.endsWith('.lights.json') || f === 'hub-v003-hook.json') continue;
+      if (!/^hub-v003-[a-z0-9_-]+\.json$/.test(f) || f.endsWith('.lights.json') || f === 'hub-v003-hook.json') continue;
       const z = JSON.parse(fs.readFileSync(path.join(zd, f), 'utf8')) as ZoneChunk;
       const r = expandUnions(z, defs);
       if (r.replaced) fs.writeFileSync(path.join(zd, f), JSON.stringify(z));
       res[f] = r;
     }
     out.unions = res;
+  }
+  if (arg('--separated')) {
+    // unions separated in Studio (studio_assets.py separate): zone chunks by position, props by size
+    const seps = JSON.parse(fs.readFileSync(arg('--separated')!, 'utf8')) as SeparatedUnion[];
+    const res: Record<string, unknown> = {};
+    const zd = path.join(lib, 'zones');
+    for (const f of fs.readdirSync(zd)) {
+      if (!/^hub-v003-[a-z0-9_-]+\.json$/.test(f) || f.endsWith('.lights.json')) continue;
+      const z = JSON.parse(fs.readFileSync(path.join(zd, f), 'utf8')) as ZoneChunk;
+      const r = applySeparated(z.parts, seps, 'position');
+      if (r.replaced) { z.parts = r.parts; fs.writeFileSync(path.join(zd, f), JSON.stringify(z)); }
+      res[f] = { replaced: r.replaced, left: r.left };
+    }
+    const pd = path.join(lib, 'props');
+    for (const f of fs.existsSync(pd) ? fs.readdirSync(pd).filter((x) => x.endsWith('.json')) : []) {
+      const d = JSON.parse(fs.readFileSync(path.join(pd, f), 'utf8')) as { parts: ZoneChunk['parts'] };
+      const r = applySeparated(d.parts, seps, 'size');
+      if (r.replaced) { d.parts = r.parts; fs.writeFileSync(path.join(pd, f), JSON.stringify(d)); }
+      if (r.replaced || r.left) res[`props/${f}`] = { replaced: r.replaced, left: r.left };
+    }
+    out.separated = res;
+  }
+  if (arg('--csg')) {
+    // CSG trees of unions from Studio: evaluated here into meshes with the colour of every operand (holes cut)
+    const trees = JSON.parse(fs.readFileSync(arg('--csg')!, 'utf8')) as UnionTree[];
+    const made = unionBuilds(trees);
+    const r6 = (a: number[]) => a.map((v) => Math.round(v * 1e4) / 1e4);
+    let meshes = 0, tris = 0;
+    for (const b of made) for (const pc of b.pieces) {
+      if (!pc.mesh) continue;
+      const m = pc.mesh, p = m.positions;
+      const min = [0, 1, 2].map((k) => Math.min(...p.filter((_, i) => i % 3 === k))), max = [0, 1, 2].map((k) => Math.max(...p.filter((_, i) => i % 3 === k)));
+      fs.writeFileSync(inside(lib, `meshes/${libraryKey(m.id)}.json`), JSON.stringify({ id: m.id, source: 'studio-csg', min, max, positions: r6(p), normals: r6(m.normals), uvs: null, colors: m.colors ? r6(m.colors) : null, indices: m.indices }));
+      meshes++; tris += m.indices.length / 3;
+    }
+    const res: Record<string, unknown> = { trees: trees.length, unions: made.length, meshes, tris };
+    const zd = path.join(lib, 'zones');
+    for (const f of fs.readdirSync(zd)) {
+      if (!/^hub-v003-[a-z0-9_-]+\.json$/.test(f) || f.endsWith('.lights.json')) continue;
+      const z = JSON.parse(fs.readFileSync(path.join(zd, f), 'utf8')) as ZoneChunk;
+      const r = useUnionBuilds(z.parts, made, 'position');
+      if (r.replaced) { z.parts = r.parts; fs.writeFileSync(path.join(zd, f), JSON.stringify(z)); res[f] = r.replaced; }
+    }
+    const pd = path.join(lib, 'props');
+    for (const f of fs.existsSync(pd) ? fs.readdirSync(pd).filter((x) => x.endsWith('.json')) : []) {
+      const d = JSON.parse(fs.readFileSync(path.join(pd, f), 'utf8')) as { parts: ZoneChunk['parts'] };
+      const r = useUnionBuilds(d.parts, made, 'size');
+      if (r.replaced) { d.parts = r.parts; fs.writeFileSync(path.join(pd, f), JSON.stringify(d)); res[`props/${f}`] = r.replaced; }
+    }
+    out.csg = res;
   }
   writeManifest(lib);
   console.log(JSON.stringify(out, null, 1));

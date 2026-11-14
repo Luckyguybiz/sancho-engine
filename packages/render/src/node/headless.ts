@@ -3,6 +3,7 @@
 
 import type { CharacterAsset, SceneState, ZoneChunk } from '@sancho/assets/contract';
 import type { Tune } from '../browser/world.ts';
+import { boxesFromIds, type FrameBoxes } from './boxes.ts';
 import { launch, type Page } from './chrome.ts';
 import { startServer, type PageServer } from './server.ts';
 
@@ -80,6 +81,28 @@ export class HeadlessRenderer {
 
   async character(c: CharacterAsset): Promise<void> {
     await this.page.evaluate(`window.sancho.character(${JSON.stringify(c)})`);
+  }
+
+  /** ID buffer of a state: per pixel the index into legend (0 the world), from 24-bit colours. Missing assets do not stop it. */
+  async renderIds(state: SceneState): Promise<{ ids: Uint32Array; width: number; height: number; legend: string[] }> {
+    const id = `i${++this.seq}`;
+    const arrived = new Promise<{ data: Buffer; w: number; h: number }>((r) => this.waiting.set(id, r));
+    const t = await this.page.evaluate<{ legend: string[] }>(`window.sancho.ids(${JSON.stringify(state)}, ${JSON.stringify(id)}, '/frame', ${JSON.stringify(this.server.token)})`);
+    const f = await arrived;
+    if (f.data.length !== f.w * f.h * 4) throw new Error(`ID-кадр ${id}: ${f.data.length} байт вместо ${f.w * f.h * 4}`);
+    const ids = new Uint32Array(f.w * f.h);
+    for (let i = 0, j = 0; i < ids.length; i++, j += 4) {
+      const v = f.data[j] | (f.data[j + 1] << 8) | (f.data[j + 2] << 16);
+      if (v >= t.legend.length) throw new Error(`ID-кадр ${id}: номер ${v} вне легенды из ${t.legend.length}`);
+      ids[i] = v;
+    }
+    return { ids, width: f.w, height: f.h, legend: t.legend };
+  }
+
+  /** Screen boxes of what the state really shows (actors' heads and bodies, labels, props, effects), from the ID buffer. */
+  async renderBoxes(state: SceneState): Promise<FrameBoxes> {
+    const r = await this.renderIds(state);
+    return boxesFromIds(r.ids, r.width, r.height, r.legend);
   }
 
   async tune(t: Partial<Tune>): Promise<void> {

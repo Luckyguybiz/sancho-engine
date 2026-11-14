@@ -8,6 +8,7 @@ import type { SceneState } from '@sancho/schema';
 import { encodePng, toRgb } from '@sancho/assets/png';
 import { safeId } from '@sancho/assets/safe-path';
 import { launch } from '@sancho/render/node/chrome';
+import type { FrameBoxes } from '@sancho/render/node/boxes';
 import { HeadlessRenderer, MissingAssetsError } from '@sancho/render/node/headless';
 import { startServer } from '@sancho/render/node/server';
 
@@ -25,11 +26,13 @@ export interface StillsOptions {
   height?: number;
   /** font family -> path inside the library (default: the two Montserrat faces of price tags) */
   fonts?: Record<string, string>;
+  /** screen boxes from the ID buffer of every pick (heads with and without hair and hats, bodies, labels, props) */
+  boxes?: boolean;
   /** contact sheet with the label under every still */
   sheet?: { cols: number; title?: string };
 }
 
-export interface StillsResult { files: string[]; sheet?: string; missing: Record<string, string[]> }
+export interface StillsResult { files: string[]; sheet?: string; missing: Record<string, string[]>; boxes?: Record<string, FrameBoxes> }
 
 const FONTS = { SanchoBlack: 'fonts/Montserrat-Black.ttf', SanchoBold: 'fonts/Montserrat-Bold.ttf' };
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -42,6 +45,7 @@ export async function renderStills(picks: StillPick[], outDir: string, o: Stills
   const r = await HeadlessRenderer.start({ library, width: o.width, height: o.height, hide: o.hide, accept: o.accept, mode: o.preview ? 'preview' : 'final', fonts: o.fonts ?? FONTS });
   const files: string[] = [];
   const missing: Record<string, string[]> = {};
+  let boxes: Record<string, FrameBoxes> | undefined;
   try {
     for (const p of picks) {
       let f;
@@ -51,10 +55,11 @@ export async function renderStills(picks: StillPick[], outDir: string, o: Stills
       fs.writeFileSync(file, encodePng(toRgb({ width: f.width, height: f.height, channels: 4, data: f.rgba })));
       files.push(file);
       if (f.missing.length) missing[p.name] = f.missing;
+      if (o.boxes) (boxes ??= {})[p.name] = await r.renderBoxes(p.state);
     }
   } finally { await r.close(); }
-  if (!o.sheet) return { files, missing };
-  return { files, missing, sheet: await stillsSheet(picks, outDir, o.sheet) };
+  if (!o.sheet) return { files, missing, ...(boxes ? { boxes } : {}) };
+  return { files, missing, ...(boxes ? { boxes } : {}), sheet: await stillsSheet(picks, outDir, o.sheet) };
 }
 
 /** Grid of the stills with their labels (and the count of missing assets in a preview), one JPEG. */

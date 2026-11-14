@@ -341,7 +341,7 @@ export class World {
       const map = p0.textureId ? await this.lib.texture(p0.textureId) : null;
       if (p0.textureId && !map) gaps.add(`image ${p0.textureId}`);
       const detail = map ? null : await this.materialDetail(p0.material);
-      const mat = makeMaterial({ material: p0.material, transparency: Math.round(p0.transparency * 20) / 20, map, detail, side: p0.shape === 'mesh' ? THREE.DoubleSide : THREE.FrontSide });
+      const mat = makeMaterial({ material: p0.material, transparency: Math.round(p0.transparency * 20) / 20, map, detail, side: p0.shape === 'mesh' ? THREE.DoubleSide : THREE.FrontSide, vertexColors: !!geo.getAttribute('color') });
       if (mat.userData.neon) {
         const basic = new THREE.MeshBasicNodeMaterial();
         basic.color = new THREE.Color(1.6, 1.6, 1.6);
@@ -490,6 +490,8 @@ export class World {
       catch { this.lib.missing.add(`character ${character}`); return null; }
     }
     v = await CharacterView.create(asset, outfit, this.lib);
+    v.group.userData.idKey = `actor:${id}`;
+    v.tagIds(`actor:${id}`);
     this.actors.set(key, v);
     this.dynamicGroup.add(v.group);
     return v;
@@ -534,21 +536,27 @@ export class World {
     for (const ch of [...this.dynamicGroup.children]) if (ch.userData.transient) { this.dynamicGroup.remove(ch); disposeTree(ch); }
     const transient = new THREE.Group();
     transient.userData.transient = true;
-    const parts: PartRecord[] = [];
+    // one group per prop and per effect, tagged for the ID buffer
+    const add = async (key: string, parts: PartRecord[]) => {
+      if (!parts.length) return;
+      const g = new THREE.Group();
+      g.userData.idKey = key;
+      for (const x of await this.addParts(parts, g)) gaps.add(x);
+      transient.add(g);
+    };
     for (const p of s.props) {
       if (!p.visible) continue;
-      if (p.part) { parts.push({ ...p.part, cf: p.cf }); continue; }
+      if (p.part) { await add(`prop:${p.id}`, [{ ...p.part, cf: p.cf }]); continue; }
       // warehouse prop: parts relative to its pivot, scaled about the pivot like Model:ScaleTo
       const def = await this.propAsset(p.asset);
       if (!def) { gaps.add(`prop ${p.asset}`); continue; }
       const k = p.scale ?? 1;
-      for (const q of def.parts) {
+      await add(`prop:${p.id}`, def.parts.map((q) => {
         const lc = [q.cf[0] * k, q.cf[1] * k, q.cf[2] * k, ...q.cf.slice(3)] as unknown as CFrame;
-        parts.push({ ...q, cf: mulCF(p.cf, lc), size: [q.size[0] * k, q.size[1] * k, q.size[2] * k], ...(q.mesh ? { mesh: { ...q.mesh, scale: [q.mesh.scale[0] * k, q.mesh.scale[1] * k, q.mesh.scale[2] * k], offset: [q.mesh.offset[0] * k, q.mesh.offset[1] * k, q.mesh.offset[2] * k] } } : {}) });
-      }
+        return { ...q, cf: mulCF(p.cf, lc), size: [q.size[0] * k, q.size[1] * k, q.size[2] * k], ...(q.mesh ? { mesh: { ...q.mesh, scale: [q.mesh.scale[0] * k, q.mesh.scale[1] * k, q.mesh.scale[2] * k], offset: [q.mesh.offset[0] * k, q.mesh.offset[1] * k, q.mesh.offset[2] * k] } } : {}) } as PartRecord;
+      }));
     }
-    for (const f of s.fx) if (f.instances) parts.push(...f.instances);
-    if (parts.length) for (const g of await this.addParts(parts, transient)) gaps.add(g);
+    for (const f of s.fx) if (f.instances) await add(`fx:${f.id}`, f.instances);
     this.dynamicGroup.add(transient);
     this.applyLight(s);
     if (this.skyPending) await this.skyPending;
@@ -567,6 +575,7 @@ export class World {
       boardMat.color.setRGB(l.style.bg[0] / 255, l.style.bg[1] / 255, l.style.bg[2] / 255, SRGB);
       group.add(new THREE.Mesh(new THREE.BoxGeometry(l.size[0], l.size[1], l.size[2]), boardMat));
       for (const f of l.faces) await this.addGuiText(board, f, l.text, l.style, group);
+      group.userData.idKey = `label:${l.id}`;
       const mesh = group as unknown as THREE.Mesh;
       mesh.matrixAutoUpdate = false;
       this.dynamicGroup.add(mesh);
@@ -736,6 +745,61 @@ export class World {
     const gpuMs = performance.now() - t0;
     if (this.preview && this.frameGaps.length) markPreview(data, this.width, this.height, this.frameGaps.length);
     return { pixels: data, width: this.width, height: this.height, gpuMs, missing: [...this.frameGaps] };
+  }
+
+  private idTarget: THREE.RenderTarget | null = null;
+
+  /** ID buffer of the current state: every actor, label, prop and effect in a colour of its own (index + 1 in 24 bits),
+   *  the world black, no light, no post. legend[i] names index i ("actor:Max", "label:tag", "prop:p1", "fx:poof3"); 0 is
+   *  the world and the sky. Nearly transparent world parts (glass under 0.5 opacity) do not hide what is behind them. */
+  async renderIds(): Promise<{ pixels: Uint8Array; width: number; height: number; legend: string[] }> {
+    this.idTarget ??= new THREE.RenderTarget(this.width, this.height, { type: THREE.UnsignedByteType, depthBuffer: true });
+    this.idTarget.texture.colorSpace = THREE.NoColorSpace;
+    const legend = [''];
+    const swaps: [THREE.Mesh, THREE.Material | THREE.Material[], boolean][] = [];
+    const materials = new Map<number, THREE.MeshBasicNodeMaterial>();
+    const mat = (i: number) => {
+      let m = materials.get(i);
+      if (!m) {
+        m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
+        m.fragmentNode = vec4((i & 255) / 255, ((i >> 8) & 255) / 255, ((i >> 16) & 255) / 255, 1);
+        m.toneMapped = false;
+        materials.set(i, m);
+      }
+      return m;
+    };
+    const walk = (o: THREE.Object3D, id: number) => {
+      if (!o.visible) return;
+      if (o.userData.idKey) { legend.push(o.userData.idKey as string); id = legend.length - 1; }
+      const m = o as THREE.Mesh;
+      if (m.isMesh && m !== this.dome) {
+        const orig = m.material as THREE.Material;
+        const seeThrough = id === 0 && !Array.isArray(orig) && orig.transparent && orig.opacity < 0.5;
+        swaps.push([m, m.material, m.visible]);
+        if (seeThrough) m.visible = false; else m.material = mat(id);
+      }
+      for (const c of o.children) walk(c, id);
+    };
+    for (const c of this.scene.children) walk(c, 0);
+    const bg = this.scene.background, fog = this.scene.fog, shadows = this.renderer.shadowMap.enabled, tm = this.renderer.toneMapping;
+    const dome = this.dome?.visible ?? false;
+    if (this.dome) this.dome.visible = false;
+    this.scene.background = null; this.scene.fog = null; this.renderer.shadowMap.enabled = false; this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.setClearColor(0x000000, 1);
+    try {
+      this.nextNodeFrame();
+      this.renderer.setRenderTarget(this.idTarget);
+      this.renderer.clear();
+      this.renderer.render(this.scene, this.camera);
+      this.renderer.setRenderTarget(null);
+      const pixels = (await this.renderer.readRenderTargetPixelsAsync(this.idTarget, 0, 0, this.width, this.height)) as Uint8Array;
+      return { pixels, width: this.width, height: this.height, legend };
+    } finally {
+      for (const [m, orig, vis] of swaps) { m.material = orig; m.visible = vis; }
+      for (const m of materials.values()) m.dispose();
+      if (this.dome) this.dome.visible = dome;
+      this.scene.background = bg; this.scene.fog = fog; this.renderer.shadowMap.enabled = shadows; this.renderer.toneMapping = tm;
+    }
   }
 
   /** Same picture on the page canvas (live preview in the app). */
