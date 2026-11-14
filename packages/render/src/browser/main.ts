@@ -8,12 +8,14 @@ interface InitOptions { width: number; height: number; library: string; tune?: P
 
 let world: World | null = null;
 
+/** Fonts one after another, in the given order: a missing one is always the first missing (the error does not depend on
+ *  which request the network answered first). */
 async function loadFonts(fonts: Record<string, string>): Promise<void> {
-  await Promise.all(Object.entries(fonts).map(async ([family, url]) => {
+  for (const [family, url] of Object.entries(fonts)) {
     const f = new FontFace(family, `url(${url})`);
     try { await f.load(); } catch { throw new Error(`4.2: нет шрифта ${family} (${url}) в библиотеке`); }
     (document.fonts as unknown as { add(f: FontFace): void }).add(f);
-  }));
+  }
 }
 
 const api = {
