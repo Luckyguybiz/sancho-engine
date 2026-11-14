@@ -207,6 +207,8 @@ export interface WorldMeasure {
   scale: { who: string; kind: 'giant' | 'tiny'; ref: string | null; ratio: number }[];
   /** the actors in the picture: the head inside the frame, or the body on at least ref_share of it */
   seen?: string[];
+  /** the hand props in the picture (their position inside the frame, in front of the lens) */
+  propsSeen?: string[];
   /** 5.6 the share of the frame the effects cover (their parts that are less than 60% transparent) */
   fx?: { share: number; kind: string | null };
 }
@@ -382,6 +384,7 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
     scale.push({ who: a.id, kind, ref, ratio: +ratio.toFixed(2) });
   }
   const seen = vis.filter(inPicture).map((a) => a.id);
+  const propsSeen = state.props.filter((p) => p.visible).filter((p) => { const [x, y, f] = project(state, pos(p.cf)); return f && x > 0 && x < 1 && y > 0 && y < 1; }).map((p) => p.id);
   // 5.6 the effects' cover: their parts projected on a 18 x 32 grid of the frame
   const GX = 18, GY = 32;
   const cover = new Uint8Array(GX * GY);
@@ -400,7 +403,7 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
     if (n > fxBest) { fxBest = n; fxKind = f.kind; }
   }
   const fxShare = +(cover.reduce((m, x) => m + x, 0) / (GX * GY)).toFixed(3);
-  return { t: state.t, shot: Number(state.shot), who, wall, blocked, pass, overlap, look, view, giant, tiny, scale, seen, fx: { share: fxShare, kind: fxKind } };
+  return { t: state.t, shot: Number(state.shot), who, wall, blocked, pass, overlap, look, view, giant, tiny, scale, seen, propsSeen, fx: { share: fxShare, kind: fxKind } };
 }
 
 /** findings for one world measure, worded for the app (Russian) */
@@ -446,6 +449,14 @@ export function phraseCastFindings(ms: WorldMeasure[], shot: ResolvedShot, cast:
     const n = ms.filter((m) => (m.seen ?? []).includes(who)).length;
     if (n / ms.length < minShare) out.push({ gate: 'world', requirement: '2.1', severity: 'error', shot: ms[0].shot, t: +ms[0].t.toFixed(3),
       text: `актёр фразы ${who} не в кадре (виден в ${n} из ${ms.length} проб)` });
+    // the thing the phrase gives the actor (a backpack, a cup) is in the picture too, while it is in the hand
+    (shot.actors[who]?.props ?? []).forEach((p, i) => {
+      const id = `${who}${i + 1}${p.kind}`;
+      const held = ms.filter((m) => (p.t0 === undefined || m.t - (shot.t0 ?? 0) >= p.t0) && (p.t1 === undefined || m.t - (shot.t0 ?? 0) < p.t1));
+      const k = held.filter((m) => (m.propsSeen ?? []).includes(id)).length;
+      if (held.length && k / held.length < minShare) out.push({ gate: 'world', requirement: '2.1', severity: 'error', shot: ms[0].shot, t: +ms[0].t.toFixed(3),
+        text: `предмет фразы ${p.kind} у ${who} не в кадре (виден в ${k} из ${held.length} проб)` });
+    });
   }
   return out;
 }

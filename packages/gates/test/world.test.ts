@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import zlib from 'node:zlib';
 import { importShots, resolveEpisode, evaluate, cf, type Rules, type ShotsJson, type RigMetrics, type PoseLibrary } from '@sancho/core';
 import type { Word, CFrame, Vec3, ResolvedShot } from '@sancho/schema';
-import { sampleTimes, loadWorld, worldMeasure, judgeWorld, boxPenetration, pointBoxDistance, rayBox, raycast, queryBox, type WorldMeasure } from '../src/index.ts';
+import { sampleTimes, loadWorld, worldMeasure, judgeWorld, phraseCastFindings, boxPenetration, pointBoxDistance, rayBox, raycast, queryBox, type WorldMeasure } from '../src/index.ts';
 
 const read = (p: string) => JSON.parse(fs.readFileSync(new URL(p, import.meta.url), 'utf8'));
 const fx = read('fixtures/full-70s-frame-check.json');
@@ -73,4 +73,14 @@ test('an effect that covers more than 40% of the frame is a finding (a puff fill
     view: { others: ['Rick'], upright: 0.3, floor: 0.3, sky: 0.2, parts: 9, top: null, topShare: 0.2 }, giant: [], tiny: [], scale: [], fx: { share, kind: 'smoke' } });
   assert.deepEqual(judgeWorld(m(0.62), s).map((f) => `${f.requirement} ${f.text}`), ['5.6 эффект smoke закрывает 62% кадра, предел 40%']);
   assert.deepEqual(judgeWorld(m(0.3), s), []);
+});
+
+test('the actors and the things the phrase names are in the picture (granny-loud: Lily and the backpack were lost)', () => {
+  const shot = { ...resolved.shots[0], t0: 0, actors: { Max: { props: [{ kind: 'backpack', hand: 'Right' }] }, Lily: {} }, in_frame: ['Max', 'Lily'] } as unknown as ResolvedShot;
+  const m = (t: number, seen: string[], props: string[]) => ({ t, shot: 1, who: 'Max', seen, propsSeen: props }) as unknown as WorldMeasure;
+  const f = phraseCastFindings([m(0.1, ['Max'], []), m(0.4, ['Max'], ['Max1backpack']), m(0.8, ['Max', 'Lily'], [])], shot, {});
+  assert.deepEqual(f.map((x) => x.text), ['предмет фразы backpack у Max не в кадре (виден в 1 из 3 проб)', 'актёр фразы Lily не в кадре (виден в 1 из 3 проб)']);
+  assert.deepEqual(phraseCastFindings([m(0.1, ['Max', 'Lily'], ['Max1backpack']), m(0.5, ['Max', 'Lily'], ['Max1backpack'])], shot, {}), []);
+  // the medium part of a split shot frames its hero alone
+  assert.deepEqual(phraseCastFindings([m(0.1, ['Max'], [])], { ...shot, part: 'b' } as ResolvedShot, {}), []);
 });
