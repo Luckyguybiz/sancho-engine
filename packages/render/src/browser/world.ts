@@ -3,7 +3,7 @@
 // One World renders one SceneState at a time; nothing here reads the clock or random state.
 
 import * as THREE from 'three/webgpu';
-import { Fn, acos, asin, cameraPosition, clamp, dot, float, mix, mrt, output, pass, positionWorld, renderOutput, smoothstep, sRGBTransferOETF, texture, uniform, vec2, vec3, vec4 } from 'three/tsl';
+import { Fn, acos, asin, cameraPosition, clamp, dot, float, instancedBufferAttribute, mix, mrt, output, pass, positionWorld, renderOutput, smoothstep, sRGBTransferOETF, texture, uniform, vec2, vec3, vec4 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { mul as mulCF, toMatrix, type CFrame } from '@sancho/assets/cframe';
@@ -31,7 +31,7 @@ export interface Tune {
   samples: number;      // MSAA samples of the scene pass (1: none; MSAA resolve under GPU load differed by a level at edges, B10)
   /** antialiasing of the finished frame: fxaa (a pure shader on the graded picture, same bytes every run) or none */
   aa: 'fxaa' | 'none';
-  /** brightness of Neon parts over their colour (above the bloom threshold they glow) */
+  /** Neon: its sRGB colour times this, clipped, drawn finished (Studio: (255, 250, 225) comes out (254, 254, 244)) */
   neon: number;
   ccOrder: 'tint-first' | 'tint-last';
   maxLights: number;    // nearest place lights drawn per frame
@@ -45,7 +45,7 @@ export interface Tune {
  *  of sancho-engine-app, then coordinate descent on mean SSIM (packages/render/src/node/calibrate.ts). */
 export const DEFAULT_TUNE: Tune = {
   sun: 1.55, hemi: 1.3, ambient: 0.7, env: 0.6, bg: 0.62, exposure: 2, toneMapping: 'neutral', bloomScale: 0.6, fog: 0.0022,
-  shadowRadius: 60, shadowMap: 4096, samples: 1, aa: 'fxaa', neon: 0.85, ccOrder: 'tint-first', maxLights: 16, localLight: 2, materialDetail: 1, materialTile: 1, debug: '',
+  shadowRadius: 60, shadowMap: 4096, samples: 1, aa: 'fxaa', neon: 1.08, ccOrder: 'tint-first', maxLights: 16, localLight: 2, materialDetail: 1, materialTile: 1, debug: '',
 };
 
 const SRGB = THREE.SRGBColorSpace;
@@ -55,7 +55,7 @@ const FACE_NORMAL: Record<FaceName, [number, number, number]> = {
 
 /** library.json: where the zone index and the place lighting of the library are. */
 export interface LibraryIndex { zoneIndex?: string; lighting?: string }
-export interface ZoneIndexEntry { id: string; chunk: string; center: number[]; bounds: ZoneChunk['bounds']; parts: number }
+export interface ZoneIndexEntry { id: string; chunk: string; center: number[]; bounds: ZoneChunk['bounds']; parts: number; kind?: string; light?: string }
 export interface ZoneLight { kind: 'point' | 'spot' | 'surface'; cf: number[]; size: number[]; face?: FaceName; color: number[]; brightness: number; range: number; angle?: number; shadows: boolean; path: string }
 
 /** missing: what this frame should show and the library lacks (requirement 4.2), one key each: "mesh <id>", "image <id>",
@@ -101,6 +101,14 @@ export class World {
   private envDiffuse = 0.5;
   private pipelineKey = '';
   private hidden: string[] = [];
+  private usesPlaceLight = false;
+
+  /** Whether the camera stands inside a warehouse interior zone (its light ends with '+warm-interior'). */
+  private interiorAtCamera(): boolean {
+    const p = this.camera.position;
+    return this.zoneIndex.some((z) => (z.light ?? '').split('+').includes('warm-interior')
+      && p.x >= z.bounds.min[0] && p.x <= z.bounds.max[0] && p.z >= z.bounds.min[2] && p.z <= z.bounds.max[2] && p.y <= z.bounds.max[1] + 2);
+  }
 
   constructor(canvas: HTMLCanvasElement | OffscreenCanvas, opts: { width: number; height: number; library: string; tune?: Partial<Tune>; hide?: readonly string[]; preview?: boolean }) {
     this.width = opts.width; this.height = opts.height;
@@ -362,12 +370,16 @@ export class World {
       }
       const mat = makeMaterial({ material: p0.material, transparency: Math.round(p0.transparency * 20) / 20, map, detail, side: p0.shape === 'mesh' ? THREE.DoubleSide : THREE.FrontSide, vertexColors: !!geo.getAttribute('color') });
       if (mat.userData.neon) {
+        // Roblox Neon is the part colour brightened until it saturates, flat, with no halo in Studio's frames: drawn as a
+        // finished colour (sRGB of the instance colour times neon, clipped) past tone mapping, grade and bloom
         const basic = new THREE.MeshBasicNodeMaterial();
-        basic.color = new THREE.Color(this.tune.neon, this.tune.neon, this.tune.neon);
-        basic.toneMapped = true;
         basic.name = 'Neon';
         const im = new THREE.InstancedMesh(geo, basic, list.length);
         this.fill(im, list, mtx, col, arr);
+        type V3n = ReturnType<typeof vec3>;
+        const ic = instancedBufferAttribute(im.instanceColor!) as unknown as V3n;
+        const lit = clamp((sRGBTransferOETF(ic) as unknown as V3n).mul(this.tune.neon), float(0), float(1)) as unknown as V3n;
+        basic.mrtNode = mrt({ output: vec4(0, 0, 0, 1), unlit: vec4(0), final: vec4(lit, 1) });
         into.add(im);
         continue;
       }
@@ -521,6 +533,7 @@ export class World {
   async setState(s0: SceneState): Promise<void> {
     await this.libraryIndex();
     // a state without its own lighting (core: preset "unknown") takes the place lighting of the library
+    this.usesPlaceLight = (s0.light.preset === 'unknown' || !s0.light.preset) && !!this.placeLight;
     const s: SceneState = (s0.light.preset === 'unknown' || !s0.light.preset) && this.placeLight
       ? { ...s0, light: { ...this.placeLight, flash: s0.light.flash, colorCorrection: [...this.placeLight.colorCorrection, ...s0.light.colorCorrection] } }
       : s0;
@@ -650,7 +663,11 @@ export class World {
       this.scene.fog = new THREE.FogExp2(fc, t.fog * (atm.density / 0.3));
     } else this.scene.fog = null;
     // post
-    const cc = L.colorCorrection.reduce((a, x) => ({
+    // an interior zone of the warehouse ('…+warm-interior' in the zone index) takes the interior grade instead of the
+    // outdoor one, as Warehouse.light does in Studio: warmer tint, a little less contrast and saturation
+    const interior = this.usesPlaceLight && this.interiorAtCamera();
+    const grades = interior ? [...L.colorCorrection.slice(0, -1), INTERIOR_GRADE] : L.colorCorrection;
+    const cc = grades.reduce((a, x) => ({
       brightness: a.brightness + x.brightness, contrast: a.contrast + x.contrast, saturation: a.saturation + x.saturation,
       tint: [a.tint[0] * x.tint[0] / 255, a.tint[1] * x.tint[1] / 255, a.tint[2] * x.tint[2] / 255],
     }), { brightness: 0, contrast: 0, saturation: 0, tint: [255, 255, 255] as number[] });
@@ -856,6 +873,9 @@ function drawnSize(p: PartRecord): [number, number, number] {
   if (p.shape === 'ball') { const d = Math.min(sx, sy, sz); sx = sy = sz = d; }
   return [sx, sy, sz];
 }
+
+/** Warehouse 'warm-interior' grade (Warehouse.luau): it replaces the outdoor 'warm-gneef' grade inside rooms. */
+const INTERIOR_GRADE = { brightness: 0, contrast: 0.18, saturation: 0.3, tint: [255, 236, 210] };
 
 /** The sun disc of a lighting preset, measured from Studio frames: radius and soft edge in degrees, finished colour. */
 export interface SunDisc { radius: number; edge: number; color: number[] }
