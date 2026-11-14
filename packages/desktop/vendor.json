@@ -57,6 +57,15 @@
     "extract": { "*/bin/ffmpeg.exe": "bin/ffmpeg.exe", "*/bin/ffprobe.exe": "bin/ffprobe.exe", "*/bin/*.dll": "bin/", "*/LICENSE.txt": "licenses/ffmpeg-LICENSE.txt" }
    },
    {
+    "id": "vc-runtime",
+    "version": "Microsoft Visual C++ 14.51.36247 runtime DLLs signed by Microsoft (conda-forge vc14_runtime), app-local for whisper.cpp built with MSVC",
+    "url": "https://conda.anaconda.org/conda-forge/win-64/vc14_runtime-14.51.36247-hb06f545_44.conda",
+    "sha256": "8221fe78686f3b11586a7585f902f1403c923fb3a5040cff59a16db27782db8d",
+    "bytes": 840803,
+    "format": "conda",
+    "extract": { "msvcp140*.dll": "bin/", "vcruntime140*.dll": "bin/", "concrt140.dll": "bin/", "info/licenses/LICENSE.TXT": "licenses/vc-runtime-LICENSE.txt" }
+   },
+   {
     "id": "whisper",
     "version": "whisper.cpp b5454 (release build whisper-blas-bin-x64: CPU with OpenBLAS)",
     "url": "https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whisper-blas-bin-x64.zip",

@@ -17,7 +17,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
-import { unzip } from '@sancho/assets/pack';
+import zlib from 'node:zlib';
 import { appRoot, target as currentTarget } from '@sancho/platform';
 import { checkVendor } from '../src/vendor-check.ts';
 
@@ -26,6 +26,8 @@ const SPEC = path.join(HERE, '..', 'vendor.json');
 
 export interface Item {
   id: string; version: string; url: string; sha256: string; bytes: number;
+  /** zip (default) or conda (a zip of zstd tarballs: pkg-*.tar.zst and info-*.tar.zst) */
+  format?: 'zip' | 'conda';
   extract?: Record<string, string>; build?: 'cmake'; produces?: string; to?: string;
 }
 interface Spec { shared: Record<string, Omit<Item, 'id'>>; targets: Record<string, (Item | string)[]> }
@@ -74,8 +76,66 @@ function place(src: string | Buffer, dest: string, exec: boolean): void {
   if (exec) fs.chmodSync(dest, 0o755);
 }
 
+/** Files of a ustar or pax tar (regular files only; pax and GNU long names honoured). */
+export function untar(buf: Buffer): { name: string; data: Buffer }[] {
+  const out: { name: string; data: Buffer }[] = [];
+  let p = 0, longName: string | null = null;
+  while (p + 512 <= buf.length) {
+    const h = buf.subarray(p, p + 512);
+    if (h.every((b) => b === 0)) break;
+    const str = (a: number, n: number) => h.toString('utf8', a, a + n).replace(/\0.*$/s, '');
+    const size = parseInt(str(124, 12).trim() || '0', 8);
+    const type = String.fromCharCode(h[156] || 48);
+    const name = longName ?? ((str(345, 155) ? str(345, 155) + '/' : '') + str(0, 100));
+    const body = buf.subarray(p + 512, p + 512 + size);
+    longName = null;
+    if (type === 'x') { const m = /\d+ path=([^\n]*)\n/.exec(body.toString('utf8')); if (m) longName = m[1]; }
+    else if (type === 'L') longName = body.toString('utf8').replace(/\0.*$/s, '');
+    else if (type === '0' || type === '7') out.push({ name, data: Buffer.from(body) });
+    p += 512 + Math.ceil(size / 512) * 512;
+  }
+  return out;
+}
+
+/** Zip reader with ZIP64 sizes (a .conda is ZIP64 even when small; assets' unzip reads plain zips only). */
+export function unzip64(buf: Buffer): { name: string; data: Buffer }[] {
+  const endAt = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (endAt < 0) throw new Error('zip: нет каталога');
+  const n = buf.readUInt16LE(endAt + 10);
+  let p = buf.readUInt32LE(endAt + 16);
+  const out: { name: string; data: Buffer }[] = [];
+  for (let i = 0; i < n; i++) {
+    const method = buf.readUInt16LE(p + 10), nlen = buf.readUInt16LE(p + 28), elen = buf.readUInt16LE(p + 30), clen = buf.readUInt16LE(p + 32);
+    let csize = buf.readUInt32LE(p + 20), usize = buf.readUInt32LE(p + 24), lo = buf.readUInt32LE(p + 42);
+    const name = buf.toString('utf8', p + 46, p + 46 + nlen);
+    for (let x = p + 46 + nlen; x < p + 46 + nlen + elen;) {
+      const id = buf.readUInt16LE(x), len = buf.readUInt16LE(x + 2);
+      if (id === 1) { // ZIP64: the fields that were 0xFFFFFFFF, in this order
+        let q = x + 4;
+        if (usize === 0xffffffff) { usize = Number(buf.readBigUInt64LE(q)); q += 8; }
+        if (csize === 0xffffffff) { csize = Number(buf.readBigUInt64LE(q)); q += 8; }
+        if (lo === 0xffffffff) { lo = Number(buf.readBigUInt64LE(q)); }
+      }
+      x += 4 + len;
+    }
+    const body = buf.subarray(lo + 30 + buf.readUInt16LE(lo + 26) + buf.readUInt16LE(lo + 28), lo + 30 + buf.readUInt16LE(lo + 26) + buf.readUInt16LE(lo + 28) + csize);
+    const data = method === 0 ? Buffer.from(body) : zlib.inflateRawSync(body);
+    if (data.length !== usize) throw new Error(`zip: ${name} ${data.length} байт вместо ${usize}`);
+    out.push({ name, data });
+    p += 46 + nlen + elen + clen;
+  }
+  return out;
+}
+
+/** Entries of a downloaded archive: a zip, or the package tarballs inside a .conda. */
+function archiveEntries(it: Item, file: string): { name: string; data: Buffer }[] {
+  const zipped = unzip64(fs.readFileSync(file)).filter((e) => !e.name.endsWith('/'));
+  if (it.format !== 'conda') return zipped;
+  return zipped.filter((e) => /^(pkg|info)-.*\.tar\.zst$/.test(e.name)).flatMap((e) => untar(zlib.zstdDecompressSync(e.data)));
+}
+
 function extract(it: Item, zipFile: string, out: string): string[] {
-  const entries = unzip(fs.readFileSync(zipFile)).filter((e) => !e.name.endsWith('/'));
+  const entries = archiveEntries(it, zipFile);
   const placed: string[] = [];
   for (const [pattern, to] of Object.entries(it.extract ?? {})) {
     const re = globToRe(pattern);
@@ -121,12 +181,21 @@ const LICENCES: Record<string, string> = {
   whisper: 'whisper.cpp, MIT. https://github.com/ggml-org/whisper.cpp',
   'whisper-model': 'Веса Whisper (OpenAI), MIT, в формате ggml из https://huggingface.co/ggerganov/whisper.cpp',
   'speech-sample': 'Речь Дж. Ф. Кеннеди 1961 года, общественное достояние; образец из whisper.cpp',
+  'vc-runtime': 'Среда Microsoft Visual C++ (распространяемые файлы Microsoft, лицензия в vc-runtime-LICENSE.txt); пакет conda-forge vc14_runtime',
 };
 
 export async function fetchTarget(t: string, o: { keepDownloads?: boolean } = {}): Promise<void> {
   const out = targetDir(t);
-  const installed: { id: string; version: string; source: string; files: Record<string, string> }[] = [];
+  const installed: { id: string; version: string; source: string; sha256?: string; files: Record<string, string> }[] = [];
+  const before = fs.existsSync(path.join(out, 'vendor.json')) ? (JSON.parse(fs.readFileSync(path.join(out, 'vendor.json'), 'utf8')) as { items: typeof installed }).items : [];
   for (const it of itemsOf(t)) {
+    // already installed from the same download and unchanged: nothing to fetch again
+    const had = before.find((b) => b.id === it.id && b.sha256 === it.sha256);
+    if (had && Object.entries(had.files).every(([rel, h]) => fs.existsSync(path.join(out, rel)) && sha256File(path.join(out, rel)) === h)) {
+      installed.push(had);
+      console.log(`  ${it.id}: на месте`);
+      continue;
+    }
     const dl = await download(it);
     let files: string[];
     if (it.build === 'cmake') {
@@ -135,7 +204,7 @@ export async function fetchTarget(t: string, o: { keepDownloads?: boolean } = {}
       files = fs.existsSync(have) ? [it.produces ?? 'bin/whisper-cli', 'licenses/whisper.cpp-LICENSE.txt'] : buildWhisper(it, dl, out);
     } else if (it.extract) files = extract(it, dl, out);
     else { place(dl, path.join(out, it.to!), false); files = [it.to!]; }
-    installed.push({ id: it.id, version: it.version, source: it.url, files: Object.fromEntries(files.filter((f) => fs.existsSync(path.join(out, f))).map((f) => [f, sha256File(path.join(out, f))])) });
+    installed.push({ id: it.id, version: it.version, source: it.url, sha256: it.sha256, files: Object.fromEntries(files.filter((f) => fs.existsSync(path.join(out, f))).map((f) => [f, sha256File(path.join(out, f))])) });
     const keep = o.keepDownloads || !(it.extract || it.build);
     if (!keep) fs.rmSync(dl, { force: true });
     console.log(`  ${it.id}: ${files.length} файл(ов)`);
