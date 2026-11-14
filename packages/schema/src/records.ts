@@ -142,7 +142,8 @@ export interface GateFinding {
   gate: string;            // gate id
   requirement: string;     // e.g. "5.1"
   severity: 'error' | 'warning' | 'info';
-  shot?: number;
+  shot?: number;           // the shot's place in the solved plan, 1-based
+  plan?: string;           // the plan's name of that shot: its number, with a letter for a part of a split shot (18a)
   t?: number;
   text: string;            // Russian, for the app
   hint?: string;

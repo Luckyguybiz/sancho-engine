@@ -5,7 +5,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import type { GateFinding } from '@sancho/schema';
-import { evaluate, PROP_KINDS, FX_TYPES } from '@sancho/core';
+import { evaluate, shotLabel, PROP_KINDS, FX_TYPES } from '@sancho/core';
 import { measure, judge, sampleTimes, loadWorld, worldMeasure, judgeWorld, motionGates, assetGates, planAudioGates, type FrameRules, type World, type AssetLibrary, type MotionStats } from '@sancho/gates';
 import { loadWarehouseFaces, type Loaded } from './load.ts';
 
@@ -73,6 +73,9 @@ export function runGates(L: Loaded, o: { place?: string } = {}): GateReport {
   const motion = motionGates(ctx);
   findings.push(...motion.findings);
   const counts: Record<string, number> = {};
-  for (const f of findings) counts[f.requirement] = (counts[f.requirement] ?? 0) + 1;
+  for (const f of findings) {
+    counts[f.requirement] = (counts[f.requirement] ?? 0) + 1;
+    if (f.shot && ctx.resolved.shots[f.shot - 1]) f.plan = shotLabel(ctx.resolved.shots[f.shot - 1], f.shot - 1);
+  }
   return { at: new Date().toISOString(), plan: ep.id, pass: !findings.some((f) => f.severity === 'error'), counts, findings, motion: motion.stats, samples };
 }

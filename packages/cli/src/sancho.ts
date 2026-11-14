@@ -12,7 +12,7 @@
 //   sancho doctor [--no-cache]           environment, versions, library, free resources, Studio, cache against manifests
 //   sancho gates ID [--json]             every gate computed from the plan and SceneState, with requirement numbers
 import fs from 'node:fs';
-import { evaluate } from '@sancho/core';
+import { evaluate, shotLabel } from '@sancho/core';
 import { loadEpisode, loadFaces, build, runGates, finishDraft, loadScriptEpisode, scriptStageGates, exportReference, loadConfig, doctor } from '@sancho/pipeline';
 import type { GateFinding } from '@sancho/schema';
 import { bake, type BakedHeader } from '@sancho/backend-studio';
@@ -23,11 +23,11 @@ const fmt = (x: number, d = 2) => x.toFixed(d).replace('.', ',');
 /** findings grouped by requirement and text, with the shots they occur in */
 function printGroups(findings: GateFinding[]) {
   if (!findings.length) { console.log('  нет находок'); return; }
-  const byText = new Map<string, { req: string; shots: Set<number>; n: number; sev: string }>();
+  const byText = new Map<string, { req: string; shots: Set<number | string>; n: number; sev: string }>();
   for (const f of findings) {
     const k = `${f.requirement} ${f.text.replace(/\(?на [0-9,]+ ст\.\)?|[0-9]+%|[0-9]+°/g, '').trim()}`;
     const e = byText.get(k) ?? { req: f.requirement, shots: new Set(), n: 0, sev: f.severity };
-    if (f.shot) e.shots.add(f.shot);
+    if (f.shot) e.shots.add(f.plan ?? f.shot);
     e.n++; byText.set(k, e);
   }
   for (const [k, e] of [...byText].sort((x, y) => x[1].req.localeCompare(y[1].req, 'ru', { numeric: true })))
@@ -38,7 +38,7 @@ function main() {
   if (cmd === 'plan') {
     const L = loadEpisode(a[0]);
     const r = L.ctx.resolved;
-    r.shots.forEach((s, i) => console.log(`${String(i + 1).padStart(2)} ${fmt(s.t0).padStart(6)} ${fmt(s.t1 - s.t0).padStart(5)}  ${(s.cam.rig ?? 'своя').padEnd(7)} ${Object.keys(s.actors).join(',').padEnd(22)} ${r.notes[i]}`));
+    r.shots.forEach((s, i) => console.log(`${shotLabel(s, i).padStart(3)} ${fmt(s.t0).padStart(6)} ${fmt(s.t1 - s.t0).padStart(5)}  ${(s.cam.rig ?? 'своя').padEnd(7)} ${Object.keys(s.actors).join(',').padEnd(22)} ${r.notes[(s.n ?? i + 1) - 1]}${s.part ? ` · часть ${s.part}, герой ${s.cam.on}` : ''}`));
     if (r.errors.length) { console.log('\nошибки:\n' + r.errors.join('\n')); process.exitCode = 1; }
   } else if (cmd === 'state') {
     const L = loadEpisode(a[0]);

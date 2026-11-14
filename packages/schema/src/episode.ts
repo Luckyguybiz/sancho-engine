@@ -105,6 +105,8 @@ export interface ResolvedShot extends ShotSpec {
   t1: number;
   _flash?: boolean;
   scale_shot?: boolean;
+  n?: number;             // the plan's shot number (set by the camera solver; a split shot keeps it in both parts)
+  part?: 'a' | 'b';       // a part of a split shot: a establishing, b medium
 }
 
 export interface Resolved {

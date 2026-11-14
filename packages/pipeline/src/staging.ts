@@ -70,12 +70,14 @@ function writeMove(s: ResolvedShot, n: string, d: Vec3) {
   s.actors[n].place = [+(pl[0] + lx).toFixed(3), +((pl[1] ?? 0) + lz).toFixed(3), pl[2] ?? 0, +((pl[3] ?? 0) + d[1]).toFixed(3)];
 }
 
-export function solveStaging(ctx: EvalContext, world: World, R: StagingRules = STAGING_RULES): StagingMove[] {
+export function solveStaging(ctx: EvalContext, world: World, R: StagingRules = STAGING_RULES, only?: Set<ResolvedShot>): StagingMove[] {
   const ep = ctx.episode;
   const moves: StagingMove[] = [];
   const solidNear = (lo: Vec3, hi: Vec3, ground: number): Box[] => queryBox(world, lo, hi).map((i) => world.parts[i])
     .filter((p) => p.kind === 'block' && p.collide && p.tr < 0.5 && p.hi[1] > ground).map((p) => ({ cf: p.cf, size: p.size, lo: p.lo, hi: p.hi }));
-  ctx.resolved.shots.forEach((s, si) => {
+  ctx.resolved.shots.forEach((s, si0) => {
+    if (only && !only.has(s)) return;
+    const si = (s.n ?? si0 + 1) - 1; // moves name the plan's shot number
     const names = Object.keys(s.actors);
     const times = sampleTimes(s);
     if (!times.length) return;

@@ -4,6 +4,7 @@ export * from './gates.ts';
 export * from './script.ts';
 export * from './staging.ts';
 export * from './camera.ts';
+export * from './solve.ts';
 export * from './stage.ts';
 export * from './media.ts';
 export * from './reference.ts';

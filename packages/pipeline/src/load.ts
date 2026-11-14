@@ -6,8 +6,9 @@ import { fileURLToPath } from 'node:url';
 import type { Word } from '@sancho/schema';
 import { importShots, resolveEpisode, wordsFromVoiceMap, type Rules, type ShotsJson, type PoseLibrary, type RigMetrics, type EvalContext, type VoiceMap, type WarehouseProp } from '@sancho/core';
 
-import { solveStaging, type StagingMove } from './staging.ts';
-import { solveCameras, type CameraChoice } from './camera.ts';
+import type { StagingMove } from './staging.ts';
+import type { CameraChoice } from './camera.ts';
+import { solvePlan, type HeroChange } from './solve.ts';
 import type { FrameRules } from '@sancho/gates';
 import { loadWorldFor } from './gates.ts';
 
@@ -25,7 +26,7 @@ export function loadConfig(): Config {
 
 const readJson = <T>(p: string): T => JSON.parse(fs.readFileSync(p, 'utf8')) as T;
 
-export interface Loaded { ctx: EvalContext; planPath: string; plan: ShotsJson; words: Word[]; rules: Rules; root: string; staging?: StagingMove[]; cameras?: CameraChoice[] }
+export interface Loaded { ctx: EvalContext; planPath: string; plan: ShotsJson; words: Word[]; rules: Rules; root: string; staging?: StagingMove[]; cameras?: CameraChoice[]; heroes?: HeroChange[]; anchors?: { shot: number; anchor: string }[] }
 
 /** id: "<episode>/<plan stem>" (production/<episode>/shots/<stem>.json) or a path to a SHOTS file */
 export function planPathOf(id: string, cfg = loadConfig()): string {
@@ -67,10 +68,9 @@ export function loadEpisode(id: string, cfg = loadConfig(), o: { solve?: boolean
     frame: { top: F.safe.top, right: F.safe.right, left: F.safe.left, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min } };
   // 4.6: the staging solver moves actors out of walls, furniture and each other before anything is baked or gated
   const world = o.solve === false ? null : loadWorldFor();
-  const staging = world ? solveStaging(ctx, world) : undefined;
-  // 5.1 to 5.7: a shot that fails the frame or world gates gets the camera around its subject that fails the fewest
-  const cameras = world ? solveCameras(ctx, world, rules.frame as unknown as FrameRules) : undefined;
-  return { ctx, planPath, plan, words, rules, root, staging, cameras };
+  // 5.1 to 5.7: the hero rule, the staging and the camera solvers (solve.ts)
+  const solved = world ? solvePlan(ctx, world, rules.frame as unknown as FrameRules) : undefined;
+  return { ctx, planPath, plan, words, rules, root, staging: solved?.staging, cameras: solved?.cameras, heroes: solved?.heroes, anchors: solved?.anchors };
 }
 
 export interface FaceRef { key: string; id: number; kind: string }

@@ -5,11 +5,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
-import { importShots, resolveEpisode, evaluate, type Rules, type ShotsJson, type RigMetrics, type PoseLibrary, type EvalContext } from '@sancho/core';
+import { importShots, resolveEpisode, evaluate, keyActors, isGroupShot, shotLabel, type Rules, type ShotsJson, type RigMetrics, type PoseLibrary, type EvalContext } from '@sancho/core';
 import type { Word, GateFinding } from '@sancho/schema';
 import { loadWorld, measure, judge, worldMeasure, judgeWorld, sampleTimes, actorBoxes, rigFor, type FrameRules } from '@sancho/gates';
 import { solveStaging } from '../src/staging.ts';
-import { solveCameras } from '../src/camera.ts';
+import { solvePlan } from '../src/solve.ts';
 
 const read = (p: string) => JSON.parse(fs.readFileSync(new URL(p, import.meta.url), 'utf8'));
 const fx = read('../../gates/test/fixtures/full-70s-frame-check.json');
@@ -32,21 +32,53 @@ const gates = (ctx: EvalContext) => {
   return out.filter((f) => f.severity === 'error');
 };
 
-test('the Price plan passes 4.6, 5.1, 5.5 and 5.6 after the staging solver, without a hand edit', () => {
+test('the Price plan passes every frame and world gate after the solvers, without a hand edit', () => {
   const before = gates(fresh()).filter((f) => f.requirement === '4.6').length;
   const ctx = fresh();
-  const moves = solveStaging(ctx, world);
-  solveCameras(ctx, world, F as unknown as FrameRules); // as loadEpisode does
+  const solved = solvePlan(ctx, world, F as unknown as FrameRules); // as loadEpisode does
+  const label = (f: GateFinding) => (f.shot ? shotLabel(ctx.resolved.shots[f.shot - 1], f.shot - 1) : '');
   const after = gates(ctx);
   assert.ok(before > 20, `before the solver: ${before} pass-through findings`);
-  assert.ok(moves.length > 0);
-  for (const r of ['4.6', '5.1', '5.5', '5.6']) assert.deepEqual(after.filter((f) => f.requirement === r).map((f) => `${f.shot} ${f.text}`), [], `requirement ${r}`);
-  // and nothing else of the frame and world gates either (5.2, 5.3, 5.4 with the cheat to the lens, 5.7); shot 40 of the
-  // snapshot is the wide shot that was re-planned after it (the live plan passes it, `sancho gates price-argon-009/full-70s`)
-  // Open (to the coordinator, 14 Nov): the 12% head floor for establishing shots up to 1 s fails three hand-staged
-  // establishing shots of the Price plan (2 a group wide, 18 and 22 hand-placed cameras); pinned here so nothing else slips
-  const known = (f: { requirement: string; shot?: number }) => f.requirement === '5.3' && [2, 18, 22].includes(f.shot as number);
-  assert.deepEqual(after.filter((f) => f.shot !== 40 && !known(f)).map((f) => `${f.requirement} ${f.shot} ${f.text}`), []);
+  assert.ok(solved.staging.length > 0);
+  for (const r of ['4.6', '5.1', '5.5', '5.6']) assert.deepEqual(after.filter((f) => f.requirement === r).map((f) => `${label(f)} ${f.text}`), [], `requirement ${r}`);
+  // and nothing else of the frame and world gates either (5.2, 5.3, 5.4 with the cheat to the lens, 5.7), with no
+  // exception for group shots or hand cameras (coordinator, 14 Nov: shots 2, 18 and 22 were the open question); plan shot
+  // 40 of the snapshot is the wide shot that was re-planned after it (the live plan passes it)
+  assert.deepEqual(after.filter((f) => label(f) !== '40').map((f) => `${f.requirement} ${label(f)} ${f.text}`), []);
+});
+
+test('one rule for group shots and hand cameras: the hero on the key word, a dolly, else establishing and medium', () => {
+  const ctx = fresh();
+  const plan = fresh().resolved.shots;
+  const solved = solvePlan(ctx, world, F as unknown as FrameRules);
+  const shots = ctx.resolved.shots;
+  // every group shot is framed and judged by an actor on its key word (or the nearest participant with nobody on it)
+  for (const p of plan) {
+    if (!isGroupShot(p)) continue;
+    const key = keyActors(p);
+    for (const s of shots.filter((x) => x.n === plan.indexOf(p) + 1)) {
+      const k = s.part ? keyActors(s) : key;
+      if (k.length) assert.ok(k.includes(s.cam.on), `shot ${shotLabel(s, shots.indexOf(s))}: hero ${s.cam.on} is not on the key word (${k.join(', ')})`);
+    }
+  }
+  // the Price shots of the open question: 2 is a dolly of its group rig on the baker (on the key word), 18 and 22 are
+  // split into an establishing part of at most a second with the whole group and a medium part on the hero
+  const parts = (n: number) => shots.filter((s) => s.n === n);
+  assert.equal(parts(2).length, 1);
+  assert.equal(parts(2)[0].cam.on, 'Baker');
+  assert.ok(((parts(2)[0].cam.dist as number) ?? 1) < 0.95, 'shot 2 dollies in');
+  for (const n of [18, 22]) {
+    const [a, b] = parts(n);
+    assert.ok(a && b, `shot ${n} is split`);
+    assert.equal(a.part, 'a'); assert.equal(b.part, 'b');
+    assert.ok(a.establish && a.t1 - a.t0 <= 1 + 1e-9, `${n}a is establishing, at most 1 s`);
+    assert.ok(!b.establish && ['medium', 'close'].includes(b.cam.rig as string) && !b.cam.eye, `${n}b is a medium`);
+    assert.equal(a.t1, b.t0);
+    // the cut lands on a word (6.2)
+    const at = a.t1 + ctx.episode.start;
+    assert.ok(ctx.episode.words.some((w) => Math.abs(w.start - at) <= 0.15), `the cut of ${n} at ${at.toFixed(2)} s is on a word`);
+  }
+  assert.deepEqual(solved.cameras.filter((c) => c.split !== undefined).map((c) => `${c.shot}${c.part}`), ['18a', '18b', '22a', '22b']);
 });
 
 test('no body part goes under the floor on any frame', () => {

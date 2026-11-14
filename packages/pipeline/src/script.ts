@@ -11,8 +11,7 @@ import { autoplan, estimateWords, importShots, resolveEpisode, wordsFromVoiceMap
 import { scriptGates, voiceGates, similarityGates, rigFor, VOICE_RULES, type Catalogs, type RefTranscript, type FrameRules } from '@sancho/gates';
 import { loadConfig, loadPoses, loadRigs, loadWhProps, type Loaded } from './load.ts';
 import { loadAudioCatalog, loadWorldFor } from './gates.ts';
-import { solveStaging } from './staging.ts';
-import { solveCameras } from './camera.ts';
+import { solvePlan } from './solve.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const readJson = <T>(p: string): T => JSON.parse(fs.readFileSync(p, 'utf8')) as T;
@@ -115,9 +114,8 @@ export function loadScriptEpisode(id: string, cfg = loadConfig()): ScriptLoaded 
   }
   fs.writeFileSync(planPath, JSON.stringify(plan, null, 1));
   const world = loadWorldFor();
-  const staging = solveStaging(ctx, world);
-  const cameras = solveCameras(ctx, world, rules.frame as unknown as FrameRules);
-  return { ctx, planPath, plan, words, rules, root, script, staged, scriptPath, outDir, estimated, staging, cameras };
+  const { staging, cameras, heroes, anchors } = solvePlan(ctx, world, rules.frame as unknown as FrameRules);
+  return { ctx, planPath, plan, words, rules, root, script, staged, scriptPath, outDir, estimated, staging, cameras, heroes, anchors };
 }
 
 /** what the warehouse has, for the script gate 2.7 (library/warehouse/catalog.json, the engine's poses, the audio catalog) */
