@@ -23,7 +23,7 @@ npm run desktop
 ```
 Окно программы. Самотест без окна: `npm run desktop -- --selftest [--workspace ПАПКА] [--config-dir ПАПКА]`, отчёт печатается и пишется в `logs`. В дереве самотест ещё сравнивает кадры хука со снимками Studio (`tests/golden/hook-v18.json`), если данные `.cache` на месте. `npm test` запускает оболочку в этом режиме (`packages/desktop/test/shell.test.ts`); пропуск только без дисплея или без установленной оболочки, с причиной; при `SANCHO_ACCEPTANCE=1` это провал.
 
-Эталон встроенной сцены для новой цели и после намеренной правки облика рендера (SSIM к своему эталону ниже 0,98): `npm run desktop -- --selftest --write-reference`, файл `packages/desktop/selftest/scene-<цель>.png` коммитится. Эталон снят с рендера коммита 076fdc6.
+Эталон встроенной сцены для новой цели и после намеренной правки облика рендера (SSIM к своему эталону ниже 0,98): `npm run desktop -- --selftest --write-reference`, файл `packages/desktop/selftest/scene-<цель>.png` коммитится. Эталон снят с рендера main d27ee41 (после правки неона 2b9c526).
 
 ## Установщики
 
@@ -42,6 +42,8 @@ node packages/desktop/tools/dist.ts --target win-x64
 4. «Рабочая папка» → «Поставить из архива sancho-assets-…zip» (архив библиотеки с Диска), при необходимости «Импортировать из папки production».
 
 ## Проверка на Windows (Никита или Codex)
+
+Короткий лист для ПК Никиты: `docs/WINDOWS-CHECKLIST.md` (его кладём на Диск рядом с установщиком).
 
 Нужно: Windows 10 22H2 или 11, x64, видеокарта с драйвером (на ПК Никиты RTX 3060 Ti, 80 ГБ памяти), не меньше 8 ГБ на диске рабочей папки. Ничего ставить заранее не нужно.
 
@@ -63,6 +65,14 @@ node packages/desktop/tools/dist.ts --target win-x64
 
 Удаление: «Параметры» → «Приложения» → Sancho Engine. Настройки и рабочая папка при этом не удаляются.
 
+## Сравнение кадров программы и Chrome
+
+`node packages/desktop/tools/compare-hosts.ts [--app "/путь/Sancho Engine.app"]` рисует состояния хука (тот же эталон, что `tests/render-golden.test.ts`) и встроенную сцену через внешний Chrome и через скрытые окна программы, сравнивает побайтно, SSIM между хостами и SSIM каждого к снимку Studio. Отчёт `report.md` и картинки «Chrome слева, окно справа».
+
+## Проверка чистой установки на Mac
+
+`node packages/desktop/tools/check-install.ts --dmg <файл>`: ставит программу из образа в новую папку с пробелом в пути, запускает её самотест с системным PATH и без переменных SANCHO_*, снимает дерево процессов (ps), открытые файлы (lsof) и журнал запусков platform (`SANCHO_PROGRAM_LOG`). Провал, если хоть что-то запущено или открыто из дерева исходников, Homebrew, /usr/local, Python или Google Chrome. Отчёт `<образ>.install-check.txt` рядом с образом.
+
 ## Что добавить в выпуск на Диск
 
 `scripts/release.mjs` кладёт архив кода. Для программы рядом нужны:
@@ -70,4 +80,4 @@ node packages/desktop/tools/dist.ts --target win-x64
 - `Sancho-Engine-Setup-<версия>-win-x64.exe` (Windows);
 - `Sancho-Engine-<версия>-mac-arm64.dmg` (Mac);
 - `sancho-assets-<хеш>.zip` библиотеки, с которой сделан код (`packages/assets/library.lock.json`);
-- этот файл как инструкция.
+- `docs/WINDOWS-CHECKLIST.md` как лист проверки на Windows и этот файл как общая инструкция.

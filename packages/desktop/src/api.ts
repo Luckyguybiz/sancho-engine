@@ -11,6 +11,7 @@ import {
   KNOWN_SECRETS, appRoot, isPackaged, logsDir, machineProfile, profileLine, suggestedWorkspace, updateSettings, loadSettings, type SecretStore,
 } from '@sancho/platform';
 import { reportText, writeReport, type Report } from './report.ts';
+import { buildSupport, currentJob, listPlans, startBuild } from './build-job.ts';
 import { findEpisodes, importEpisodes, initWorkspace, installLibrary, workspaceState } from './workspace.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -146,9 +147,21 @@ async function desktopApi(req: Request, route: string, bridge: ShellBridge): Pro
     if (!store) return fail(503, 'хранилище ключей недоступно');
     return json(200, { deleted: store.delete(decodeURIComponent(route.slice(8))) });
   }
+  if (route === 'build' && m === 'GET') {
+    return json(200, { support: await buildSupport(), plans: ws ? listPlans(ws) : [], job: currentJob() });
+  }
+  if (route === 'build' && m === 'POST') {
+    if (!ws) return fail(409, 'сначала выбери рабочую папку');
+    const b = await body<{ plan?: string; draft?: boolean }>(req);
+    if (!b.plan || !listPlans(ws).includes(b.plan)) return fail(400, `нет такого плана в рабочей папке: ${b.plan ?? ''}`);
+    try { return json(200, await startBuild(b.plan, { draft: !!b.draft })); }
+    catch (e) { return fail(409, (e as Error).message); }
+  }
   if (route === 'open' && m === 'POST') {
     const b = await body<{ what?: string }>(req);
-    const p = b.what === 'logs' ? logsDir() : b.what === 'workspace' ? ws : b.what === 'report' ? lastReport()?.files?.text : null;
+    const job = currentJob();
+    const p = b.what === 'logs' ? logsDir() : b.what === 'workspace' ? ws : b.what === 'report' ? lastReport()?.files?.text
+      : b.what === 'release' ? (job?.result?.release ?? job?.result?.draft ?? null) : b.what === 'build-dir' ? (job?.result?.dir ?? null) : null;
     if (!p) return fail(404, 'нечего открыть');
     await bridge.openPath(p);
     return json(200, { opened: p });

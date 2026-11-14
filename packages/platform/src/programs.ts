@@ -84,9 +84,19 @@ export function hasProgram(name: Program): boolean {
 
 export interface RunOptions { cwd?: string; env?: NodeJS.ProcessEnv; input?: string | Uint8Array; timeoutMs?: number; maxBuffer?: number }
 
+/** SANCHO_PROGRAM_LOG=<file>: every program and system tool platform starts is written there as a JSON line (what,
+ *  which file, when). The install check uses it to show that the installed program starts only its bundled copies. */
+function logStart(kind: 'program' | 'system', name: string, file: string): void {
+  const log = process.env.SANCHO_PROGRAM_LOG;
+  if (!log) return;
+  try { fs.appendFileSync(log, JSON.stringify({ at: new Date().toISOString(), kind, name, path: file, pid: process.pid }) + '\n'); } catch { /* the log is a witness, never a reason to fail */ }
+}
+
 /** Run a program to the end and return its standard output; a non-zero exit throws with the tail of its errors. */
 export function runProgram(name: Program, args: string[], o: RunOptions = {}): string {
-  const r = spawnSync(programPath(name), args, { cwd: o.cwd, env: o.env ?? process.env, input: o.input, timeout: o.timeoutMs, maxBuffer: o.maxBuffer ?? 256 << 20, encoding: 'utf8', windowsHide: true });
+  const file = programPath(name);
+  logStart('program', name, file);
+  const r = spawnSync(file, args, { cwd: o.cwd, env: o.env ?? process.env, input: o.input, timeout: o.timeoutMs, maxBuffer: o.maxBuffer ?? 256 << 20, encoding: 'utf8', windowsHide: true });
   if (r.error) throw new Error(`${name}: ${r.error.message}`);
   if (r.status !== 0) throw new Error(`${name} завершился с кодом ${r.status}: ${(r.stderr ?? '').slice(-800)}`);
   return r.stdout;
@@ -94,14 +104,18 @@ export function runProgram(name: Program, args: string[], o: RunOptions = {}): s
 
 /** Run a program to the end, never throwing on its exit code: status, standard output and errors. */
 export function tryProgram(name: Program, args: string[], o: RunOptions = {}): { status: number | null; stdout: string; stderr: string } {
-  const r = spawnSync(programPath(name), args, { cwd: o.cwd, env: o.env ?? process.env, input: o.input, timeout: o.timeoutMs, maxBuffer: o.maxBuffer ?? 256 << 20, encoding: 'utf8', windowsHide: true });
+  const file = programPath(name);
+  logStart('program', name, file);
+  const r = spawnSync(file, args, { cwd: o.cwd, env: o.env ?? process.env, input: o.input, timeout: o.timeoutMs, maxBuffer: o.maxBuffer ?? 256 << 20, encoding: 'utf8', windowsHide: true });
   if (r.error) throw new Error(`${name}: ${r.error.message}`);
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
 /** Start a program with pipes (streaming encoders, long recognitions); the caller owns the process. */
 export function spawnProgram(name: Program, args: string[], o: SpawnOptions = {}): ChildProcess {
-  return spawn(programPath(name), args, { windowsHide: true, ...o });
+  const file = programPath(name);
+  logStart('program', name, file);
+  return spawn(file, args, { windowsHide: true, ...o });
 }
 
 export type SystemTool = 'vm_stat' | 'system_profiler' | 'security' | 'reg' | 'nvidia-smi' | 'git' | 'cp';
@@ -132,6 +146,7 @@ export function systemToolPath(tool: SystemTool, sys: Os = currentOs()): string 
 export function systemTool(tool: SystemTool, args: string[], o: { input?: string; timeoutMs?: number; partial?: boolean } = {}): string | null {
   const cmd = systemToolPath(tool);
   if (!cmd || !fs.existsSync(cmd)) return null;
+  logStart('system', tool, cmd);
   const r = spawnSync(cmd, args, { cwd: os.tmpdir(), encoding: 'utf8', input: o.input, timeout: o.timeoutMs ?? 15000, stdio: [o.input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'], windowsHide: true, maxBuffer: 32 << 20 });
   if (r.error) return null;
   if (r.status === 0 || (o.partial && r.stdout)) return r.stdout;

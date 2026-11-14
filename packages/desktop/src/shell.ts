@@ -4,6 +4,7 @@
 // and exits with 0 (passed) or 1.
 //
 //   Sancho Engine [--selftest] [--workspace DIR] [--config-dir DIR] [--no-golden] [--write-reference] [--show-pages]
+//   Sancho Engine --render-spec FILE   (states of a spec rendered in hidden windows, for tools/compare-hosts.ts)
 
 import { app, BrowserWindow, dialog, protocol, safeStorage, shell } from 'electron';
 import fs from 'node:fs';
@@ -25,12 +26,15 @@ const flag = (f: string) => argv.includes(f);
 const value = (f: string) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : undefined; };
 
 const selftestMode = flag('--selftest');
+// no window either: render the states of a spec file in hidden windows and quit (tools/compare-hosts.ts)
+const renderMode = value('--render-spec');
+const headless = selftestMode || !!renderMode;
 if (value('--config-dir')) process.env.SANCHO_CONFIG_DIR = path.resolve(value('--config-dir')!);
 
 app.setName('Sancho Engine');
 // Chromium's own profile (caches, GPU shader cache) lives with our settings; a self-test run gets a throwaway one so it
 // can run beside an open program
-const chromiumDir = selftestMode ? fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-shell-selftest-')) : path.join(configDir(), 'chromium');
+const chromiumDir = headless ? fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-shell-selftest-')) : path.join(configDir(), 'chromium');
 app.setPath('userData', chromiumDir);
 app.setPath('sessionData', chromiumDir);
 for (const [k, v] of [...gpuSwitches(currentOs(), { developer: true }), ...PAGE_SWITCHES]) app.commandLine.appendSwitch(k, v);
@@ -40,6 +44,13 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'sancho', privileges: { standard
 // render (encode.ts) still finds ffmpeg through SANCHO_FFMPEG until it moves to @sancho/platform: point it at the bundle
 for (const [p, env] of [['ffmpeg', 'SANCHO_FFMPEG'], ['ffprobe', 'SANCHO_FFPROBE']] as const) {
   if (!process.env[env] && hasProgram(p)) process.env[env] = locate(p).path;
+}
+
+// the asset library of the working folder for render's libraryDir() (installed programs have no .cache/libraries)
+{
+  let ws: string | undefined;
+  try { ws = value('--workspace') ?? loadSettings().workspace; } catch { ws = undefined; }
+  if (!process.env.SANCHO_LIBRARY && ws && fs.existsSync(path.join(ws, 'library', 'manifest.json'))) process.env.SANCHO_LIBRARY = path.join(ws, 'library');
 }
 
 let mainWindow: BrowserWindow | null = null;
@@ -117,14 +128,26 @@ async function selftestRun(): Promise<number> {
   return r.ok ? 0 : 1;
 }
 
-if (!selftestMode && !app.requestSingleInstanceLock()) {
+if (!headless && !app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => { if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); } });
-  app.on('window-all-closed', () => { if (!selftestMode) app.quit(); });
+  app.on('window-all-closed', () => { if (!headless) app.quit(); });
   app.whenReady().then(async () => {
     setRenderHost(windowHost({ show: flag('--show-pages') }));
     protocol.handle('sancho', appHandler(bridge));
+    if (renderMode) {
+      let code = 1;
+      try {
+        const { renderSpec } = await import('./render-spec.ts');
+        const r = await renderSpec(JSON.parse(fs.readFileSync(renderMode, 'utf8')));
+        process.stdout.write(`${r.host} ${r.browser}: ${r.frames.length} кадров\n`);
+        code = 0;
+      } catch (e) { logError('render-spec', e); }
+      fs.rmSync(chromiumDir, { recursive: true, force: true });
+      app.exit(code);
+      return;
+    }
     if (selftestMode) {
       let code = 1;
       try { code = await selftestRun(); } catch (e) { logError('selftest', e); }

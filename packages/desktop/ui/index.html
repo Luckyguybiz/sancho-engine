@@ -11,6 +11,7 @@
   <aside class="nav">
     <div class="brand"><span class="mark" aria-hidden="true"></span><span>Sancho Engine</span></div>
     <nav>
+      <button data-view="build">Сборка</button>
       <button data-view="selftest" class="on">Самотест</button>
       <button data-view="resources">Ресурсы</button>
       <button data-view="workspace">Рабочая папка</button>
@@ -47,6 +48,19 @@
       <div class="verdict" id="st-verdict" hidden></div>
       <ol class="checks" id="st-checks"></ol>
       <p class="empty" id="st-empty">Самотест ещё не запускался.</p>
+    </section>
+
+    <section id="build" class="view" hidden>
+      <header class="head"><div><h1>Сборка ролика</h1><p class="sub" id="build-support"></p></div></header>
+      <div class="card">
+        <div class="row"><span class="label">План</span><select id="build-plan"></select></div>
+        <div class="actions"><button class="primary" id="build-run">Собрать</button><button id="build-draft">Черновик</button></div>
+        <p class="hint">Сборка идёт своим рендером в скрытых окнах программы: решение плана, кадры, финиш, ворота. Одна сборка за раз.</p>
+        <p class="err" id="build-err" hidden></p>
+      </div>
+      <div class="verdict" id="build-verdict" hidden></div>
+      <ol class="checks" id="build-stages"></ol>
+      <div class="actions" id="build-open" hidden><button id="build-open-file">Открыть ролик</button><button id="build-open-dir">Папка сборки</button></div>
     </section>
 
     <section id="resources" class="view" hidden>

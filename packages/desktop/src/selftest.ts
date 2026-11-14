@@ -15,6 +15,8 @@ import {
   appRoot, buildStamp, codeVersion, currentOs, isPackaged, locate, machineProfile, profileLine, runProgram, target, tryProgram,
   vendorDir, type SecretStore,
 } from '@sancho/platform';
+import { libraryDir } from '@sancho/assets/library-dir';
+import { lockedLibrary } from '@sancho/assets/pack';
 import { ssim } from '@sancho/render/image/ssim';
 import { Encoder, countFrames } from '@sancho/render/node/encode';
 import { HeadlessRenderer } from '@sancho/render/node/headless';
@@ -255,8 +257,9 @@ interface Golden { library: string; fonts: Record<string, string>; accept: strin
 export function goldenSet(root = appRoot()): Golden | null {
   const f = path.join(root, 'tests', 'golden', 'hook-v18.json');
   if (!fs.existsSync(f)) return null;
-  const g = JSON.parse(fs.readFileSync(f, 'utf8')) as { library: string; fonts: Record<string, string>; accept?: string[]; pairs: { state: string; ref: string; min: number }[] };
-  const library = path.join(root, g.library);
+  const g = JSON.parse(fs.readFileSync(f, 'utf8')) as { fonts: Record<string, string>; accept?: string[]; pairs: { state: string; ref: string; min: number }[] };
+  // the library the code is locked to (.cache/libraries/<hash>), as tests/render-golden.test.ts takes it
+  const library = libraryDir({ root, hash: lockedLibrary() });
   const pairs = g.pairs.map((p) => ({ ...p, ref: path.join(root, p.ref) }));
   if (!pairs.every((p) => fs.existsSync(path.join(library, p.state)) && fs.existsSync(p.ref))) return null;
   return { library, fonts: g.fonts, accept: g.accept ?? [], pairs };

@@ -1,0 +1,82 @@
+// A video build started from the program: pipeline's build(plan, { backend: 'own' }) in the main process, where the
+// render host of hidden windows lives (a child Node could not reach it). One build at a time, its stages kept for the
+// screen, the final file and the gate report at the end. The Studio path is never started from here: the button
+// works only once pipeline declares the own backend (BACKENDS), contract with sancho-engine-app of 14 Nov.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { appRoot } from '@sancho/platform';
+
+export interface BuildEvent { at: string; stage: string; status: 'start' | 'done' | 'cached' | 'error'; seconds?: number; out?: string; error?: string; done?: number; total?: number }
+export interface BuildJob {
+  plan: string; state: 'running' | 'done' | 'failed'; started: string; finished?: string; events: BuildEvent[];
+  result?: { release: string | null; dir: string; draft?: string; gates?: { pass: boolean; counts: Record<string, number> } };
+  error?: string;
+}
+
+type Pipeline = { BACKENDS?: readonly string[]; build?: (id: string, o: Record<string, unknown>) => Promise<{ dir: string; release: string | null; draft?: string; gates?: { pass: boolean; counts: Record<string, number> }; log?: { stage: string; cached: boolean; seconds: number; out: string; error?: string }[] }> };
+
+let pipeline: Pipeline | null = null;
+async function loadPipeline(): Promise<Pipeline> {
+  if (pipeline) return pipeline;
+  const entry = path.join(appRoot(), 'packages', 'pipeline', 'src', 'index.ts');
+  pipeline = fs.existsSync(entry) ? (await import('@sancho/pipeline')) as unknown as Pipeline : {};
+  return pipeline;
+}
+
+/** Can the program build with its own renderer yet? */
+export async function buildSupport(load: () => Promise<Pipeline> = loadPipeline): Promise<{ ok: boolean; why: string }> {
+  const p = await load();
+  if (typeof p.build !== 'function') return { ok: false, why: 'в программе нет конвейера сборки (packages/pipeline)' };
+  if (!p.BACKENDS?.includes('own')) return { ok: false, why: 'сборка своим рендером появится, когда sancho build --backend own сядет на main (sancho-engine-app)' };
+  return { ok: true, why: 'свой рендер в скрытых окнах программы' };
+}
+
+/** Plans of the working folder: episodes/<episode>/shots/<plan>.json as "<episode>/<plan>" (pipeline ids). */
+export function listPlans(workspace: string): string[] {
+  const root = path.join(workspace, 'episodes');
+  const out: string[] = [];
+  const walk = (rel: string, depth: number) => {
+    const dir = path.join(root, rel);
+    if (!fs.existsSync(dir) || depth > 3) return;
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!e.isDirectory() || e.name.startsWith('.') || e.name.startsWith('_')) continue;
+      if (e.name === 'shots') {
+        for (const f of fs.readdirSync(path.join(dir, 'shots'))) if (f.endsWith('.json') && !f.startsWith('.')) out.push(`${rel.split(path.sep).join('/')}/${f.slice(0, -5)}`);
+      } else walk(path.join(rel, e.name), depth + 1);
+    }
+  };
+  walk('', 0);
+  return out.sort();
+}
+
+let current: BuildJob | null = null;
+
+export function currentJob(): BuildJob | null { return current; }
+
+/** Start a build; refuses while another runs (one heavy task at a time on a 16 GB Mac; the queue is pipeline's). */
+export async function startBuild(plan: string, o: { draft?: boolean } = {}, load: () => Promise<Pipeline> = loadPipeline): Promise<BuildJob> {
+  if (current?.state === 'running') throw new Error(`идёт сборка ${current.plan}: дождись её конца`);
+  const support = await buildSupport(load);
+  if (!support.ok) throw new Error(support.why);
+  const job: BuildJob = { plan, state: 'running', started: new Date().toISOString(), events: [] };
+  current = job;
+  const p = await load();
+  void (async () => {
+    try {
+      const r = await p.build!(plan, {
+        backend: 'own', draft: !!o.draft,
+        onStage: (e: Omit<BuildEvent, 'at'>) => { job.events.push({ ...e, at: new Date().toISOString() }); },
+      });
+      if (!job.events.length) for (const l of r.log ?? []) job.events.push({ at: new Date().toISOString(), stage: l.stage, status: l.error ? 'error' : l.cached ? 'cached' : 'done', seconds: l.seconds, out: l.out, error: l.error });
+      job.result = { release: r.release, dir: r.dir, draft: r.draft, gates: r.gates ? { pass: r.gates.pass, counts: r.gates.counts } : undefined };
+      job.state = 'done';
+    } catch (e) {
+      job.error = String((e as Error).message ?? e).slice(0, 2000);
+      job.state = 'failed';
+    } finally {
+      job.finished = new Date().toISOString();
+    }
+  })();
+  return job;
+}

@@ -20,6 +20,7 @@ function show(id) {
   if (id === 'resources') loadProfile();
   if (id === 'workspace') loadWorkspace();
   if (id === 'keys') loadKeys();
+  if (id === 'build') loadBuild();
 }
 
 function showError(id, e) { const p = $(id); p.textContent = e ? String(e.message || e) : ''; p.hidden = !e; }
@@ -162,7 +163,64 @@ async function loadKeys() {
   }
 }
 
+const STATUS = { start: 'идёт', done: 'готово', cached: 'из кэша', error: 'ошибка' };
+let buildTimer = null;
+
+function renderJob(job) {
+  const list = $('build-stages');
+  list.textContent = '';
+  const v = $('build-verdict');
+  $('build-open').hidden = !(job && job.result);
+  if (!job) { v.hidden = true; return; }
+  v.hidden = false;
+  if (job.state === 'running') { v.className = 'verdict run'; v.textContent = `Идёт сборка ${job.plan}…`; }
+  else if (job.state === 'failed') { v.className = 'verdict bad'; v.textContent = `Сборка ${job.plan} остановилась: ${job.error}`; }
+  else {
+    const g = job.result && job.result.gates;
+    v.className = 'verdict ' + (g && !g.pass ? 'bad' : 'ok');
+    v.textContent = `Сборка ${job.plan} готова${g ? ` · ворота ${g.pass ? 'пройдены' : 'не пройдены'}` : ''}${job.result.release ? ` · ${job.result.release}` : job.result.draft ? ` · черновик ${job.result.draft}` : ''}`;
+  }
+  // the last event of each stage
+  const last = new Map();
+  for (const e of job.events) last.set(e.stage, e);
+  for (const e of last.values()) {
+    const li = el('li', e.status === 'error' ? 'bad' : e.status === 'start' ? 'soft' : 'ok');
+    li.append(el('span', 'dot'));
+    const name = el('span', 'name', e.stage);
+    name.append(el('span', 'req', STATUS[e.status] || e.status));
+    const detail = e.error || (e.total ? `${e.done} из ${e.total}` : '') || e.out || '';
+    li.append(name, el('span', 'detail', detail), el('span', 'ms', e.seconds ? `${num(e.seconds)} с` : ''));
+    list.append(li);
+  }
+}
+
+async function loadBuild() {
+  const b = await api('build');
+  $('build-support').textContent = b.support.why.charAt(0).toUpperCase() + b.support.why.slice(1);
+  const sel = $('build-plan');
+  const keep = sel.value;
+  sel.textContent = '';
+  for (const p of b.plans) { const o = el('option', '', p); o.value = p; sel.append(o); }
+  if (keep) sel.value = keep;
+  const can = b.support.ok && b.plans.length > 0 && !(b.job && b.job.state === 'running');
+  $('build-run').disabled = !can; $('build-draft').disabled = !can;
+  if (!b.plans.length) $('build-support').textContent += ' · в рабочей папке нет планов: импортируй эпизоды';
+  renderJob(b.job);
+  clearTimeout(buildTimer);
+  if (b.job && b.job.state === 'running') buildTimer = setTimeout(() => loadBuild().catch(() => {}), 1000);
+}
+
+async function runBuild(draft) {
+  showError('build-err', null);
+  try { await api('build', { method: 'POST', body: { plan: $('build-plan').value, draft } }); await loadBuild(); }
+  catch (e) { showError('build-err', e); }
+}
+
 for (const b of document.querySelectorAll('.nav nav button')) b.onclick = () => show(b.dataset.view);
+$('build-run').onclick = () => runBuild(false);
+$('build-draft').onclick = () => runBuild(true);
+$('build-open-file').onclick = () => api('open', { method: 'POST', body: { what: 'release' } }).catch((e) => alert(e.message));
+$('build-open-dir').onclick = () => api('open', { method: 'POST', body: { what: 'build-dir' } }).catch((e) => alert(e.message));
 $('use-suggested').onclick = () => chooseWorkspace(false);
 $('pick-folder').onclick = () => chooseWorkspace(true);
 $('st-run').onclick = runSelftest;
