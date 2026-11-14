@@ -29,12 +29,15 @@ export interface SolvedVersion extends Solved { key: string; at: string; seconds
  * gets shotUnits units (a coarse try 1, a full measure 3), the episode episodeUnits shared out before the start, so the
  * solution does not depend on the machine or the order of the threads. shotMs and totalMs are the times the units are
  * calibrated to (a second a shot, twenty seconds the episode on this Mac, checked by `npm run perf`); while working they
- * are only fuses against a stall: a shot is cut at SOLVE_FUSE times its second, the episode stops taking shots at 85% of
+ * are only fuses against a stall: a shot is cut at SOLVE_FUSE times its second, the episode stops taking shots at SOLVE_EPISODE_FUSE times
  * its twenty seconds. A shot cut by a fuse is counted in the version (fuse) and in the report.
  */
 export const SOLVE_BUDGET = { shotUnits: 150, episodeUnits: 12150, shotMs: 1000, totalMs: 20000 };
 /** a shot's fuse fires at this many times its second: a stall, not a busy machine (a load of 2.8 gave 1.9 s at most) */
-export const SOLVE_FUSE = 4;
+export const SOLVE_FUSE = 20;
+/** the episode stops taking shots at this many times its seconds: a stall, not a busy machine (the director, 15 Nov: at
+ *  a load of 140 the solver hit the fuse and the gates' result changed from run to run) */
+export const SOLVE_EPISODE_FUSE = 6;
 /** the units a shot of an episode of n shots gets */
 export const unitsPerShot = (n: number) => Math.min(SOLVE_BUDGET.shotUnits, Math.floor(SOLVE_BUDGET.episodeUnits / Math.max(1, n)));
 
@@ -64,22 +67,34 @@ export function fitLayer(ctx: EvalContext, world: World, F: FrameRules, s: Resol
   const cam = s.cam as Record<string, unknown>;
   const base = Object.fromEntries(keys.map((k) => [k, cam[k]]));
   const set = (m: number) => { for (const k of keys) if (typeof base[k] === 'number') cam[k] = +((base[k] as number) * m).toFixed(4); };
-  const measure = (m: number) => { set(m); return shotFindings(ctx, s, world, F, clock).length; };
+  // the findings by kind (the requirement and the words without numbers): a share must add no kind the frame of the plan's
+  // own camera does not have, not only no more findings (the director, 15 Nov: a share that traded a head at the edge for
+  // a face under the captions passed on the count)
+  const kinds = (fs: { requirement: string; text: string }[]) => { const k = new Map<string, number>(); for (const f of fs) { const key = `${f.requirement} ${f.text.replace(/[\d.,%°]+/g, '#')}`; k.set(key, (k.get(key) ?? 0) + 1); } return k; };
+  let bareKinds: Map<string, number> | null = null;
+  const added = (k: Map<string, number>) => { let n = 0; for (const [key, c] of k) n += Math.max(0, c - (bareKinds?.get(key) ?? 0)); return n; };
+  const measure = (m: number) => { set(m); const fs = shotFindings(ctx, s, world, F, clock); last = kinds(fs); return fs.length; };
+  let last = new Map<string, number>();
   const room = () => clock.left === undefined || clock.left >= 3;
   if (!room()) { set(1); return { share: 1, findings: -1 }; }
   const full = measure(1);
   if (full === 0 || !room()) { set(1); return { share: 1, findings: full }; }
+  const fullKinds = last;
   const bare = measure(0);
-  let best = { share: 1, findings: full };
+  bareKinds = last;
+  if (added(fullKinds) === 0) { set(1); return { share: 1, findings: full }; }
+  let best = { share: 1, findings: full, added: added(fullKinds) };
   for (const m of LAYER_STEPS.slice(1)) {
     if (!room()) break;
     const f = measure(m);
-    if (f <= bare) { best = { share: m, findings: f }; break; }
-    if (f < best.findings) best = { share: m, findings: f };
+    const a = added(last);
+    if (a === 0) { best = { share: m, findings: f, added: 0 }; break; }
+    if (a < best.added || (a === best.added && f < best.findings)) best = { share: m, findings: f, added: a };
   }
+  void bare;
   set(best.share);
   cam._layer_share = best.share;
-  return best;
+  return { share: best.share, findings: best.findings };
 }
 
 /**
@@ -246,7 +261,7 @@ export async function solveEpisode(ctx: EvalContext, F: FrameRules, dir: string,
   const W = Math.max(1, Math.min(o.workers ?? os.availableParallelism() - 1, 8, todo.length));
   // the shots stop being taken at 85% of the episode's time: the threads still finish the ones under way
   const fuse = o.fuse !== false;
-  const deadline = fuse ? Date.now() + SOLVE_BUDGET.totalMs * 0.85 : Infinity;
+  const deadline = fuse ? Date.now() + SOLVE_BUDGET.totalMs * SOLVE_EPISODE_FUSE : Infinity;
   const payload = { ctx: { episode: ctx.episode, resolved: { ...ctx.resolved, shots: base }, poses: ctx.poses, rigs: ctx.rigs, frame: ctx.frame, light: ctx.light, whProps: ctx.whProps }, F, place: o.place ?? 'hub-v003', shotMs: fuse ? SOLVE_BUDGET.shotMs : Infinity, deadline, units: o.units ?? unitsPerShot(n) };
   const results: (ShotSolution | null)[] = new Array(n).fill(null);
   let next = 0, done = 0;

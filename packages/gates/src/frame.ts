@@ -2,7 +2,7 @@
 // of the caption band, head and body size, turn from the camera, neighbours covering the frame, every visible tag with real
 // text. The same measures as ShotRig R.check in Studio, computed from evaluate() without a renderer.
 import type { CFrame, Vec3, SceneState, GateFinding, ResolvedShot } from '@sancho/schema';
-import { inv, point, mul, cf, scaleRig, rigMetricsOf, keyActors, type RigMetrics, type EvalContext } from '@sancho/core';
+import { inv, point, mul, cf, scaleRig, rigMetricsOf, keyActors, maxScale, type RigMetrics, type EvalContext } from '@sancho/core';
 
 export type Box = [number, number, number, number, boolean];
 /** the outline of a price tag outside its part, studs on each side at the tag's own size (0.72 studs tall) */
@@ -39,6 +39,9 @@ export interface FrameRules {
 /** head: the bare head box (as ShotRig measured it); zone: the head with the hat and hair that follow it, for its place
  *  in the frame (5.1, 5.5) */
 export interface FrameMeasure { t: number; shot: number; who: string; head: Box; zone?: Box; tag: Box | null; tagPart?: Box | null; body: Box; headH: number; bodyH: number; turn: number; faceAway?: number; above?: number; cover: number; coverBy: string | null;
+  /** the hero is still growing to the size the shot shows it at (growth on a word, ADR 0008), or flies off on a blow
+   *  (do knocked): its small size there is the event, not a framing (the director, 15 Nov) */
+  growing?: boolean; knocked?: boolean;
   /** the other actors in the frame; key: on the shot's key word (a key hero of the frame, as the camera subject) */
   others: { who: string; head: Box; zone?: Box; tag: Box | null; body?: Box; key?: boolean }[]; texts: Record<string, string> }
 
@@ -137,7 +140,11 @@ export function measure(state: SceneState, shot: ResolvedShot, rigs: Record<stri
     others.push({ who: n, head: bareHead(n), zone: headBox(n), tag: tagBox(n), body: ob, key: onKey.has(n) });
   }
   const texts = Object.fromEntries(state.labels.filter((l) => l.visible).map((l) => [l.id.replace(/^Tag_/, ''), l.text]));
-  return { t: state.t, shot: Number(state.shot), who, head, zone, tag: tagBox(who), tagPart: tagPart(who), body, headH: head[3] - head[1], bodyH: body[3] - body[1], turn, faceAway, above, cover, coverBy, others, texts };
+  const u = state.t - shot.t0;
+  const now = state.actors.find((a) => a.id === who)?.scale ?? cast[who].scale ?? 1;
+  const growing = now < maxScale(shot, who, cast[who].scale ?? 1) - 1e-3;
+  const knocked = (shot.actors[who]?.act ?? []).some((a) => (a as { do?: string }).do === 'knocked' && ((a as { t?: number }).t ?? 0) <= u + 1e-6);
+  return { t: state.t, shot: Number(state.shot), who, head, zone, tag: tagBox(who), tagPart: tagPart(who), body, headH: head[3] - head[1], bodyH: body[3] - body[1], turn, faceAway, above, cover, coverBy, others, texts, growing, knocked };
 }
 
 /** a figure no taller than `small` of the frame is hidden when the caption band covers more than `covered` of it */
@@ -154,9 +161,10 @@ export function judge(m: FrameMeasure, shot: ResolvedShot, F: FrameRules): GateF
   // an establishing wide shot up to establish_max_s may hold the head down to establish_head_min (12%, coordinator
   // 14 Nov), every other shot to head_min (15%); a scale shot shows size, not a face
   const minHead = shot.establish && shot.t1 - shot.t0 <= F.establish_max_s ? (F.establish_head_min ?? 0.12) : F.head_min;
-  if (!shot.scale_shot && m.headH < minHead - 0.005)
+  const smallIsEvent = m.growing || m.knocked;
+  if (!shot.scale_shot && !smallIsEvent && m.headH < minHead - 0.005)
     add('5.3', `мелко: голова ${Math.round(m.headH * 100)}% < ${Math.round(minHead * 100)}%`);
-  if (F.body_min && !shot.establish && m.bodyH < F.body_min - 0.005) add('5.2', `герой мелко: ${Math.round(m.bodyH * 100)}% высоты кадра < ${Math.round(F.body_min * 100)}%`);
+  if (F.body_min && !shot.establish && !smallIsEvent && m.bodyH < F.body_min - 0.005) add('5.2', `герой мелко: ${Math.round(m.bodyH * 100)}% высоты кадра < ${Math.round(F.body_min * 100)}%`);
   const outside = (b: Box, name: string) => {
     const o: string[] = [];
     if (b[1] < z.top) o.push('сверху');
@@ -173,7 +181,7 @@ export function judge(m: FrameMeasure, shot: ResolvedShot, F: FrameRules): GateF
   }
   // a key hero of the frame besides the camera subject (on the key word: the tiny one at the giant's feet, granny-loud
   // probe 0-2.5 s): the caption band covers neither the face nor, for a small figure, most of the figure
-  if (cb && m.body[4]) {
+  if (cb && m.body[4] && !m.growing) {
     const h = m.body[3] - m.body[1], under = Math.max(0, Math.min(m.body[3], cb[1]) - Math.max(m.body[1], cb[0]));
     if (h > 0 && h <= CAPTION_FIGURE.small && under / h > CAPTION_FIGURE.covered) add('5.5', `фигура героя под титром (${Math.round((under / h) * 100)}%)`);
   }

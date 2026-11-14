@@ -3,6 +3,8 @@
 import type { Rules } from '@sancho/core';
 
 export const ENGINE_RULES = {
+  // a giant or a tiny one shown in the last 8 s has its scale established: its close-up needs no reference (4.5)
+  scale_memory: 8,
   camera: {
     // B13 (coordinator, 14 Nov): the motion layer over any base camera, the director's explicit cameras too
     over_explicit: true,
@@ -15,6 +17,9 @@ export const ENGINE_RULES = {
       quiet: '^(whisper\\w*|quiet\\w*|soft\\w*|silent\\w*|silence|hush\\w*|gentl\\w*|calm\\w*|asleep|sleep\\w*)$',
       quietShare: 0.3,
       strong: 0.8,
+      // the director's pace of a shot (granny-loud plan, 15 Nov: 39 events, 56 calm shots) wins over the guess
+      eventShare: 1,
+      calmShare: 0.35,
     },
   },
 } as const;
@@ -22,5 +27,5 @@ export const ENGINE_RULES = {
 /** the project's rules with the engine's own on top */
 export function withEngineRules(R: Rules): Rules {
   const E = ENGINE_RULES.camera;
-  return { ...R, camera: { ...R.camera, ...E, place_whip: { ...E.place_whip, dirs: [...E.place_whip.dirs] }, energy: { ...E.energy, emo: { ...E.energy.emo } } } };
+  return { ...R, scale_memory: ENGINE_RULES.scale_memory, camera: { ...R.camera, ...E, place_whip: { ...E.place_whip, dirs: [...E.place_whip.dirs] }, energy: { ...E.energy, emo: { ...E.energy.emo } } } };
 }

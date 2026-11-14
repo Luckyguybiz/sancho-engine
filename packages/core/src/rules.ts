@@ -18,7 +18,9 @@ export interface Rules {
     /** the strength of the layer by the phrase (coordinator, 14 Nov: sharp on an event and the key word, calm on a quiet
      *  phrase): a share per emotion of the key word, and a quiet phrase (its words match `quiet`) takes `quiet` at most.
      *  The orbit, sweep and pan take the share, the push half of it, the punch cut the share when it is under strong */
-    energy?: { emo: Record<string, number>; quiet: string; quietShare: number; strong: number } };
+    energy?: { emo: Record<string, number>; quiet: string; quietShare: number; strong: number;
+      /** the director's pace of the shot (shot.pace 'event' or 'calm') wins over the emotion and the words */
+      eventShare?: number; calmShare?: number } };
   emo: Record<string, EmoRule>;
   words: { re: string; emo: string }[];
   scale: Record<string, { re: string; rig: string; dist?: number } | string>;
@@ -58,6 +60,10 @@ export function applyRules(ep: Episode, R: Rules): string[] {
   const wordRules = R.words.map((r) => ({ re: re(r.re), emo: r.emo }));
   const notes: string[] = [];
   let prevAt: number[] | null = null;
+  // the engine's memory of scale (R.scale_memory seconds): a giant or a tiny one shown in a shot of the last seconds has
+  // its scale established, so a close-up of it needs no reference of ordinary size (gate 4.5)
+  const scaleMem = typeof R.scale_memory === 'number' ? (R.scale_memory as number) : 0;
+  const shownAt = new Map<string, number>();
   let nMoves = 0;
   ep.shots.forEach((s: ShotSpec, i: number) => {
     const idx: number[] = [];
@@ -142,7 +148,10 @@ export function applyRules(ep: Episode, R: Rules): string[] {
         const added: string[] = [];
         const en = R.camera.energy;
         let share = en ? (en.emo[emo] ?? 1) : 1;
-        if (en && text.some((t) => re(en.quiet, 'i').test(t))) share = Math.min(share, en.quietShare);
+        const pace = (s as { pace?: string }).pace;
+        if (en && pace === 'event') share = en.eventShare ?? 1;
+        else if (en && pace === 'calm') share = Math.min(share, en.calmShare ?? en.quietShare);
+        else if (en && text.some((t) => re(en.quiet, 'i').test(t))) share = Math.min(share, en.quietShare);
         energyShare = share;
         if (share !== 1) note.push(`energy ${share}`);
         if (!has(c, 'push') && c.move === undefined) { c.push = pyRound((nMoves % R.camera.pull_every === 0 ? -R.camera.push * 0.7 : R.camera.push) * (0.5 + share / 2), 4); added.push(`push ${sgn(c.push as number, 2)}`); }
@@ -217,6 +226,13 @@ export function applyRules(ep: Episode, R: Rules): string[] {
     (s as Record<string, unknown>)._flash = flash;
     if (flash) note.push('flash');
     prevAt = at;
+    if (scaleMem > 0) {
+      const now = words[s.w]?.start ?? 0;
+      const scaled = Object.keys(s.actors).filter((a) => (ep.cast[a]?.scale ?? 1) !== 1);
+      const known = scaled.filter((a) => shownAt.has(a) && now - (shownAt.get(a) as number) <= scaleMem);
+      if (known.length) (s as Record<string, unknown>)._scale_known = known;
+      for (const a of scaled) shownAt.set(a, now);
+    }
     notes.push(note.join(', '));
   });
   return notes;
