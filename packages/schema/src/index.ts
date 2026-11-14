@@ -6,6 +6,7 @@ export * from './geometry.ts';
 export * from './episode.ts';
 export * from './scene-state.ts';
 export * from './records.ts';
+export * from './publish.ts';
 
 export const SCHEMA_VERSION = 1;
 export * from './corridors.ts';

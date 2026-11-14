@@ -1,0 +1,9 @@
+{
+  "name": "@sancho/publish",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The publish schedule: findings of the live schedule, slots for new videos, plans that refuse a stale schedule; no network",
+  "exports": { ".": "./src/index.ts", "./*": "./src/*.ts" },
+  "dependencies": { "@sancho/schema": "0.1.0" }
+}
