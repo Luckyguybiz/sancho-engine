@@ -56,6 +56,23 @@ const r4 = (x: number) => Math.round(x * 1e4) / 1e4;
  * by -at; a punch or a shake that falls in the other part is dropped from that part. `n` and `part` name both parts by
  * the plan's shot number.
  */
+/**
+ * A punch cut too close to the shot's own cut is a second cut a few frames after it (v9: 2b cut at 2.10 s and punched at
+ * 2.16 s, the video counted both): a punch cut that starts sooner than `edge` after the shot starts, or 0.15 s before it
+ * ends, gives way to the shot's second punch when that one is clear, else goes; a second punch closer than 0.35 s to
+ * the first goes. The engine's rules set cam.punch_edge (the Studio parity has none).
+ */
+export function clearPunchEdges(c: ResolvedShot['cam'], dur: number, edge = (c.punch_edge as number | undefined) ?? 0): void {
+  if (!(edge > 0) || !c.punch_cut || c.punch_t === undefined) return;
+  const ok = (t: number) => t >= edge && t <= dur - 0.15;
+  const drop2 = () => { delete c.punch2_t; delete c.punch2_w; delete c.punch2; };
+  if (!ok(c.punch_t)) {
+    if (c.punch2_t !== undefined && ok(c.punch2_t as number)) { c.punch_t = c.punch2_t as number; c.punch_w = c.punch2_w as number; drop2(); }
+    else { delete c.punch; delete c.punch_t; delete c.punch_w; delete c.punch_cut; delete c.punch_az; delete c.punch_dx; delete c.punch_side; drop2(); return; }
+  }
+  if (c.punch2_t !== undefined && (!ok(c.punch2_t as number) || (c.punch2_t as number) < c.punch_t + 0.35)) drop2();
+}
+
 export function splitShot(s: ResolvedShot, at: number, n: number): [ResolvedShot, ResolvedShot] {
   const a = structuredClone(s), b = structuredClone(s);
   a.t1 = r4(s.t0 + at); b.t0 = r4(s.t0 + at);
@@ -74,6 +91,7 @@ export function splitShot(s: ResolvedShot, at: number, n: number): [ResolvedShot
   };
   drop(a.cam, (t) => t < at);
   drop(b.cam, (t) => t >= 0);
+  clearPunchEdges(a.cam, a.t1 - a.t0); clearPunchEdges(b.cam, b.t1 - b.t0);
   // the second part starts on a cut, not on a whip
   delete b.cam.whip_deg; delete b.cam.whip_dur; delete b.cam.whip_dir;
   return [a, b];

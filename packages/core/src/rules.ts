@@ -32,11 +32,15 @@ export interface Rules {
     hold?: number;
     /** the slowest turn of the layer's sweep, frame widths a second: below it the video reads the picture as frozen */
     turn_min?: number;
+    /** the hold of a calm shot (pace calm), when it differs */
+    hold_calm?: number;
     /** the shortest shot of the opening that cuts twice, seconds */
     punch2_min?: number;
     /** the least share of the punch cut's sideways jump (punch_az, punch_dx) a soft phrase keeps: its zoom softens, the
      *  jump stays big enough for the video to see (1: always whole) */
-    punch_soft_min?: number };
+    punch_soft_min?: number;
+    /** a punch cut this close to the shot's start is a second cut a few frames after it: it gives way (hero.ts clearPunchEdges) */
+    punch_edge?: number };
   emo: Record<string, EmoRule>;
   words: { re: string; emo: string }[];
   scale: Record<string, { re: string; rig: string; dist?: number } | string>;
@@ -185,7 +189,8 @@ export function applyRules(ep: Episode, R: Rules): string[] {
         }
         if (added.length) note.push(`cam ${added.join(' ')}`);
         // move, then hold: the layer's path ends before the shot does (the plan's own ease and hold stay)
-        if (R.camera.hold && !has(c, 'hold') && !has(c, 'ease')) { c.hold = R.camera.hold; c.ease = 'out'; }
+        // a calm shot holds longer (a pause the video measures as heroes standing, at least 0.3 s)
+        if (R.camera.hold && !has(c, 'hold') && !has(c, 'ease')) { c.hold = pace === 'calm' ? (R.camera.hold_calm ?? R.camera.hold) : R.camera.hold; c.ease = 'out'; }
         layerKeys.push(...['push', 'orbit', 'pan', 'sweep'].filter((k) => added.some((a) => a.startsWith(k)) || (k === 'pan' && has(c, 'pan') && !planKeys.has('pan'))));
       }
     } else if (!MOVE_KEYS.some((k) => has(c, k))) {
@@ -220,6 +225,7 @@ export function applyRules(ep: Episode, R: Rules): string[] {
       if (!still && cuts && truthy(c.punch) && !has(c, 'punch_cut') && R.camera.punch_cut) {
         if (!has(c, 'punch_w')) c.punch_w = key;
         c.punch_cut = true;
+        if (R.camera.punch_edge && !has(c, 'punch_edge')) c.punch_edge = R.camera.punch_edge;
         const softJump = Math.max(soft, R.camera.punch_soft_min ?? 0);
         if (!has(c, 'punch_az')) c.punch_az = pyRound((R.camera.punch_az ?? 9) * (i % 2 ? 1 : -1) * softJump, 2);
         if (!has(c, 'punch_dx')) c.punch_dx = pyRound((R.camera.punch_dx ?? 0) * (i % 2 ? 1 : -1) * softJump, 4);

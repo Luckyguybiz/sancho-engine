@@ -4,6 +4,7 @@
 import type { Episode, Resolved, ResolvedShot } from '@sancho/schema';
 import { applyRules, type Rules } from './rules.ts';
 import { pyRound, wordTime } from './words.ts';
+import { clearPunchEdges } from './hero.ts';
 
 const PHYSICAL_KEYS = ['move', 'lift', 'tip', 'turn', 'cycle'];
 const has = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
@@ -63,6 +64,7 @@ export function resolveEpisode(input: Episode, R: Rules): Resolved {
     const c = s.cam;
     if (has(c, 'punch_w')) c.punch_t = inner({ w: c.punch_w }, s);
     if (has(c, 'punch2_w')) c.punch2_t = inner({ w: c.punch2_w as number }, s);
+    clearPunchEdges(c, s.t1 - s.t0);
     if (has(c, 'shake_w')) c.shake_t = inner({ w: c.shake_w, dt: c.shake_dt ?? 0 }, s);
     if (!has(s.actors, c.on)) errors.push(`shot w${s.w}: camera subject ${c.on} is not in the shot`);
     if (!has(c, 'rig') && !has(c, 'eye')) errors.push(`shot w${s.w}: camera needs rig or eye/look`);

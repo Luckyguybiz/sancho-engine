@@ -656,7 +656,8 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
   // the floor of a calm turn (rules turn_min, frame widths a second): the layer's sweep turns at least that fast through
   // the shot, whatever share of the layer fitLayer kept (a turn under about 7% of the width a second reads as frozen)
   const turnMin = (c.turn_min as number | undefined) ?? 0;
-  if (turnMin > 0 && hold > 0 && sweepAmt !== 0) sweepAmt = Math.sign(sweepAmt) * Math.max(Math.abs(sweepAmt), turnMin * dur);
+  const moveDur = dur * (1 - hold);
+  if (turnMin > 0 && hold > 0 && sweepAmt !== 0) sweepAmt = Math.sign(sweepAmt) * Math.max(Math.abs(sweepAmt), turnMin * moveDur);
   /** the camera of the shot at move phase mm (0 start, 1 end), before the punch, whip and shake */
   /** mm moves the lens (orbit, dolly, rise, zoom: what makes parallax), mr turns it (pan, tilt, sweep): a hold stops the
    *  move and lets the turn run on, so the picture never freezes while the scene holds still (coordinator 15 Nov) */
@@ -869,12 +870,12 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     const lowest = Math.min(moved(eye, look, fov, 0)[0][1], moved(eye, look, fov, 1)[0][1]);
     if (lowest < floor0) eye = add(eye, [0, floor0 - lowest, 0]);
   }
-  // when the travel holds, the turn eases with it but never slows under turn_min: the eased path and an even one mixed so
-  // that its last speed is the floor (a turn has no parallax, the heroes stay still on the video, and the picture never
-  // freezes; v9 crept on at 8% of the turn and froze 23% of the picture, an even turn through the whole shot put heads of
-  // the event shots 1a, 4a, 4b, 6b out of the zone 7 more times)
-  const even = turnMin > 0 && hold > 0 && sweepAmt !== 0 ? clamp((turnMin * dur) / Math.abs(sweepAmt), 0, 1) : 0;
-  const mr = even > 0 ? m * (1 - even) + even * clamp(u / dur, 0, 1) : m;
+  // the turn eases with the travel but never slows under turn_min before the hold: the eased path and an even one mixed
+  // so that its speed at the hold is the floor; in the hold the camera stands (v9 eased both to a stop and froze 23% of
+  // the picture; v10 turned on through the hold, froze 1%, but media saw the heroes never still: a turning lens over the
+  // sharp ground leaves more than its still threshold after the camera is taken out)
+  const even = turnMin > 0 && hold > 0 && sweepAmt !== 0 ? clamp((turnMin * moveDur) / Math.abs(sweepAmt), 0, 1) : 0;
+  const mr = even > 0 ? m * (1 - even) + even * clamp(u / moveDur, 0, 1) : m;
   [eye, look, fov] = moved(eye, look, fov, m, mr);
   if (c.punch && c.punch_t !== undefined && u >= c.punch_t) {
     if (c.punch_cut) {
@@ -919,8 +920,13 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
   // a hit on the word, not a tremor (coordinator 15 Nov: a shake longer than 0.2 s reads as a trembling camera, gate 6.2);
   // the Studio parity keeps shots.py's 0.35 s
   const SHAKE_S = ctx.compat ? 0.35 : 0.2;
+  // a shake or a shout's jolt on the word of a punch cut starts a tenth of a second after the cut: the frames around the
+  // cut stay calm, so the video sees the cut as a jump (refkit: its neighbours under half of it; v10 lost 7 of 23)
+  const PUNCH_CLEAR = ctx.compat ? 0 : 0.1;
+  const cutsAt = c.punch && c.punch_cut ? [c.punch_t, c.punch2_t as number | undefined].filter((x): x is number => x !== undefined) : [];
+  const afterPunch = (b: number) => { for (const p of cutsAt) if (b >= p - 0.05 && b < p + PUNCH_CLEAR) return p + PUNCH_CLEAR; return b; };
   if (c.shake) {
-    const su = u - (c.shake_t ?? 0);
+    const su = u - afterPunch(c.shake_t ?? 0);
     if (su >= 0 && su < SHAKE_S) {
       const e = (1 - su / SHAKE_S) * c.shake * k;
       eye = add(eye, [Math.sin(su * 91) * e, Math.cos(su * 77) * e, Math.sin(su * 63) * e * 0.5]);
@@ -932,7 +938,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
   for (const a of bodyActions(s.actors[subj]?.act, dur, shotWords)) {
     if (a.do !== 'shout' || u < a.t || u > a.t + a.dur) continue;
     for (const b of a.beats) {
-      const su = u - b;
+      const su = u - afterPunch(b);
       if (su < 0 || su >= SHAKE_S) continue;
       const e = 0.12 * k * beatPulse(su + 0.08);
       eye = add(eye, [Math.sin(su * 91 + b) * e, Math.cos(su * 77 + b) * e, Math.sin(su * 63 + b) * e * 0.5]);

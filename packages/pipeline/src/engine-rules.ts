@@ -11,9 +11,12 @@ export const ENGINE_RULES = {
     // the punch cuts: dense in the first 19 s (two a shot longer than a second), on events after them
     punch_hook: 19,
     punch_rest: 0.9,
-    // the camera moves on the first 85% of a shot and holds the rest: the picture has pauses (Gneef stands 6-30%; 35% gave
-    // 22% frozen on the video against 13% at most, and the fast way before the hold hid the punch cuts from the measure)
-    hold: 0.15,
+    // the camera moves, then holds: an event shot the last 10%, a calm one the last 25% (a pause media measures as the
+    // heroes standing, at least 0.3 s). Before the hold the turn never slows under turn_min (v9 eased to a stop and froze
+    // 23%; v10 turned on through the hold, froze 1% and media never saw the heroes still); estimated on 1-12: frozen
+    // 9.8%, stands of 0.3 s and more 2.4% of the time
+    hold: 0.1,
+    hold_calm: 0.25,
     // more turn than travel (coordinator 15 Nov, draft v5: the heroes' motion on the video 1.81 against 0.65-1.25 came
     // from the parallax of the orbit and the dolly around close heroes; a sweep turns the lens and adds none): estimated on
     // granny-loud 1-12, the picture's motion 10.8 (video about 1.11), the smooth camera kept
@@ -31,6 +34,8 @@ export const ENGINE_RULES = {
     punch_dx: 0.1,
     punch_az: 5,
     punch_soft_min: 1,
+    // a punch cut closer than this to the shot's own cut is a double cut (v9: 2b at 2.10 and 2.16 s): it gives way
+    punch_edge: 0.25,
     // the whip on a place change (a short turn of the lens into the new place, as Gneef cuts between places)
     place_whip: { deg: 14, dur: 0.18, dirs: ['left', 'right'] },
     // the strength of the motion by the phrase (coordinator, 14 Nov: the probe of granny-loud 1-12 orbited fast on
