@@ -36,3 +36,23 @@ test('regions, downscale and side by side keep sizes', () => {
   const s = sideBySide(a, a, 4);
   assert.equal(s.width, 84); assert.equal(s.height, 30);
 });
+
+test('acceptance SSIM at 135 x 240: brick phase does not count, a moved silhouette does', async () => {
+  const { acceptanceSsim, ssim: full } = await import('../src/image/ssim.ts');
+  const W = 1080, H = 1920;
+  const make = (phase: number, boxX: number) => {
+    const data = new Uint8Array(W * H * 3);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const brick = (Math.floor((x + phase) / 6) + Math.floor(y / 3)) % 2 ? 150 : 110; // fine pattern, 6 px bricks
+      const inBox = x > boxX && x < boxX + 300 && y > 700 && y < 1400;
+      const v = inBox ? 30 : brick;
+      data.set([v, v, v], (y * W + x) * 3);
+    }
+    return { width: W, height: H, channels: 3, data };
+  };
+  const a = make(0, 300), shifted = make(3, 300), moved = make(0, 520);
+  assert.equal(acceptanceSsim(a, a), 1);
+  assert.ok(full(a, shifted).ssim < 0.5, 'полный кадр видит фазу узора');
+  assert.ok(acceptanceSsim(a, shifted) > 0.95, `фаза узора на 135x240: ${acceptanceSsim(a, shifted)}`);
+  assert.ok(acceptanceSsim(a, moved) < 0.9, `сдвиг силуэта: ${acceptanceSsim(a, moved)}`);
+});

@@ -6,12 +6,12 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { decodePng, toRgb } from '@sancho/assets/png';
-import { ssim } from '../image/ssim.ts';
+import { ACCEPT_SSIM, acceptanceSsim, ssim } from '../image/ssim.ts';
 import { launch } from './chrome.ts';
 import { ffmpegPath } from './platform.ts';
 import { startServer } from './server.ts';
 
-export interface ShotRow { id: string; frame: number; ssim: number; studio: string; own: string }
+export interface ShotRow { id: string; frame: number; ssim: number; small: number; studio: string; own: string }
 
 function frameAt(video: string, n: number, out: string): void {
   execFileSync(ffmpegPath(), ['-v', 'error', '-y', '-i', video, '-vf', `select=eq(n\\,${n})`, '-frames:v', '1', out]);
@@ -24,16 +24,17 @@ export async function compareVideos(o: { studio: string; own: string; shots: { i
     const n = Math.floor((s.start + s.end - 1) / 2);
     const a = path.join(o.out, `studio-${s.id}.png`), b = path.join(o.out, `own-${s.id}.png`);
     frameAt(o.studio, n, a); frameAt(o.own, n, b);
-    const v = ssim(toRgb(decodePng(fs.readFileSync(a))), toRgb(decodePng(fs.readFileSync(b)))).ssim;
-    rows.push({ id: s.id, frame: n, ssim: v, studio: path.basename(a), own: path.basename(b) });
+    const A = toRgb(decodePng(fs.readFileSync(a))), B = toRgb(decodePng(fs.readFileSync(b)));
+    rows.push({ id: s.id, frame: n, ssim: ssim(A, B).ssim, small: acceptanceSsim(A, B), studio: path.basename(a), own: path.basename(b) });
   }
   const mean = rows.reduce((x, r) => x + r.ssim, 0) / rows.length;
+  const pass = rows.filter((r) => r.small >= ACCEPT_SSIM).length;
   const num = (x: number) => x.toFixed(3).replace('.', ',');
-  const cell = (r: ShotRow) => `<div class="c"><img src="/f/${r.studio}"><img src="/f/${r.own}"><div class="t">план ${Number(r.id) + 1} · кадр ${r.frame} · SSIM ${num(r.ssim)}</div></div>`;
+  const cell = (r: ShotRow) => `<div class="c"><img src="/f/${r.studio}"><img src="/f/${r.own}"><div class="t">план ${Number(r.id) + 1} · кадр ${r.frame}<br><b style="color:${r.small >= ACCEPT_SSIM ? '#1a7f37' : '#b42318'}">135×240 ${num(r.small)}</b> · полный ${num(r.ssim)}</div></div>`;
   const html = `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#fff;font:15px -apple-system,Arial,sans-serif;color:#111}
     .w{padding:20px;width:${Math.min(rows.length, 9) * 188}px}h1{font-size:20px;margin:0 0 4px}p{margin:0 0 14px;color:#555}
     .g{display:flex;flex-wrap:wrap;gap:8px}.c{width:180px}img{width:180px;height:320px;display:block;object-fit:cover}img+img{margin-top:2px}.t{font-size:12px;color:#333;margin-top:4px}</style></head>
-    <body><div class="w"><h1>${o.title}</h1><p>Сверху Studio, снизу свой рендер без Studio. Средний кадр каждого плана. Средний SSIM ${num(mean)}, планов ${rows.length}.</p><div class="g">${rows.map(cell).join('')}</div></div></body></html>`;
+    <body><div class="w"><h1>${o.title}</h1><p>Сверху Studio, снизу свой рендер без Studio. Средний кадр каждого плана. Приёмка: SSIM яркости на 135×240 со слабым размытием не ниже ${num(ACCEPT_SSIM)}, прошло ${pass} из ${rows.length}. Полный SSIM для слежения, средний ${num(mean)}.</p><div class="g">${rows.map(cell).join('')}</div></div></body></html>`;
   fs.writeFileSync(path.join(o.out, 'sheet.html'), html);
   const server = await startServer({ library: o.out, extra: { '/f/': o.out, '/s/': o.out } });
   const page = await launch({ width: 1800, height: 900 });
@@ -55,5 +56,5 @@ if (import.meta.main) {
   const arg = (n: string, d?: string) => { const i = process.argv.indexOf(n); return i >= 0 ? process.argv[i + 1] : d ?? (() => { throw new Error('нужен ' + n); })(); };
   const shots = JSON.parse(fs.readFileSync(arg('--shots'), 'utf8')) as { id: string; start: number; end: number }[];
   const rows = await compareVideos({ studio: arg('--studio'), own: arg('--own'), shots, out: arg('--out'), title: arg('--title', 'Studio и свой рендер по планам') });
-  for (const r of rows) console.log(r.id, r.frame, r.ssim.toFixed(4));
+  for (const r of rows) console.log(r.id, r.frame, 'полный', r.ssim.toFixed(4), '135x240', r.small.toFixed(4), r.small >= ACCEPT_SSIM ? 'да' : 'нет');
 }

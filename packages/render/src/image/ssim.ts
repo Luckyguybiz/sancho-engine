@@ -79,6 +79,34 @@ export function downscale(img: Image, f: number): Image {
   return { width: w, height: h, channels: ch, data: out };
 }
 
+/** Separable Gaussian blur of an image (sigma in pixels, kernel of 3 sigma each side), edges clamped. */
+export function blurImage(img: Image, sigma: number): Image {
+  const r = Math.max(1, Math.ceil(sigma * 3)), k: number[] = [];
+  for (let i = -r; i <= r; i++) k.push(Math.exp(-(i * i) / (2 * sigma * sigma)));
+  const sum = k.reduce((a, b) => a + b, 0), w = img.width, h = img.height, ch = img.channels;
+  const tmp = new Float32Array(w * h * ch), out = new Uint8Array(w * h * ch);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let c = 0; c < ch; c++) {
+    let s = 0;
+    for (let i = -r; i <= r; i++) s += k[i + r] * img.data[(y * w + Math.min(w - 1, Math.max(0, x + i))) * ch + c];
+    tmp[(y * w + x) * ch + c] = s / sum;
+  }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let c = 0; c < ch; c++) {
+    let s = 0;
+    for (let i = -r; i <= r; i++) s += k[i + r] * tmp[(Math.min(h - 1, Math.max(0, y + i)) * w + x) * ch + c];
+    out[(y * w + x) * ch + c] = Math.round(s / sum);
+  }
+  return { width: w, height: h, channels: ch, data: out };
+}
+
+/** Acceptance of a render plan against Studio (coordinator, 14 November 2026): both frames down to 135 x 240 (1/8 of
+ *  1080 x 1920), a light blur, SSIM of luma; at this size the phase of bricks and planks does not count, staging,
+ *  light and silhouettes do. A plan passes at 0.90. */
+export const ACCEPT_SSIM = 0.9;
+export function acceptanceSsim(a: Image, b: Image): number {
+  const f = Math.max(1, Math.round(a.width / 135));
+  return ssim(blurImage(downscale(a, f), 0.8), blurImage(downscale(b, f), 0.8)).ssim;
+}
+
 /** Side by side with a gap; both images must have the same height. */
 export function sideBySide(a: Image, b: Image, gap = 24, bg = 255): Image {
   const h = Math.max(a.height, b.height), w = a.width + gap + b.width;
