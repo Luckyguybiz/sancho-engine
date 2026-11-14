@@ -164,6 +164,8 @@ async function loadKeys() {
 }
 
 const STATUS = { start: 'идёт', progress: 'идёт', done: 'готово', cached: 'из кэша', error: 'ошибка' };
+// pipeline's stages by their ids; a stage it adds later shows by its id until it gets a name here
+const STAGES = { solve: 'Решение планов', path: 'Путь камеры до рендера', picture: 'Кадры', finish: 'Финиш: голос, музыка, титры', asr: 'Распознавание речи', accept: 'Приёмка против образца', gates: 'Ворота', prune: 'Уборка старых сборок' };
 let buildTimer = null;
 
 function renderJob(job) {
@@ -187,7 +189,7 @@ function renderJob(job) {
   for (const e of last.values()) {
     const li = el('li', e.status === 'error' ? 'bad' : e.status === 'start' || e.status === 'progress' ? 'soft' : 'ok');
     li.append(el('span', 'dot'));
-    const name = el('span', 'name', e.stage);
+    const name = el('span', 'name', STAGES[e.stage] || e.stage);
     name.append(el('span', 'req', STATUS[e.status] || e.status));
     const detail = e.error || (e.total ? `кадр ${e.done} из ${e.total}` : '') || [e.out, e.note].filter(Boolean).join(' · ');
     li.append(name, el('span', 'detail', detail), el('span', 'ms', e.seconds ? `${num(e.seconds)} с` : ''));
