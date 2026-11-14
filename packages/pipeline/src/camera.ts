@@ -58,9 +58,11 @@ function score(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, w
   const states: ReturnType<typeof evaluate>[] = [];
   // the clock is looked at between the samples too: a try under way when the shot's time runs out is dropped
   for (const t of times) { if (late(clock)) return cap; states.push(evaluate(ctx, t)); }
+  if (late(clock)) return cap;
   const err = (fs: GateFinding[]) => fs.filter((f) => f.severity === 'error' && f.requirement !== '4.6').length;
   let n = 0, groupOut = false;
   for (const st of states) {
+    if (late(clock)) return cap;
     const m = measure(st, s, ctx.rigs, ctx.episode.cast);
     n += err(judge(m, s, F));
     if (wholeGroup && !groupOut) for (const b of [m.head, ...m.others.map((o) => o.head)]) if (!b[4] || b[0] < 0 || b[2] > 1 || b[1] < 0 || b[3] > 1) groupOut = true;
@@ -90,7 +92,8 @@ const dollied = (c: Cam, f: number): Cam => {
 /** a hand camera dollies along its line of sight; the first step that passes, else the step with the fewest findings */
 function dolly(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, wholeGroup: boolean, clock: Clock): number {
   const cam0 = s.cam;
-  let best = { f: 1, n: score(ctx, s, world, F, wholeGroup) };
+  if (late(clock)) return Infinity;
+  let best = { f: 1, n: score(ctx, s, world, F, wholeGroup, Infinity, false, clock) };
   if (best.n) for (const f of DOLLY) {
     if (late(clock)) break;
     s.cam = dollied(cam0, f);
@@ -109,8 +112,9 @@ function dolly(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, w
  */
 function search(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, rigs: string[], o: { group: boolean; wholeGroup: boolean }, clock: Clock): number {
   const cam0 = { ...s.cam };
-  const base = score(ctx, s, world, F, o.wholeGroup);
-  if (!base) return 0;
+  if (late(clock)) return Infinity;
+  const base = score(ctx, s, world, F, o.wholeGroup, Infinity, false, clock);
+  if (!base) return late(clock) ? Infinity : 0; // a measure cut by the clock counts nothing, it does not pass
   interface P { rig: string; daz: number; dist: number; up: number; sw: number; ok: number }
   const make = (p: P): Cam => ({ ...cam0, rig: p.rig, az: ((cam0.az as number) ?? 0) + p.daz, dist: +(((cam0.dist as number) ?? 1) * p.dist).toFixed(3), up: ((cam0.up as number) ?? 0) + p.up,
     orbit: cam0.orbit === undefined ? undefined : (cam0.orbit as number) * p.ok, sweep: cam0.sweep === undefined ? undefined : +((cam0.sweep as number) * p.sw).toFixed(3) }) as Cam;
@@ -181,9 +185,10 @@ const rigCam = (c: Cam, rig: string, on: string, group: boolean): Cam => {
 };
 
 /** the shot's own camera on each hero in turn (a hand camera dollied, a rig searched); the first that passes wins */
-function onHeroes(ctx: EvalContext, s: ResolvedShot, heroes: string[], world: World, F: FrameRules, make: (on: string) => Cam, solve: () => number): { n: number; cam: Cam } {
+function onHeroes(ctx: EvalContext, s: ResolvedShot, heroes: string[], world: World, F: FrameRules, make: (on: string) => Cam, solve: () => number, clock: Clock = NO_LIMIT): { n: number; cam: Cam } {
   let best: { n: number; cam: Cam } | null = null;
   for (const h of heroes) {
+    if (best && late(clock)) break;
     s.cam = make(h);
     const n = solve();
     if (!best || n < best.n) best = { n, cam: s.cam };
@@ -211,12 +216,12 @@ function trySplit(ctx: EvalContext, si: number, plan: Cam, world: World, F: Fram
     // first (a hand camera dollied, a rig searched), then a group rig on the hero
     const a0 = A.cam, heroesA = heroesNow(ctx, A);
     let nA = onHeroes(ctx, A, heroesA, world, F, (h) => ({ ...a0, on: h, ...(a0.eye ? {} : { group: true }) }) as Cam,
-      () => (A.cam.eye ? dolly(ctx, A, world, F, true, clock) : search(ctx, A, world, F, [...new Set([A.cam.rig as string, 'wide', 'medium'])], { group: true, wholeGroup: true }, clock))).n;
-    if (nA && a0.eye) nA = onHeroes(ctx, A, heroesA, world, F, (h) => rigCam(a0, 'wide', h, true), () => search(ctx, A, world, F, ['wide', 'medium'], { group: true, wholeGroup: true }, clock)).n;
+      () => (A.cam.eye ? dolly(ctx, A, world, F, true, clock) : search(ctx, A, world, F, [...new Set([A.cam.rig as string, 'wide', 'medium'])], { group: true, wholeGroup: true }, clock)), clock).n;
+    if (nA && a0.eye) nA = onHeroes(ctx, A, heroesA, world, F, (h) => rigCam(a0, 'wide', h, true), () => search(ctx, A, world, F, ['wide', 'medium'], { group: true, wholeGroup: true }, clock), clock).n;
     if (nA === 0) {
       // the medium part: a medium on its hero (the actor on the key word when it falls here, else the nearest)
       const b0 = B.cam;
-      const nB = onHeroes(ctx, B, heroesNow(ctx, B), world, F, (h) => rigCam(b0, 'medium', h, false), () => search(ctx, B, world, F, ['medium', 'close'], { group: false, wholeGroup: false }, clock)).n;
+      const nB = onHeroes(ctx, B, heroesNow(ctx, B), world, F, (h) => rigCam(b0, 'medium', h, false), () => search(ctx, B, world, F, ['medium', 'close'], { group: false, wholeGroup: false }, clock), clock).n;
       if (nB === 0) return [choiceOf(A, plan, before, 0, { split: at }), choiceOf(B, plan, before, 0, { split: at })];
     }
     shots.splice(si, 2, orig);
@@ -245,7 +250,7 @@ export function solveCameras(ctx: EvalContext, world: World, F: FrameRules, only
     if (s.cam.rig_locked && !s.cam.eye) { report?.(s.n as number, before); continue; } // a rig the plan locked stays
     // the plan's own camera on each hero: a hand camera dollies along its line, a rig searches around the hero
     const own = onHeroes(ctx, s, heroes, world, F, (h) => ({ ...plan, on: h }) as Cam,
-      () => (s.cam.eye ? dolly(ctx, s, world, F, false, clock) : search(ctx, s, world, F, rigsFor(ctx, s.cam, s, faceUp), { group, wholeGroup: false }, clock)));
+      () => (s.cam.eye ? dolly(ctx, s, world, F, false, clock) : search(ctx, s, world, F, rigsFor(ctx, s.cam, s, faceUp), { group, wholeGroup: false }, clock)), clock);
     if (own.n === 0) { out.push(choiceOf(s, plan, before, 0)); report?.(s.n as number, 0); continue; }
     // the dolly cannot keep the hero big and the group inside: split into an establishing and a medium part
     if (group && !late(clock)) {
@@ -256,12 +261,14 @@ export function solveCameras(ctx: EvalContext, world: World, F: FrameRules, only
     let best = own;
     if (plan.eye && !late(clock)) {
       const rigs = group && s.establish ? ['wide', 'medium', 'close', 'face'] : ['medium', 'close', 'face'];
-      const r = onHeroes(ctx, s, heroes, world, F, (h) => rigCam(plan, rigs[0], h, false), () => search(ctx, s, world, F, rigs, { group: false, wholeGroup: false }, clock));
+      const r = onHeroes(ctx, s, heroes, world, F, (h) => rigCam(plan, rigs[0], h, false), () => search(ctx, s, world, F, rigs, { group: false, wholeGroup: false }, clock), clock);
       if (r.n < best.n) best = r;
     }
+    // a search the clock cut before it measured anything keeps the count measured before it
+    const kept = Number.isFinite(best.n) ? best.n : before;
     s.cam = best.cam;
-    if (JSON.stringify(s.cam) !== JSON.stringify(plan)) out.push(choiceOf(s, plan, before, best.n));
-    report?.(s.n as number, best.n);
+    if (JSON.stringify(s.cam) !== JSON.stringify(plan)) out.push(choiceOf(s, plan, before, kept));
+    report?.(s.n as number, kept);
   }
   return out;
 }
