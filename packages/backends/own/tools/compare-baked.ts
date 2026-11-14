@@ -2,7 +2,7 @@
 // frame n and the own render of baked frame n (exactly the state Studio was given), SSIM full size and at 135 x 240
 // (the acceptance, 0.90), one sheet. Default frames: the middle of every shot of the episode in the build folder.
 //
-//   node packages/backends/own/tools/compare-baked.ts BUILD_DIR OUT_DIR [--frames 120,980] [--shots 1,12,40] [--lib DIR] [--title ...]
+//   node packages/backends/own/tools/compare-baked.ts BUILD_DIR OUT_DIR [--frames 120,980] [--shots 1,12,40] [--lib DIR] [--title ...] [--tune JSON]
 //
 // BUILD_DIR holds baked-<key>.json, picture-<key>.mp4 and reference/episode.json (cast and solved shots). Missing assets
 // are drawn as preview stand-ins and listed, so a gap shows on the sheet instead of stopping it.
@@ -34,7 +34,7 @@ if (!frames.length) throw new Error('нет кадров для сверки: н
 fs.mkdirSync(out, { recursive: true });
 // the Studio frames in one pass over the recording
 framesAt(picture, frames.map((f) => f.n), frames.map((f) => path.join(out, `studio-${f.n}.png`)));
-const r = await HeadlessRenderer.start({ library: opt('--lib') ? path.resolve(opt('--lib')!) : requireLibrary(), hide: baked.header.hide, mode: 'preview', fonts: { SanchoBlack: 'fonts/Montserrat-Black.ttf', SanchoBold: 'fonts/Montserrat-Bold.ttf' } });
+const r = await HeadlessRenderer.start({ tune: JSON.parse(opt('--tune') ?? '{}'), library: opt('--lib') ? path.resolve(opt('--lib')!) : requireLibrary(), hide: baked.header.hide, mode: 'preview', fonts: { SanchoBlack: 'fonts/Montserrat-Black.ttf', SanchoBold: 'fonts/Montserrat-Bold.ttf' } });
 const rows: ShotRow[] = [];
 const gaps: Record<string, string[]> = {};
 try {

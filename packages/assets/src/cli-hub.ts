@@ -24,10 +24,10 @@ for (const c of h.chunks) w(`zones/${safeId(c.id, 'зоны')}.json`, c);
 for (const [id, ls] of Object.entries(h.lights)) w(`zones/${safeId(id, 'зоны')}.lights.json`, ls);
 safeId(prefix, 'префикса');
 w(`zones/index-${prefix}.json`, h.index, true);
-// measured fields (fit-sky.ts) survive a new export of the place
+// measured fields (fit-sky.ts: skyGradient, sunDisc) survive a new export of the place
 const lf = inside(out, `lighting/${prefix}.json`);
 const old = fs.existsSync(lf) ? JSON.parse(fs.readFileSync(lf, 'utf8')) : {};
-w(`lighting/${prefix}.json`, { ...h.lighting, ...(old.skyGradient ? { skyGradient: old.skyGradient } : {}) }, true);
+w(`lighting/${prefix}.json`, { ...h.lighting, ...(old.skyGradient ? { skyGradient: old.skyGradient } : {}), ...(old.sunDisc ? { sunDisc: old.sunDisc } : {}) }, true);
 for (const c of h.characters) w(`characters/${safeId(c.id, 'персонажа')}.json`, c, true);
 w('faces.json', h.faces, true);
 for (const p of h.props) w(`props/${safeId(p.id, 'пропса')}.json`, p);

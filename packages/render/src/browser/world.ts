@@ -3,7 +3,7 @@
 // One World renders one SceneState at a time; nothing here reads the clock or random state.
 
 import * as THREE from 'three/webgpu';
-import { Fn, asin, cameraPosition, clamp, dot, float, mix, mrt, output, pass, positionWorld, renderOutput, sRGBTransferOETF, texture, uniform, vec2, vec3, vec4 } from 'three/tsl';
+import { Fn, acos, asin, cameraPosition, clamp, dot, float, mix, mrt, output, pass, positionWorld, renderOutput, smoothstep, sRGBTransferOETF, texture, uniform, vec2, vec3, vec4 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { mul as mulCF, toMatrix, type CFrame } from '@sancho/assets/cframe';
@@ -31,6 +31,8 @@ export interface Tune {
   samples: number;      // MSAA samples of the scene pass (1: none; MSAA resolve under GPU load differed by a level at edges, B10)
   /** antialiasing of the finished frame: fxaa (a pure shader on the graded picture, same bytes every run) or none */
   aa: 'fxaa' | 'none';
+  /** brightness of Neon parts over their colour (above the bloom threshold they glow) */
+  neon: number;
   ccOrder: 'tint-first' | 'tint-last';
   maxLights: number;    // nearest place lights drawn per frame
   materialDetail: number; // strength of the captured material colour maps (0 off, 1 full)
@@ -43,7 +45,7 @@ export interface Tune {
  *  of sancho-engine-app, then coordinate descent on mean SSIM (packages/render/src/node/calibrate.ts). */
 export const DEFAULT_TUNE: Tune = {
   sun: 1.55, hemi: 1.3, ambient: 0.7, env: 0.6, bg: 0.62, exposure: 2, toneMapping: 'neutral', bloomScale: 0.6, fog: 0.0022,
-  shadowRadius: 60, shadowMap: 4096, samples: 1, aa: 'fxaa', ccOrder: 'tint-first', maxLights: 16, localLight: 2, materialDetail: 1, materialTile: 1, debug: '',
+  shadowRadius: 60, shadowMap: 4096, samples: 1, aa: 'fxaa', neon: 0.85, ccOrder: 'tint-first', maxLights: 16, localLight: 2, materialDetail: 1, materialTile: 1, debug: '',
 };
 
 const SRGB = THREE.SRGBColorSpace;
@@ -361,7 +363,7 @@ export class World {
       const mat = makeMaterial({ material: p0.material, transparency: Math.round(p0.transparency * 20) / 20, map, detail, side: p0.shape === 'mesh' ? THREE.DoubleSide : THREE.FrontSide, vertexColors: !!geo.getAttribute('color') });
       if (mat.userData.neon) {
         const basic = new THREE.MeshBasicNodeMaterial();
-        basic.color = new THREE.Color(1.6, 1.6, 1.6);
+        basic.color = new THREE.Color(this.tune.neon, this.tune.neon, this.tune.neon);
         basic.toneMapped = true;
         basic.name = 'Neon';
         const im = new THREE.InstancedMesh(geo, basic, list.length);
@@ -632,9 +634,11 @@ export class World {
     this.u.exposure.value = 0.725 * (t.toneMapping === 'roblox' ? t.exposure : 1) * Math.pow(2, L.exposure);
     // sky and atmosphere
     this.envDiffuse = L.envDiffuse;
-    const grad = (L as LightState & { skyGradient?: number[][] }).skyGradient
-      ?? (this.placeLight?.sky?.up === L.sky?.up ? (this.placeLight as LightState & { skyGradient?: number[][] } | null)?.skyGradient : undefined);
-    this.setSkyGradient(this.tune.debug === 'skymask' ? undefined : grad);
+    type Measured = LightState & { skyGradient?: number[][]; sunDisc?: SunDisc };
+    const same = this.placeLight?.sky?.up === L.sky?.up ? (this.placeLight as Measured | null) : null;
+    const grad = (L as Measured).skyGradient ?? same?.skyGradient;
+    const disc = (L as Measured).sunDisc ?? same?.sunDisc;
+    this.setSkyGradient(this.tune.debug === 'skymask' ? undefined : grad, disc ? { ...disc, dir: L.sunDirection } : undefined);
     if (this.dome) this.dome.position.copy(this.camera.position);
     if (this.scene.environment) this.scene.environmentIntensity = L.envDiffuse * t.env;
     const sky = L.sky;
@@ -698,8 +702,8 @@ export class World {
   private domeKey = '';
 
   /** Sky measured from Studio frames: colour by view elevation (degrees), already graded; drawn as a dome on 'final'. */
-  private setSkyGradient(g: number[][] | undefined): void {
-    const key = g ? JSON.stringify(g) : '';
+  private setSkyGradient(g: number[][] | undefined, sun?: SunDisc & { dir: readonly number[] }): void {
+    const key = g ? JSON.stringify([g, sun ?? null]) : '';
     if (key === this.domeKey) return;
     this.domeKey = key;
     if (this.dome) { this.scene.remove(this.dome); this.dome.geometry.dispose(); (this.dome.material as THREE.Material).dispose(); this.dome = null; }
@@ -721,8 +725,15 @@ export class World {
     const dir = positionWorld.sub(cameraPosition).normalize();
     const elev = asin(clamp(dir.y, float(-1), float(1))).mul(180 / Math.PI);
     const uvx = clamp(elev.sub(lo).div(hi - lo), float(0), float(1));
-    const col = texture(tex, vec2(uvx, float(0.5)));
-    m.mrtNode = mrt({ output: vec4(0, 0, 0, 1), unlit: vec4(0), final: vec4(col.rgb, 1) });
+    let col = texture(tex, vec2(uvx, float(0.5))).rgb;
+    if (sun) {
+      // the sun as Studio draws it (measured on the granny-loud draft): a flat disc, its colour finished, a soft edge
+      const sd = new THREE.Vector3(...(sun.dir as [number, number, number])).normalize();
+      const deg = acos(clamp(dot(dir, vec3(sd.x, sd.y, sd.z)), float(-1), float(1))).mul(180 / Math.PI);
+      const t = smoothstep(float(sun.radius + sun.edge / 2), float(sun.radius - sun.edge / 2), deg);
+      col = mix(col, vec3(sun.color[0] / 255, sun.color[1] / 255, sun.color[2] / 255), t) as unknown as typeof col;
+    }
+    m.mrtNode = mrt({ output: vec4(0, 0, 0, 1), unlit: vec4(0), final: vec4(col, 1) });
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(4000, 48, 24), m);
     this.dome.frustumCulled = false;
     this.dome.renderOrder = -1000;
@@ -845,6 +856,9 @@ function drawnSize(p: PartRecord): [number, number, number] {
   if (p.shape === 'ball') { const d = Math.min(sx, sy, sz); sx = sy = sz = d; }
   return [sx, sy, sz];
 }
+
+/** The sun disc of a lighting preset, measured from Studio frames: radius and soft edge in degrees, finished colour. */
+export interface SunDisc { radius: number; edge: number; color: number[] }
 
 /** Preview mark along the bottom of the frame: a dark band with the count of missing assets (software 2D canvas). */
 function markPreview(px: Uint8Array, w: number, h: number, n: number): void {

@@ -19,19 +19,31 @@ export function elevation(state: SceneState, x: number, y: number, w: number, h:
   return (Math.asin(Math.max(-1, Math.min(1, wy / n))) * 180) / Math.PI;
 }
 
-export async function fitSky(o: { lib: string; pairs: { state: string; ref: string }[]; step?: number; minPixels?: number; accept?: string[] }): Promise<number[][]> {
+/** Angle in degrees between the view ray through pixel (x, y) and a world direction. */
+export function angleTo(state: SceneState, x: number, y: number, w: number, h: number, dir: readonly number[]): number {
+  const c = state.camera.cf, t = Math.tan((state.camera.fovY * Math.PI) / 360), a = w / h;
+  const dx = ((x + 0.5) / w * 2 - 1) * t * a, dy = (1 - (y + 0.5) / h * 2) * t, dz = -1;
+  const v = [c[3] * dx + c[4] * dy + c[5] * dz, c[6] * dx + c[7] * dy + c[8] * dz, c[9] * dx + c[10] * dy + c[11] * dz];
+  const n = Math.hypot(v[0], v[1], v[2]) * Math.hypot(dir[0], dir[1], dir[2]);
+  return (Math.acos(Math.max(-1, Math.min(1, (v[0] * dir[0] + v[1] * dir[1] + v[2] * dir[2]) / n))) * 180) / Math.PI;
+}
+
+/** pairs: a state (path inside the library, or absolute) and the Studio frame of it. sun: leave the pixels within
+ *  sunAvoid degrees of the sun out of the gradient (the disc is drawn on its own). */
+export async function fitSky(o: { lib: string; pairs: { state: string; ref: string }[]; step?: number; minPixels?: number; accept?: string[]; hide?: string[]; sun?: number[]; sunAvoid?: number }): Promise<number[][]> {
   const step = o.step ?? 0.5;
   const bins = new Map<number, number[][]>();
-  const r = await HeadlessRenderer.start({ library: o.lib, tune: { debug: 'skymask' }, accept: o.accept });
+  const r = await HeadlessRenderer.start({ library: o.lib, tune: { debug: 'skymask' }, accept: o.accept, hide: o.hide, mode: 'preview' });
   try {
     for (const p of o.pairs) {
-      const state = JSON.parse(fs.readFileSync(path.join(o.lib, p.state), 'utf8')) as SceneState;
+      const state = JSON.parse(fs.readFileSync(path.isAbsolute(p.state) ? p.state : path.join(o.lib, p.state), 'utf8')) as SceneState;
       const f = await r.render(state);
       const ref = toRgb(decodePng(fs.readFileSync(p.ref)));
       for (let y = 0; y < f.height; y += 2) for (let x = 0; x < f.width; x += 2) {
         const i = (y * f.width + x) * 4;
         // inside the sky only (not on its antialiased border with geometry)
         if (f.rgba[i] < 250 || (x > 2 && f.rgba[i - 8] < 250) || (y > 2 && f.rgba[i - 8 * f.width] < 250)) continue;
+        if (o.sun && angleTo(state, x, y, f.width, f.height, o.sun) < (o.sunAvoid ?? 14)) continue;
         const e = Math.round(elevation(state, x, y, f.width, f.height) / step) * step;
         const j = (y * ref.width + x) * 3;
         const list = bins.get(e) ?? [];
