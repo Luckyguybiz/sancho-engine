@@ -28,7 +28,9 @@ export interface Rules {
     /** after the opening a shot cuts on its key word only at this energy and over (an event: anger, fear, power) */
     punch_rest?: number;
     /** the share at the end of a shot the layer's camera holds still (it eases out of its path before) */
-    hold?: number };
+    hold?: number;
+    /** the shortest shot of the opening that cuts twice, seconds */
+    punch2_min?: number };
   emo: Record<string, EmoRule>;
   words: { re: string; emo: string }[];
   scale: Record<string, { re: string; rig: string; dist?: number } | string>;
@@ -212,7 +214,7 @@ export function applyRules(ep: Episode, R: Rules): string[] {
         if (!has(c, 'punch_dx')) c.punch_dx = pyRound((R.camera.punch_dx ?? 0) * (i % 2 ? 1 : -1) * soft, 4);
         note.push('punch cut');
         // a second cut in the opening: the shot's next stressed word, clear of the key word and of the shot's edges
-        if (R.camera.punch_hook !== undefined && inHook && shotEnd - shotStart > 0.8 && !has(c, 'punch2_w')) {
+        if (R.camera.punch_hook !== undefined && inHook && shotEnd - shotStart > (R.camera.punch2_min ?? 0.8) && !has(c, 'punch2_w')) {
           const kt0 = words[key].start;
           const free = idx.filter((k) => k !== key && Math.abs(words[k].start - kt0) >= 0.35 && words[k].start >= shotStart + 0.2 && words[k].start <= shotEnd - 0.2);
           const stressed = free.filter((k) => acc?.test(cleanWord(words[k].word)));
