@@ -25,7 +25,7 @@ const vm = JSON.parse(fs.readFileSync(path.resolve(base, plan.voice_map), 'utf8'
 const words = vm.lines.flatMap((l) => l.words).filter((w) => w.start >= start - 1e-6 && w.start < end).map((w) => ({ word: w.word, start: w.start - start, end: w.end - start }));
 const solvedFile = opt('solved');
 const flashes = solvedFile
-  ? (JSON.parse(fs.readFileSync(path.resolve(solvedFile), 'utf8')).shots as { t0: number; _flash?: boolean }[]).filter((s) => s._flash && s.t0 >= start && s.t0 < end).map((s) => s.t0 - start)
+  ? (JSON.parse(fs.readFileSync(path.resolve(solvedFile), 'utf8')).shots as { t0: number; _flash?: boolean }[]).filter((s) => s._flash && s.t0 >= start && Math.round((s.t0 - start) * fps) < frames).map((s) => s.t0 - start) // a flash on a frame the picture has
   : [];
 const root = path.resolve(base, '../../../..'); // production/<scripts>/<slug>/engine -> project root
 const sfxFile = opt('sfx') ?? (plan.sfx_cues ? path.resolve(base, plan.sfx_cues) : null);
