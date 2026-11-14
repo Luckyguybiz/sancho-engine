@@ -1,0 +1,95 @@
+// ADR 0008 · motion inside a shot. Growth: the size changes on the actor's word with a pop, by steps, the camera frames
+// on the largest size of the shot (the hero grows into the frame), the tag and a held prop grow with the hero.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ease, evaluate, growKeys, growthAt, growthMax, importShots, popEase, resolveEpisode, type PoseLibrary, type RigMetrics, type Rules, type ShotsJson } from '../src/index.ts';
+import type { Word } from '@sancho/schema';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const FX = path.join(HERE, 'fixtures');
+const read = (p: string) => JSON.parse(fs.readFileSync(p, 'utf8'));
+
+test('pop: past the new size by about a tenth, then on it', () => {
+  assert.ok(Math.abs(popEase(0)) < 1e-12);
+  assert.ok(Math.abs(popEase(1) - 1) < 1e-12);
+  const peak = Math.max(...Array.from({ length: 101 }, (_, i) => popEase(i / 100)));
+  assert.ok(peak > 1.08 && peak < 1.12, `перелёт ${peak.toFixed(3)}`);
+});
+
+test('growth by steps: each key from the size its moment has, before the first key the start size', () => {
+  const keys = [{ t: 1, grow: 1.5 }, { t: 2, grow: 2.2 }, { t: 3, grow: 3, ease: 'smooth' }];
+  assert.equal(growthAt(0.5, 1, keys, ease), 1);
+  assert.ok(Math.abs(growthAt(1.6, 1, keys, ease) - 1.5) < 1e-9, 'первая ступень дошла');
+  assert.ok(growthAt(1.25, 1, keys, ease) > 1.5, 'поп: перелёт над ступенью');
+  assert.ok(Math.abs(growthAt(2.6, 1, keys, ease) - 2.2) < 1e-9);
+  assert.ok(Math.abs(growthAt(9, 1, keys, ease) - 3) < 1e-9);
+  // smooth has no overshoot
+  for (let u = 3; u < 3.5; u += 0.01) assert.ok(growthAt(u, 1, keys, ease) <= 3 + 1e-9);
+  // a key that comes while the one before is under way takes over from where that one is
+  const fast = [{ t: 0, grow: 2, dur: 1, ease: 'linear' }, { t: 0.5, grow: 1, dur: 1, ease: 'linear' }];
+  assert.ok(Math.abs(growthAt(0.5, 1, fast, ease) - 1.5) < 1e-9);
+  assert.ok(Math.abs(growthAt(1, 1, fast, ease) - 1.25) < 1e-9);
+  assert.equal(growthMax(1, keys), 3);
+  assert.equal(growthMax(0.5, []), 0.5);
+});
+
+test('growth keys come from the actions that carry grow, in time order', () => {
+  const k = growKeys({ grow: 0.5, act: [{ t: 2, grow: 3 }, { t: 1, pose: 'x' } as never, { t: 1, grow: 2, dur: 0.3, ease: 'out' }] });
+  assert.deepEqual(k, { g0: 0.5, keys: [{ t: 1, grow: 2, dur: 0.3, ease: 'out' }, { t: 2, grow: 3 }] });
+  assert.deepEqual(growKeys(undefined), { g0: 1, keys: [] });
+});
+
+// the v18 hook plan with its rules, shot 1, own engine (not ShotRig compat)
+function context(grow?: { g0?: number; keys?: { t: number; grow: number }[] }) {
+  const plan = read(path.join(FX, 'price-argon-009--probe-15s-v7.json'));
+  const poses: PoseLibrary = read(path.join(FX, 'lib', 'poses-2026-11-13.json'));
+  const rigs: Record<string, RigMetrics> = read(path.join(HERE, '../../backends/studio/data/rigs-hub-v003.json')).actors;
+  const words: Word[] = plan.words.map((w: Word, i: number) => ({ i, word: w.word, start: w.start, end: w.end }));
+  const ep = importShots(plan.plan as ShotsJson, words, 'growth-test');
+  const R = plan.rules as Rules;
+  const resolved = resolveEpisode(ep, R);
+  // the longest shot: the growth (0.45 s and the pop) ends well inside it
+  const s = [...resolved.shots].sort((x, y) => (y.t1 - y.t0) - (x.t1 - x.t0))[0];
+  const hero = s.cam.on;
+  if (grow) {
+    const a = s.actors[hero] as { grow?: number; act?: unknown[] };
+    if (grow.g0 !== undefined) a.grow = grow.g0;
+    a.act = [...(a.act ?? []), ...(grow.keys ?? [])];
+  }
+  const F = R.frame;
+  return { ctx: { episode: ep, resolved, poses, rigs, frame: { top: F.safe.top, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min } }, shot: s, hero };
+}
+
+test('an actor grows on its word: the drawn size follows, the camera stays on the largest size, tag and effects follow', () => {
+  const plain = context();
+  const { ctx, shot, hero } = context({ keys: [{ t: 0.2, grow: 2 }] });
+  const big = context({ g0: 2 });
+  const t = (u: number) => shot.t0 + u;
+  const actor = (st: ReturnType<typeof evaluate>) => st.actors.find((a) => a.id === hero)!;
+  const height = (st: ReturnType<typeof evaluate>) => { const p = actor(st).parts!; return p.Head![1] - Math.min(p['Left Leg']![1], p['Right Leg']![1]); };
+  const cast = plain.ctx.episode.cast[hero].scale ?? 1;
+  // before the word: the cast size and the same body as without growth
+  const before = evaluate(ctx, t(0.1)), plain0 = evaluate(plain.ctx, t(0.1));
+  assert.equal(actor(before).scale, cast);
+  assert.ok(Math.abs(height(before) - height(plain0)) < 1e-9, 'до слова тело то же');
+  // after the pop: twice the size, the body twice as tall over its feet
+  const after = evaluate(ctx, t(0.2 + 0.6));
+  assert.ok(Math.abs(actor(after).scale - 2 * cast) < 1e-9, `размер ${actor(after).scale}`);
+  assert.ok(Math.abs(height(after) / height(evaluate(plain.ctx, t(0.8))) - 2) < 0.02, 'вдвое выше');
+  // the camera of the growing shot is the camera of the hero at its largest size, at every moment of the shot
+  for (const u of [0.05, 0.3, 0.8]) {
+    const a = evaluate(ctx, t(u)).camera.cf, b = evaluate(big.ctx, t(u)).camera.cf;
+    assert.ok(Math.max(...a.map((x, i) => Math.abs(x - b[i]))) < 1e-9, `камера на ${u} с как у большого героя`);
+  }
+  // the tag grows with the hero
+  const tag = (st: ReturnType<typeof evaluate>) => st.labels.find((l) => l.id === `Tag_${hero}`);
+  if (tag(before) && tag(after)) assert.ok(Math.abs(tag(after)!.size[1] / tag(before)!.size[1] - 2) < 0.02, 'табличка вдвое');
+});
+
+test('plans without grow are evaluated exactly as before', () => {
+  const a = context(), b = context({ g0: 1, keys: [] });
+  for (const u of [0.1, 0.5, 1]) assert.deepEqual(evaluate(a.ctx, a.shot.t0 + u), evaluate(b.ctx, b.shot.t0 + u));
+});

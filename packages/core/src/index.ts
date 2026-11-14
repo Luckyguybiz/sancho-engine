@@ -8,3 +8,4 @@ export * from './evaluate.ts';
 export * from './autoplan.ts';
 export * from './hero.ts';
 export * from './compose.ts';
+export * from './motion.ts';

@@ -4,6 +4,7 @@
 // part effects (cash, flash, dust, fire, poof, sparkles). Pure: everything it needs comes in as arguments.
 import type { CFrame, Vec3, RGB, Episode, Resolved, ResolvedShot, SceneState, ActorState, PropState, LabelState, FxState, LightState, PartRecord, R6Joint, R6Part } from '@sancho/schema';
 import { add, sub, scale, dot, cross, len, unit, UP, cf, at, mul, chain, inv, point, position, rotation, angles, rad, deg, lookAt, fromAxisAngle, vector } from './cframe.ts';
+import { ease, growKeys, growthAt, growthMax } from './motion.ts';
 
 // ---------------------------------------------------------------- inputs
 
@@ -44,13 +45,6 @@ type FullPose = Record<(typeof JOINTS)[number], Joint3>;
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 const lua = (x: unknown) => x !== undefined && x !== null && x !== false;
 
-export function ease(u: number, kind?: string): number {
-  u = clamp(u, 0, 1);
-  if (kind === 'snap') return 1 - (1 - clamp(u * 2.5, 0, 1)) ** 3;
-  if (kind === 'linear') return u;
-  if (kind === 'out') return 1 - (1 - u) ** 3;
-  return u * u * (3 - 2 * u);
-}
 function mix(a: Pose, b: Pose, w: number): FullPose {
   const out = {} as FullPose;
   for (const j of JOINTS) {
@@ -369,11 +363,16 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
   };
   const sat = s.at;
   const rigs: Record<string, ScaledRig> = {};
+  // an actor that grows in this shot (ADR 0008): the rig here is at the largest size of the shot, which the camera and
+  // the tag framing use; the body is drawn at the size of the moment
+  const growthOf = (name: string) => growKeys(s.actors[name] as Parameters<typeof growKeys>[0]);
   const rigOf = (name: string): ScaledRig => {
     if (rigs[name]) return rigs[name];
     const c = ep.cast[name];
-    return (rigs[name] = scaleRig(rigMetricsOf(ctx.rigs, ep.cast, name), c.scale ?? 1));
+    const g = growthOf(name);
+    return (rigs[name] = scaleRig(rigMetricsOf(ctx.rigs, ep.cast, name), (c.scale ?? 1) * growthMax(g.g0, g.keys)));
   };
+  const grown: Record<string, number> = {}, camBodies: Record<string, Body> = {};
 
   // actors
   const facing: Record<string, CFrame> = {};
@@ -386,7 +385,11 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       actors.push({ id: name, character: c.role ?? name, outfit: String(c.outfit ?? 1), root: cf(0, -600, 0), scale: c.scale ?? 1, joints: {}, face: 'calm', visible: false });
       continue;
     }
-    const rig = rigOf(name);
+    const rigCam = rigOf(name);
+    const gk = growthOf(name), gNow = gk.keys.length || gk.g0 !== 1 ? growthAt(u, gk.g0, gk.keys, ease) : 1;
+    const gMax = growthMax(gk.g0, gk.keys);
+    const rig = gNow === gMax ? rigCam : scaleRig(rigMetricsOf(ctx.rigs, ep.cast, name), (c.scale ?? 1) * gNow);
+    grown[name] = (c.scale ?? 1) * gNow;
     let pose: Pose = poseOf(spec.pose);
     let face = spec.face;
     let tag: string | null | undefined = (spec as { tag?: string }).tag;
@@ -475,8 +478,9 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       if (low < groundY - 0.02 * rig.k) body = applyPose(rig, pose, mul(cf(0, groundY - low, 0), placeCF));
     }
     bodies[name] = body; placed[name] = placeCF; tagText[name] = tag ?? null; faces[name] = face;
+    if (rig !== rigCam) camBodies[name] = applyPose(rigCam, pose, placeCF);
     facing[name] = chain(cf(p[0], y + lift, p[2]), angles(0, rad(yaw), 0)); // without the tip: where the actor faces on the ground
-    actors.push({ id: name, character: c.role ?? name, outfit: String(c.outfit ?? 1), root: body.torso, scale: c.scale ?? 1, joints: body.joints,
+    actors.push({ id: name, character: c.role ?? name, outfit: String(c.outfit ?? 1), root: body.torso, scale: grown[name], joints: body.joints,
       face: face ?? 'calm', visible: true, parts: body.parts });
   }
   const headPos = (n: string) => position(bodies[n].parts.Head);
@@ -496,7 +500,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       if (W) {
         // WH.prop: scaled with the actor, its pivot past the fingertips along the arm and a little in front of the palm
         const arm = bodies[name].parts[`${pr.hand ?? 'Right'} Arm` as R6Part];
-        const k = (ep.cast[name].scale ?? 1) * ((pr.scale as number) ?? 1);
+        const k = (grown[name] ?? ep.cast[name].scale ?? 1) * ((pr.scale as number) ?? 1);
         let pcf = mul(arm, cf(0, -(1 * k + W.box_size[1] * k * 0.42), -0.2 * k));
         if (W.grip) pcf = mul(pcf, cf(-W.grip[0] * k, -W.grip[1] * k, -W.grip[2] * k));
         props.push({ id: `${name}${i + 1}${pr.kind}`, asset: `wh:${pr.kind}`, cf: pcf, scale: k, visible: true });
@@ -508,7 +512,9 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     });
   }
 
-  // camera
+  // camera: framed on the largest size of a growing actor (its camera body), the real bodies come back after it
+  const realBodies: Record<string, Body> = {};
+  for (const [n, cb] of Object.entries(camBodies)) { realBodies[n] = bodies[n]; bodies[n] = cb; }
   const c = s.cam;
   const subj = c.on;
   const k = bodies[subj].headSizeY / 1.2;
@@ -858,6 +864,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
   const floor = (sat[1] ?? 0) + 0.3 * k;
   if (eye[1] < floor) eye = [eye[0], floor, eye[2]];
   const camCF = mul(lookAt(eye, look), angles(0, 0, rad(roll)));
+  Object.assign(bodies, realBodies);
 
   // price tags: a board over the head, turned to the camera around Y only
   const labels: LabelState[] = [];

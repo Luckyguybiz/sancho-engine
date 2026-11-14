@@ -24,12 +24,14 @@ export interface CastEntry {
   base?: string;
 }
 
-/** An action on a word inside a shot (pose, face, tag, step, turn, run cycle, jump, fall). */
+/** An action on a word inside a shot (pose, face, tag, step, turn, run cycle, jump, fall, growth). */
 export interface ActSpec {
   w?: number; dt?: number; t?: number;
   pose?: string; face?: string; tag?: string;
   move?: Vec2Like; turn?: number; lift?: number; tip?: number | boolean;
   cycle?: string; cdur?: number;
+  /** size on this word: factor on the cast scale, reached over dur (0.45 s) with a pop unless ease names another (ADR 0008) */
+  grow?: number;
   dur?: number; ease?: 'out' | 'snap' | 'smooth' | 'linear' | string;
   [k: string]: unknown;
 }
@@ -39,6 +41,7 @@ export interface PropSpec { kind: string; hand?: 'Right' | 'Left'; w0?: number; 
 
 export interface ActorInShot {
   place?: number[];       // [x, z, yaw, dy] inside the location
+  grow?: number;          // size at the start of the shot: factor on the cast scale (ADR 0008)
   pose?: string;
   face?: string;
   act?: ActSpec[];

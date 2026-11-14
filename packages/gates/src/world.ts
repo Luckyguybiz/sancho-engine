@@ -145,8 +145,9 @@ export function raycast(w: World, o: Vec3, d: Vec3, maxT: number, keep: (p: Worl
 
 // ---------------------------------------------------------------- actors as boxes
 
-export function rigFor(cast: EvalContext['episode']['cast'], rigs: Record<string, RigMetrics>, n: string): ScaledRig {
-  return scaleRig(rigMetricsOf(rigs, cast, n), cast[n].scale ?? 1);
+/** the rig of an actor at a size: the size of the frame when given (it can grow inside a shot, ADR 0008), else the cast's */
+export function rigFor(cast: EvalContext['episode']['cast'], rigs: Record<string, RigMetrics>, n: string, scale?: number): ScaledRig {
+  return scaleRig(rigMetricsOf(rigs, cast, n), scale ?? cast[n].scale ?? 1);
 }
 /** the six body parts of a visible actor as oriented boxes */
 export function actorBoxes(a: ActorState, r: ScaledRig): { part: string; cf: CFrame; size: Vec3 }[] {
@@ -229,7 +230,9 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
   const who = shot.cam.on;
   const eye = pos(state.camera.cf);
   const vis = state.actors.filter((a) => a.visible && a.parts);
-  const rig: Record<string, ScaledRig> = Object.fromEntries(vis.map((a) => [a.id, rigFor(cast, rigs, a.id)]));
+  const rig: Record<string, ScaledRig> = Object.fromEntries(vis.map((a) => [a.id, rigFor(cast, rigs, a.id, a.scale)]));
+  // the size of each actor in this frame (it can grow inside a shot, ADR 0008)
+  const sizeOf = (id: string) => state.actors.find((x) => x.id === id)?.scale ?? cast[id].scale ?? 1;
   const boxes = Object.fromEntries(vis.map((a) => [a.id, actorBoxes(a, rig[a.id])]));
   const solid = (p: WorldPart) => p.tr < 0.9 && p.name !== 'Terrain';
 
@@ -338,7 +341,7 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
   // 4.5 scale: a giant from below and above everyone; a tiny one next to something big
   const giant: WorldMeasure['giant'] = [], tiny: WorldMeasure['tiny'] = [];
   for (const a of framed) {
-    const s = cast[a.id].scale ?? 1;
+    const s = sizeOf(a.id);
     if (s >= R.giant_min) {
       const torso = pos(a.parts!.Torso as CFrame);
       const lookUp = -state.camera.cf[8] > 0.05;
@@ -349,7 +352,7 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
       let big = 0;
       for (const [k, n] of hits) {
         if (k === `a:${who}`) continue;
-        if (k.startsWith('a:')) { if ((cast[k.slice(2)].scale ?? 1) * 5 >= R.tiny_big * tall) big += n; }
+        if (k.startsWith('a:')) { if (sizeOf(k.slice(2)) * 5 >= R.tiny_big * tall) big += n; }
         else if (Math.max(...w.parts[Number(k.slice(2))].size) >= R.tiny_big * tall) big += n;
       }
       tiny.push({ who: a.id, bigShare: +(big / total).toFixed(3) });
@@ -383,7 +386,7 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
   void partHits;
   const scale: WorldMeasure['scale'] = [];
   for (const a of vis) {
-    const s = cast[a.id].scale ?? 1;
+    const s = sizeOf(a.id);
     const kind = s >= R.giant_min ? 'giant' : s <= R.tiny_max ? 'tiny' : null;
     if (!kind || !inPicture(a)) continue;
     const mine = screen(a);
@@ -394,7 +397,7 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
       if (r > ratio) { ratio = r; ref = name; }
     };
     for (const o of vis) {
-      const so = cast[o.id].scale ?? 1;
+      const so = sizeOf(o.id);
       // a reference reads when something recognisable of it is in the frame: its head or a foot (a patch of trousers
       // behind a tiny one read as a dark wall)
       if (o.id === a.id || so >= R.giant_min || so <= R.tiny_max || !recognisable(o)) continue;

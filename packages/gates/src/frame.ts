@@ -46,7 +46,8 @@ export interface FrameMeasure { t: number; shot: number; who: string; head: Box;
 export function measure(state: SceneState, shot: ResolvedShot, rigs: Record<string, RigMetrics>, cast: EvalContext['episode']['cast']): FrameMeasure {
   const who = shot.cam.on;
   const actor = (n: string) => state.actors.find((a) => a.id === n && a.visible && a.parts);
-  const rigOf = (n: string) => scaleRig(rigMetricsOf(rigs, cast, n), cast[n].scale ?? 1);
+  // the size the actor has in this frame (it can grow inside a shot, ADR 0008), the cast's when the state has none
+  const rigOf = (n: string) => scaleRig(rigMetricsOf(rigs, cast, n), actor(n)?.scale ?? cast[n].scale ?? 1);
   const bareHead = (n: string) => {
     const r = rigOf(n), a = actor(n)!;
     const hs = r.headSizeY * 1.25;

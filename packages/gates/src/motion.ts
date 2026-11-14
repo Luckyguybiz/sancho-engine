@@ -41,9 +41,10 @@ export function motionGates(ctx: EvalContext, R: MotionRules = MOTION_RULES): { 
   const t0 = shots[0].t0, t1 = shots[shots.length - 1].t1;
   const starts = ep.words.map((w) => ({ t: w.start - ep.start, word: w.word })).filter((w) => w.t > t0 - 1 && w.t < t1 + 1);
   const nearest = (t: number) => starts.reduce<{ t: number; word: string } | null>((b, w) => (!b || Math.abs(w.t - t) < Math.abs(b.t - t) ? w : b), null);
-  const k = (id: string) => {
+  // half the torso at the size the actor has in the frame (it can grow inside a shot, ADR 0008)
+  const k = (id: string, size?: number) => {
     const c = ep.cast[id];
-    return (rigMetricsOf(ctx.rigs, ep.cast, id).torso_size[1] / 2) * (c.scale ?? 1);
+    return (rigMetricsOf(ctx.rigs, ep.cast, id).torso_size[1] / 2) * (size ?? c.scale ?? 1);
   };
   // windows inside a shot where big camera motion is asked for: the whip after the cut and the shake on a key word
   const asked = (si: number, t: number) => {
@@ -110,12 +111,12 @@ export function motionGates(ctx: EvalContext, R: MotionRules = MOTION_RULES): { 
           add('4.6', si + 1, t, `${a.id} ${a.visible ? 'появляется' : 'исчезает'} посреди плана`);
         }
         if (!a.visible || !b?.visible || !a.parts || !b.parts) continue;
-        const kk = k(a.id);
+        const kk = k(a.id, a.scale);
         // the pelvis (the tops of both legs) is where the body is: a bend of the torso on a snap is a gesture, not a jump
         const pelvis = (x: typeof a): Vec3 => {
           const l = [x.parts!['Right Leg'], x.parts!['Left Leg']].filter((c): c is NonNullable<typeof c> => !!c);
           if (!l.length) return [x.root[0], x.root[1], x.root[2]];
-          const kk = k(x.id);
+          const kk = k(x.id, x.scale);
           return [l.reduce((m, c) => m + c[0] + c[4] * kk, 0) / l.length, l.reduce((m, c) => m + c[1] + c[7] * kk, 0) / l.length, l.reduce((m, c) => m + c[2] + c[10] * kk, 0) / l.length];
         };
         const d = cut ? 0 : len(sub(pelvis(a), pelvis(b)));
