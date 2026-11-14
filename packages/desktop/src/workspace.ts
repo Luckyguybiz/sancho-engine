@@ -109,10 +109,11 @@ export function findEpisodes(root: string): string[] {
   return out.sort();
 }
 
-/** What an import takes: documents and sound, not renders, captures or builds (they are made again from the documents). */
+/** What an import takes: documents, sound and the episode's look (the LUT script.json names), not renders, captures or
+ *  builds of any plan variant (build-director/ too): they are made again from the documents. */
 export const IMPORT = {
-  ext: new Set(['.json', '.md', '.txt', '.sha256', '.srt', '.ass', '.vtt', '.csv', '.yaml', '.yml', '.wav', '.mp3', '.m4a', '.flac', '.ogg', '.aac']),
-  skipDirs: /^(build|release|qc|draft.*|stills.*|captures?|frames|renders?|segments|cache|node_modules|__pycache__|\..*)$/i,
+  ext: new Set(['.json', '.md', '.txt', '.sha256', '.srt', '.ass', '.vtt', '.csv', '.yaml', '.yml', '.wav', '.mp3', '.m4a', '.flac', '.ogg', '.aac', '.cube']),
+  skipDirs: /^(build(-.*)?|release|qc|draft.*|stills.*|captures?|frames|renders?|segments|cache|node_modules|__pycache__|\..*)$/i,
   maxFileBytes: 200 * 2 ** 20,
 };
 

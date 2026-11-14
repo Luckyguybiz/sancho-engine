@@ -80,6 +80,9 @@ test('import takes documents and sound of episodes, not renders, keeps the sourc
     put('price-009/story/notes.md', '# заметки');
     put('scripts-2026-11-13/granny-loud/script.json', '{}');
     put('scripts-2026-11-13/granny-loud/engine/draft-v1/a.mp4', Buffer.alloc(100));
+    put('scripts-2026-11-13/granny-loud/engine/look/own-look-v2.cube', 'LUT_3D_SIZE 2');
+    put('scripts-2026-11-13/granny-loud/engine/look/own-look-v2-sheet.jpg', Buffer.alloc(100));
+    put('scripts-2026-11-13/granny-loud/engine/build-director/gates-1.json', '{}');
     put('scripts-2026-11-13/README.md', 'партия');
     put('_rejected/old/script.json', '{}');
     put('not-an-episode/readme.txt', 'x');
@@ -92,17 +95,17 @@ test('import takes documents and sound of episodes, not renders, keeps the sourc
     const r = importEpisodes(prod, ws);
     assert.deepEqual(r.episodes, ['price-009', 'scripts-2026-11-13/granny-loud']);
     const e = path.join(ws, 'episodes');
-    for (const f of ['price-009/episode.json', 'price-009/shots/full.json', 'price-009/audio/voice.wav', 'price-009/story/notes.md', 'scripts-2026-11-13/granny-loud/script.json'])
+    for (const f of ['price-009/episode.json', 'price-009/shots/full.json', 'price-009/audio/voice.wav', 'price-009/story/notes.md', 'scripts-2026-11-13/granny-loud/script.json', 'scripts-2026-11-13/granny-loud/engine/look/own-look-v2.cube'])
       assert.ok(fs.existsSync(path.join(e, f)), f);
-    for (const f of ['price-009/build', 'price-009/release', 'scripts-2026-11-13/granny-loud/engine/draft-v1'])
+    for (const f of ['price-009/build', 'price-009/release', 'scripts-2026-11-13/granny-loud/engine/draft-v1', 'scripts-2026-11-13/granny-loud/engine/build-director', 'scripts-2026-11-13/granny-loud/engine/look/own-look-v2-sheet.jpg'])
       assert.ok(!fs.existsSync(path.join(e, f)), f);
-    assert.equal(r.files, 5);
+    assert.equal(r.files, 6);
     assert.equal(snapshot(), was, 'источник не тронут');
     assert.equal(workspaceState(ws).episodes, 2);
 
     const again = importEpisodes(prod, ws);
     assert.equal(again.files, 0);
-    assert.equal(again.unchanged, 5);
+    assert.equal(again.unchanged, 6);
     assert.throws(() => importEpisodes(prod, ws, ['not-an-episode']), /не папка эпизода/);
     assert.throws(() => importEpisodes(d, path.join(d, 'inner')), /внутри папки/);
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
