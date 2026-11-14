@@ -36,7 +36,7 @@ export async function calibrate(o: { lib: string; pairs: { state: string; ref: s
   try {
     let best = await score(tune);
     log(`start ${best.toFixed(4)}`);
-    for (const tm of ['neutral', 'aces', 'agx'] as const) {
+    for (const tm of ['roblox', 'neutral', 'aces', 'agx'] as const) {
       if (tm === tune.toneMapping) continue;
       const s = await score({ ...tune, toneMapping: tm });
       if (s > best) { best = s; tune = { ...tune, toneMapping: tm }; log(`toneMapping ${tm} ${s.toFixed(4)}`); }

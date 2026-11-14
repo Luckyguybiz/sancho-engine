@@ -6,7 +6,13 @@
 
 1. **Библиотека** (`.cache/library` или `SANCHO_LIBRARY`): зоны, свет места, персонажи, картинки, сетки, шрифты, `manifest.json` с SHA256 каждого файла.
    - Из файла места без Studio: `node packages/assets/src/cli-hub.ts --place hub-v003.rbxl --out LIB --emotions library/cast/emotions.json`. Даёт 14 чанков зон (вся карта, около 29 тыс. деталей), 462 источника света, свет места, 10 персонажей с нарядами и лицами по эмоциям, и список того, что нужно взять из Studio (`needs-hub-v003.json`: картинки, сетки, объединения).
-   - Из Studio (вторая Studio склада, мост 47813, только когда запись движка не идёт): `packages/assets/studio/studio_assets.py` снимает картинки (ImageLabel на чёрном и белом), выгружает сетки и объединения через «File > Export as glTF», снимает образцы материалов и опыт с цветокоррекцией. Импорт: `node packages/assets/src/import-studio.ts --lib LIB --gltf ... --map ... --images DIR --materials DIR`.
+   - Из Studio (одна Studio склада, мост 47813, `wh.py open` через run-heavy): `packages/assets/studio/studio_assets.py`.
+     - `meshsizes`: `AssetService:CreateMeshPartAsync` даёт точный `MeshSize` каждой сетки и заставляет Studio скачать её в кэш. Тела кэша лежат во временной папке системы (`$TMPDIR/Roblox/rbx-storage/<2 hex>/<id>`), индекс в `~/Library/Roblox/rbx-storage.db`; сетка из кэша сопоставляется с ассетом по габариту. Сервис ассетов режет частые запросы: пачки по 20 с паузой.
+     - `images`: ImageLabel на чёрном и белом фоне, прозрачность из разницы; одежда по одной в размере шаблона, остальное по 8 за пару снимков.
+     - `materials`, `ccprobe`: образцы материалов при плоском свете и таблица цветов на неосвещённом SurfaceGui с цветокоррекцией и без.
+     - Экспорт glTF через меню не годится для автоматики: окно «Export Configuration» не отдаёт кнопки через доступность macOS.
+   - Объединения CSG: тело `MeshData` (`CSGMDL`) обфусцировано, поэтому объединение рисуется своими положительными операндами из `ChildData` (rbxm). Встроенные в файл места разворачиваются при экспорте, остальные из кэша Studio по `InitialSize`. Формат `CSGK` (зашифрованный) пока остаётся ящиком.
+   - Импорт: `node packages/assets/src/import-studio.ts --lib LIB --meshsizes FILE --images DIR --materials DIR --unions`.
    - Голова R6 и шрифты берутся из ресурсов Studio на диске.
 2. **Состояние кадра** даёт ядро: `evaluate(ctx, t)` (`packages/core`), тип `SceneState` из `packages/schema`.
 3. **Рендер**: three.js 0.187 на WebGPU в Chrome без окна (`packages/render/src/browser`). Детали зоны инстансами по форме и материалу, персонажи R6 с одеждой по развёртке, лица, аксессуары, ценники мимо тон-маппинга, солнце с тенями, свет места, ближние лампы зоны, измеренное небо, Bloom, цветокоррекция Roblox. Тот же код годится для живого предпросмотра в приложении.

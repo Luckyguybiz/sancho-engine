@@ -287,7 +287,8 @@ export function convertDump(d: Dump, o: ConvertOptions): Converted {
         },
       },
     });
-    actors.push({ id: modelName, character: charId, outfit: outfitId, root, scale, joints, face, visible: true });
+    // finished part CFrames as the core hands them over: exact whatever Motor6D offsets the library body uses
+    actors.push({ id: modelName, character: charId, outfit: outfitId, root, scale, joints, face, visible: true, parts: cfs } as ActorState);
   }
 
   const fx: FxState[] = [...fxGroups].map(([name, instances], i) => ({

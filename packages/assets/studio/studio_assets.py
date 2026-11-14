@@ -326,6 +326,8 @@ def cmd_ccprobe(outdir):
     from PIL import Image
     outdir = Path(outdir); outdir.mkdir(parents=True, exist_ok=True)
     try:
+        # flat light and no post or atmosphere first (STAGE), then only the place grade is switched on and off
+        wh.call(STAGE.replace('__MAT__', lua_str('SmoothPlastic')), 120)
         for on in ('false', 'true'):
             wh.call(CC.replace('__ON__', on), 120)
             img = grab()

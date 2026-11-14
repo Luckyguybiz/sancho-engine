@@ -21,7 +21,7 @@ export interface Tune {
   env: number;          // skybox as image-based light, times EnvironmentDiffuseScale
   bg: number;           // skybox brightness behind the scene
   exposure: number;     // multiplies 2^ExposureCompensation
-  toneMapping: 'aces' | 'agx' | 'neutral' | 'reinhard' | 'none';
+  toneMapping: 'roblox' | 'aces' | 'agx' | 'neutral' | 'reinhard' | 'none';
   bloomScale: number;
   fog: number;          // exponential fog density per stud at Atmosphere.Density 0.3
   shadowRadius: number; // shadow area half size around the camera focus, studs
@@ -29,7 +29,8 @@ export interface Tune {
   samples: number;      // MSAA samples of the scene pass
   ccOrder: 'tint-first' | 'tint-last';
   maxLights: number;    // nearest place lights drawn per frame
-  materialDetail: number; // 1: use captured material textures when the library has them
+  materialDetail: number; // strength of the captured material colour maps (0 off, 1 full)
+  materialTile: number;   // tile size multiplier over the captured 16 studs
   debug: '' | 'skymask'; // calibration views
   localLight: number;   // PointLight/SpotLight/SurfaceLight brightness scale
 }
@@ -38,7 +39,7 @@ export interface Tune {
  *  of sancho-engine-app, then coordinate descent on mean SSIM (packages/render/src/node/calibrate.ts). */
 export const DEFAULT_TUNE: Tune = {
   sun: 1.55, hemi: 1.3, ambient: 0.7, env: 0.6, bg: 0.62, exposure: 2, toneMapping: 'neutral', bloomScale: 0.6, fog: 0.0022,
-  shadowRadius: 60, shadowMap: 4096, samples: 4, ccOrder: 'tint-first', maxLights: 16, localLight: 2, materialDetail: 1, debug: '',
+  shadowRadius: 60, shadowMap: 4096, samples: 4, ccOrder: 'tint-first', maxLights: 16, localLight: 2, materialDetail: 0.25, materialTile: 0.5, debug: '',
 };
 
 const SRGB = THREE.SRGBColorSpace;
@@ -72,7 +73,7 @@ export class World {
   private pipeline!: THREE.RenderPipeline;
   private target!: THREE.RenderTarget;
   private u = {
-    tint: uniform(new THREE.Color(1, 1, 1)), brightness: uniform(0), contrast: uniform(0), saturation: uniform(0), flash: uniform(0),
+    tint: uniform(new THREE.Color(1, 1, 1)), brightness: uniform(0), contrast: uniform(0), saturation: uniform(0), flash: uniform(0), exposure: uniform(0.725),
   };
   private bloomNode: ReturnType<typeof bloom> | null = null;
   private chunks = new Map<string, { group: THREE.Group; bounds: ZoneChunk['bounds']; lights: ZoneLight[] }>();
@@ -117,18 +118,33 @@ export class World {
     const fin = scenePass.getTextureNode('final') as unknown as ReturnType<typeof vec4>;
     this.bloomNode = bloom(color, 0, 0, 1);
     const hdr = color.add(this.bloomNode);
-    const tm: Record<Tune['toneMapping'], THREE.ToneMapping> = {
+    const tm: Record<Exclude<Tune['toneMapping'], 'roblox'>, THREE.ToneMapping> = {
       aces: THREE.ACESFilmicToneMapping, agx: THREE.AgXToneMapping, neutral: THREE.NeutralToneMapping, reinhard: THREE.ReinhardToneMapping, none: THREE.NoToneMapping,
     };
-    this.renderer.toneMapping = tm[t.toneMapping];
-    const display = renderOutput(hdr, tm[t.toneMapping], SRGB);
+    let display;
+    if (t.toneMapping === 'roblox') {
+      // Roblox Studio's own curve, measured with a grey ramp on an unlit SurfaceGui: Narkowicz ACES of
+      // 0.725 * 2^ExposureCompensation * colour, then sRGB (0.76 levels rms over 40 steps)
+      this.renderer.toneMapping = THREE.NoToneMapping;
+      type V3n = ReturnType<typeof vec3>;
+      const x = (hdr as unknown as ReturnType<typeof vec4>).rgb.mul(this.u.exposure) as unknown as V3n;
+      const aces = x.mul(x.mul(2.51).add(0.03)).div(x.mul(x.mul(2.43).add(0.59)).add(0.14));
+      display = vec4(sRGBTransferOETF(clamp(aces, float(0), float(1)) as unknown as V3n) as unknown as V3n, 1);
+    } else {
+      this.renderer.toneMapping = tm[t.toneMapping];
+      display = renderOutput(hdr, tm[t.toneMapping], SRGB);
+    }
     const u = this.u;
     const tintLast = t.ccOrder === 'tint-last';
     type V3 = ReturnType<typeof vec3>;
     type V4 = ReturnType<typeof vec4>;
     const disp = display as unknown as V4, ul = unlit as unknown as V4;
+    // unlit surfaces get Roblox's own measured curve (Narkowicz ACES of 0.725 * 2^ExposureCompensation * colour)
+    const ux = ul.rgb.mul(u.exposure) as unknown as V3;
+    const uAces = ux.mul(ux.mul(2.51).add(0.03)).div(ux.mul(ux.mul(2.43).add(0.59)).add(0.14));
+    const unlitDisplay = sRGBTransferOETF(clamp(uAces, float(0), float(1)) as unknown as V3) as unknown as V3;
     const graded = Fn(() => {
-      let c: V3 = mix(disp.rgb, sRGBTransferOETF(ul.rgb) as unknown as V3, ul.a) as unknown as V3;
+      let c: V3 = mix(disp.rgb, unlitDisplay, ul.a) as unknown as V3;
       // Roblox ColorCorrectionEffect in display space: brightness, contrast around 0.5, saturation around luma, tint
       if (!tintLast) c = c.mul(u.tint) as V3;
       c = c.add(u.brightness) as V3;
@@ -377,9 +393,12 @@ export class World {
     } else {
       const m = new THREE.MeshBasicNodeMaterial({ transparent: true });
       m.map = map;
-      const tc = texture(map);
-      // the main target gets a dim copy (no bloom halo), the unlit target the exact colour
-      m.mrtNode = mrt({ output: vec4(tc.rgb.mul(0.2), tc.a), unlit: vec4(tc.rgb, tc.a) });
+      // with the measured Roblox curve an unlit SurfaceGui takes the same road as Roblox: its colour as light,
+      // then exposure, tone mapping and grade (the probe: white 255 comes out 223 before the grade)
+      if (this.tune.toneMapping !== 'roblox') {
+        const tc = texture(map);
+        m.mrtNode = mrt({ output: vec4(tc.rgb.mul(0.2), tc.a), unlit: vec4(tc.rgb, tc.a) });
+      }
       mat = m;
     }
     mat.polygonOffset = true; mat.polygonOffsetFactor = -1; mat.polygonOffsetUnits = -1;
@@ -514,6 +533,7 @@ export class World {
     this.ambient.color.setRGB(am[0] / 255, am[1] / 255, am[2] / 255, SRGB);
     this.ambient.intensity = t.ambient;
     this.renderer.toneMappingExposure = t.exposure * Math.pow(2, L.exposure);
+    this.u.exposure.value = 0.725 * (t.toneMapping === 'roblox' ? t.exposure : 1) * Math.pow(2, L.exposure);
     // sky and atmosphere
     this.envDiffuse = L.envDiffuse;
     const grad = (L as LightState & { skyGradient?: number[][] }).skyGradient
@@ -560,10 +580,10 @@ export class World {
   }
 
   private materialIndex: Promise<Record<string, { studs: number }>> | null = null;
-  private details = new Map<string, Promise<{ map: THREE.Texture; studs: number } | null>>();
+  private details = new Map<string, Promise<{ map: THREE.Texture; studs: number; strength: number } | null>>();
 
   /** Captured Roblox material texture for a material name (materials/index.json), or null. */
-  private materialDetail(name: string): Promise<{ map: THREE.Texture; studs: number } | null> {
+  private materialDetail(name: string): Promise<{ map: THREE.Texture; studs: number; strength: number } | null> {
     this.materialIndex ??= this.lib.json<Record<string, { studs: number }>>('materials/index.json').catch(() => ({}));
     let p = this.details.get(name);
     if (!p) {
@@ -571,7 +591,7 @@ export class World {
         const e = idx[name];
         if (!e || this.tune.materialDetail === 0) return null;
         const t = await this.lib.texture(`materials/${name}`, { repeat: true });
-        return t ? { map: t, studs: e.studs } : null;
+        return t ? { map: t, studs: e.studs * this.tune.materialTile, strength: this.tune.materialDetail } : null;
       });
       this.details.set(name, p);
     }

@@ -150,8 +150,13 @@ export function importMaterials(lib: string, dir: string): string[] {
     const m = /^([A-Za-z]+)\.png$/.exec(f);
     if (!m || m[1] === 'SmoothPlastic') continue;
     const img = toRgb(decodePng(fs.readFileSync(path.join(dir, f))));
-    const out = new Uint8Array(img.data.length);
-    for (let i = 0; i < img.data.length; i += 3) for (let c = 0; c < 3; c++) out[i + c] = Math.min(255, Math.round((img.data[i + c] / Math.max(1, mean[c])) * 255));
+    // the top-view sample comes with brick courses along the image height; turn it a quarter so that walls (side
+    // projections, image x horizontal) get horizontal courses like Studio
+    const W = img.width, H = img.height, out = new Uint8Array(img.data.length);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const si = (x * W + (W - 1 - y)) * 3, di = (y * W + x) * 3;
+      for (let c = 0; c < 3; c++) out[di + c] = Math.min(255, Math.round((img.data[si + c] / Math.max(1, mean[c])) * 255));
+    }
     fs.writeFileSync(inside(lib, `materials/${m[1]}.png`), encodePng({ width: img.width, height: img.height, channels: 3, data: out }));
     index[m[1]] = { studs: meta.studs };
   }
