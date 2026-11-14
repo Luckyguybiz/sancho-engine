@@ -21,7 +21,7 @@ const TOOL_VERSION = 'build-1';
 const sha = (x: string | Buffer) => crypto.createHash('sha256').update(x).digest('hex');
 const fileSha = (p: string) => sha(fs.readFileSync(p));
 
-export interface BuildLog { stage: string; key: string; cached: boolean; seconds: number; out: string }
+export interface BuildLog { stage: string; key: string; cached: boolean; seconds: number; out: string; error?: string }
 export interface BuildResult { dir: string; release: string | null; log: BuildLog[]; draft?: string; lost?: number[]; gates?: BuildGateReport }
 
 function run(cmd: string[], opts: { env?: Record<string, string>; heavy?: boolean; cwd?: string } = {}) {
@@ -149,9 +149,17 @@ export function build(id: string, o: BuildOptions = {}): BuildResult {
   const dir = isScript ? path.join(cfg.projectRoot, cfg.productionDir, id, 'engine', 'build') : path.join(cfg.projectRoot, cfg.productionDir, epName, 'engine', planName);
   fs.mkdirSync(path.join(dir, 'release'), { recursive: true });
   const log: BuildLog[] = [];
+  const writeLog = (extra: Record<string, unknown>) => fs.writeFileSync(path.join(dir, 'build-log.json'), JSON.stringify({ id, at: new Date().toISOString(), ...extra, log }, null, 1));
   const timed = (name: string, key: string, out: string, make: (tmp: string) => Record<string, unknown>) => {
     const t0 = Date.now();
-    const r = runStage(name, key, out, make);
+    let r: ReturnType<typeof runStage>;
+    try { r = runStage(name, key, out, make); } catch (e) {
+      // the log of a failed build says which stage stopped it and why (a crash left the log of the build before)
+      const error = String((e as Error).message ?? e).slice(0, 2000);
+      log.push({ stage: name, key: key.slice(0, 12), cached: false, seconds: (Date.now() - t0) / 1000, out: path.relative(cfg.projectRoot, out), error });
+      writeLog({ release: null, reason: `${name}: ${error}` });
+      throw e;
+    }
     log.push({ stage: name, key: key.slice(0, 12), cached: r.cached, seconds: (Date.now() - t0) / 1000, out: path.relative(cfg.projectRoot, out) });
     return r.manifest;
   };
@@ -174,14 +182,15 @@ export function build(id: string, o: BuildOptions = {}): BuildResult {
     return { frames: b.n };
   });
   const want = bakedM.checks.frames as number;
-  // 2. picture in Studio, recorded by studio-rec through the heavy queue. The key adds the player, the push and record
-  //    tools and the place the Studio instance has open
+  // 2. picture in Studio, recorded by studio-rec through the heavy queue. The key is the content of the baked frames (not
+  //    the key of the bake: an engine change that leaves every frame the same keeps the recording) with the player, the
+  //    push and record tools and the place the Studio instance has open
   const state = o.studioState ?? path.join(process.env.HOME ?? '', '.cache/studio-app/state.json');
   const env = { STUDIO_REC_STATE: state };
   const push = path.join(REPO, 'packages/backends/studio/tools/push_bake.py');
   const studioRec = path.join(root, 'orchestration/sancho-engine/tools/studio-rec/studio_rec.py');
   const place = fs.existsSync(state) ? (JSON.parse(fs.readFileSync(state, 'utf8')).place as string | undefined) : undefined;
-  const kPic = sha(kBake + fileSha(path.join(REPO, 'packages/backends/studio/src/player.luau')) + fileSha(push) + treeSha([path.dirname(studioRec)]) + shaIf(place));
+  const kPic = sha(bakedM.sha256 + fileSha(path.join(REPO, 'packages/backends/studio/src/player.luau')) + fileSha(push) + treeSha([path.dirname(studioRec)]) + shaIf(place));
   const picture = path.join(dir, `picture-${kPic.slice(0, 12)}.mp4`);
   const gapsFile = picture.replace(/\.mp4$/, '.gaps.json');
   if (!o.skipPicture) {
@@ -242,7 +251,6 @@ export function build(id: string, o: BuildOptions = {}): BuildResult {
       log.push({ stage: `repair ${attempt}`, key: `${lost.length} -> ${left.length}`, cached: false, seconds: (Date.now() - t0) / 1000, out: path.relative(root, picture) });
     }
   }
-  const writeLog = (extra: Record<string, unknown>) => fs.writeFileSync(path.join(dir, 'build-log.json'), JSON.stringify({ id, at: new Date().toISOString(), ...extra, log }, null, 1));
   if (!stageDone(picture, kPic)) { writeLog({ release: null, reason: 'нет записи' }); return { dir, release: null, log }; }
   // 3. finish with the existing tools: captions, mix, flash on location changes, LUT. The key adds the content of every
   //    sound and look input and the finish tools themselves
@@ -340,7 +348,10 @@ function finish(L: Loaded, picture: string, out: string, dir: string) {
   const FIN = path.join(root, 'orchestration/sancho-engine/tools/finish');
   const base = path.dirname(L.planPath);
   const rel = (p?: string) => (p ? path.resolve(base, p) : undefined);
-  const start = ep.start, end = ep.end, dur = end - start;
+  // the length in whole frames, as the bake counts them: the voice's own length (116.725 s) cut the picture one frame
+  // short of the 3502 the plan has (6.1)
+  const frames = Math.round((Math.round((ep.end - ep.start) * 1e4) / 1e4) * ep.fps);
+  const start = ep.start, end = ep.end, dur = +(frames / ep.fps).toFixed(6);
   const work = path.join(dir, 'finish-work');
   fs.mkdirSync(work, { recursive: true });
   const cap = [PY, path.join(FIN, 'captions/make_captions.py'), '--words', rel(ep.audio.voiceMap) as string, '--out', path.join(work, 'captions'), '--start', String(start), '--end', String(end)];
