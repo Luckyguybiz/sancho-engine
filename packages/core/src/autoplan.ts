@@ -82,7 +82,7 @@ export function autoplan(script: ScriptJson, words: Word[], zones: Record<string
       const place = [+(m.pos[0] - c[0]).toFixed(3), +(m.pos[2] - c[2]).toFixed(3), m.yaw ?? 0, +((m.pos[1] ?? floor) - floor).toFixed(3)];
       const act: Record<string, unknown> = { w: keyW, dur: 0.2, ease: 'snap' };
       if (a.act) act.pose = a.act;
-      if (a.emotion) act.face = a.emotion;
+      if (a.face || a.emotion) act.face = a.face || a.emotion; // a warehouse face named by the script (roar) wins
       if (a.move === 'fall') { act.tip = a.act?.includes('forward') ? -80 : 80; act.dur = 0.35; act.ease = 'out'; }
       else if (a.move === 'step' || a.move === 'walk') { act.move = [0, 2.5]; act.dur = 0.5; act.ease = 'out'; }
       else if (a.move === 'run') { act.cycle = 'run'; act.move = [0, 5]; act.dur = Math.max(0.6, (words[idx[idx.length - 1]]?.end ?? 0) - (words[keyW]?.start ?? 0)); act.ease = 'linear'; }
@@ -95,9 +95,13 @@ export function autoplan(script: ScriptJson, words: Word[], zones: Record<string
     }
     if (!subject) throw new Error(`phrase ${ph.n}: no actors`);
     const fx = (ph.effect ?? []).map((e) => FX[e]).filter(Boolean).map((type) => ({ type, on: subject as string, w: keyW }));
-    const rig = ph.cam?.rig && RIG.has(ph.cam.rig) ? ph.cam.rig : (giant ? 'low' : 'medium');
+    // a giant reads as a giant only from below (4.5): the script's eye-level rig gives way to a low one
+    const giantSubject = (ph.actors.find((a) => actorKey(a) === subject.replace(/(Giant|Tiny)$/, ''))?.scale ?? 1) > 1.5;
+    let rig = ph.cam?.rig && RIG.has(ph.cam.rig) ? ph.cam.rig : (giant ? 'low' : 'medium');
+    if (giantSubject && !['low', 'worm'].includes(rig)) rig = 'low';
     const cam: Record<string, unknown> = { rig, on: subject };
-    if (ph.cam?.move && MOVE.has(ph.cam.move)) cam.move = ph.cam.move;
+    // a plain push is what the rules give every shot (push, orbit, pan, sweep, the hook's flight): leave it to them
+    if (ph.cam?.move && MOVE.has(ph.cam.move) && ph.cam.move !== 'push') cam.move = ph.cam.move;
     const shot: ShotsJson['shots'][number] = { w: w0, check: words[w0]?.word?.replace(/[.,!?]+$/, ''), at: [c[0], floor, c[2], 0], key: keyW, actors, cam: cam as never };
     if (fx.length) shot.fx = fx as never;
     if (giant || (ph.scale ?? []).some((x) => (typeof x === 'string' ? x.startsWith('scale') : (x.value ?? 1) !== 1))) shot.scale_shot = true;

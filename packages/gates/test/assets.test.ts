@@ -37,3 +37,10 @@ test('each missing asset is one finding with its shot', () => {
   odd.shots[0].actors[Object.keys(odd.shots[0].actors)[0]].face = 'sleepy';
   assert.ok(assetGates(ep, odd, lib).some((x) => x.text.includes('«sleepy»') && x.shot === 1));
 });
+
+test('a face from the warehouse catalog named by the script is not an unknown emotion', () => {
+  const odd = structuredClone(resolved);
+  odd.shots[0].actors[Object.keys(odd.shots[0].actors)[0]].face = 'roar';
+  assert.ok(assetGates(ep, odd, lib).some((x) => x.text.includes('«roar»')));
+  assert.deepEqual(assetGates(ep, odd, { ...lib, warehouseFaces: { roar: 405704879 } }), []);
+});

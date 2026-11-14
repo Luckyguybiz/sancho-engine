@@ -11,6 +11,7 @@ export interface AssetLibrary {
   props: readonly string[];                                 // prop kinds the engine draws
   effects: readonly string[];                               // effect types the engine draws
   unheld?: readonly string[];                               // warehouse props that stand on the ground, not in a hand (Hold false)
+  warehouseFaces?: Record<string, number>;                  // faces a script names directly (roar, tired): face id -> catalog id
 }
 
 export function assetGates(ep: Episode, resolved: Resolved, lib: AssetLibrary): GateFinding[] {
@@ -29,7 +30,10 @@ export function assetGates(ep: Episode, resolved: Resolved, lib: AssetLibrary): 
       const role = roleOf(n) ?? '';
       const faces = [a.face, ...(a.act ?? []).map((x) => x.face)].filter((f): f is string => typeof f === 'string' && f !== '');
       for (const f of faces) {
-        if (!(f in lib.emotions)) { add(i + 1, `${n}: эмоции «${f}» нет в таблице эмоций`); continue; }
+        if (!(f in lib.emotions)) {
+          if (!lib.warehouseFaces?.[f]) add(i + 1, `${n}: лица «${f}» нет ни в таблице эмоций, ни на складе`);
+          continue;
+        }
         const key = lib.characterFaces[role]?.[f] ?? lib.emotions[f];
         if (!lib.faceIds[key]) add(i + 1, `${n}: лицо ${key} (эмоция ${f}) без id каталога, не загрузится`);
       }

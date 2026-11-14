@@ -33,3 +33,18 @@ test('autoplan: one shot per phrase, every frame evaluates', () => {
   }
   assert.ok(ep.end > 60 && ep.end < 140, `length ${ep.end}`);
 });
+
+test('autoplan: a giant subject is shot from below, a plain push is left to the rules, a script face wins', () => {
+  const words = estimateWords(script);
+  const plan = autoplan(script, words, zones);
+  plan.shots.forEach((s, i) => {
+    const cam = s.cam as { rig: string; on: string; move?: string };
+    if (/Giant$/.test(cam.on)) assert.ok(['low', 'worm'].includes(cam.rig), `shot ${i + 1}: giant ${cam.on} with rig ${cam.rig}`);
+    assert.notEqual(cam.move, 'push', `shot ${i + 1}: push belongs to the rules`);
+  });
+  const withFace = structuredClone(script);
+  withFace.phrases[0].actors[0].face = 'roar';
+  const p2 = autoplan(withFace, words, zones);
+  const a0 = Object.values(p2.shots[0].actors)[0] as { act: { face?: string }[] };
+  assert.equal(a0.act[0].face, 'roar');
+});

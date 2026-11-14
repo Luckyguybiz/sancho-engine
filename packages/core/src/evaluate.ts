@@ -317,7 +317,8 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
     let drop = dropOf(spec.pose);
     for (const a of acts) {
       const at_ = a.t ?? 0;
-      if (lua(a.pose) && u >= at_) drop += (dropOf(a.pose) - drop) * (ctx.compat ? 1 : ease((u - at_) / Math.max((a.dur as number) ?? 0.22, 0.01), (a.ease as string) ?? 'out'));
+      // the body goes down with an ease out over at least 0.3 s: a snap moved it 80% in one frame (a pop, gate 4.6)
+      if (lua(a.pose) && u >= at_) drop += (dropOf(a.pose) - drop) * (ctx.compat ? 1 : ease((u - at_) / Math.max((a.dur as number) ?? 0.22, 0.3), 'out'));
     }
     const y = (sat[1] ?? 0) + (place[3] ?? 0) - drop * (rig.headSizeY / 1.2);
     const yaw = (sat[3] ?? 0) + (place[2] ?? 0);
@@ -427,7 +428,10 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
         if (hp[1] > -500 && (an === subj || c.group || an === w2)) top = Math.max(top, atop);
       }
       const frameH = 2 * D * th;
-      const wantY = top - (0.5 - (Fz.top + 0.06)) * frameH;
+      // the top of the head (or its tag) sits below the safe line with room for the whole push and punch of the shot:
+      // ShotRig left 0.06 at the start, and a push of 10% plus a 6% punch carried a bare head over the line by the end
+      const off = ctx.compat ? 0.5 - (Fz.top + 0.06) : Math.min(0.5 - (Fz.top + 0.06), (0.5 - (Fz.top + 0.025)) * Math.max(shrink, 0.3));
+      const wantY = top - off * frameH;
       const dy = wantY - look[1];
       if (c.rig === 'low' || c.rig === 'worm' || c.rig === 'high' || c.rig === 'top') look = add(look, [0, dy, 0]);
       else { look = add(look, [0, dy, 0]); eye = add(eye, [0, dy, 0]); }
