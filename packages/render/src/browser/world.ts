@@ -816,21 +816,24 @@ export class World {
     return { pixels: data, width: this.width, height: this.height, gpuMs, missing: [...this.frameGaps] };
   }
 
-  /** Every transparent material that is not an effect clears 'final' where it is drawn, as before effects blended into
-   *  it: glass in front of the sky shows the glass, not the sky. Its colour blends into 'output' as usual; only the
-   *  alpha of 'output' (read by the sky mask alone, which keeps the old way) is not kept. */
+  /** Every transparent material that is not an effect lets the finished colour behind it ('final': the sky, Neon) show
+   *  through as much as it is transparent: glass in front of the sky shows the sky dimmed by the glass, as Studio does
+   *  (it used to clear 'final', and a kitchen window showed black where Studio shows the sky). Its own colour blends into
+   *  'output' as usual; only the alpha of 'output' (read by the sky mask alone, which keeps the old way) is not kept. */
   private finalModes(): void {
     if (this.tune.debug === 'skymask') return;
     this.scene.traverse((o) => {
       const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
       if (!m || Array.isArray(m) || !m.transparent || m.userData.finalMode) return;
       const nm = m as THREE.NodeMaterial;
-      nm.userData.finalMode = 'erase';
+      nm.userData.finalMode = 'dim';
+      // 'final' keeps (1 - a) of its colour and cover, a being this fragment's opacity: rgb by OneMinusSrcAlpha over a
+      // zero colour, alpha by Zero and OneMinusSrcAlpha
       nm.blending = THREE.CustomBlending;
       nm.blendSrc = THREE.SrcAlphaFactor; nm.blendDst = THREE.OneMinusSrcAlphaFactor;
-      nm.blendSrcAlpha = THREE.ZeroFactor; nm.blendDstAlpha = THREE.ZeroFactor;
-      const clear = mrt({ final: vec4(0, 0, 0, 1) });
-      nm.mrtNode = nm.mrtNode ? nm.mrtNode.merge(clear) : clear;
+      nm.blendSrcAlpha = THREE.ZeroFactor; nm.blendDstAlpha = THREE.OneMinusSrcAlphaFactor;
+      const dim = mrt({ final: vec4(0, 0, 0, (output as unknown as ReturnType<typeof vec4>).a) });
+      nm.mrtNode = nm.mrtNode ? nm.mrtNode.merge(dim) : dim;
       nm.needsUpdate = true;
     });
   }
