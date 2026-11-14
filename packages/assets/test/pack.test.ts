@@ -5,10 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { pack, unpack, unzip, verifyLibrary, zip } from '../src/pack.ts';
+import { AUDIO_CATALOG, PROJECT_DATA } from '../src/project-data.ts';
 
 function lib(dir: string): void {
   // the archive refuses a library without its warehouse catalog: an empty catalog here
-  const files: Record<string, string> = { 'zones/a.json': '{"parts":[]}', 'images/1.png': 'x'.repeat(5000), 'catalog/warehouse.json': '{"zones":[],"roles":[],"faces":[],"props":[]}' };
+  const files: Record<string, string> = { 'zones/a.json': '{"parts":[]}', 'images/1.png': 'x'.repeat(5000), 'catalog/warehouse.json': '{"zones":[],"roles":[],"faces":[],"props":[]}',
+    // and the project data a build reads (ADR 0009): poses, cast, faces, an empty sound catalog
+    ...Object.fromEntries(PROJECT_DATA.map(([, to]) => [to, '{}'])), [AUDIO_CATALOG]: '{"assets":[]}' };
   const entries = Object.entries(files).map(([p, d]) => {
     fs.mkdirSync(path.join(dir, path.dirname(p)), { recursive: true });
     fs.writeFileSync(path.join(dir, p), d);

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Manifest, ManifestEntry } from './contract.ts';
 
-const KIND: Record<string, ManifestEntry['kind']> = { zones: 'zone', characters: 'character', images: 'image', meshes: 'mesh', fonts: 'font', states: 'state', lighting: 'zone', props: 'prop', luts: 'lut' };
+const KIND: Record<string, ManifestEntry['kind']> = { zones: 'zone', characters: 'character', images: 'image', meshes: 'mesh', fonts: 'font', states: 'state', lighting: 'zone', props: 'prop', luts: 'lut', poses: 'data', cast: 'data', warehouse: 'data', catalog: 'data', audio: 'audio' };
 
 export function writeManifest(lib: string, extra: Record<string, { source?: string; how?: string }> = {}, created = '2026-11-13T00:00:00Z'): Manifest {
   const prev = new Map<string, ManifestEntry>();

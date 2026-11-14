@@ -11,6 +11,7 @@ import { libraryGaps, pack } from '@sancho/assets/pack';
 import { writeManifest } from '@sancho/assets/manifest';
 import { loadConfig, loadPoses } from '@sancho/pipeline';
 import { libraryDir } from '@sancho/assets/library-dir';
+import { AUDIO_CATALOG, PROJECT_DATA } from '@sancho/assets/project-data';
 
 const write = (dir: string, rel: string, data: unknown) => { const f = path.join(dir, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, typeof data === 'string' ? data : JSON.stringify(data)); };
 
@@ -33,6 +34,9 @@ function smallLibrary(): string {
   write(d, 'meshes/index.json', ['5']);
   write(d, 'meshes/5.json', {});
   write(d, 'catalog/warehouse.json', catalog);
+  // the project data a build reads (ADR 0009): poses, cast, faces, an empty sound catalog
+  for (const [, to] of PROJECT_DATA) write(d, to, {});
+  write(d, AUDIO_CATALOG, { assets: [] });
   return d;
 }
 

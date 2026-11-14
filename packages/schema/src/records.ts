@@ -107,7 +107,7 @@ export interface ManifestEntry {
   path: string;           // relative to the library root
   sha256: string;
   bytes: number;
-  kind: 'image' | 'mesh' | 'zone' | 'character' | 'prop' | 'font' | 'lut' | 'state';
+  kind: 'image' | 'mesh' | 'zone' | 'character' | 'prop' | 'font' | 'lut' | 'state' | 'data' | 'audio'; // data and audio: the project data a build reads (ADR 0009)
   source?: string;        // rbxassetid or source path
   how?: string;           // export method: editable-image, screen-capture, studio-cache, rbxl, dump
 }

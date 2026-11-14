@@ -12,6 +12,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { checkLibrary, type WarehouseCatalog } from './catalog-check.ts';
 import { libraryDir, REPO_ROOT, storeLibrary } from './library-dir.ts';
+import { dataGaps } from './project-data.ts';
 import type { Manifest } from './contract.ts';
 
 const CRC = (() => {
@@ -104,7 +105,8 @@ export function libraryGaps(lib: string): string[] {
   const cf = path.join(lib, 'catalog', 'warehouse.json');
   if (!fs.existsSync(cf)) return ['4.2: в библиотеке нет catalog/warehouse.json (сборка cli-hub.ts кладёт его туда)'];
   const known = new Set((JSON.parse(fs.readFileSync(KNOWN_GAPS, 'utf8')) as { gaps: { problem: string }[] }).gaps.map((g) => g.problem));
-  return checkLibrary(lib, JSON.parse(fs.readFileSync(cf, 'utf8')) as WarehouseCatalog).filter((p) => !known.has(p));
+  // the warehouse catalog, and the project data a build reads (poses, cast, faces, sounds: ADR 0009)
+  return [...checkLibrary(lib, JSON.parse(fs.readFileSync(cf, 'utf8')) as WarehouseCatalog), ...dataGaps(lib)].filter((p) => !known.has(p));
 }
 
 export function pack(lib: string, outDir: string): { file: string; sha256: string; entries: number; bytes: number } {
