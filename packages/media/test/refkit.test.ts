@@ -1,0 +1,99 @@
+// B4: every refkit metric on clips with a known answer (synthetic frames: a camera pan of a known speed, a still
+// stretch, a cut, an object moving on a still background, a one-frame punch-in, known colours), then the same through
+// ffmpeg on an encoded clip.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { MotionTrack, summarize, camJumps, detailContrast, saturation, MW, MH, analyzeVideo } from '../src/refkit.ts';
+import { systemTools, runTool } from '../src/tools.ts';
+
+/** a smooth random texture (sum of a few sines) sampled at an offset: shifts are whole grid pixels */
+function texture(seed: number, base = 128, amp = 20) {
+  const k = Array.from({ length: 12 }, (_, i) => ({ fx: ((seed * 7 + i * 13) % 17) / 90 + 0.02, fy: ((seed * 11 + i * 5) % 19) / 90 + 0.02, ph: (seed + i) * 1.7 }));
+  return (x: number, y: number) => {
+    let v = 0;
+    for (const q of k) v += Math.sin(x * q.fx + y * q.fy + q.ph);
+    const h = Math.sin(x * 12.9898 + y * 78.233 + seed) * 43758.5453; // per-pixel grain, fixed to the scene
+    return Math.max(0, Math.min(255, Math.round(base + amp * v + 24 * (h - Math.floor(h) - 0.5))));
+  };
+}
+function frame(tex: (x: number, y: number) => number, ox: number, oy: number, w = MW, h = MH): Uint8Array {
+  const f = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) f[y * w + x] = tex(x + ox, y + oy);
+  return f;
+}
+const look = (n: number) => ({ detail: Array(Math.ceil(n / 6)).fill(10), contrast: Array(Math.ceil(n / 6)).fill(20), sat: Array(Math.ceil(n / 6)).fill(40) });
+
+test('a pan of 2 grid pixels a frame at 30 fps is 55.6 %/s of camera; no cuts, nothing frozen', () => {
+  const t = texture(1), m = new MotionTrack();
+  for (let i = 0; i < 60; i++) m.push(frame(t, 2 * i, 0));
+  const a = summarize(m, 30, look(60));
+  assert.equal(a.summary.shots, 1);
+  assert.equal(a.summary.cuts_per_min, 0);
+  assert.ok(Math.abs(a.summary.camera_speed - (2 / MW) * 100 * 30) < 1, `camera ${a.summary.camera_speed}`);
+  assert.equal(a.summary.camera_moving_share, 1);
+  assert.equal(a.summary.frozen_share, 0);
+  assert.ok(a.summary.motion_mean < 0.5, `motion ${a.summary.motion_mean}`);
+  assert.equal(a.shots[0].camera_dir, 'панорама влево'); // the picture moves left when the window slides right
+  const j = camJumps(m, 30, 2);
+  assert.equal(j.jumps, 0);
+  assert.ok(Math.abs(j.smooth - 55.56) < 1);
+});
+
+test('a still picture is frozen from the tenth frame; a cut splits the shots; one punch-in frame is a jump, not camera', () => {
+  const t = texture(2), u = texture(5, 200), m = new MotionTrack(); // a cut changes the brightness distribution
+  for (let i = 0; i < 40; i++) m.push(frame(t, 0, 0));
+  for (let i = 0; i < 20; i++) m.push(frame(u, 0, 0));
+  const a = summarize(m, 30, look(60));
+  assert.equal(a.summary.shots, 2);
+  assert.deepEqual(a.curves.cuts, [40 / 30].map((x) => Number(x.toFixed(3))));
+  assert.equal(a.summary.cuts_per_min, 30); // one cut in 2 s
+  assert.ok(a.summary.frozen_share > 0.9, `frozen ${a.summary.frozen_share}`);
+  const p = new MotionTrack();
+  for (let i = 0; i < 30; i++) p.push(frame(t, i >= 15 ? 6 : 0, 0)); // a punch-in that holds
+  const j = camJumps(p, 30, 1);
+  assert.equal(j.jumps, 1);
+  assert.equal(summarize(p, 30, look(30)).summary.camera_speed, 0, 'a lone jump is not camera speed (median of 5)');
+});
+
+test('an object moving on a still background is motion in the frame, not camera', () => {
+  const t = texture(3, 128, 30), o = texture(8, 40, 30), m = new MotionTrack();
+  for (let i = 0; i < 30; i++) {
+    const f = frame(t, 0, 0);
+    // a dark textured figure of 24 x 40 walking 2 px a frame across a still set
+    for (let y = 70; y < 110; y++) for (let x = 10 + 2 * i; x < 34 + 2 * i && x < MW; x++) f[y * MW + x] = o(x - 2 * i, y);
+    m.push(f);
+  }
+  const a = summarize(m, 30, look(30));
+  assert.ok(a.summary.camera_speed < 1, `camera ${a.summary.camera_speed}`);
+  assert.ok(a.summary.motion_mean > 0.3, `motion ${a.summary.motion_mean}`);
+  assert.equal(a.summary.frozen_share, 0);
+});
+
+test('detail, contrast and saturation of known pictures', () => {
+  const half = new Uint8Array(216 * 384).map((_, i) => (i % 216 < 108 ? 0 : 255));
+  const dc = detailContrast(half);
+  assert.ok(Math.abs(dc.contrast - 127.5 / 2.55) < 1e-9); // std of half black, half white
+  assert.ok(Math.abs(dc.detail - (383 / (215 * 383)) * 100) < 1e-9); // one edge column
+  assert.equal(saturation(new Uint8Array(54 * 96 * 3).map((_, i) => (i % 3 === 0 ? 200 : 0))), 100);
+  assert.equal(saturation(new Uint8Array(54 * 96 * 3).fill(90)), 0);
+});
+
+const tools = systemTools();
+test('through ffmpeg: an encoded pan reads its speed and a cut', { skip: tools.ffmpeg ? false : 'нет ffmpeg' }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'refkit-'));
+  try {
+    const W = 216, H = 384, n = 60, t = texture(4), u = texture(9, 200);
+    const raw = new Uint8Array(W * H * n);
+    // 4 px a frame at 216 wide = 2 grid pixels at 108; a cut to another texture at frame 40
+    for (let i = 0; i < n; i++) raw.set(frame(i < 40 ? t : u, i < 40 ? 4 * i : 0, 0, W, H), i * W * H);
+    const file = path.join(dir, 'pan.mp4');
+    runTool(tools.ffmpeg, ['-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', `${W}x${H}`, '-r', '30', '-i', 'pipe:0', '-c:v', 'libx264', '-qp', '0', '-pix_fmt', 'yuv444p', file], { input: raw });
+    const a = await analyzeVideo(tools, file);
+    assert.equal(a.summary.fps, 30);
+    assert.deepEqual(a.curves.cuts, [Number((40 / 30).toFixed(3))]);
+    assert.ok(Math.abs(a.shots[0].camera_speed - 55.56) < 3, `camera ${a.shots[0].camera_speed}`);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
