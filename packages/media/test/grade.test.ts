@@ -45,3 +45,14 @@ test('a fit brings saturation and contrast to a target, and the hue of skin and 
   assert.ok(dh(hueOf(frames[0].big, skin).hue, hueOf(g, skin).hue) < 3, 'skin hue');
   assert.ok(dh(hueOf(frames[0].big, sky).hue, hueOf(g, sky).hue) < 3, 'sky hue');
 });
+
+test('with the gamma on luma no hue moves: skin and sky keep their hue under gamma, contrast and saturation', () => {
+  const t = new Float64Array(3);
+  const hue = (r: number, g: number, b: number) => { const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn; const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; return ((h * 60) + 360) % 360; };
+  for (const c of [[0.9, 0.62, 0.18], [0.3, 0.55, 0.95], [0.75, 0.4, 0.3]]) {
+    const per = gradeColor(c[0], c[1], c[2], { ...GRADE_DEFAULT, gamma: 0.85, contrast: -0.45, sat: 0.89 }, new Float64Array(3));
+    const luma = gradeColor(c[0], c[1], c[2], { ...GRADE_DEFAULT, gamma: 0.85, contrast: -0.45, sat: 0.89, luma_gamma: 1 }, t);
+    assert.ok(Math.abs(hue(luma[0], luma[1], luma[2]) - hue(c[0], c[1], c[2])) < 0.01, `hue ${c}`);
+    assert.ok(Math.abs(hue(per[0], per[1], per[2]) - hue(c[0], c[1], c[2])) > 0.3, 'the per-channel gamma of grade.py does move it');
+  }
+});

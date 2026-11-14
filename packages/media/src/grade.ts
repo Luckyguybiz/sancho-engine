@@ -6,7 +6,8 @@ import { median, mean, std } from './stats.ts';
 import { saturation } from './refkit.ts';
 import type { Lut3d } from './lut.ts';
 
-export interface GradeParams { wb_r: number; wb_b: number; gamma: number; contrast: number; pivot: number; sat: number; vib_boost: number; black: number }
+/** luma_gamma 1: the gamma acts on luma and scales the channels together, so no hue moves (grade.py: per channel, 0) */
+export interface GradeParams { wb_r: number; wb_b: number; gamma: number; contrast: number; pivot: number; sat: number; vib_boost: number; black: number; luma_gamma?: number }
 export const GRADE_DEFAULT: GradeParams = { wb_r: 1, wb_b: 1, gamma: 1, contrast: 0, pivot: 0.45, sat: 1, vib_boost: 1.25, black: 0 };
 
 /** the S-curve of grade.py: logistic around pivot with strength k, 0 -> 0 and 1 -> 1; k < 0 mirrors it */
@@ -23,7 +24,10 @@ export function gradeColor(r: number, g: number, b: number, P: GradeParams, out:
   const cl = (v: number) => Math.min(1, Math.max(0, v));
   let c0 = cl(cl(r) * P.wb_r), c1 = cl(g), c2 = cl(cl(b) * P.wb_b);
   if (P.black) { c0 = cl((c0 - P.black) / (1 - P.black)); c1 = cl((c1 - P.black) / (1 - P.black)); c2 = cl((c2 - P.black) / (1 - P.black)); }
-  c0 **= P.gamma; c1 **= P.gamma; c2 **= P.gamma;
+  if (P.luma_gamma) {
+    const y0 = 0.299 * c0 + 0.587 * c1 + 0.114 * c2, k = y0 > 1e-4 ? y0 ** P.gamma / y0 : 1;
+    c0 *= k; c1 *= k; c2 *= k;
+  } else { c0 **= P.gamma; c1 **= P.gamma; c2 **= P.gamma; }
   const y = 0.299 * c0 + 0.587 * c1 + 0.114 * c2;
   const y2 = scurve(y, P.contrast, P.pivot);
   const ratio = y > 1e-4 ? y2 / Math.max(y, 1e-4) : 1;

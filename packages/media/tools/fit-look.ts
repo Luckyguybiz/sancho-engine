@@ -53,7 +53,8 @@ await streamFrames(tools, ref, { fps: 1, w: 54, h: 96, fmt: 'rgb24' }, (f) => re
 await streamFrames(tools, ref, { fps: 1, w: 216, h: 384, fmt: 'rgb24' }, (f) => refBig.push(Uint8Array.from(f)));
 const refs = refSmall.map((s, i) => sample(s, refBig[i]));
 const target = lookNumbers(refs, null);
-const fit = fitGrade(ours, target);
+// white balance untouched and the gamma on luma: skin and sky keep their hue (luma_gamma, see grade.ts)
+const fit = fitGrade(ours, target, { start: { luma_gamma: argv.includes('--per-channel-gamma') ? 0 : 1 } });
 const L = gradeLut(fit.params, 33);
 const cube = cubeText(L, `sancho ${name}`);
 fs.mkdirSync(outDir, { recursive: true });
@@ -67,7 +68,20 @@ const viaLut = lookNumbers(ours.map((s) => ({ small: gradeRgb(lut, s.small), big
 const skin = (r: number, g: number, b: number) => r > 0.6 && g > 0.45 && b < 0.4 && r >= g, sky = (r: number, g: number, b: number) => b > 0.5 && b > r + 0.15 && b > g + 0.03;
 const allBig = Uint8Array.from(ours.flatMap((s) => [...s.big]));
 const gradedBig = gradeRgb(lut, allBig);
-const hue = (pick: typeof skin) => { const a = hueOf(allBig, pick), b = hueOf(gradedBig, pick); return { before: { hue: +a.hue.toFixed(1), sat: +a.sat.toFixed(3), px: a.n }, after: { hue: +b.hue.toFixed(1), sat: +b.sat.toFixed(3), px: b.n }, shift_deg: +(Math.abs(((a.hue - b.hue + 540) % 360) - 180)).toFixed(1) }; };
+/** the hue shift on the same pixels (picked before the grade), circular, degrees */
+const hue = (pick: typeof skin) => {
+  const d: number[] = [];
+  for (let i = 0; i < allBig.length; i += 3) {
+    const r = allBig[i] / 255, g = allBig[i + 1] / 255, b = allBig[i + 2] / 255;
+    if (!pick(r, g, b)) continue;
+    const h0 = hueOf(allBig.subarray(i, i + 3), () => true).hue, h1 = hueOf(gradedBig.subarray(i, i + 3), () => true).hue;
+    if (Number.isFinite(h0) && Number.isFinite(h1)) d.push(((h1 - h0 + 540) % 360) - 180);
+  }
+  d.sort((x, y) => x - y);
+  const n = d.length, m = n ? d.reduce((x, y) => x + y, 0) / n : NaN;
+  const a0 = hueOf(allBig, pick), a1 = hueOf(gradedBig, pick);
+  return { pixels: n, shift_mean_deg: +m.toFixed(2), shift_p05_deg: n ? +d[Math.floor(n * 0.05)].toFixed(2) : NaN, shift_p95_deg: n ? +d[Math.floor(n * 0.95)].toFixed(2) : NaN, saturation_before: +a0.sat.toFixed(3), saturation_after: +a1.sat.toFixed(3) };
+};
 const pct = (a: number, b: number) => +((a / b) * 100).toFixed(1);
 const report = {
   name, file: path.basename(cubeFile), sha256: sha, size: 33, made: 'packages/media/tools/fit-look.ts (grade.py fit on own code)',
