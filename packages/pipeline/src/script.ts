@@ -93,7 +93,7 @@ export function loadScriptEpisode(id: string, cfg = loadConfig()): ScriptLoaded 
   const resolved = resolveEpisode(episode, rules);
   const F = rules.frame;
   const ctx: EvalContext = { episode, resolved, poses: loadPoses(root), rigs: loadRigs(), whProps: loadWhProps(),
-    frame: { top: F.safe.top, right: F.safe.right, left: F.safe.left, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min } };
+    frame: { top: F.safe.top, right: F.safe.right, left: F.safe.left, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min, caption_band: (F as { caption_band?: number[] }).caption_band } };
   // sitOn: the actor's hips rest on the surface (the torso bottom at that height in the middle of the shot)
   for (const [n, byActor] of Object.entries(overrides)) {
     if (n.startsWith('_')) continue;

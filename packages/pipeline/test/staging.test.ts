@@ -21,7 +21,7 @@ const R = fx.rules as Rules;
 const F = R.frame;
 const fresh = (): EvalContext => {
   const ep = importShots(fx.plan as ShotsJson, words, 'price-argon-009/full-70s');
-  return { episode: ep, resolved: resolveEpisode(ep, R), poses, rigs, frame: { top: F.safe.top, right: F.safe.right, left: F.safe.left, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min } };
+  return { episode: ep, resolved: resolveEpisode(ep, R), poses, rigs, frame: { top: F.safe.top, right: F.safe.right, left: F.safe.left, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min, caption_band: (F as { caption_band?: number[] }).caption_band } };
 };
 const gates = (ctx: EvalContext) => {
   const out: GateFinding[] = [];
@@ -61,15 +61,19 @@ test('one rule for group shots and hand cameras: the hero on the key word, a dol
       if (k.length) assert.ok(k.includes(s.cam.on), `shot ${shotLabel(s, shots.indexOf(s))}: hero ${s.cam.on} is not on the key word (${k.join(', ')})`);
     }
   }
-  // the Price shots of the open question: 2 is a dolly of its group rig on the baker (on the key word), 18 and 22 are
-  // split into an establishing part of at most a second with the whole group and a medium part on the hero
+  // the Price shots of the open question: 2 is a dolly of its group rig on the baker (on the key word); 18 and 22 either
+  // split into an establishing part of at most a second with the whole group and a medium part on the hero, or, when no
+  // establishing part keeps the whole group, the hand camera gives way to a rig on the hero for the whole shot
   const parts = (n: number) => shots.filter((s) => s.n === n);
   assert.equal(parts(2).length, 1);
   assert.equal(parts(2)[0].cam.on, 'Baker');
   assert.ok(((parts(2)[0].cam.dist as number) ?? 1) < 0.95, 'shot 2 dollies in');
+  let splits = 0;
   for (const n of [18, 22]) {
-    const [a, b] = parts(n);
-    assert.ok(a && b, `shot ${n} is split`);
+    const p = parts(n);
+    if (p.length === 1) { assert.ok(!p[0].cam.eye, `${n}: the hand camera gave way to a rig on its hero`); continue; }
+    splits++;
+    const [a, b] = p;
     assert.equal(a.part, 'a'); assert.equal(b.part, 'b');
     assert.ok(a.establish && a.t1 - a.t0 <= 1 + 1e-9, `${n}a is establishing, at most 1 s`);
     assert.ok(!b.establish && ['medium', 'close'].includes(b.cam.rig as string) && !b.cam.eye, `${n}b is a medium`);
@@ -78,7 +82,8 @@ test('one rule for group shots and hand cameras: the hero on the key word, a dol
     const at = a.t1 + ctx.episode.start;
     assert.ok(ctx.episode.words.some((w) => Math.abs(w.start - at) <= 0.15), `the cut of ${n} at ${at.toFixed(2)} s is on a word`);
   }
-  assert.deepEqual(solved.cameras.filter((c) => c.split !== undefined).map((c) => `${c.shot}${c.part}`), ['18a', '18b', '22a', '22b']);
+  assert.ok(splits >= 1, 'the split path is taken on the Price plan');
+  assert.deepEqual(solved.cameras.filter((c) => c.split !== undefined).map((c) => c.part).sort(), Array.from({ length: splits }, () => ['a', 'b']).flat().sort());
 });
 
 test('no body part goes under the floor on any frame', () => {

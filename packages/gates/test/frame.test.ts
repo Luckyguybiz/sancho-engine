@@ -38,8 +38,11 @@ test('judge words the findings like shots.py check, with requirement numbers', (
   const s = resolved.shots[0];
   const st = evaluate(ctx, 0.04);
   const m = measure(st, s, rigs, ep.cast);
-  const f = judge({ ...m, head: [0.4, 0.05, 0.6, 0.2, true], headH: 0.15 }, s, F as never);
+  const f = judge({ ...m, head: [0.4, 0.05, 0.6, 0.2, true], zone: undefined, headH: 0.15 }, s, F as never);
   assert.ok(f.some((x) => x.requirement === '5.1' && x.text.includes('сверху')));
+  // the head's place takes in its hat: a bare head inside the zone with a hat over the top line is a finding
+  const hat = judge({ ...m, head: [0.4, 0.2, 0.6, 0.35, true], zone: [0.4, 0.1, 0.6, 0.35, true], headH: 0.15 }, s, F as never);
+  assert.ok(hat.some((x) => x.requirement === '5.1' && x.text.includes('сверху')));
   assert.ok(sampleTimes(s).length >= 3);
 });
 

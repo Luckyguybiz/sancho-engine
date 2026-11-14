@@ -24,7 +24,7 @@ export interface EvalContext {
   resolved: Resolved;
   poses: PoseLibrary;
   rigs: Record<string, RigMetrics>;      // by warehouse model name, role__outfit
-  frame: { top: number; head_target: number; hero_target: number; head_min?: number; right?: number; left?: number; establish_head_min?: number };
+  frame: { top: number; head_target: number; hero_target: number; head_min?: number; right?: number; left?: number; establish_head_min?: number; caption_band?: number[] };
   light?: LightState;
   /** reproduce ShotRig of 13 Nov 2026 exactly (golden tests against Studio): the pose drop switches at once and the punch
    *  side follows the subject every frame. Off by default: both made jumps the motion gates catch (6.2, 4.6). */
@@ -578,11 +578,46 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     // the whole path: the top of the subject's head (or tag) stays under the safe line at the start, the middle and the
     // end of the shot (a tilt up, a rise, an orbit from below or the punch carried it over the line at one end)
     const b = bodies[subj];
-    const topY = h[1] + b.headSizeY * 0.6 + (tagText[subj] ? (0.9 + 0.72) * k * (ep.cast[subj].tag_scale ?? 1) : 0.15 * k);
+    // the head's top with the hat and the hair that follow it (as the gates measure the head's place)
+    const sr = rigOf(subj);
+    const hatCorners: Vec3[] = ctx.compat ? [] : sr.extras.filter((e) => e.follow === 'Head').flatMap((e) => {
+      const c = mul(mul(b.parts.Head, inv(sr.rest.Head)), e.rest);
+      return [-1, 1].flatMap((sx) => [-1, 1].flatMap((sz) => [point(c, [sx * e.size[0] / 2, e.size[1] / 2, sz * e.size[2] / 2]), point(c, [sx * e.size[0] / 2, -e.size[1] / 2, sz * e.size[2] / 2])]));
+    });
+    // the tag hangs at its own height over the bare head (not over the hat): the top is the higher of the two
+    const hatTop = Math.max(-Infinity, ...hatCorners.map((p) => p[1]));
+    const topY = Math.max(hatTop + 0.15 * k, h[1] + b.headSizeY * 0.6 + (tagText[subj] ? (0.9 + 0.72) * k * (ep.cast[subj].tag_scale ?? 1) : 0.15 * k));
     const P: Vec3 = [h[0], topY, h[2]];
     const floorY = (sat[1] ?? 0) + 0.3 * k;
     const limit = Fz.top + 0.02;
     const lowRig = c.rig === 'low' || c.rig === 'worm' || c.rig === 'high' || c.rig === 'top';
+    /** the highest point of the head with its hat and the lowest of the bare head over the path, as frame fractions */
+    const extentV = (): { top: number; bottom: number } => {
+      let top = Infinity, bottom = -Infinity;
+      const pm = c.punch && c.punch_t !== undefined ? clamp(c.punch_t / dur, 0, 1) : 2;
+      let side: number | undefined;
+      if (pm <= 1 && c.punch_cut) { const [pe, pl, pf] = moved(eye, look, fov, pm); side = punchCut(pe, pl, pf)[3]; }
+      for (const mm of [0, 0.5, 1, ...(pm <= 1 ? [pm] : [])]) {
+        let [e1, l1, f1] = moved(eye, look, fov, mm);
+        if (mm >= pm - 1e-9) {
+          if (c.punch_cut) [e1, l1, f1] = punchCut(e1, l1, f1, side);
+          else f1 = f1 * (1 - (c.punch ?? 0));
+        }
+        const e: Vec3 = e1[1] < floorY ? [e1[0], floorY, e1[2]] : e1;
+        const fwd = unit(sub(l1, e)), rv = unit(cross(fwd, UP)), upv = cross(rv, fwd);
+        const th2 = Math.tan(rad(f1) / 2);
+        const yOf = (p: Vec3) => { const q = sub(p, e), z = dot(q, fwd); return z > 0.1 ? 0.5 - dot(q, upv) / (z * 2 * th2) : NaN; };
+        for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+          const yt = yOf(point(b.parts.Head, [sx * b.headSizeY * 0.625, b.headSizeY * 0.6, sz * b.headSizeY * 0.625]));
+          const yb = yOf(point(b.parts.Head, [sx * b.headSizeY * 0.625, -b.headSizeY * 0.6, sz * b.headSizeY * 0.625]));
+          if (Number.isFinite(yt)) top = Math.min(top, yt);
+          if (Number.isFinite(yb)) bottom = Math.max(bottom, yb);
+        }
+        for (const hp of hatCorners) { const y = yOf(hp); if (Number.isFinite(y)) top = Math.min(top, y); }
+        if (tagText[subj]) { const y = yOf(P); if (Number.isFinite(y)) top = Math.min(top, y); }
+      }
+      return { top, bottom };
+    };
     const measureV = (): { need: number; depth: number; tanH: number; valid: number } => {
       let need = 0, depth = 1, tanH = 1, valid = 0;
       // the punch from its word on (often the first word of the shot): the same cut-in as the frame, with its side
@@ -602,8 +637,9 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
         // the highest of the head box corners as the gates measure it (seen from below the near top corner rises), or
         // the tag's top
         let q = sub(P, e), z = dot(q, fwd), yq = dot(q, upv) / Math.max(z, 1e-6);
-        for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-          const cq = sub(point(b.parts.Head, [sx * b.headSizeY * 0.625, b.headSizeY * 0.6, sz * b.headSizeY * 0.625]), e), cz = dot(cq, fwd);
+        const tops = [...[-1, 1].flatMap((sx) => [-1, 1].map((sz) => point(b.parts.Head, [sx * b.headSizeY * 0.625, b.headSizeY * 0.6, sz * b.headSizeY * 0.625]))), ...hatCorners];
+        for (const tp of tops) {
+          const cq = sub(tp, e), cz = dot(cq, fwd);
           if (cz > 0.1 && dot(cq, upv) / cz > yq) { q = cq; z = cz; yq = dot(cq, upv) / cz; }
         }
         if (z <= 0.1) continue;
@@ -657,6 +693,8 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
           const x = xOf(point(headCF, [sx * hsY * 0.625, sy * hsY * 0.6, sz * hsY * 0.625]));
           if (Number.isFinite(x)) { L = Math.min(L, x); R = Math.max(R, x); }
         }
+        // the hat and the hair that follow the head (the gates put them in the head's place too)
+        for (const hp of hatCorners) { const x = xOf(hp); if (Number.isFinite(x)) { L = Math.min(L, x); R = Math.max(R, x); } }
         if (tagW) {
           const tc: Vec3 = [h[0], h[1] + hsY * 0.5 + 0.9 * tk, h[2]];
           const q = sub(tc, e), z = dot(q, fwd);
@@ -677,6 +715,25 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       look = add(look, scale(rv0, d));
     } };
     fitVertical(); fitAcross(); fitVertical();
+    // the caption band: with the hat under the top line a tall hat pushed the head down under the one-word caption (5.5);
+    // the camera then pulls back along its line (the head gets smaller, never under the shot's smallest head) and the
+    // head is framed again
+    const cb = Fz.caption_band;
+    if (cb && !s.scale_shot) {
+      const Hh2 = b.headSizeY * 1.2;
+      const Dmax = !s.establish && Fz.head_min ? Hh2 / (2 * Math.tan(rad(fov) / 2) * Fz.head_min) : Infinity;
+      for (let it = 0; it < 3; it++) {
+        const v = extentV();
+        if (!(v.bottom > cb[0] - 0.005) || !Number.isFinite(v.top)) break;
+        const room = cb[0] - 0.012 - v.top;
+        const D = len(sub(eye, look));
+        if (room <= 0.02 || D >= Dmax - 1e-6) break;
+        const f = Math.min((v.bottom - v.top) / room, Dmax / D);
+        if (f <= 1.001) break;
+        eye = add(look, scale(sub(eye, look), f));
+        fitVertical(); fitAcross(); fitVertical();
+      }
+    }
   }
   if (!ctx.compat && (rise < 0 || rise > 0)) {
     // a rise or sink that would start (or end) under the floor is lifted as a whole: the clamp below held a worm camera

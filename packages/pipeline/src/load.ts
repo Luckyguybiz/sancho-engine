@@ -65,7 +65,7 @@ export function loadEpisode(id: string, cfg = loadConfig(), o: { solve?: boolean
   const resolved = resolveEpisode(episode, rules);
   const F = rules.frame;
   const ctx: EvalContext = { episode, resolved, poses: loadPoses(root), rigs: loadRigs(), whProps: loadWhProps(),
-    frame: { top: F.safe.top, right: F.safe.right, left: F.safe.left, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min } };
+    frame: { top: F.safe.top, right: F.safe.right, left: F.safe.left, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min, caption_band: (F as { caption_band?: number[] }).caption_band } };
   // 4.6: the staging solver moves actors out of walls, furniture and each other before anything is baked or gated
   const world = o.solve === false ? null : loadWorldFor();
   // 5.1 to 5.7: the hero rule, the staging and the camera solvers (solve.ts)

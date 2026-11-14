@@ -32,18 +32,31 @@ export interface FrameRules {
   turn_max: number; cover_max: number; caption_band?: number[]; body_min?: number; establish_head_min?: number;
 }
 
-export interface FrameMeasure { t: number; shot: number; who: string; head: Box; tag: Box | null; body: Box; headH: number; bodyH: number; turn: number; cover: number; coverBy: string | null;
-  others: { who: string; head: Box; tag: Box | null }[]; texts: Record<string, string> }
+/** head: the bare head box (as ShotRig measured it); zone: the head with the hat and hair that follow it, for its place
+ *  in the frame (5.1, 5.5) */
+export interface FrameMeasure { t: number; shot: number; who: string; head: Box; zone?: Box; tag: Box | null; body: Box; headH: number; bodyH: number; turn: number; cover: number; coverBy: string | null;
+  others: { who: string; head: Box; zone?: Box; tag: Box | null }[]; texts: Record<string, string> }
 
 /** the measures of R.check for the shot's camera subject at state.t */
 export function measure(state: SceneState, shot: ResolvedShot, rigs: Record<string, RigMetrics>, cast: EvalContext['episode']['cast']): FrameMeasure {
   const who = shot.cam.on;
   const actor = (n: string) => state.actors.find((a) => a.id === n && a.visible && a.parts);
   const rigOf = (n: string) => scaleRig(rigMetricsOf(rigs, cast, n), cast[n].scale ?? 1);
-  const headBox = (n: string) => {
+  const bareHead = (n: string) => {
     const r = rigOf(n), a = actor(n)!;
     const hs = r.headSizeY * 1.25;
     return boxOf(state, a.parts!.Head as CFrame, [hs, r.headSizeY * 1.2, hs]);
+  };
+  // the head's place in the frame takes in the hat and the hair that follow it (a chef's hat stood 0.9 studs over the
+  // head box: 5.1 passed while the hat was cut by the top of the frame); its size (5.2, 5.3) stays the bare head
+  const headBox = (n: string) => {
+    const r = rigOf(n), a = actor(n)!;
+    let b = bareHead(n);
+    const H = a.parts!.Head as CFrame;
+    for (const e of r.extras) if (e.follow === 'Head') b = union(b, boxOf(state, mul(mul(H, inv(r.rest.Head)), e.rest), e.size));
+    // the top and the sides: hair hanging below the chin is not the head under the captions
+    const bare = bareHead(n);
+    return [b[0], b[1], b[2], bare[3], b[4] && bare[4]] as Box;
   };
   const bodyBox = (n: string) => {
     const r = rigOf(n), a = actor(n)!;
@@ -76,7 +89,7 @@ export function measure(state: SceneState, shot: ResolvedShot, rigs: Record<stri
   const tagBox = (n: string) => { const l = state.labels.find((x) => x.id === `Tag_${n}` && x.visible); return l ? boxOf(state, l.cf, l.size) : null; };
   const a = actor(who);
   if (!a) throw new Error(`frame ${state.frame}: subject ${who} is not visible`);
-  const head = headBox(who), body = bodyBox(who);
+  const head = bareHead(who), body = bodyBox(who), zone = headBox(who);
   // turn: the head's facing against the direction to the camera, on the ground plane
   const hc = a.parts!.Head as CFrame;
   const look: Vec3 = [-hc[5], -hc[8], -hc[11]];
@@ -95,10 +108,10 @@ export function measure(state: SceneState, shot: ResolvedShot, rigs: Record<stri
       const w = Math.max(0, Math.min(1, ob[2]) - Math.max(0, ob[0])), h = Math.max(0, Math.min(1, ob[3]) - Math.max(0, ob[1]));
       if (w * h > cover) { cover = w * h; coverBy = n; }
     }
-    others.push({ who: n, head: headBox(n), tag: tagBox(n) });
+    others.push({ who: n, head: bareHead(n), zone: headBox(n), tag: tagBox(n) });
   }
   const texts = Object.fromEntries(state.labels.filter((l) => l.visible).map((l) => [l.id.replace(/^Tag_/, ''), l.text]));
-  return { t: state.t, shot: Number(state.shot), who, head, tag: tagBox(who), body, headH: head[3] - head[1], bodyH: body[3] - body[1], turn, cover, coverBy, others, texts };
+  return { t: state.t, shot: Number(state.shot), who, head, zone, tag: tagBox(who), body, headH: head[3] - head[1], bodyH: body[3] - body[1], turn, cover, coverBy, others, texts };
 }
 
 /** findings for one measure, worded like shots.py check (Russian, for the app) */
@@ -123,17 +136,17 @@ export function judge(m: FrameMeasure, shot: ResolvedShot, F: FrameRules): GateF
     if (b[0] < z.left) o.push('слева');
     if (o.length) add(name.startsWith('ценник') ? '5.5' : '5.1', `${name} вне зоны (${o.join(', ')})`);
   };
-  outside(m.head, 'голова');
+  outside(m.zone ?? m.head, 'голова');
   if (m.tag) outside(m.tag, 'ценник');
   const cb = F.caption_band;
-  if (cb) for (const [name, b] of [['голова', m.head], ['ценник', m.tag]] as [string, Box | null][]) {
+  if (cb) for (const [name, b] of [['голова', m.zone ?? m.head], ['ценник', m.tag]] as [string, Box | null][]) {
     if (b && b[4] && b[3] > cb[0] && b[1] < cb[1] && b[2] > 0 && b[0] < 1) add('5.5', `${name} под титром`);
   }
   if (m.turn > F.turn_max) add('5.4', `отвернулся на ${Math.round(m.turn)}°`);
   if (m.cover > F.cover_max) add('5.4', `${m.coverBy} перед героем закрывает ${Math.round(m.cover * 100)}% кадра`);
   const inframe = (b: Box | null) => !!b && b[4] && b[2] > 0 && b[0] < 1 && b[3] > 0 && b[1] < 1;
   for (const o of m.others) {
-    if (inframe(o.head)) outside(o.head, `голова ${o.who}`);
+    if (inframe(o.zone ?? o.head)) outside(o.zone ?? o.head, `голова ${o.who}`);
     if (inframe(o.tag)) outside(o.tag as Box, `ценник ${o.who}`);
   }
   for (const [n, txt] of Object.entries(m.texts)) if (!txt || ['', 'Label'].includes(txt.trim())) add('5.5', `ценник ${n} без текста (${JSON.stringify(txt)})`);
