@@ -5,11 +5,12 @@
 import type { Word, Vec3 } from '@sancho/schema';
 import type { ShotsJson } from './import-shots.ts';
 import { cleanWord } from './words.ts';
+import { compose, schemeClass, type ComposeActor } from './compose.ts';
 
-export interface ScriptActor { role: string; pose?: string; act?: string; emotion?: string; mark?: string; scale?: number; move?: string | null; outfit?: number; prop?: string | null; name?: string; tag?: string; face?: string }
+export interface ScriptActor { role: string; pose?: string; act?: string; emotion?: string; mark?: string; scale?: number; move?: string | null; outfit?: number; prop?: string | null; name?: string; tag?: string; face?: string; offscreen?: boolean }
 export interface ScriptPhrase { n: number; text: string; key?: string; t0?: number; t1?: number; zone: string; cam?: { point?: string; rig?: string; move?: string };
   actors: ScriptActor[]; effect?: string[]; scale?: (string | { role?: string; value?: number })[]; emotion?: string }
-export interface ScriptJson { slug: string; title?: string; phrases: ScriptPhrase[]; voice?: string; est_s?: number }
+export interface ScriptJson { slug: string; title?: string; phrases: ScriptPhrase[]; voice?: string; est_s?: number; cast?: string[] }
 export interface ZoneInfo { origin?: Vec3 | number[]; floor?: number | null; marks: Record<string, { pos: number[]; yaw: number }> }
 
 const FX: Record<string, string> = { flash: 'flash', smoke: 'poof', sparkle: 'sparkles', sparkles: 'sparkles', fire: 'fire', glow: 'sparkles', dust: 'dust', cash: 'cash', money: 'cash', poof: 'poof' };
@@ -48,6 +49,15 @@ export function alignPhrases(script: ScriptJson, words: Word[]): number[] {
   return starts;
 }
 
+/** roles that may stand in as people of ordinary size: townsfolk first, turned by the phrase so the same face does not
+ *  stand at every giant's feet */
+function extrasFor(cast: string[], i: number): string[] {
+  const town = cast.filter((r) => /townswoman|townsman|jogger|kid|schoolgirl|schoolboy|homework|worker|tourist/.test(r));
+  const rest = cast.filter((r) => !town.includes(r));
+  const rot = (a: string[]) => (a.length ? [...a.slice(i % a.length), ...a.slice(0, i % a.length)] : a);
+  return [...rot(town), ...rot(rest)];
+}
+
 const actorKey = (a: ScriptActor) => (a.name ?? a.role).replace(/[^A-Za-z0-9]/g, '') || a.role;
 
 export interface AutoplanOptions { voiceMap?: string; voice?: string; lut?: string; tail?: number; hide?: string[]; hookSeconds?: number }
@@ -57,6 +67,7 @@ export function autoplan(script: ScriptJson, words: Word[], zones: Record<string
   const cast: ShotsJson['actors'] = {};
   const shots: ShotsJson['shots'] = [];
   const keys: string[] = [];
+  const recent: string[] = [];
   script.phrases.forEach((ph, i) => {
     const z = zones[ph.zone];
     if (!z) throw new Error(`phrase ${ph.n}: zone ${ph.zone} is not in the warehouse`);
@@ -70,14 +81,19 @@ export function autoplan(script: ScriptJson, words: Word[], zones: Record<string
     const actors: ShotsJson['shots'][number]['actors'] = {};
     let subject: string | null = null;
     let giant = false;
+    const inFrame: string[] = [];
+    const comp: ComposeActor[] = [];
     for (const a of ph.actors) {
       let k = actorKey(a);
       if (!cast[k]) cast[k] = { role: a.role, outfit: a.outfit ?? 1 };
       if ((a.scale ?? 1) !== 1) {
-        const v = `${k}${(a.scale ?? 1) > 1 ? 'Giant' : 'Tiny'}`;
+        // one variant per size: a giant of 2 and a giant of 4 are two cast entries (the first size used to stand for all)
+        let v = `${k}${(a.scale ?? 1) > 1 ? 'Giant' : 'Tiny'}`;
+        if (cast[v] && cast[v].scale !== a.scale) v = `${v}${String(a.scale).replace('.', '_')}`;
         if (!cast[v]) cast[v] = { variant_of: k, scale: a.scale };
         k = v; giant = (a.scale ?? 1) > 1;
       }
+      comp.push({ key: k, role: a.role, scale: a.scale ?? 1, pose: a.pose, act: a.act, emotion: a.emotion });
       const m = (a.mark && z.marks[a.mark]) || z.marks.center || { pos: c, yaw: 0 };
       const place = [+(m.pos[0] - c[0]).toFixed(3), +(m.pos[2] - c[2]).toFixed(3), m.yaw ?? 0, +((m.pos[1] ?? floor) - floor).toFixed(3)];
       const act: Record<string, unknown> = { w: keyW, dur: 0.2, ease: 'snap' };
@@ -89,11 +105,27 @@ export function autoplan(script: ScriptJson, words: Word[], zones: Record<string
       else if (a.move === 'jump') { act.lift = 1.6; act.dur = 0.45; act.ease = 'out'; }
       else if (a.move === 'turn') { act.turn = 180; act.dur = 0.35; act.ease = 'out'; }
       actors[k] = { place, pose: a.pose ?? 'stand_neutral', face: 'calm', act: [act] };
+      if (!a.offscreen) inFrame.push(k);
       if (a.tag) actors[k].tag = a.tag;  // a sign over the head for this shot (a price, a number)
       if (a.prop) (actors[k].props ??= []).push({ kind: a.prop, hand: 'Right' });
       subject ??= k;
     }
     if (!subject) throw new Error(`phrase ${ph.n}: no actors`);
+    // the composition by the meaning of the phrase: who stands where and how the camera holds them together (compose.ts)
+    const yaw0 = z.marks.center?.yaw ?? 0;
+    const C = compose(comp, subject, yaw0, { extras: extrasFor(script.cast ?? [], i), recent, askRig: ph.cam?.rig, index: i });
+    for (const p of C.placed) {
+      if (p.extra) {
+        // an extra of ordinary size stands in as the scale reference, reacting on the key word
+        if (!cast[p.key]) cast[p.key] = { role: p.role as string, outfit: 1 };
+        actors[p.key] = { place: [p.dx, p.dz, p.yaw, 0], pose: 'stand_neutral', face: 'calm', act: [{ w: keyW, dur: 0.2, ease: 'snap', pose: C.scheme === 'macro_tiny' ? 'look_down_at_tiny' : 'look_up_at_giant', face: 'surprise' }] };
+        continue;
+      }
+      const pl = actors[p.key].place as number[];
+      actors[p.key].place = [p.dx, p.dz, p.yaw, pl[3] ?? 0];
+    }
+    subject = C.hero;
+    recent.push(schemeClass(C));
     // the hook (shots that start in the first 3 s): something physical happens and the camera flies in every shot. A
     // faster voice pulls a shot into the hook: its second actor flinches a step back on the key word (the one actor
     // steps forward), and the camera gets a pan on top of its own move (rules: orbit, pan or rise)
@@ -110,13 +142,18 @@ export function autoplan(script: ScriptJson, words: Word[], zones: Record<string
     const fx = (ph.effect ?? []).map((e) => FX[e]).filter(Boolean).map((type) => ({ type, on: subject as string, w: keyW }));
     // a giant reads as a giant only from below (4.5): the script's eye-level rig gives way to a low one
     const giantSubject = (ph.actors.find((a) => actorKey(a) === subject.replace(/(Giant|Tiny)$/, ''))?.scale ?? 1) > 1.5;
-    let rig = ph.cam?.rig && RIG.has(ph.cam.rig) ? ph.cam.rig : (giant ? 'low' : 'medium');
-    if (giantSubject && !['low', 'worm'].includes(rig)) rig = 'low';
+    let rig = C.cam.rig;
+    if (giantSubject && !['low', 'worm', 'high'].includes(rig)) rig = 'low';
+    void RIG;
     const cam: Record<string, unknown> = { rig, on: subject };
+    if (C.cam.with) cam.with = C.cam.with;
+    if (C.cam.group) cam.group = true;
     // a plain push is what the rules give every shot (push, orbit, pan, sweep, the hook's flight): leave it to them
     if (ph.cam?.move && MOVE.has(ph.cam.move) && ph.cam.move !== 'push') cam.move = ph.cam.move;
     if (inHook && cam.move && !['orbit', 'drift_l', 'drift_r', 'rise'].includes(cam.move as string)) cam.pan = 0.15;
     const shot: ShotsJson['shots'][number] = { w: w0, check: words[w0]?.word?.replace(/[.,!?]+$/, ''), at: [c[0], floor, c[2], 0], key: keyW, actors, cam: cam as never };
+    // the actors the phrase names are on screen unless the script marks them off screen (gate 2.1)
+    shot.in_frame = inFrame;
     if (fx.length) shot.fx = fx as never;
     if (giant || (ph.scale ?? []).some((x) => (typeof x === 'string' ? x.startsWith('scale') : (x.value ?? 1) !== 1))) shot.scale_shot = true;
     shots.push(shot);

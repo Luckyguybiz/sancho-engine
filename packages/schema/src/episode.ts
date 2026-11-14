@@ -70,6 +70,7 @@ export interface ShotSpec {
   fx?: FxSpec[];
   cam: CamSpec;
   hero?: boolean; establish?: boolean; scale?: string | false; warehouse?: boolean;
+  in_frame?: string[];    // the actors the script's phrase names on screen (written by the autoplan; gate 2.1)
   [k: string]: unknown;
 }
 

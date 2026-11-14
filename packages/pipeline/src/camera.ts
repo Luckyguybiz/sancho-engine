@@ -7,7 +7,7 @@
 // pass, the one nearest the plan's own wins. Runs after the staging solver.
 import type { ResolvedShot, GateFinding } from '@sancho/schema';
 import { evaluate, heroesOf, isGroupShot, splitShot, splitTimes, type EvalContext } from '@sancho/core';
-import { measure, judge, worldMeasure, judgeWorld, sampleTimes, type World, type FrameRules } from '@sancho/gates';
+import { measure, judge, worldMeasure, judgeWorld, phraseCastFindings, sampleTimes, type World, type FrameRules, type WorldMeasure } from '@sancho/gates';
 
 export interface CameraChoice {
   shot: number; part?: 'a' | 'b'; az: number; dist: number; rig: string; up?: number; orbit?: number; sweep?: number;
@@ -18,7 +18,7 @@ const AZ = [0, 20, -20, 40, -40, 60, -60];
 const DIST = [1, 1.25, 0.85, 1.5, 0.7];
 /** a group shot moves in finer steps (the whole group has to stay inside the frame while the hero grows): the azimuth in
  *  5 degree steps near the plan's, the dolly in 2.5% steps down to half the distance */
-const AZ_GROUP = [0, 5, -5, 10, -10, 15, -15, 20, -20, 25, -25, 30, -30, 40, -40, 50, -50, 60, -60];
+const AZ_GROUP = [0, 5, -5, 10, -10, 20, -20, 30, -30, 45, -45, 60, -60];
 const DIST_GROUP = [...Array.from({ length: 21 }, (_, i) => +(1 - i * 0.025).toFixed(3)), 1.1, 1.25];
 /** the sweep across the group kept, halved or dropped (a full sweep carried the edge actor's head out of the zone) */
 const SWEEP = [1, 0.5, 0];
@@ -32,17 +32,21 @@ const ORBIT = [1, 0.5, 0];
 /** the hand camera's dolly: the lens moved this fraction of the way to its aim point, in 2% steps down to 40% */
 const DOLLY = Array.from({ length: 30 }, (_, i) => +(0.98 - i * 0.02).toFixed(2));
 /** at most this many cameras tried for one shot in one search (a shot with no clean camera keeps the best found) */
-const BUDGET = 2500;
+const BUDGET = 700;
 
 type Cam = ResolvedShot['cam'];
 
 /** error findings of one shot (frame and world gates, without 4.6 which the staging solver owns) */
 export function shotFindings(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules): GateFinding[] {
   const out: GateFinding[] = [];
+  const ms: WorldMeasure[] = [];
   for (const t of sampleTimes(s)) {
     const st = evaluate(ctx, t);
-    out.push(...judge(measure(st, s, ctx.rigs, ctx.episode.cast), s, F), ...judgeWorld(worldMeasure(st, s, world, ctx.rigs, ctx.episode.cast), s));
+    const wm = worldMeasure(st, s, world, ctx.rigs, ctx.episode.cast);
+    ms.push(wm);
+    out.push(...judge(measure(st, s, ctx.rigs, ctx.episode.cast), s, F), ...judgeWorld(wm, s));
   }
+  out.push(...phraseCastFindings(ms, s, ctx.episode.cast));
   return out.filter((f) => f.severity === 'error' && f.requirement !== '4.6');
 }
 

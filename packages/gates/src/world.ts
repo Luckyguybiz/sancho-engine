@@ -175,11 +175,17 @@ export interface WorldRules {
   look_max: number;       // 4.6: in a two-shot every actor faces a partner, a thing, an effect or the lens within this angle
   view: { cols: number; rows: number; min_context: number; one_part_max: number; max_t: number }; // 5.6
   giant_min: number; tiny_max: number; tiny_big: number; tiny_share: number; // 4.5
+  /** 4.5 scale reads in the frame: a giant or a tiny one has a reference of ordinary size in the picture (an actor of
+   *  scale near 1 or a thing of known size), seen at least this share of the frame, and is this many times bigger or
+   *  smaller than it on the screen */
+  scale_ratio: number; ref_share: number; ref_kinds: string;
 }
 export const WORLD_RULES: WorldRules = {
   wall_radius: 0.6, pass_depth: 0.35, floor_gap: 0.35, look_max: 60,
   view: { cols: 9, rows: 16, min_context: 0.1, one_part_max: 0.9, max_t: 600 },
   giant_min: 1.5, tiny_max: 0.6, tiny_big: 4, tiny_share: 0.1,
+  // models of the map with a size everyone knows (a part counts when one of the names on its path is one of these)
+  scale_ratio: 1.8, ref_share: 0.03, ref_kinds: '^(bus|school ?bus|car|van|truck|taxi|door|jail ?door|bench|park bench|picnic bench|desk|chair|rolling ?chair|table|coffee ?table|meeting ?table|bed|model sofa house|couch|sofa|fridge|street ?lamp|trash|bus ?stop|filing ?cabinet|hydrant|mailbox|shelf|counter|cash ?register|vending ?machine)$',
 };
 
 export interface WorldMeasure {
@@ -193,6 +199,11 @@ export interface WorldMeasure {
   view: { others: string[]; upright: number; floor: number; sky: number; parts: number; top: string | null; topShare: number };
   giant: { who: string; low: boolean; highest: boolean }[]; // 4.5
   tiny: { who: string; bigShare: number }[];             // 4.5
+  /** 4.5 the reference a giant or a tiny one is read against (null: none in the picture) and how many times bigger or
+   *  smaller it looks on the screen */
+  scale: { who: string; kind: 'giant' | 'tiny'; ref: string | null; ratio: number }[];
+  /** the actors in the picture: the head inside the frame, or the body on at least ref_share of it */
+  seen?: string[];
 }
 
 const horizAngle = (look: Vec3, to: Vec3) => {
@@ -329,7 +340,44 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
       tiny.push({ who: a.id, bigShare: +(big / total).toFixed(3) });
     }
   }
-  return { t: state.t, shot: Number(state.shot), who, wall, blocked, pass, overlap, look, view, giant, tiny };
+  // 4.5 the scale reads: a reference of ordinary size in the picture and a clear ratio on the screen. Size on the screen
+  // is the actor's height over its depth (a giant cut by the edge of the frame still measures)
+  const fwd: Vec3 = [-state.camera.cf[5], -state.camera.cf[8], -state.camera.cf[11]];
+  const depth = (p: Vec3) => (p[0] - eye[0]) * fwd[0] + (p[1] - eye[1]) * fwd[1] + (p[2] - eye[2]) * fwd[2];
+  const screen = (a: ActorState) => { const z = depth(pos(a.parts!.Torso as CFrame)); return z > 0.1 ? (rig[a.id].k * 5) / z : 0; };
+  const shareOf = (key: string) => (hits.get(key) ?? 0) / total;
+  const inPicture = (a: ActorState) => inFrame(a) || shareOf(`a:${a.id}`) >= R.ref_share;
+  const known = new RegExp(R.ref_kinds, 'i');
+  const scale: WorldMeasure['scale'] = [];
+  for (const a of vis) {
+    const s = cast[a.id].scale ?? 1;
+    const kind = s >= R.giant_min ? 'giant' : s <= R.tiny_max ? 'tiny' : null;
+    if (!kind || !inPicture(a)) continue;
+    const mine = screen(a);
+    let ref: string | null = null, ratio = 0;
+    const take = (name: string, other: number) => {
+      if (!(mine > 0 && other > 0)) return;
+      const r = kind === 'giant' ? mine / other : other / mine;
+      if (r > ratio) { ratio = r; ref = name; }
+    };
+    for (const o of vis) {
+      const so = cast[o.id].scale ?? 1;
+      if (o.id === a.id || so >= R.giant_min || so <= R.tiny_max || !inPicture(o)) continue;
+      take(o.id, screen(o));
+    }
+    // a thing of known size (a bus, a car, a door, a bench): read as a person-sized reference at its own depth
+    for (const [k, n] of hits) {
+      if (!k.startsWith('w:') || n / total < R.ref_share) continue;
+      const part = w.parts[Number(k.slice(2))];
+      // a name on the path, without its number and with spaces for underscores: Park_Bench_1 is a park bench
+      if (!part.name.split('.').some((x) => known.test(x.replace(/[_\s]*\d+$/, '').replace(/_/g, ' ').trim()))) continue;
+      const z = depth([(part.lo[0] + part.hi[0]) / 2, (part.lo[1] + part.hi[1]) / 2, (part.lo[2] + part.hi[2]) / 2]);
+      if (z > 0.1) take(part.name.split('.').slice(-2).join('.'), 5 / z);
+    }
+    scale.push({ who: a.id, kind, ref, ratio: +ratio.toFixed(2) });
+  }
+  const seen = vis.filter(inPicture).map((a) => a.id);
+  return { t: state.t, shot: Number(state.shot), who, wall, blocked, pass, overlap, look, view, giant, tiny, scale, seen };
 }
 
 /** findings for one world measure, worded for the app (Russian) */
@@ -350,5 +398,30 @@ export function judgeWorld(m: WorldMeasure, shot: ResolvedShot, R: WorldRules = 
     if (!g.highest) add('4.5', `гигант ${g.who} в кадре не выше остальных`);
   }
   for (const t of m.tiny) if (t.bigShare < R.tiny_share) add('4.5', `крошка ${t.who} без большого предмета рядом (${Math.round(t.bigShare * 100)}% кадра)`);
+  for (const x of m.scale ?? []) {
+    const who = x.kind === 'giant' ? `великан ${x.who}` : `крошка ${x.who}`;
+    if (!x.ref) add('4.5', `масштаб не читается: ${who} без ориентира обычного размера в кадре (человека или предмета известного размера)`);
+    else if (x.ratio < R.scale_ratio) add('4.5', `масштаб не читается: ${who} на экране ${x.kind === 'giant' ? 'больше' : 'меньше'} ориентира ${x.ref} всего в ${String(x.ratio).replace('.', ',')} раза, нужно от ${String(R.scale_ratio).replace('.', ',')}`);
+  }
+  return out;
+}
+
+/**
+ * The actors of the phrase are in the picture (coordinator, 14 Nov): every actor the script names for the shot
+ * (`in_frame`, written by the autoplan; an actor marked off screen is not in it) is seen in at least half of the shot's
+ * samples. A scale variant stands for its base actor. The medium part of a split shot frames its hero alone (the group
+ * was shown in the establishing part), so it is not judged here.
+ */
+export function phraseCastFindings(ms: WorldMeasure[], shot: ResolvedShot, cast: Record<string, { variant_of?: string }>, minShare = 0.5): GateFinding[] {
+  const want = (shot.in_frame as string[] | undefined) ?? [];
+  if (!want.length || shot.part === 'b' || !ms.length) return [];
+  const names = Object.keys(shot.actors);
+  const out: GateFinding[] = [];
+  for (const w of want) {
+    const who = names.includes(w) ? w : names.find((n) => cast[n]?.variant_of === w || cast[w]?.variant_of === n) ?? w;
+    const n = ms.filter((m) => (m.seen ?? []).includes(who)).length;
+    if (n / ms.length < minShare) out.push({ gate: 'world', requirement: '2.1', severity: 'error', shot: ms[0].shot, t: +ms[0].t.toFixed(3),
+      text: `актёр фразы ${who} не в кадре (виден в ${n} из ${ms.length} проб)` });
+  }
   return out;
 }

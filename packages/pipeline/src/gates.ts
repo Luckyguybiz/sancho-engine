@@ -6,7 +6,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import type { GateFinding } from '@sancho/schema';
 import { evaluate, shotLabel, PROP_KINDS, FX_TYPES } from '@sancho/core';
-import { measure, judge, sampleTimes, loadWorld, worldMeasure, judgeWorld, motionGates, assetGates, planAudioGates, type FrameRules, type World, type AssetLibrary, type MotionStats } from '@sancho/gates';
+import { measure, judge, sampleTimes, loadWorld, worldMeasure, judgeWorld, phraseCastFindings, motionGates, assetGates, planAudioGates, type FrameRules, type World, type AssetLibrary, type MotionStats } from '@sancho/gates';
 import { loadWarehouseFaces, type Loaded } from './load.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -63,11 +63,17 @@ export function runGates(L: Loaded, o: { place?: string } = {}): GateReport {
   let samples = 0;
   const assetErr = findings.some((f) => f.requirement === '4.2' && f.text.includes('тела'));
   if (!assetErr) {
-    for (const s of shots) for (const t of sampleTimes(s)) {
-      const st = evaluate(ctx, t);
-      samples++;
-      findings.push(...judge(measure(st, s, ctx.rigs, ep.cast), s, F));
-      findings.push(...judgeWorld(worldMeasure(st, s, world, ctx.rigs, ep.cast), s));
+    for (const s of shots) {
+      const ms = [];
+      for (const t of sampleTimes(s)) {
+        const st = evaluate(ctx, t);
+        samples++;
+        findings.push(...judge(measure(st, s, ctx.rigs, ep.cast), s, F));
+        const wm = worldMeasure(st, s, world, ctx.rigs, ep.cast);
+        ms.push(wm);
+        findings.push(...judgeWorld(wm, s));
+      }
+      findings.push(...phraseCastFindings(ms, s, ep.cast));
     }
   }
   const motion = motionGates(ctx);

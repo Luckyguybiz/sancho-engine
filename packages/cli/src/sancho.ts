@@ -12,6 +12,8 @@
 //   sancho doctor [--no-cache]           environment, versions, library, free resources, Studio, cache against manifests
 //   sancho gates ID [--json]             every gate computed from the plan and SceneState, with requirement numbers
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { evaluate, shotLabel } from '@sancho/core';
 import { loadEpisode, loadFaces, build, runGates, finishDraft, loadScriptEpisode, scriptStageGates, exportReference, loadConfig, doctor } from '@sancho/pipeline';
 import type { GateFinding } from '@sancho/schema';
@@ -34,7 +36,7 @@ function printGroups(findings: GateFinding[]) {
     console.log(`${e.sev === 'error' ? '×' : '·'} ${k}${e.shots.size ? `  [планы ${[...e.shots].join(', ')}]` : ''}${e.n > 1 ? ` ${e.n} раз` : ''}`);
 }
 
-function main() {
+async function main() {
   if (cmd === 'plan') {
     const L = loadEpisode(a[0]);
     const r = L.ctx.resolved;
@@ -105,9 +107,51 @@ function main() {
     console.log(`\n${r.samples} проб кадра, ${m.frames} кадров движения: склеек и рывков ${m.jumps.length} (${fmt(m.jumpsPerMin, 1)} в минуту), замерло ${fmt(m.frozenShare * 100, 0)}%`);
     console.log(r.pass ? 'ворота пройдены' : `ворота не пройдены: ${Object.entries(r.counts).map(([k, v]) => `${k}: ${v}`).join(', ')}`);
     process.exitCode = r.pass ? 0 : 1;
+  } else if (cmd === 'stills') {
+    await stills();
   } else {
-    console.log('sancho plan ID | state ID T | bake ID OUT.json | build ID [--no-picture] | gates ID [--json]');
+    console.log('sancho plan ID | state ID T | bake ID OUT.json | build ID [--no-picture] | gates ID [--json] | stills ID [--out DIR] [--shots 2,18] [--preview]');
     process.exitCode = 2;
   }
 }
-main();
+
+/**
+ * sancho stills ID: a look at the whole plan in a minute before any recording (coordinator, 14 Nov). The episode is loaded
+ * by the build's own loader (solvers, staging overrides, the hero rule, split shots), and the own renderer draws the
+ * middle of every shot and its key word, one captioned contact sheet. Recording and the full render wait for the sheet.
+ */
+async function stills() {
+  const t0 = performance.now();
+  const cfg = loadConfig();
+  const id = a[0];
+  const isScript = fs.existsSync(`${cfg.projectRoot}/${cfg.productionDir}/${id}/script.json`);
+  const L = isScript ? loadScriptEpisode(id) : loadEpisode(id);
+  const [ep, plan] = id.split('/');
+  const out = path.resolve(opt('--out') ?? (isScript ? path.join(cfg.projectRoot, cfg.productionDir, id, 'engine', 'stills') : path.join(cfg.projectRoot, cfg.productionDir, ep, 'engine', plan, 'stills')));
+  const only = (opt('--shots') ?? '').split(',').filter(Boolean);
+  const shots = L.ctx.resolved.shots;
+  const picks: { name: string; label: string; t: number }[] = [];
+  shots.forEach((s, i) => {
+    const lab = shotLabel(s, i);
+    if (only.length && !only.includes(lab) && !only.includes(String(s.n ?? i + 1))) return;
+    const mid = (s.t0 + s.t1) / 2;
+    picks.push({ name: `p${lab.padStart(3, '0')}-mid`, label: `${lab} · середина`, t: mid });
+    // the key word, a tenth of a second in (the punch and the action land on it), when it is not the middle anyway
+    const kt = s.cam.punch_t as number | undefined;
+    if (kt !== undefined && s.t0 + kt + 0.1 < s.t1 && Math.abs(s.t0 + kt + 0.1 - mid) > 0.2) picks.push({ name: `p${lab.padStart(3, '0')}-key`, label: `${lab} · ключ`, t: s.t0 + kt + 0.1 });
+  });
+  const tLoad = performance.now();
+  const { renderStills } = await import('@sancho/backend-own');
+  const res = await renderStills(picks.map((p) => ({ name: p.name, label: p.label, state: evaluate(L.ctx, p.t) })), out, {
+    library: path.join(REPO, '.cache/library'), hide: L.ctx.episode.hide, preview: a.includes('--preview'),
+    sheet: { cols: 9, title: `${id} · ${shots.length} планов · свой рендер` },
+  });
+  const gaps = Object.entries(res.missing).filter(([, m]) => m.length);
+  console.log(`${picks.length} кадров: загрузка и решатели ${fmt((tLoad - t0) / 1000, 1)} с, рендер ${fmt((performance.now() - tLoad) / 1000, 1)} с`);
+  if (gaps.length) console.log(`нет ассетов в ${gaps.length} кадрах: ${gaps.slice(0, 4).map(([n, m]) => `${n} (${m.slice(0, 3).join(', ')})`).join('; ')}`);
+  console.log(`лист: ${res.sheet ?? 'нет'}`);
+}
+
+const opt = (n: string) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : undefined; };
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+await main();

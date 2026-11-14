@@ -7,3 +7,4 @@ export * from './cframe.ts';
 export * from './evaluate.ts';
 export * from './autoplan.ts';
 export * from './hero.ts';
+export * from './compose.ts';

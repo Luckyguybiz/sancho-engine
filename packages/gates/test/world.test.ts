@@ -57,8 +57,12 @@ test('judgeWorld words each finding with its requirement', () => {
   const s = { ...resolved.shots[0], establish: false } as ResolvedShot;
   const m: WorldMeasure = { t: 1, shot: 1, who: 'Max', wall: 'Hub.Wall', blocked: 'Hub.Shelf', pass: [{ who: 'Max', part: 'Torso', into: 'Hub.Wall', depth: 0.8 }],
     overlap: [{ a: 'Max', b: 'Rick', depth: 0.6 }], look: [{ who: 'Rick', angle: 120 }], view: { others: [], upright: 0.02, floor: 0.6, sky: 0, parts: 1, top: 'Hub.Tiles', topShare: 0.95 },
-    giant: [{ who: 'MaxGiant', low: false, highest: false }], tiny: [{ who: 'MaxTiny', bigShare: 0 }] };
+    giant: [{ who: 'MaxGiant', low: false, highest: false }], tiny: [{ who: 'MaxTiny', bigShare: 0 }],
+    scale: [{ who: 'MaxGiant', kind: 'giant', ref: null, ratio: 0 }, { who: 'MaxTiny', kind: 'tiny', ref: 'Rick', ratio: 1.2 }, { who: 'LilyTiny', kind: 'tiny', ref: 'Rick', ratio: 5 }] };
   const req = judgeWorld(m, s).map((f) => f.requirement).sort();
-  assert.deepEqual(req, ['4.5', '4.5', '4.5', '4.6', '4.6', '4.6', '5.4', '5.6', '5.6', '5.7']);
+  assert.deepEqual(req, ['4.5', '4.5', '4.5', '4.5', '4.5', '4.6', '4.6', '4.6', '5.4', '5.6', '5.6', '5.7']);
+  const scaleText = judgeWorld(m, s).filter((f) => f.text.startsWith('масштаб')).map((f) => f.text);
+  assert.deepEqual(scaleText, ['масштаб не читается: великан MaxGiant без ориентира обычного размера в кадре (человека или предмета известного размера)',
+    'масштаб не читается: крошка MaxTiny на экране меньше ориентира Rick всего в 1,2 раза, нужно от 1,8']);
   assert.equal(judgeWorld(m, s).find((f) => f.text.includes('смотрит мимо'))?.severity, 'warning');
 });
