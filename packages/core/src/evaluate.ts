@@ -235,9 +235,6 @@ export function shotIndexAt(shots: ResolvedShot[], t: number): number {
   return 0;
 }
 
-/** the punch side of a shot, chosen once at its punch; keyed by the shot's camera object so a camera tried by the solver
- *  gets its own */
-const punchSides = new WeakMap<object, number>();
 
 /** the turn of a head from the lens on the ground plane, degrees (as the frame gate 5.4 measures it) */
 function headTurn(st: SceneState, who: string): { turn: number; sign: number } {
@@ -274,7 +271,8 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
   return st;
 }
 
-function evaluateRaw(ctx: EvalContext, t: number, cheat: number): SceneState {
+/** one frame; `sink` receives the punch side when t is the punch moment of its shot (no state is kept between calls) */
+function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?: number }): SceneState {
   const { episode: ep, resolved, poses, frame: Fz } = ctx;
   const shots = resolved.shots;
   const si = shotIndexAt(shots, t);
@@ -669,13 +667,20 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number): SceneState {
   [eye, look, fov] = moved(eye, look, fov, m);
   if (c.punch && c.punch_t !== undefined && u >= c.punch_t) {
     if (c.punch_cut) {
-      // the side is chosen once, at the punch (ShotRig chose it every frame: a moving subject flipped the camera mid-shot)
-      let side: number | undefined;
-      if (!ctx.compat && !(u - c.punch_t < 1e-5) && !punchSides.has(c)) evaluate(ctx, s.t0 + c.punch_t + 1e-6);
-      if (!ctx.compat) side = punchSides.get(c);
+      // the side is the one at the punch moment for the whole shot (ShotRig chose it every frame: a moving subject flipped
+      // the camera mid-shot). It comes from the plan (cam.punch_side, written when a plan is finished) or is worked out
+      // from the frame at the punch moment, with no state kept between calls (an evaluate that depends on the order of
+      // calls would let a preview differ from the final, audit K5)
+      let side: number | undefined = ctx.compat ? undefined : (c.punch_side as number | undefined);
+      const atPunch = u - c.punch_t < 1e-5;
+      if (!ctx.compat && side === undefined && !atPunch) {
+        const got: { side?: number } = {};
+        evaluateRaw(ctx, s.t0 + c.punch_t + 1e-6, 0, got);
+        side = got.side;
+      }
       const r = punchCut(eye, look, fov, side);
       [eye, look, fov] = r;
-      if (!ctx.compat && !punchSides.has(c)) punchSides.set(c, r[3]);
+      if (atPunch && sink) sink.side = r[3];
     } else {
       const pu = clamp((u - c.punch_t) / 0.12, 0, 1);
       fov = fov * (1 - c.punch * (1 - (1 - pu) ** 3));
