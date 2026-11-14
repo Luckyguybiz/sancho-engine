@@ -902,12 +902,15 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     look = add(eye, vector(fromAxisAngle(axis, a), dir));
   }
   let roll = (c.roll as number) ?? 0;
+  // a hit on the word, not a tremor (coordinator 15 Nov: a shake longer than 0.2 s reads as a trembling camera, gate 6.2);
+  // the Studio parity keeps shots.py's 0.35 s
+  const SHAKE_S = ctx.compat ? 0.35 : 0.2;
   if (c.shake) {
     const su = u - (c.shake_t ?? 0);
-    if (su >= 0 && su < 0.35) {
-      const e = (1 - su / 0.35) * c.shake * k;
+    if (su >= 0 && su < SHAKE_S) {
+      const e = (1 - su / SHAKE_S) * c.shake * k;
       eye = add(eye, [Math.sin(su * 91) * e, Math.cos(su * 77) * e, Math.sin(su * 63) * e * 0.5]);
-      roll += Math.sin(su * 70) * c.shake * 6 * (1 - su / 0.35);
+      roll += Math.sin(su * 70) * c.shake * 6 * (1 - su / SHAKE_S);
     }
   }
   // the camera starts on every word the hero shouts (ADR 0008): a short jolt in time with the phrase, smaller than a
@@ -916,10 +919,10 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     if (a.do !== 'shout' || u < a.t || u > a.t + a.dur) continue;
     for (const b of a.beats) {
       const su = u - b;
-      if (su < 0 || su >= 0.25) continue;
+      if (su < 0 || su >= SHAKE_S) continue;
       const e = 0.12 * k * beatPulse(su + 0.08);
       eye = add(eye, [Math.sin(su * 91 + b) * e, Math.cos(su * 77 + b) * e, Math.sin(su * 63 + b) * e * 0.5]);
-      roll += Math.sin(su * 70 + b) * 1.2 * (1 - su / 0.25);
+      roll += Math.sin(su * 70 + b) * 1.2 * (1 - su / SHAKE_S);
     }
   }
   const floor = (sat[1] ?? 0) + 0.3 * k;

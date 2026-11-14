@@ -2,7 +2,7 @@
 // every visible part of the place as an oriented box (backends/studio/tools/world_boxes.py reads it from the .rbxl), kept in
 // a bounding volume tree so a frame costs a few hundred box tests. Pure: no Studio, no renderer.
 import type { CFrame, Vec3, SceneState, GateFinding, ResolvedShot, ActorState } from '@sancho/schema';
-import { scaleRig, rigMetricsOf, point, inv, type RigMetrics, type EvalContext, type ScaledRig } from '@sancho/core';
+import { scaleRig, rigMetricsOf, point, inv, maxScale, type RigMetrics, type EvalContext, type ScaledRig } from '@sancho/core';
 import { project, boxOf, type Box } from './frame.ts';
 
 /** kind: only a block fills its box; mesh and union boxes are bounds (a couch, a tree), fine for what the lens sees, too rough for touching */
@@ -404,7 +404,11 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
 
   // 4.5 scale: a giant from below and above everyone; a tiny one next to something big
   const giant: WorldMeasure['giant'] = [], tiny: WorldMeasure['tiny'] = [];
+  // a giant still growing to the size the shot shows it at is the growth on the word, not yet the scale shot (the
+  // director, 15 Nov: 4.5 measured during the growth)
+  const growing = (id: string) => sizeOf(id) < maxScale(shot, id, cast[id]?.scale ?? 1) - 1e-3;
   for (const a of framed) {
+    if (growing(a.id)) continue;
     const s = sizeOf(a.id);
     if (s >= R.giant_min) {
       const tc = a.parts!.Torso as CFrame;
@@ -456,7 +460,7 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
   for (const a of vis) {
     const s = sizeOf(a.id);
     const kind = s >= R.giant_min ? 'giant' : s <= R.tiny_max ? 'tiny' : null;
-    if (!kind || !inPicture(a)) continue;
+    if (!kind || !inPicture(a) || growing(a.id)) continue;
     const mine = screen(a);
     let ref: string | null = null, ratio = 0;
     const take = (name: string, other: number) => {

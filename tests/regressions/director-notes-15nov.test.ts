@@ -87,3 +87,28 @@ test('the exemptions end where the event ends: grown to size, or landed after th
   const out = judge(small({ growing: true, knocked: true, head: box(0.48, 0.9, 0.52, 0.96) }), shot, F).map((f) => f.text);
   assert.ok(out.some((t) => /голова вне зоны/.test(t)), out.join(' | '));
 });
+
+test('4.5 waits for a giant to finish growing on its word, and judges it once grown', async () => {
+  const { evaluate } = await import('@sancho/core');
+  const { worldMeasure } = await import('@sancho/gates');
+  const { loadWorldFor } = await import('@sancho/pipeline');
+  const poses = read('packages/core/test/fixtures/lib/poses-2026-11-13.json');
+  const rigs = read('packages/backends/studio/data/rigs-hub-v003.json').actors;
+  const plan = structuredClone(fx.plan) as ShotsJson & { actors: Record<string, Record<string, unknown>> };
+  plan.actors.BoughtGiant = { variant_of: 'Bought', scale: 3 };
+  const ws: Word[] = 'one two three four five six'.split(' ').map((w, i) => ({ i, word: w, start: i * 0.5, end: i * 0.5 + 0.4 }));
+  plan.shots = [{ w: 0, at: fx.plan.shots[4].at, actors: { BoughtGiant: { place: [0.2, -3.4, -63.4], pose: 'idle_relaxed', face: 'calm', grow: 0.4, act: [{ w: 2, grow: 1, dur: 0.45 }] } }, cam: { rig: 'wide', on: 'BoughtGiant' } }] as unknown as ShotsJson['shots'];
+  (plan as unknown as { start: number; end: number }).start = 0; (plan as unknown as { end: number }).end = 3;
+  const ep = importShots(plan, ws, 'grow');
+  const r = resolveEpisode(ep, R);
+  const RF = R.frame;
+  const ctx = { episode: ep, resolved: r, poses, rigs, frame: { top: RF.safe.top, right: RF.safe.right, left: RF.safe.left, head_target: RF.head_target, hero_target: RF.hero_target, head_min: RF.head_min } };
+  const w = loadWorldFor('hub-v003');
+  const s = r.shots[0];
+  const at = (t: number) => { const st = evaluate(ctx, t); return { size: st.actors.find((a) => a.id === 'BoughtGiant')?.scale ?? 0, m: worldMeasure(st, s, w, rigs, ep.cast) }; };
+  const mid = at(1.15), after = at(2.5);
+  assert.ok(mid.size > 1.5 && mid.size < 2.95, `growing: ${mid.size}`);
+  assert.deepEqual([...mid.m.giant, ...mid.m.scale].filter((g) => g.who === 'BoughtGiant'), [], 'not judged while it grows');
+  assert.ok(after.size > 2.95);
+  assert.ok([...after.m.giant, ...after.m.scale].some((g) => g.who === 'BoughtGiant') || !after.m.seen?.includes('BoughtGiant'), 'judged once grown (when in the picture)');
+});

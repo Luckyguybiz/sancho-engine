@@ -133,23 +133,6 @@ export function episodeLook(L: Loaded): string | null {
   return f;
 }
 
-/**
- * The sound catalog for the finish. The asset library's catalog names its files from its own folder (audio/sources/...,
- * ADR 0009), while media's catalogFile still reads a path from the project root (two folders up): until media takes both,
- * a library catalog goes to the finish as a copy with absolute paths (written next to the episode's engine folder, named
- * by its content), the project's as it is.
- */
-export function finishCatalog(file: string, near: string): string {
-  const d = JSON.parse(fs.readFileSync(file, 'utf8')) as { assets: { path: string }[] };
-  const base = path.dirname(file);
-  if (!d.assets.some((a) => !path.isAbsolute(a.path) && fs.existsSync(path.join(base, a.path)))) return file;
-  for (const a of d.assets) if (!path.isAbsolute(a.path)) a.path = path.join(base, a.path);
-  const body = JSON.stringify(d);
-  const out = path.join(near, 'engine', `sound-catalog-${sha(body).slice(0, 12)}.json`);
-  if (!fs.existsSync(out)) { fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(`${out}.tmp-${process.pid}`, body); fs.renameSync(`${out}.tmp-${process.pid}`, out); }
-  return out;
-}
-
 /** the finish input of a range: the caption words and the voice of its frames, the episode's sound and look */
 export function finishInput(L: Loaded, r: FrameRange, picture: string, root: string, o: { draft: boolean }): FinishInput {
   const ep = L.ctx.episode;
@@ -166,7 +149,7 @@ export function finishInput(L: Loaded, r: FrameRange, picture: string, root: str
     // one music, ours by default (the media catalog's numbers-temporex-loop18); another only when the plan names it
     music: rel(ep.audio.music),
     sfxCues: cues ? readCues(JSON.parse(fs.readFileSync(cues, 'utf8'))) : undefined,
-    catalog: finishCatalog(dataFile('audioCatalog', root), path.join(path.dirname(L.planPath), '..')),
+    catalog: dataFile('audioCatalog', root),
     font: CAPTION_FONT,
     // the look of the own render: the plan's lut, else the episode's (script.json look: own-look fitted by media over the
     // whole episode against the whole of Gneef, checked by its sha256), else none; never a path of one machine.
@@ -284,8 +267,10 @@ export async function build(id: string, o: BuildOptions = {}): Promise<BuildResu
   const finalOut = path.join(dir, `final-${kFin.slice(0, 12)}.mp4`);
   await inSlot('finish', !stageDone(finalOut, kFin), () => timed('finish', kFin, finalOut, (tmp) => {
     const res = finish({ ...inp, out: tmp, work: path.join(dir, 'finish-work') });
-    return { frames: res.info.frames, videoS: res.info.videoS, audioS: res.info.audioS, music: res.music, lufs: res.mix.master.I };
+    return { frames: res.info.frames, videoS: res.info.videoS, audioS: res.info.audioS, music: res.music, lufs: res.mix.master.I, lut: inp.lut ? path.basename(inp.lut) : null, lutSha256: inp.lut ? fileSha256(inp.lut) : null };
   }));
+  // the journal names the look the finish graded with (coordinator, 15 Nov: own-look must be seen in the finish stage)
+  { const fl = log[log.length - 1]; if (fl?.stage === 'finish') fl.note = inp.lut ? `вид ${path.basename(inp.lut)} (sha256 ${fileSha256(inp.lut).slice(0, 12)})` : 'без LUT'; }
 
   // 3. gates: the plan on SceneState, the script stage, the finished file (frames, sound, loudness) and the captions against
   //    the speech whisper.cpp hears in it. The report carries the hash of the file it judged (E13)
