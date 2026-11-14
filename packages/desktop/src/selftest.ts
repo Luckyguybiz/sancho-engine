@@ -1,7 +1,8 @@
 // Self-test of the installed program, at first start and by the button (DEFECTS E12): versions, the bundled programs,
 // WebGPU in a hidden window, the reference frame of the built-in scene (and the Studio reference of the hook when the
 // library and its captures are there), encoding a short clip with the hardware encoder and with x264, recognition of
-// a short phrase by the bundled whisper.cpp, the machine profile, the working folder, the asset library, the key store.
+// a short phrase by the bundled whisper.cpp, the machine profile, the working folder, the asset library, where a build
+// takes its data (the library or the old places), the key store.
 // The result is shown on screen and written to logs/selftest-<time>.json and .txt.
 
 import { app } from 'electron';
@@ -24,6 +25,7 @@ import { renderHost } from '@sancho/render/node/host';
 import { testScene } from '@sancho/render/node/selftest';
 import type { Check, Report } from './report.ts';
 import { checkVendor } from './vendor-check.ts';
+import { buildData } from './build-job.ts';
 import { workspaceState } from './workspace.ts';
 
 export type { Check, Report } from './report.ts';
@@ -236,6 +238,8 @@ export async function runSelftest(o: SelftestOptions = {}): Promise<Report> {
     if (!l.installed) return { ok: false, detail: `не установлена: поставь архив sancho-assets-${l.locked}.zip` };
     return { ok: l.problems.length === 0 && l.matchesCode, detail: `хеш ${l.hash}${l.matchesCode ? ', совпадает с версией кода' : `, а код сделан с ${l.locked}`}${l.problems.length ? ` · ${l.problems.length} файлов не сходятся с манифестом` : ''}` };
   });
+
+  await step('build-data', 'Данные сборки', false, async () => buildData(ws));
 
   await step('secrets', 'Хранилище ключей', true, async () => {
     const s = o.secrets?.store;

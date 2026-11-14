@@ -5,7 +5,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { appRoot } from '@sancho/platform';
+import { appRoot, isPackaged } from '@sancho/platform';
+import { libraryDir } from '@sancho/assets/library-dir';
 
 export interface BuildEvent { at: string; stage: string; status: 'start' | 'progress' | 'done' | 'cached' | 'error'; seconds?: number; out?: string; error?: string; note?: string; done?: number; total?: number }
 export interface BuildJob {
@@ -32,6 +33,35 @@ export async function buildSupport(load: () => Promise<Pipeline> = loadPipeline)
   if (typeof p.build !== 'function') return { ok: false, why: 'в программе нет конвейера сборки (packages/pipeline)' };
   if (!p.BACKENDS?.includes('own')) return { ok: false, why: 'сборка своим рендером появится, когда sancho build --backend own сядет на main (sancho-engine-app)' };
   return { ok: true, why: 'свой рендер в скрытых окнах программы' };
+}
+
+type PipelineData = { DATA_FILES: Record<string, readonly [string, string]>; dataFile(key: string, root: string): string; projectRoot?: string };
+async function loadPipelineData(): Promise<PipelineData | null> {
+  if (!fs.existsSync(path.join(appRoot(), 'packages', 'pipeline', 'src', 'data.ts'))) return null;
+  const d = (await import('@sancho/pipeline/data')) as unknown as PipelineData;
+  if (isPackaged()) return d;
+  // a source tree reads the old places under the production folder of config.json, not under the working folder
+  try { return { ...d, projectRoot: ((await import('@sancho/pipeline/load')) as { loadConfig(): { projectRoot: string } }).loadConfig().projectRoot }; } catch { return d; }
+}
+
+/** Where a build takes the data it reads besides the episode (poses, faces, emotions, catalogs: pipeline's dataFile):
+ *  the asset library, else the old place under the project root (the working folder in the installed program, the
+ *  production folder in a source tree), else nowhere, and a build stops with 4.2 at its first stage. */
+export async function buildData(ws: string | null, load: () => Promise<PipelineData | null> = loadPipelineData): Promise<{ ok: boolean; detail: string; from: Record<'lib' | 'old' | 'none', string[]> }> {
+  const from: Record<'lib' | 'old' | 'none', string[]> = { lib: [], old: [], none: [] };
+  const data = await load();
+  if (!data) return { ok: false, detail: 'в программе нет конвейера сборки (packages/pipeline)', from };
+  const root = data.projectRoot ?? ws;
+  if (!root) return { ok: false, detail: 'нет рабочей папки', from };
+  const lib = libraryDir();
+  const keys = Object.keys(data.DATA_FILES);
+  for (const key of keys) {
+    try { from[data.dataFile(key, root).startsWith(lib + path.sep) ? 'lib' : 'old'].push(key); } catch { from.none.push(key); }
+  }
+  const parts = [`из библиотеки ${from.lib.length} из ${keys.length}${from.lib.length ? ` (${from.lib.join(', ')})` : ''}`];
+  if (from.old.length) parts.push(`${isPackaged() ? 'из рабочей папки' : 'из папки проекта'}: ${from.old.join(', ')}`);
+  if (from.none.length) parts.push(`нет: ${from.none.join(', ')}; сборка остановится на первом шаге (4.2), нужна библиотека, где они есть`);
+  return { ok: from.none.length === 0, detail: parts.join(' · '), from };
 }
 
 /** What the working folder can build, as pipeline ids: a script episode (a folder with script.json) by its path,

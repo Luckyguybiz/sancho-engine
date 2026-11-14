@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { buildSupport, currentJob, listPlans, startBuild } from '../src/build-job.ts';
+import { buildData, buildSupport, currentJob, listPlans, startBuild } from '../src/build-job.ts';
 
 test('plans of the working folder are pipeline ids <episode>/<plan>, one or two levels deep', () => {
   const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-build-test-'));
@@ -70,4 +70,33 @@ test('a part of the plans is always a draft, passed to pipeline as shots', async
   assert.deepEqual(seen[0].shots, [1, 12]);
   assert.equal(seen[0].draft, true);
   assert.equal(currentJob()?.result?.draft, '/w/drafts/a.mp4');
+});
+
+test('the self-test says where a build takes its data: the library, the old places of the working folder, or nowhere (4.2)', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-build-data-'));
+  const keep = { lib: process.env.SANCHO_LIBRARY, packaged: process.env.SANCHO_PACKAGED };
+  try {
+    const lib = path.join(tmp, 'library-abc'), ws = path.join(tmp, 'Sancho Engine');
+    const put = (f: string) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, '{}'); };
+    process.env.SANCHO_LIBRARY = lib;
+    process.env.SANCHO_PACKAGED = '1';
+    const { DATA_FILES } = await import('@sancho/pipeline/data');
+    put(path.join(lib, DATA_FILES.poses[0]));
+    put(path.join(lib, DATA_FILES.emotions[0]));
+    put(path.join(ws, DATA_FILES.characters[1]));
+    const some = await buildData(ws);
+    assert.equal(some.ok, false);
+    assert.deepEqual(some.from.lib, ['poses', 'emotions']);
+    assert.deepEqual(some.from.old, ['characters']);
+    assert.ok(some.from.none.includes('audioCatalog'));
+    assert.match(some.detail, /из библиотеки 2 из \d+ .* из рабочей папки: characters .* нет: .*4\.2/);
+    for (const [inLib] of Object.values(DATA_FILES)) put(path.join(lib, inLib));
+    const all = await buildData(ws);
+    assert.equal(all.ok, true, all.detail);
+    assert.equal(all.from.lib.length, Object.keys(DATA_FILES).length, 'the library wins over the old place');
+    assert.equal((await buildData(ws, async () => null)).detail, 'в программе нет конвейера сборки (packages/pipeline)');
+  } finally {
+    for (const [k, v] of [['SANCHO_LIBRARY', keep.lib], ['SANCHO_PACKAGED', keep.packaged]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

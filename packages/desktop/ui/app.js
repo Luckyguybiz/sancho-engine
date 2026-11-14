@@ -203,7 +203,10 @@ async function loadBuild() {
   sel.textContent = '';
   for (const p of b.plans) { const o = el('option', '', p); o.value = p; sel.append(o); }
   if (keep) sel.value = keep;
-  const can = b.support.ok && b.plans.length > 0 && !(b.job && b.job.state === 'running');
+  const short = !!(b.data && !b.data.ok);
+  $('build-data').hidden = !short;
+  if (short) $('build-data').textContent = `Сборке не хватает данных: ${b.data.missing.join(', ')}. Нужна библиотека ассетов, в которой они есть (экран «Рабочая папка»).`;
+  const can = b.support.ok && !short && b.plans.length > 0 && !(b.job && b.job.state === 'running');
   $('build-run').disabled = !can; $('build-draft').disabled = !can;
   if (!b.plans.length) $('build-support').textContent += ' · в рабочей папке нет планов: импортируй эпизоды';
   renderJob(b.job);

@@ -11,7 +11,7 @@ import {
   KNOWN_SECRETS, appRoot, isPackaged, logsDir, machineProfile, profileLine, suggestedWorkspace, updateSettings, loadSettings, type SecretStore,
 } from '@sancho/platform';
 import { reportText, writeReport, type Report } from './report.ts';
-import { buildSupport, currentJob, listPlans, startBuild } from './build-job.ts';
+import { buildData, buildSupport, currentJob, listPlans, startBuild } from './build-job.ts';
 import { findEpisodes, importEpisodes, initWorkspace, installLibrary, workspaceState } from './workspace.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -149,7 +149,10 @@ async function desktopApi(req: Request, route: string, bridge: ShellBridge): Pro
   }
   if (route === 'build' && m === 'GET') {
     const job = currentJob();
-    return json(200, { support: await buildSupport(), plans: ws ? listPlans(ws) : [], job: job ? { ...job, done: undefined } : null });
+    const support = await buildSupport();
+    // data the build reads besides the episode: missing ones would stop it at its first stage (4.2), say so before the button
+    const data = support.ok && ws ? await buildData(ws) : null;
+    return json(200, { support, data: data && { ok: data.ok, missing: data.from.none, detail: data.detail }, plans: ws ? listPlans(ws) : [], job: job ? { ...job, done: undefined } : null });
   }
   if (route === 'build' && m === 'POST') {
     if (!ws) return fail(409, 'сначала выбери рабочую папку');
