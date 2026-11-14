@@ -54,7 +54,8 @@ try {
   const programLog = path.join(root, 'programs.jsonl');
   const env: NodeJS.ProcessEnv = { HOME: os.homedir(), USER: process.env.USER, TMPDIR: process.env.TMPDIR, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'ru_RU.UTF-8', SANCHO_PROGRAM_LOG: programLog };
   const report = path.join(root, 'report.json');
-  const child = spawn(exe, ['--selftest', '--config-dir', cfg, '--workspace', ws, '--report', report], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  // started from a clean folder, as Finder does (its working folder must not be the source tree this tool runs in)
+  const child = spawn(exe, ['--selftest', '--config-dir', cfg, '--workspace', ws, '--report', report], { env, cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '', stderr = '';
   child.stdout.on('data', (c: Buffer) => { stdout += c; process.stdout.write(c); });
   child.stderr.on('data', (c: Buffer) => { stderr += c; });
@@ -89,7 +90,11 @@ try {
   const started = fs.existsSync(programLog) ? fs.readFileSync(programLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { kind: string; name: string; path: string }) : [];
   const startedBy = new Map<string, number>();
   for (const s of started) startedBy.set(`${s.kind} ${s.name} ${s.path}`, (startedBy.get(`${s.kind} ${s.name} ${s.path}`) ?? 0) + 1);
-  const outside = (p: string) => !p.startsWith(app + '/') && !/^\/(usr\/(bin|sbin|lib|libexec)|bin|sbin|System|Library\/Apple)\//.test(p);
+  // /var is /private/var on a Mac: ps and lsof print the real path
+  const realApp = fs.realpathSync(app);
+  const transient = (p: string) => p.startsWith('(') || p === '<defunct>';
+  const outside = (p: string) => !transient(p) && !p.startsWith(app + '/') && !p.startsWith(realApp + '/') && !/^\/(usr\/(bin|sbin|lib|libexec)|bin|sbin|System|Library\/Apple)\//.test(p);
+  const short = (p: string) => p.replace(realApp, '<app>').replace(app, '<app>');
   const bad: string[] = [];
   for (const p of [...seen.keys(), ...started.map((s) => s.path), ...opened]) for (const [re, what] of FORBIDDEN) if (re.test(p)) bad.push(`${what}: ${p}`);
   const programs = rep.checks.find((c) => c.id === 'programs')!;
@@ -105,13 +110,13 @@ try {
     `самотест: ${rep.ok ? 'пройден' : 'НЕ ПРОЙДЕН'}, коммит ${rep.build.commit}, код выхода ${code}`,
     '',
     `Процессы программы (${samples} снимков ps, путь · в скольких снимках):`,
-    ...[...seen].sort((a, b) => b[1] - a[1]).map(([p, n]) => `  ${p.replace(app, '<app>')} · ${n}${outside(p) ? '  (вне программы)' : ''}`),
+    ...[...seen].sort((a, b) => b[1] - a[1]).map(([p, n]) => `  ${short(p)} · ${n}${transient(p) ? '  (процесс завершается)' : outside(p) ? '  (вне программы)' : ''}`),
     '',
     'Запуски через platform (SANCHO_PROGRAM_LOG, что · файл · сколько раз):',
-    ...[...startedBy].map(([k, n]) => `  ${k.replace(app, '<app>')} · ${n}`),
+    ...[...startedBy].map(([k, n]) => `  ${short(k)} · ${n}`),
     '',
     `Открытые файлы вне программы и системы (lsof, ${opened.size} путей всего):`,
-    ...[...opened].filter((p) => outside(p) && !p.startsWith(root) && !p.startsWith(os.tmpdir()) && !p.startsWith('/private/var/folders') && !p.startsWith('/dev/')).sort().slice(0, 40).map((p) => `  ${p}`),
+    ...[...opened].filter((p) => outside(p) && !p.startsWith(root) && !p.startsWith(fs.realpathSync(root)) && !p.startsWith(os.tmpdir()) && !p.startsWith('/private/var/folders') && !p.startsWith('/dev/')).sort().slice(0, 40).map((p) => `  ${p}`),
     '',
     problems.length ? `ПРОБЛЕМЫ:\n${problems.map((p) => '  ' + p).join('\n')}` : 'Запрещённых путей нет: ни дерева исходников, ни Homebrew, ни /usr/local, ни Python, ни Google Chrome.',
     '',
