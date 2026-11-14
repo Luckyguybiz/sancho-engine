@@ -4,7 +4,7 @@
 // so development runs exactly what gets installed.
 
 import fs from 'node:fs';
-import { registerHooks } from 'node:module';
+import { createRequire, registerHooks, syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -57,4 +57,29 @@ export function registerSanchoResolver(root: string): void {
       return next(spec, ctx);
     },
   });
+}
+
+/** The boot file a worker thread imports first: the resolver of that thread (worker-boot.ts). */
+export const WORKER_BOOT = new URL('./worker-boot.ts', import.meta.url).href;
+
+let workersPatched = false;
+
+/**
+ * Module hooks belong to one thread: a worker started by a package (pipeline's solve-worker) would not find @sancho/*
+ * in the installed program, which has no node_modules links (in a source tree the links hide this). Every Worker of
+ * this process therefore imports WORKER_BOOT before its own module: worker_threads.Worker is wrapped and the ESM view
+ * of the builtin is synced (syncBuiltinESMExports), so `import { Worker } from 'node:worker_threads'` gets the wrapper.
+ */
+export function resolverForWorkers(): void {
+  if (workersPatched) return;
+  workersPatched = true;
+  const wt = createRequire(import.meta.url)('node:worker_threads') as typeof import('node:worker_threads');
+  const Base = wt.Worker;
+  class SanchoWorker extends Base {
+    constructor(file: string | URL, o: import('node:worker_threads').WorkerOptions = {}) {
+      super(file, { ...o, execArgv: ['--import', WORKER_BOOT, ...(o.execArgv ?? process.execArgv)] });
+    }
+  }
+  (wt as { Worker: typeof Base }).Worker = SanchoWorker;
+  syncBuiltinESMExports();
 }
