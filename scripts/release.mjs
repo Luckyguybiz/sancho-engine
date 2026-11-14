@@ -41,7 +41,10 @@ const file = join(outDir, name);
 
 // Guard: nothing that looks like a secret may be tracked.
 const tracked = git('ls-files').split('\n');
-const suspicious = tracked.filter((f) => /(\.env($|\.)|\.token$|\.pem$|\.key$|secret|credentials|config\.local\.json)/i.test(f));
+// File names that are secrets by kind; source and test files that merely mention the word are fine,
+// their contents are scanned by tests/regressions/no-secrets.test.ts on every test run.
+const suspicious = tracked.filter((f) =>
+  /(^|\/)(\.env(\..*)?|[^/]*\.token|[^/]*\.pem|[^/]*\.key|credentials(\.[^/]*)?|secrets?\.(json|ya?ml|env|txt)|service\.env|config\.local\.json)$/i.test(f));
 if (suspicious.length) {
   console.error('В репозитории отслеживаются файлы, похожие на секреты, архив не собран:\n' + suspicious.join('\n'));
   process.exit(3);
@@ -62,6 +65,18 @@ if (existsSync(join(ASSETS_LIB, 'manifest.json')) && existsSync(packer)) {
   );
   assetsFile = a.file;
   assets = { file: basename(a.file), sha256: a.sha256, bytes: a.bytes, entries: a.entries };
+  // The code is released only with the library it was built and tested against (DEFECTS E12).
+  const lockPath = join(root, 'packages', 'assets', 'library.lock.json');
+  const packedHash = (assets.file.match(/^sancho-assets-([0-9a-f]+)\.zip$/) || [])[1];
+  if (existsSync(lockPath)) {
+    const locked = JSON.parse(execFileSync('git', ['show', 'HEAD:packages/assets/library.lock.json'], { cwd: root, encoding: 'utf8' })).library;
+    if (!packedHash || locked !== packedHash) {
+      console.error(`Библиотека ассетов (${packedHash}) не та, с которой проверен код (library.lock.json в HEAD: ${locked}). ` +
+        'Собери библиотеку заново или обнови замок командой pack.ts lock и закоммить.');
+      process.exit(6);
+    }
+    assets.locked = locked;
+  }
   console.log(`Ассеты: ${assets.file}\n${assets.bytes} байт, файлов ${assets.entries}, sha256 ${assets.sha256}`);
 } else {
   console.log('Ассеты: библиотеки нет, в выпуске только код.');
