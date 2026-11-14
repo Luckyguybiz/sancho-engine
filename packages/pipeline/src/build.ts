@@ -193,11 +193,20 @@ export async function build(id: string, o: BuildOptions = {}): Promise<BuildResu
     // render-episode, so segments either draws are the same entries
     const { renderVideo, segmentsDir } = await import('@sancho/backend-own/video');
     const tmp = path.join(dir, `picture-${tag}.tmp-${process.pid}.mp4`);
-    const res = await renderVideo({
+    const draw = () => renderVideo({
       library: requireLibrary(), hide: ep.hide, frames: job.frames, fps: job.fps, state: job.state, shots: job.shots, out: tmp,
       cacheDir: segmentsDir(), quality: o.quality ?? (draft ? 'draft' : 'final'), workers: o.workers, mode: 'final',
       onProgress: (p) => emit({ stage: 'picture', status: 'progress', done: p.done, total: p.total }),
     });
+    // not enough free memory for one render page (render's budget) is a wait, not an error: the heavy slot waits for the
+    // memory of the reserve and a page (desktop, 14 Nov), then the picture is drawn; a cached picture never waits
+    let res: Awaited<ReturnType<typeof draw>>;
+    try { res = await draw(); } catch (e) {
+      if (!/не хватает ресурсов для рендера/.test(String((e as Error).message))) throw e;
+      const { RESERVE_GB, WORKER_GB } = await import('@sancho/render/node/resources');
+      const slot = await heavySlot('sancho build picture', { gb: RESERVE_GB + WORKER_GB, onWait: (why) => emit({ stage: 'picture', status: 'progress', note: `ждёт память: ${why}` }) });
+      try { res = await draw(); } finally { slot.release(); }
+    }
     drawn = res.shots.filter((s) => !s.cached).map((s) => s.id);
     cachedShots = res.shots.filter((s) => s.cached).map((s) => s.id);
     const key = sha(JSON.stringify({ segments: res.shots.map((s) => path.basename(s.file)), from: r.from, to: r.to, fps: r.fps }));
