@@ -77,6 +77,8 @@ function P.init(header, stagingRig, look)
 				end
 				tex = cache[f.id]
 			end
+			-- 4.2: a face that does not load stops the setup (it used to keep the previous face on screen, audit K4)
+			assert(tex and tex ~= "", "4.2: face " .. tostring(f.key) .. " (" .. tostring(f.id) .. ") of " .. actor .. " for " .. emo .. " did not load")
 			FACES[actor][emo] = tex
 		end
 	end
@@ -138,7 +140,9 @@ function P.frame(t)
 			end
 			local tex = FACES[name] and FACES[name][a[1]]
 			local dec = m.Head:FindFirstChild("face") or m.Head:FindFirstChildWhichIsA("Decal")
-			if dec and tex and tex ~= "" and dec.Texture ~= tex then dec.Texture = tex end
+			assert(tex, "4.2: no face " .. tostring(a[1]) .. " for " .. name .. " in the baked header")
+			assert(dec, "4.2: " .. name .. " has no face decal")
+			if dec.Texture ~= tex then dec.Texture = tex end
 		end
 	end
 	-- price tags

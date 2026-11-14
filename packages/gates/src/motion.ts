@@ -3,7 +3,7 @@
 // longer than the target (Gneef: no still frame at all, docs EMOTION_PACING_GREENBRO.md); nobody pops in, out or jumps
 // across the floor in the middle of a shot. Computed from evaluate(): no recording needed.
 import type { Vec3, SceneState, GateFinding } from '@sancho/schema';
-import { evaluate, type EvalContext } from '@sancho/core';
+import { evaluate, rigMetricsOf, type EvalContext } from '@sancho/core';
 
 export interface MotionRules {
   jump_deg: number;      // the view turns more than this in one frame: a jump
@@ -43,8 +43,7 @@ export function motionGates(ctx: EvalContext, R: MotionRules = MOTION_RULES): { 
   const nearest = (t: number) => starts.reduce<{ t: number; word: string } | null>((b, w) => (!b || Math.abs(w.t - t) < Math.abs(b.t - t) ? w : b), null);
   const k = (id: string) => {
     const c = ep.cast[id];
-    const m = ctx.rigs[`${c.role}__${c.outfit ?? 1}`] ?? ctx.rigs[`${c.role}__1`];
-    return (m ? (m.torso_size?.[1] ?? 2) / 2 : 1) * (c.scale ?? 1);
+    return (rigMetricsOf(ctx.rigs, ep.cast, id).torso_size[1] / 2) * (c.scale ?? 1);
   };
   // windows inside a shot where big camera motion is asked for: the whip after the cut and the shake on a key word
   const asked = (si: number, t: number) => {

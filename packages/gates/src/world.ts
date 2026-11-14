@@ -2,7 +2,7 @@
 // every visible part of the place as an oriented box (backends/studio/tools/world_boxes.py reads it from the .rbxl), kept in
 // a bounding volume tree so a frame costs a few hundred box tests. Pure: no Studio, no renderer.
 import type { CFrame, Vec3, SceneState, GateFinding, ResolvedShot, ActorState } from '@sancho/schema';
-import { scaleRig, type RigMetrics, type EvalContext, type ScaledRig } from '@sancho/core';
+import { scaleRig, rigMetricsOf, type RigMetrics, type EvalContext, type ScaledRig } from '@sancho/core';
 import { project } from './frame.ts';
 
 /** kind: only a block fills its box; mesh and union boxes are bounds (a couch, a tree), fine for what the lens sees, too rough for touching */
@@ -146,9 +146,7 @@ export function raycast(w: World, o: Vec3, d: Vec3, maxT: number, keep: (p: Worl
 // ---------------------------------------------------------------- actors as boxes
 
 export function rigFor(cast: EvalContext['episode']['cast'], rigs: Record<string, RigMetrics>, n: string): ScaledRig {
-  const c = cast[n];
-  const m = rigs[`${c.role}__${c.outfit ?? 1}`] ?? rigs[`${c.role}__1`];
-  return scaleRig(m, c.scale ?? 1);
+  return scaleRig(rigMetricsOf(rigs, cast, n), cast[n].scale ?? 1);
 }
 /** the six body parts of a visible actor as oriented boxes */
 export function actorBoxes(a: ActorState, r: ScaledRig): { part: string; cf: CFrame; size: Vec3 }[] {

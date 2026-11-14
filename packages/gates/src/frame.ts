@@ -2,7 +2,7 @@
 // of the caption band, head and body size, turn from the camera, neighbours covering the frame, every visible tag with real
 // text. The same measures as ShotRig R.check in Studio, computed from evaluate() without a renderer.
 import type { CFrame, Vec3, SceneState, GateFinding, ResolvedShot } from '@sancho/schema';
-import { inv, point, mul, cf, scaleRig, type RigMetrics, type EvalContext } from '@sancho/core';
+import { inv, point, mul, cf, scaleRig, rigMetricsOf, type RigMetrics, type EvalContext } from '@sancho/core';
 
 export type Box = [number, number, number, number, boolean]; // x0, y0, x1, y1 in frame fractions (x right, y down), all corners in front
 
@@ -39,7 +39,7 @@ export interface FrameMeasure { t: number; shot: number; who: string; head: Box;
 export function measure(state: SceneState, shot: ResolvedShot, rigs: Record<string, RigMetrics>, cast: EvalContext['episode']['cast']): FrameMeasure {
   const who = shot.cam.on;
   const actor = (n: string) => state.actors.find((a) => a.id === n && a.visible && a.parts);
-  const rigOf = (n: string) => { const c = cast[n]; const m = rigs[`${c.role}__${c.outfit ?? 1}`] ?? rigs[`${c.role}__1`]; return scaleRig(m, c.scale ?? 1); };
+  const rigOf = (n: string) => scaleRig(rigMetricsOf(rigs, cast, n), cast[n].scale ?? 1);
   const headBox = (n: string) => {
     const r = rigOf(n), a = actor(n)!;
     const hs = r.headSizeY * 1.25;

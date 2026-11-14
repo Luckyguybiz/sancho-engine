@@ -4,7 +4,8 @@
 //   sancho plan ID                       resolved shots of a plan (rules and times by the TypeScript core)
 //   sancho state ID T                    SceneState of one frame as JSON
 //   sancho bake ID OUT.json              every frame baked for the Studio backend (player.luau)
-//   sancho build ID [--no-picture]       plan, bake, picture in Studio, finish; a new release version only when it changed
+//   sancho build ID [--no-picture] [--draft]  plan, bake, picture in Studio, finish; a new release version only when it
+//                                        changed and every frame is there (--draft: never a release)
 //   sancho finish ID PICTURE NAME        finish a picture that exists into engine/<plan>/NAME.mp4 (a draft, not a release)
 //   sancho script ID [--json]            script.json -> Episode (autoplan), script and voice-text gates, then the plan gates
 //   sancho gates ID [--json]             every gate computed from the plan and SceneState, with requirement numbers
@@ -52,9 +53,10 @@ function main() {
     fs.writeFileSync(a[1], JSON.stringify({ header, frames: b.frames }));
     console.log(`${b.n} кадров за ${fmt((performance.now() - t0) / 1000, 2)} с -> ${a[1]} (${fmt(fs.statSync(a[1]).size / 1e6, 1)} МБ)`);
   } else if (cmd === 'build') {
-    const r = build(a[0], { skipPicture: a.includes('--no-picture') });
+    const r = build(a[0], { skipPicture: a.includes('--no-picture'), draft: a.includes('--draft') });
     for (const l of r.log) console.log(`${l.stage.padEnd(8)} ${l.cached ? 'из кэша' : fmt(l.seconds, 1) + ' с'}  ${l.out}`);
-    console.log(r.release ? `версия: ${r.release}` : r.draft ? `черновик: ${r.draft}; в выпуск не идёт, потеряно кадров ${r.lost?.length} (${r.lost?.join(', ')}), они закрыты повтором` : 'финала нет: нет записи');
+    if (r.gates) console.log(r.gates.pass ? 'ворота пройдены' : `ворота не пройдены: ${Object.entries(r.gates.counts).map(([k, v]) => `${k}: ${v}`).join(', ')}`, `· титры против речи ${fmt(r.gates.wer * 100, 1)}% · ${r.gates.loudness.lufs} LUFS, пик ${r.gates.loudness.tp} dBTP`);
+    console.log(r.release ? `версия: ${r.release}` : r.draft ? `черновик: ${r.draft}; в выпуск не идёт${r.lost?.length ? `, потеряно кадров ${r.lost.length} (${r.lost.join(', ')}), они закрыты повтором` : ''}` : 'финала нет: нет записи');
   } else if (cmd === 'finish') {
     console.log(finishDraft(a[0], a[1], a[2]));
   } else if (cmd === 'script') {

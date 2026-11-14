@@ -18,7 +18,9 @@ export interface BakedHeader {
 export type BakedFrame = { c: number[]; a: (0 | (string | number)[])[]; l: (string | number)[][]; p: (string | number)[][] };
 
 function partRow(key: string, p: PartRecord): (string | number)[] {
-  return [key, SHAPE[p.shape] ?? 1, ...packCF(p.cf), r4(p.size[0]), r4(p.size[1]), r4(p.size[2]), p.color[0] | 0, p.color[1] | 0, p.color[2] | 0, p.material, r4(p.transparency)];
+  const shape = SHAPE[p.shape];
+  if (shape === undefined) throw new Error(`4.2: part ${key} has a shape the Studio player does not draw (${p.shape})`);
+  return [key, shape, ...packCF(p.cf), r4(p.size[0]), r4(p.size[1]), r4(p.size[2]), p.color[0] | 0, p.color[1] | 0, p.color[2] | 0, p.material, r4(p.transparency)];
 }
 
 export function packFrame(st: SceneState, actors: string[]): BakedFrame {

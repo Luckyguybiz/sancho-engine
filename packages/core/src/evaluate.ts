@@ -86,6 +86,17 @@ export interface Body { torso: CFrame; parts: Record<R6Part, CFrame>; joints: Pa
 
 /** rig at uniform scale s */
 export interface ScaledRig { k: number; torsoRel: CFrame; rest: Record<R6Part, CFrame>; headSizeY: number; armSizeY: number; headSize: Vec3; extras: { follow: string; rest: CFrame; size: Vec3 }[] }
+/** body metrics of a cast member (role and outfit, a scale variant takes its base's): an asset the warehouse does not
+ *  have is an error with its requirement number, never another outfit in its place (audit K4) */
+export function rigMetricsOf(rigs: Record<string, RigMetrics>, cast: Record<string, { role?: string; outfit?: number | string }>, name: string): RigMetrics {
+  const c = cast[name];
+  if (!c) throw new Error(`4.2: no actor ${name} in the cast`);
+  const key = `${c.role}__${c.outfit ?? 1}`;
+  const m = rigs[key];
+  if (!m) throw new Error(`4.2: no body metrics for ${name} (${key}) in the warehouse`);
+  return m;
+}
+
 export function scaleRig(m: RigMetrics, s: number): ScaledRig {
   const sc = (c: CFrame): CFrame => [c[0] * s, c[1] * s, c[2] * s, c[3], c[4], c[5], c[6], c[7], c[8], c[9], c[10], c[11]];
   const rest = {} as Record<R6Part, CFrame>;
@@ -289,10 +300,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
   const rigOf = (name: string): ScaledRig => {
     if (rigs[name]) return rigs[name];
     const c = ep.cast[name];
-    const key = `${c.role}__${c.outfit ?? 1}`;
-    const m = ctx.rigs[key] ?? ctx.rigs[`${c.role}__1`];
-    if (!m) throw new Error(`no rig metrics for ${name} (${key})`);
-    return (rigs[name] = scaleRig(m, c.scale ?? 1));
+    return (rigs[name] = scaleRig(rigMetricsOf(ctx.rigs, ep.cast, name), c.scale ?? 1));
   };
 
   // actors

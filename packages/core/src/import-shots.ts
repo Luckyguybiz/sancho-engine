@@ -19,6 +19,7 @@ export function importShots(plan: ShotsJson, words: Word[], id: string, sourcePa
       const base = cast[a.variant_of];
       if (!base) throw new Error(`actor variant of unknown actor ${a.variant_of}`);
       if (a.role === undefined) a.role = base.role;
+      if (a.outfit === undefined && base.outfit !== undefined) a.outfit = base.outfit; // the same model, scaled
       if (a.tag === undefined) a.tag = base.tag ?? null;
     }
   }
