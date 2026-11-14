@@ -293,7 +293,8 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
     }
   }
   const total = V.cols * V.rows;
-  const others = [...new Set([...hits.keys()].filter((k) => k.startsWith('a:') && k !== `a:${who}`).map((k) => k.slice(2)))];
+  // a second actor counts when a ray hits it or its head is in the picture (a high shot of a crowd: small heads fall between rays)
+  const others = [...new Set([...[...hits.keys()].filter((k) => k.startsWith('a:') && k !== `a:${who}`).map((k) => k.slice(2)), ...framed.filter((a) => a.id !== who).map((a) => a.id)])];
   const worldKeys = [...hits.entries()].filter(([k]) => k.startsWith('w:'));
   const topE = worldKeys.sort((a, b) => b[1] - a[1])[0];
   const r3 = (x: number) => +(x / total).toFixed(3);
