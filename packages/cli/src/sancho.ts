@@ -62,11 +62,13 @@ function main() {
     const sg = scriptStageGates(S);
     const r = runGates(S);
     fs.writeFileSync(`${S.outDir}/gates.json`, JSON.stringify({ script: sg, plan: r }, null, 1));
-    fs.writeFileSync(`${S.outDir}/voice-text.txt`, sg.voiceText + '\n');
+    if (sg.locked) fs.writeFileSync(`${S.outDir}/voice-text.txt`, sg.voiceText + '\n');
+    else if (fs.existsSync(`${S.outDir}/voice-text.txt`)) fs.rmSync(`${S.outDir}/voice-text.txt`); // no approved text, no voice text
     if (a.includes('--json')) { console.log(JSON.stringify({ script: sg, plan: r }, null, 1)); return; }
     const ep = S.ctx.episode;
     console.log(`${S.script.title} · ${S.script.phrases.length} фраз · ${S.ctx.resolved.shots.length} планов · ${fmt(ep.end - ep.start, 1)} с${S.estimated ? ' (слова оценены, озвучки нет)' : ''}`);
     console.log(`план: ${S.planPath}`);
+    console.log(sg.locked ? `текст озвучки: ${sg.locked.file} (sha256 ${sg.locked.sha256.slice(0, 12)}, ${sg.voiceText.split(/\s+/).length} слов)` : 'утверждённого текста нет: текст озвучки не выдаётся');
     console.log(`\nворота сценария и текста озвучки${sg.refs ? '' : ' (расшифровок референсов нет, 2.5 не проверялось)'}:`);
     printGroups(sg.findings);
     console.log('\nворота плана на SceneState:');
