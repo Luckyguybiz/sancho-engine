@@ -70,7 +70,11 @@ function writeMove(s: ResolvedShot, n: string, d: Vec3) {
   s.actors[n].place = [+(pl[0] + lx).toFixed(3), +((pl[1] ?? 0) + lz).toFixed(3), pl[2] ?? 0, +((pl[3] ?? 0) + d[1]).toFixed(3)];
 }
 
-export function solveStaging(ctx: EvalContext, world: World, R: StagingRules = STAGING_RULES, only?: Set<ResolvedShot>): StagingMove[] {
+/** the time a shot may take (performance.now() ms): the ring search stops at it with the best step so far */
+export interface StagingClock { end: number }
+
+export function solveStaging(ctx: EvalContext, world: World, R: StagingRules = STAGING_RULES, only?: Set<ResolvedShot>, clock: StagingClock = { end: Infinity }): StagingMove[] {
+  const late = () => performance.now() > clock.end;
   const ep = ctx.episode;
   const moves: StagingMove[] = [];
   const solidNear = (lo: Vec3, hi: Vec3, ground: number): Box[] => queryBox(world, lo, hi).map((i) => world.parts[i])
@@ -157,7 +161,8 @@ export function solveStaging(ctx: EvalContext, world: World, R: StagingRules = S
       const c0 = cost([0, 0, 0]);
       let best: Vec3 = [0, 0, 0], bestScore = c0;
       if (c0 > R.tolerance * k) {
-        for (let r = 1; r <= R.rings; r++) for (let j = 0; j < R.dirs; j++) {
+        rings: for (let r = 1; r <= R.rings; r++) for (let j = 0; j < R.dirs; j++) {
+          if (j === 0 && late()) break rings;
           const a = (2 * Math.PI * j) / R.dirs, step = (R.maxShift * k * r) / R.rings;
           const d: Vec3 = [Math.cos(a) * step, 0, Math.sin(a) * step];
           const score = cost(d) + 0.02 * step; // the shortest step that clears it
@@ -178,6 +183,7 @@ export function solveStaging(ctx: EvalContext, world: World, R: StagingRules = S
       placed.push(S.boxes[n].map((frame) => frame.map((b) => shift(b, d))));
     }
     // 3. check with the real camera: a partner that left the safe zone it stood in is placed again
+    if (late()) return;
     S = snapshot(ctx, names, times);
     for (const n of order) {
       if (n === subj || !S.heads[n]?.some((h, ti) => outside(h, S.cams[ti]) - outside(heads0[n][ti], cams0[ti]) > 0.001)) continue;

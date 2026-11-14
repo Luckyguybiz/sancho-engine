@@ -52,7 +52,9 @@ export function solveShot(ctx: EvalContext, world: World, F: FrameRules, si: num
     const h = heroOf(s, evaluate(ctx, (s.t0 + s.t1) / 2));
     if (h !== s.cam.on) { heroes.push({ shot: n, from: s.cam.on, to: h }); s.cam = { ...s.cam, on: h }; }
   }
-  let staging = solveStaging(ctx, world, undefined, new Set([s]));
+  // the staging takes at most a third of the shot's time, the camera the rest
+  const t1 = performance.now();
+  let staging = solveStaging(ctx, world, undefined, new Set([s]), { end: Math.min(clock.end, t1 + (clock.end - t1) / 3) });
   // the camera solver reports the findings its camera keeps (no second full measure after the clock)
   let left = -1;
   let cameras = solveCameras(ctx, world, F, new Set([s]), clock, (_, f) => { left = f; });
@@ -71,7 +73,7 @@ export function solveShot(ctx: EvalContext, world: World, F: FrameRules, si: num
       if (!roomy()) break;
       s.actors = structuredClone(p.actors);
       s.cam = { ...p.cam, on: a };
-      const moves = solveStaging(ctx, world, undefined, new Set([s]));
+      const moves = solveStaging(ctx, world, undefined, new Set([s]), clock);
       let f = -1;
       const cams = solveCameras(ctx, world, F, new Set([s]), clock, (_, x) => { f = x; });
       if (f === 0) { staging = moves; cameras = cams; anchors.push({ shot: n, anchor: a }); done = true; left = 0; break; }

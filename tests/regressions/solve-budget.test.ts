@@ -36,7 +36,8 @@ test('granny-loud is solved within the budget: 20 s the episode, 1 s a shot, the
     const plan = ctx.resolved.shots.length;
     assert.ok(plan >= 80, `${plan} shots`);
     const t0 = performance.now();
-    const v = await solveEpisode(ctx, F, dir, { force: true });
+    // four threads: the test runs beside the rest of the suite (Chrome renders, other files), which takes the other cores
+    const v = await solveEpisode(ctx, F, dir, { force: true, workers: 4 });
     const wall = (performance.now() - t0) / 1000;
     assert.ok(wall <= SOLVE_BUDGET.totalMs / 1000, `the episode took ${wall.toFixed(1)} s`);
     const slow = v.ms.filter((m) => m.ms > SOLVE_BUDGET.shotMs);
