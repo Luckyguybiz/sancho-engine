@@ -5,7 +5,7 @@
 import type { Word, Vec3 } from '@sancho/schema';
 import type { ShotsJson } from './import-shots.ts';
 import { cleanWord } from './words.ts';
-import { compose, schemeClass, type ComposeActor } from './compose.ts';
+import { compose, schemeClass, type ComposeActor, type Composition } from './compose.ts';
 
 export interface ScriptActor { role: string; pose?: string; act?: string; emotion?: string; mark?: string; scale?: number; move?: string | null; outfit?: number; prop?: string | null; name?: string; tag?: string; face?: string; offscreen?: boolean }
 export interface ScriptPhrase { n: number; text: string; key?: string; t0?: number; t1?: number; zone: string; cam?: { point?: string; rig?: string; move?: string };
@@ -60,6 +60,35 @@ function extrasFor(cast: string[], i: number): string[] {
 
 const actorKey = (a: ScriptActor) => (a.name ?? a.role).replace(/[^A-Za-z0-9]/g, '') || a.role;
 
+/** shots between two effects (coordinator, 14 Nov: effects on every key word covered the heroes) */
+export const EFFECT_GAP = 4;
+interface EffectWish { type: string; on: string; w: number; h?: number; why: string }
+
+/**
+ * The effect a phrase asks for, if any: a size change pops (a small puff at the hands), a shout with "!" flashes, the
+ * script's own effect, a giant's step raises dust at its feet. Effects sit low (hands, feet), never over the face.
+ */
+function effectFor(ph: ScriptPhrase, C: Composition, keyW: number, words: Word[], idx: number[], sizes: Map<string, number>): EffectWish | null {
+  const base = (k: string) => k.replace(/(Giant|Tiny)[0-9_]*$/, '');
+  let wish: EffectWish | null = null;
+  for (const a of ph.actors) {
+    const k = actorKey(a), was = sizes.get(k), now = a.scale ?? 1;
+    sizes.set(k, now);
+    const on = C.placed.find((p) => base(p.key) === k)?.key ?? k;
+    if (was !== undefined && Math.abs(was - now) > 0.05 && !wish) wish = { type: 'poof', on, w: keyW, h: 1.2, why: 'size' };
+  }
+  if (wish) return wish;
+  const key = words[keyW]?.word ?? '';
+  const shout = ph.actors.find((a) => /scream|shout|yell|stop|angry/.test(`${a.act ?? ''} ${a.pose ?? ''}`));
+  if (/!/.test(key) && shout) return { type: 'flash', on: C.placed.find((p) => base(p.key) === actorKey(shout))?.key ?? actorKey(shout), w: keyW, why: 'shout' };
+  const named = (ph.effect ?? []).map((e) => FX[e]).find(Boolean);
+  if (named) return { type: named, on: C.hero, w: keyW, h: named === 'poof' ? 1.2 : undefined, why: 'script' };
+  const giant = ph.actors.find((a) => (a.scale ?? 1) >= 1.5 && /step|walk|run|jump|stomp/.test(`${a.move ?? ''} ${a.act ?? ''}`));
+  if (giant) return { type: 'dust', on: C.placed.find((p) => base(p.key) === actorKey(giant))?.key ?? actorKey(giant), w: keyW, why: 'step' };
+  void idx;
+  return null;
+}
+
 export interface AutoplanOptions { voiceMap?: string; voice?: string; lut?: string; tail?: number; hide?: string[]; hookSeconds?: number }
 
 export function autoplan(script: ScriptJson, words: Word[], zones: Record<string, ZoneInfo>, o: AutoplanOptions = {}): ShotsJson {
@@ -68,6 +97,9 @@ export function autoplan(script: ScriptJson, words: Word[], zones: Record<string
   const shots: ShotsJson['shots'] = [];
   const keys: string[] = [];
   const recent: string[] = [];
+  const fxWant: (EffectWish | null)[] = [];
+  const hookHero: (EffectWish | null)[] = [];
+  const sizes = new Map<string, number>(); // the last scale each actor had
   script.phrases.forEach((ph, i) => {
     const z = zones[ph.zone];
     if (!z) throw new Error(`phrase ${ph.n}: zone ${ph.zone} is not in the warehouse`);
@@ -123,6 +155,7 @@ export function autoplan(script: ScriptJson, words: Word[], zones: Record<string
       }
       const pl = actors[p.key].place as number[];
       actors[p.key].place = [p.dx, p.dz, p.yaw, pl[3] ?? 0];
+      if (p.neck) actors[p.key].neck = p.neck;
     }
     subject = C.hero;
     recent.push(schemeClass(C));
@@ -130,6 +163,8 @@ export function autoplan(script: ScriptJson, words: Word[], zones: Record<string
     // faster voice pulls a shot into the hook: its second actor flinches a step back on the key word (the one actor
     // steps forward), and the camera gets a pan on top of its own move (rules: orbit, pan or rise)
     const inHook = (words[w0]?.start ?? 0) - (words[0]?.start ?? 0) < (o.hookSeconds ?? 3);
+    // the hook needs an effect in each of its shots (resolve's hook check): dust at the hero's feet unless it has one
+    if (inHook) hookHero[i] = { type: 'dust', on: subject, w: keyW, why: 'hook' };
     if (inHook) {
       const keys = Object.keys(actors);
       const physical = keys.some((k) => (actors[k].act as Record<string, unknown>[]).some((x) => x.move || x.lift || x.tip || x.turn || x.cycle));
@@ -139,7 +174,10 @@ export function autoplan(script: ScriptJson, words: Word[], zones: Record<string
         Object.assign(act, { move: [0, keys.length > 1 ? -1.5 : 1.5], dur: Math.max((act.dur as number) ?? 0.2, 0.4), ease: 'out' });
       }
     }
-    const fx = (ph.effect ?? []).map((e) => FX[e]).filter(Boolean).map((type) => ({ type, on: subject as string, w: keyW }));
+    // effects: chosen for the whole video after this loop (fxPlan), never one per key word
+    fxWant.push(effectFor(ph, C, keyW, words, idx, sizes));
+    hookHero.push(null);
+    const fx: { type: string; on: string; w: number; h?: number }[] = [];
     // a giant reads as a giant only from below (4.5): the script's eye-level rig gives way to a low one
     const giantSubject = (ph.actors.find((a) => actorKey(a) === subject.replace(/(Giant|Tiny)$/, ''))?.scale ?? 1) > 1.5;
     let rig = C.cam.rig;
@@ -152,11 +190,20 @@ export function autoplan(script: ScriptJson, words: Word[], zones: Record<string
     if (ph.cam?.move && MOVE.has(ph.cam.move) && ph.cam.move !== 'push') cam.move = ph.cam.move;
     if (inHook && cam.move && !['orbit', 'drift_l', 'drift_r', 'rise'].includes(cam.move as string)) cam.pan = 0.15;
     const shot: ShotsJson['shots'][number] = { w: w0, check: words[w0]?.word?.replace(/[.,!?]+$/, ''), at: [c[0], floor, c[2], 0], key: keyW, actors, cam: cam as never };
+    shot.fx_auto = false; // no effect for the key word's emotion: effects come from fxPlan
     // the actors the phrase names are on screen unless the script marks them off screen (gate 2.1)
     shot.in_frame = inFrame;
     if (fx.length) shot.fx = fx as never;
     if (giant || (ph.scale ?? []).some((x) => (typeof x === 'string' ? x.startsWith('scale') : (x.value ?? 1) !== 1))) shot.scale_shot = true;
     shots.push(shot);
+  });
+  // at most one effect every EFFECT_GAP shots, the strongest reason first where two are near
+  let lastFx = -Infinity;
+  fxWant.forEach((w0, i) => {
+    const wish = hookHero[i] ? (w0 ?? hookHero[i]) : w0;
+    if (!wish || (i - lastFx < EFFECT_GAP && !hookHero[i])) return;
+    shots[i].fx = [{ type: wish.type, on: wish.on, w: wish.w, ...(wish.h !== undefined ? { h: wish.h } : {}) }] as never;
+    lastFx = i;
   });
   const last = words[words.length - 1];
   return {

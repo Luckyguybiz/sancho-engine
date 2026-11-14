@@ -68,15 +68,12 @@ test('the gates\' bare head box holds the drawn head (Price, every third shot)',
   assert.deepEqual((await measureAll()).bare, []);
 });
 
-// Known, 14 Nov (SANCHO_PRINT=1 prints the frames): the rig data sizes hair and hats by their handle part, the drawn mesh
-// is bigger (Ex's hair 9% of the width wider, Lund's 4% higher); waiting for the visual bounds of every accessory from
-// the asset library
-test('the gates\' head zone holds the drawn head with its hair and hat', { todo: 'accessory sizes in the rig data are their handles, not their meshes' }, async () => {
+// the head zone comes from the head as drawn with all it wears (rigs data head_zone, from the asset library), the tag box
+// carries Studio's outline (0.068 studs a side): both now hold the drawn picture
+test('the gates\' head zone holds the drawn head with its hair and hat', async () => {
   assert.deepEqual((await measureAll()).zone, []);
 });
 
-// Known, 14 Nov: the own renderer draws the price tag about 1.7% of the frame wider on each side and 1% taller than the
-// gates' box (ShotRig's formula, matched to Studio on 319 samples); the render session checks its tag against Studio
-test('the gates\' tag box holds the drawn price tag', { todo: 'the own renderer\'s tag is bigger than the gates\' (and Studio\'s) box' }, async () => {
+test('the gates\' tag box holds the drawn price tag with its outline', async () => {
   assert.deepEqual((await measureAll()).tag, []);
 });

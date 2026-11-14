@@ -29,7 +29,9 @@ test('head, tag and turn match the Studio check on the full plan', () => {
     const st = evaluate(ctx, r.t);
     const m = measure(st, resolved.shots[Number(st.shot) - 1], rigs, ep.cast);
     n++;
-    if (d(m.head, r.head) < 0.01 && (!r.tag ? !m.tag : m.tag && d(m.tag, r.tag) < 0.01) && Math.abs(m.turn - r.turn) < 1) ok++;
+    // ShotRig measured the tag part; the gates' tag also carries Studio's outline (tagPart is the part alone)
+    const tg = m.tagPart ?? m.tag;
+    if (d(m.head, r.head) < 0.01 && (!r.tag ? !tg : tg && d(tg, r.tag) < 0.01) && Math.abs(m.turn - r.turn) < 1) ok++;
   }
   assert.equal(ok, n, `${ok} of ${n} samples match`);
 });

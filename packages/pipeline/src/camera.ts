@@ -141,7 +141,10 @@ function search(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, 
     const fine: P[] = [
       ...[10, -10].map((d) => ({ ...b, daz: b.daz + d * step })),
       ...[0.9, 1.1, 0.8].map((f) => ({ ...b, dist: +(b.dist * (1 + (f - 1) * step)).toFixed(4) })),
-      ...(round === 0 ? [...(cam0.sweep ? [{ ...b, sw: 0.5 }, { ...b, sw: 0 }] : []), ...(cam0.orbit ? [{ ...b, ok: 0.5 }, { ...b, ok: 0 }] : []), { ...b, up: b.up + 1.2 }] : []),
+      // the sweep and the orbit halved or dropped and the lens raised, every round around the new best
+      ...(cam0.sweep ? [0.5, 0].filter((x) => x !== b.sw).map((sw) => ({ ...b, sw })) : []),
+      ...(cam0.orbit ? [0.5, 0].filter((x) => x !== b.ok).map((ok) => ({ ...b, ok })) : []),
+      ...(round === 0 ? [{ ...b, up: b.up + 1.2 }] : []),
     ];
     for (const p of fine) if ((over = tryCam(p))) break;
   }

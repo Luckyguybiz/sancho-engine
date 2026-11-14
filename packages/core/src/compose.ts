@@ -15,7 +15,7 @@
 export type Scheme = 'macro_tiny' | 'giant_low_up' | 'top_down' | 'crowd' | 'two_shot' | 'single';
 
 export interface ComposeActor { key: string; role: string; scale: number; pose?: string; act?: string; emotion?: string }
-export interface Placed { key: string; dx: number; dz: number; yaw: number; extra?: boolean; role?: string }
+export interface Placed { key: string; dx: number; dz: number; yaw: number; extra?: boolean; role?: string; neck?: number[] }
 export interface Composition { scheme: Scheme; hero: string; placed: Placed[]; cam: { rig: string; on: string; with?: string; group?: boolean } }
 
 const LYING = /lying|sleep|lie_|fall|faint|collapse/;
@@ -60,6 +60,8 @@ export function compose(actors: ComposeActor[], hero: string, yaw0: number, o: {
     actors.filter((a) => a !== t && a !== ref).forEach((a, i) => { const k = Math.max(1, a.scale); put(a.key, (i % 2 ? -1 : 1) * (1.4 + 0.6 * k), 1.5 + 0.8 * k, i % 2 ? 25 : -25); });
     // a run of tiny phrases changes the view: close by the shoe, then from above over the person's shoulder
     const rig = pick(['close', 'high'], 'macro_tiny', o.recent);
+    // from above only onto a face that looks up (5.4): the tiny one lifts its head to the person over it
+    if (rig === 'high') placed[0].neck = [-55, 0, 0];
     return { scheme: 'macro_tiny', hero: t.key, placed, cam: { rig, on: t.key, ...(rig === 'high' ? { group: true } : {}) } };
   }
   if (giant.length) {

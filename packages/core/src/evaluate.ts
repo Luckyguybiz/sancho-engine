@@ -17,6 +17,8 @@ export interface RigMetrics {
   torso_rel: CFrame;                     // torso relative to the ground point under the model
   rest: Partial<Record<R6Part, CFrame>>; // limbs relative to the torso at rest
   extras?: { name: string; follow: string; rest: CFrame; size: Vec3 }[]; // accessory handles: rest relative to the torso, followed limb
+  /** the head with everything on it (hair, hats, glasses) as drawn, in the Head frame (rigs data, from the asset library) */
+  head_zone?: { center: Vec3; size: Vec3 };
 }
 
 export interface EvalContext {
@@ -85,7 +87,7 @@ const JOINT_OF: Record<string, R6Joint> = { Head: 'Neck', 'Right Arm': 'Right Sh
 export interface Body { torso: CFrame; parts: Record<R6Part, CFrame>; joints: Partial<Record<R6Joint, CFrame>>; k: number; headSizeY: number; armSizeY: number }
 
 /** rig at uniform scale s */
-export interface ScaledRig { k: number; torsoRel: CFrame; rest: Record<R6Part, CFrame>; headSizeY: number; armSizeY: number; headSize: Vec3; extras: { follow: string; rest: CFrame; size: Vec3 }[] }
+export interface ScaledRig { k: number; torsoRel: CFrame; rest: Record<R6Part, CFrame>; headSizeY: number; armSizeY: number; headSize: Vec3; extras: { follow: string; rest: CFrame; size: Vec3 }[]; headZone?: { center: Vec3; size: Vec3 } }
 /** body metrics of a cast member (role and outfit, a scale variant takes its base's): an asset the warehouse does not
  *  have is an error with its requirement number, never another outfit in its place (audit K4) */
 export function rigMetricsOf(rigs: Record<string, RigMetrics>, cast: Record<string, { role?: string; outfit?: number | string }>, name: string): RigMetrics {
@@ -103,7 +105,8 @@ export function scaleRig(m: RigMetrics, s: number): ScaledRig {
   for (const [p, c] of Object.entries(m.rest)) rest[p as R6Part] = sc(c as CFrame);
   rest.Torso = cf(0, 0, 0);
   return { k: (m.torso_size[1] * s) / 2, torsoRel: sc(m.torso_rel), rest, headSizeY: m.head_size[1] * s, armSizeY: m.arm_size[1] * s, headSize: scale(m.head_size, s),
-    extras: (m.extras ?? []).map((e) => ({ follow: e.follow, rest: sc(e.rest), size: scale(e.size, s) })) };
+    extras: (m.extras ?? []).map((e) => ({ follow: e.follow, rest: sc(e.rest), size: scale(e.size, s) })),
+    ...(m.head_zone ? { headZone: { center: scale(m.head_zone.center, s), size: scale(m.head_zone.size, s) } } : {}) };
 }
 
 export function applyPose(rig: ScaledRig, pose: Pose, place: CFrame): Body {
@@ -158,9 +161,9 @@ const PROP: Record<string, { shape: PartRecord['shape']; size: Vec3; color: RGB;
 export const PROP_KINDS: readonly string[] = Object.keys(PROP);
 export const FX_TYPES: readonly string[] = ['cash', 'fire', 'flash', 'dust', 'poof', 'sparkles'];
 
-function fxCash(center: Vec3, u: number, k = 1): PartRecord[] {
+function fxCash(center: Vec3, u: number, k = 1, n = 26): PartRecord[] {
   const out: PartRecord[] = [];
-  for (let i = 1; i <= 26; i++) {
+  for (let i = 1; i <= n; i++) {
     const dir = unit([rnd(i) - 0.5, 0.9 + rnd(i * 2), rnd(i * 3) - 0.5]);
     const sp = (5 + rnd(i * 4) * 4) * k;
     const pos = add(add(center, scale(dir, sp * u)), [0, -6 * u * u * k, 0]);
@@ -237,6 +240,47 @@ function fxSparkles(center: Vec3, u: number, grow: number, col: RGB, radius: num
     const y = 0.2 + (age / life) * 3.2 + rnd(i * 5) * 0.4;
     const s = 0.05 + 0.13 * Math.sin((age / life) * Math.PI);
     out.push(part('box', mul(at(add(center, [Math.cos(a) * r, y, Math.sin(a) * r])), angles(age * 3, age * 2, 0.785)), [s, s, s], col, 'Neon', 0.1 + 0.8 * (age / life) ** 2));
+  }
+  return out;
+}
+
+// The effects off ShotRig mode (coordinator, 14 Nov: pink clouds over the heroes, sparks as big glowing boxes): small,
+// short and sized by the actor's head height hh, so they sit beside the hero, not over it.
+function fxPuff(center: Vec3, u: number, hh: number): PartRecord[] {
+  if (u < 0 || u > 0.45) return [];
+  const e = u / 0.45, out: PartRecord[] = [];
+  for (let i = 1; i <= 7; i++) {
+    const a = (i / 7) * 6.283 + rnd(i) * 0.6, r = (0.3 + 0.6 * (1 - (1 - e) ** 2)) * hh * (0.7 + rnd(i * 2) * 0.3);
+    const s2 = (0.25 + rnd(i * 3) * 0.2) * hh * (0.8 + 0.4 * e);
+    out.push(part('ball', at(add(center, [Math.cos(a) * r, (0.1 + rnd(i * 5) * 0.4) * hh + e * 0.2 * hh, Math.sin(a) * r * 0.6])), [s2, s2, s2], [245, 244, 238], 'SmoothPlastic', 0.35 + 0.65 * e));
+  }
+  return out;
+}
+function fxStars(center: Vec3, u: number, hh: number): PartRecord[] {
+  if (u < 0 || u > 0.7) return [];
+  const out: PartRecord[] = [];
+  for (let i = 1; i <= 10; i++) {
+    const born = rnd(i) * 0.15, age = u - born;
+    if (age < 0) continue;
+    const life = 0.5 + rnd(i * 2) * 0.2;
+    if (age > life) continue;
+    const e = age / life, a = rnd(i * 7) * 6.283, r = (0.3 + rnd(i * 3) * 0.5) * hh;
+    const sz = (0.06 + rnd(i * 4) * 0.06) * hh * Math.sin(Math.PI * Math.min(1, e * 1.2));
+    const c = mul(at(add(center, [Math.cos(a) * r, (0.2 + e * 1.0) * hh, Math.sin(a) * r])), angles(0, age * 4, 0.785));
+    // a star: two thin bars crossed
+    out.push(part('box', c, [sz, sz * 0.18, sz * 0.18], [255, 244, 200], 'Neon', 0.15 + 0.6 * e));
+    out.push(part('box', mul(c, angles(0, 0, 1.571)), [sz, sz * 0.18, sz * 0.18], [255, 244, 200], 'Neon', 0.15 + 0.6 * e));
+  }
+  return out;
+}
+function fxRays(center: Vec3, u: number, hh: number, col: RGB): PartRecord[] {
+  if (u < 0 || u > 0.2) return [];
+  const e = u / 0.2, out: PartRecord[] = [];
+  for (let i = 1; i <= 12; i++) {
+    const a = (i / 12) * 6.283, el = (rnd(i * 3) - 0.5) * 1.2;
+    const dir: Vec3 = [Math.cos(a) * Math.cos(el), Math.sin(el), Math.sin(a) * Math.cos(el)];
+    const len = (0.6 + 1.0 * e) * hh, from = (0.5 + 0.6 * e) * hh;
+    out.push(part('box', lookAt(add(center, scale(dir, from + len / 2)), add(center, scale(dir, from + len))), [0.03 * hh, 0.03 * hh, len], col, 'Neon', 0.2 + 0.7 * e));
   }
   return out;
 }
@@ -605,13 +649,15 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     const b = bodies[subj];
     // the head's top with the hat and the hair that follow it (as the gates measure the head's place)
     const sr = rigOf(subj);
-    const hatCorners: Vec3[] = ctx.compat ? [] : sr.extras.filter((e) => e.follow === 'Head').flatMap((e) => {
-      const c = mul(mul(b.parts.Head, inv(sr.rest.Head)), e.rest);
-      return [-1, 1].flatMap((sx) => [-1, 1].flatMap((sz) => [point(c, [sx * e.size[0] / 2, e.size[1] / 2, sz * e.size[2] / 2]), point(c, [sx * e.size[0] / 2, -e.size[1] / 2, sz * e.size[2] / 2])]));
-    });
+    // the box of the head as drawn with all it wears (rigs data); without it, the accessory handles that follow the head
+    const zoneBoxes: { c: CFrame; size: Vec3 }[] = ctx.compat ? [] : sr.headZone ? [{ c: mul(b.parts.Head, cf(...(sr.headZone.center as [number, number, number]))), size: sr.headZone.size }]
+      : sr.extras.filter((e) => e.follow === 'Head').map((e) => ({ c: mul(mul(b.parts.Head, inv(sr.rest.Head)), e.rest), size: e.size }));
+    const hatCorners: Vec3[] = zoneBoxes.flatMap(({ c, size }) =>
+      [-1, 1].flatMap((sx) => [-1, 1].flatMap((sz) => [point(c, [sx * size[0] / 2, size[1] / 2, sz * size[2] / 2]), point(c, [sx * size[0] / 2, -size[1] / 2, sz * size[2] / 2])])));
     // the tag hangs at its own height over the bare head (not over the hat): the top is the higher of the two
     const hatTop = Math.max(-Infinity, ...hatCorners.map((p) => p[1]));
-    const topY = Math.max(hatTop + 0.15 * k, h[1] + b.headSizeY * 0.6 + (tagText[subj] ? (0.9 + 0.72) * k * (ep.cast[subj].tag_scale ?? 1) : 0.15 * k));
+    // the tag with its outline (0.068 studs outside the part at the tag's size, as Studio draws it)
+    const topY = Math.max(hatTop + 0.15 * k, h[1] + b.headSizeY * 0.6 + (tagText[subj] ? (0.9 + 0.72 + 0.068) * k * (ep.cast[subj].tag_scale ?? 1) : 0.15 * k));
     const P: Vec3 = [h[0], topY, h[2]];
     const floorY = (sat[1] ?? 0) + 0.3 * k;
     const limit = Fz.top + 0.02;
@@ -695,7 +741,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     };
     // across: the head and its tag stay between the left and right safe lines over the path (the sweep, the orbit and the
     // punch's side shift carried a head 0.6 of the width across and out on the right, 5.1 and 5.5)
-    const tagW = tagText[subj] ? Math.max(1.4, 0.3 + 0.3 * (tagText[subj] as string).length) * k * (ep.cast[subj].tag_scale ?? 1) : 0;
+    const tagW = tagText[subj] ? (Math.max(1.4, 0.3 + 0.3 * (tagText[subj] as string).length) + 2 * 0.068) * k * (ep.cast[subj].tag_scale ?? 1) : 0;
     const headCF = b.parts.Head, hsY = b.headSizeY, tk = k * (ep.cast[subj].tag_scale ?? 1);
     const lo = (Fz.left ?? 0) + 0.02, hi = 1 - (Fz.right ?? 0.12) - 0.02;
     const across = (): [number, number] => {
@@ -846,12 +892,19 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     let kind: FxState['kind'] = 'sparks';
     // effects grow with the actor they come from (not in ShotRig mode: its effects had one size)
     const fk = ctx.compat ? 1 : ek;
-    if (e.type === 'cash') { inst = fxCash(atp, eu, fk); kind = 'money'; }
+    // off ShotRig mode a few small bills fly up and out from the hand, not a cloud of them over the hero
+    if (e.type === 'cash') { inst = ctx.compat ? fxCash(atp, eu, fk) : fxCash(atp, eu, fk * 0.6, 14); kind = 'money'; }
     else if (e.type === 'fire') { inst = fxFire(atp, eu, (e.scale as number) ?? 1); kind = 'fire'; }
-    else if (e.type === 'flash') { inst = fxFlash(atp, eu, ek, e.color ? col : [255, 250, 225]); kind = 'flash'; }
-    else if (e.type === 'dust') { inst = fxDust(e.on ? position(placed[e.on]) : atp, eu, ek); kind = 'smoke'; }
-    else if (e.type === 'poof') { inst = fxPoof(sub(atp, [0, 2.2 * fk, 0]), eu, col, fk, !!ctx.compat); kind = 'smoke'; }
-    else if (e.type === 'sparkles') { inst = fxSparkles(sub(atp, [0, 2.6 * ek, 0]), eu, (e.grow as number) ?? 0.5, col, ((e.r as number) ?? 1.4) * ek); kind = 'sparks'; }
+    const hh = 1.2 * ek; // the actor's head height
+    if (ctx.compat) {
+      if (e.type === 'flash') { inst = fxFlash(atp, eu, ek, e.color ? col : [255, 250, 225]); kind = 'flash'; }
+      else if (e.type === 'dust') { inst = fxDust(e.on ? position(placed[e.on]) : atp, eu, ek); kind = 'smoke'; }
+      else if (e.type === 'poof') { inst = fxPoof(sub(atp, [0, 2.2 * fk, 0]), eu, col, fk, true); kind = 'smoke'; }
+      else if (e.type === 'sparkles') { inst = fxSparkles(sub(atp, [0, 2.6 * ek, 0]), eu, (e.grow as number) ?? 0.5, col, ((e.r as number) ?? 1.4) * ek); kind = 'sparks'; }
+    } else if (e.type === 'flash') { inst = fxRays(atp, eu, hh, e.color ? col : [255, 250, 225]); kind = 'flash'; }
+    else if (e.type === 'dust') { inst = fxPuff(e.on ? position(placed[e.on]) : atp, eu, hh).map((p) => ({ ...p, color: [196, 186, 170] as RGB })); kind = 'smoke'; }
+    else if (e.type === 'poof') { inst = fxPuff(e.on && e.h === undefined ? position(placed[e.on]) : atp, eu, hh); kind = 'smoke'; }
+    else if (e.type === 'sparkles') { inst = fxStars(sub(atp, [0, 2.6 * ek, 0]), eu, hh); kind = 'sparks'; }
     fx.push({ id: `${e.type}${si + 1}_${n + 1}`, kind, cf: at(atp), age: eu, seed: si * 100 + n, params: { u: eu }, instances: inst });
   });
 

@@ -2,8 +2,8 @@
 // every visible part of the place as an oriented box (backends/studio/tools/world_boxes.py reads it from the .rbxl), kept in
 // a bounding volume tree so a frame costs a few hundred box tests. Pure: no Studio, no renderer.
 import type { CFrame, Vec3, SceneState, GateFinding, ResolvedShot, ActorState } from '@sancho/schema';
-import { scaleRig, rigMetricsOf, type RigMetrics, type EvalContext, type ScaledRig } from '@sancho/core';
-import { project, boxOf } from './frame.ts';
+import { scaleRig, rigMetricsOf, point, inv, type RigMetrics, type EvalContext, type ScaledRig } from '@sancho/core';
+import { project, boxOf, type Box } from './frame.ts';
 
 /** kind: only a block fills its box; mesh and union boxes are bounds (a couch, a tree), fine for what the lens sees, too rough for touching */
 export interface WorldPart { name: string; cf: CFrame; size: Vec3; tr: number; collide: boolean; kind: string; lo: Vec3; hi: Vec3 }
@@ -181,13 +181,17 @@ export interface WorldRules {
   scale_ratio: number; ref_share: number; ref_kinds: string;
   /** 5.6 an effect covers at most this share of the frame (a puff at the size of a person filled a tiny one's close-up) */
   fx_max: number;
+  /** 5.6 one actor covers at most this share of the frame; 4.5 a reference seen only in part reads when it covers ref_whole */
+  one_actor_max: number; ref_whole: number;
+  /** 5.4 an effect covers at most this share of the hero's face, and of its body */
+  fx_on_face_max: number; fx_on_body_max: number;
 }
 export const WORLD_RULES: WorldRules = {
   wall_radius: 0.6, pass_depth: 0.35, floor_gap: 0.35, look_max: 60,
   view: { cols: 9, rows: 16, min_context: 0.1, one_part_max: 0.9, max_t: 600 },
   giant_min: 1.5, tiny_max: 0.6, tiny_big: 4, tiny_share: 0.1,
   // models of the map with a size everyone knows (a part counts when one of the names on its path is one of these)
-  fx_max: 0.4,
+  fx_max: 0.4, one_actor_max: 0.85, ref_whole: 0.1, fx_on_face_max: 0.25, fx_on_body_max: 0.5,
   scale_ratio: 1.8, ref_share: 0.03, ref_kinds: '^(bus|school ?bus|car|van|truck|taxi|door|jail ?door|bench|park bench|picnic bench|desk|chair|rolling ?chair|table|coffee ?table|meeting ?table|bed|model sofa house|couch|sofa|fridge|street ?lamp|trash|bus ?stop|filing ?cabinet|hydrant|mailbox|shelf|counter|cash ?register|vending ?machine)$',
 };
 
@@ -209,8 +213,10 @@ export interface WorldMeasure {
   seen?: string[];
   /** the hand props in the picture (their position inside the frame, in front of the lens) */
   propsSeen?: string[];
+  /** 5.7 the actor the lens is inside, 5.6 the actor that covers most of the frame */
+  insideActor?: string | null; filled?: { who: string; share: number } | null;
   /** 5.6 the share of the frame the effects cover (their parts that are less than 60% transparent) */
-  fx?: { share: number; kind: string | null };
+  fx?: { share: number; kind: string | null; onFace?: number; onBody?: number };
 }
 
 const horizAngle = (look: Vec3, to: Vec3) => {
@@ -302,6 +308,7 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
   // 5.6 what the frame shows: a grid of rays through the picture against the map and the actors
   const ty = Math.tan((state.camera.fovY * Math.PI) / 360), tx = ty * (9 / 16);
   const hits = new Map<string, number>();
+  const partHits = new Map<string, number>(); // actor/part -> rays: what of an actor is really seen
   let sky = 0, floor = 0, upright = 0;
   const V = R.view;
   for (let r = 0; r < V.rows; r++) for (let c = 0; c < V.cols; c++) {
@@ -310,11 +317,12 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
     const dw = toWorld(state.camera.cf, dc), n = Math.hypot(dw[0], dw[1], dw[2]);
     const d: Vec3 = [dw[0] / n, dw[1] / n, dw[2] / n];
     const hw = raycast(w, eye, d, V.max_t, solid);
-    let key: string | null = hw ? `w:${hw.i}` : null, best = hw ? hw.t : Infinity;
-    for (const a of vis) for (const b of boxes[a.id]) { const t = rayBox(b.cf, b.size, eye, d, best); if (t !== null && t < best) { best = t; key = `a:${a.id}`; } }
+    let key: string | null = hw ? `w:${hw.i}` : null, best = hw ? hw.t : Infinity, part: string | null = null;
+    for (const a of vis) for (const b of boxes[a.id]) { const t = rayBox(b.cf, b.size, eye, d, best); if (t !== null && t < best) { best = t; key = `a:${a.id}`; part = `${a.id}/${b.part}`; } }
     if (!key) sky++;
     else {
       hits.set(key, (hits.get(key) ?? 0) + 1);
+      if (part && key.startsWith('a:')) partHits.set(part, (partHits.get(part) ?? 0) + 1);
       // the top face of a part seen from above is ground; any other face is a wall, a thing, a building
       if (key.startsWith('w:')) { if (d[1] < 0 && eye[1] + d[1] * best >= w.parts[hw!.i].hi[1] - 0.05) floor++; else upright++; }
     }
@@ -356,10 +364,23 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
   const inPicture = (a: ActorState) => inFrame(a) || shareOf(`a:${a.id}`) >= R.ref_share;
   const known = new RegExp(R.ref_kinds, 'i');
   const inside = (p: Vec3) => { const [x, y, f] = project(state, p); return f && x > 0 && x < 1 && y > 0 && y < 1; };
-  const recognisable = (o: ActorState) => inFrame(o) || (['Right Leg', 'Left Leg'] as const).some((l) => {
-    const c = o.parts?.[l] as CFrame | undefined;
-    return !!c && inside([c[0] - c[4] * rig[o.id].k, c[1] - c[7] * rig[o.id].k, c[2] - c[10] * rig[o.id].k]);
-  });
+  // a reference reads only as far as it is seen (rays, not the projection: a foot behind the tiny one is not seen): its
+  // head and its body, or a big part of it (a shoe, a leg) on at least a tenth of the frame
+  // seen: inside the frame and a ray from the lens reaches it before the map or another actor (the grid of rays is too
+  // sparse for a small head in a wide shot)
+  const seenAt = (o: ActorState, p: Vec3): boolean => {
+    if (!inside(p)) return false;
+    const v: Vec3 = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]], dist = Math.hypot(v[0], v[1], v[2]);
+    if (dist < 1e-6) return false;
+    const d: Vec3 = [v[0] / dist, v[1] / dist, v[2] / dist];
+    const reach = dist - 0.2 * rig[o.id].k;
+    const hw = raycast(w, eye, d, reach, solid);
+    if (hw && hw.t < reach) return false;
+    for (const a of vis) if (a.id !== o.id) for (const b of boxes[a.id]) { const t = rayBox(b.cf, b.size, eye, d, reach); if (t !== null && t < reach) return false; }
+    return true;
+  };
+  const recognisable = (o: ActorState) => (seenAt(o, pos(o.parts!.Head as CFrame)) && seenAt(o, pos(o.parts!.Torso as CFrame))) || (hits.get(`a:${o.id}`) ?? 0) / total >= R.ref_whole;
+  void partHits;
   const scale: WorldMeasure['scale'] = [];
   for (const a of vis) {
     const s = cast[a.id].scale ?? 1;
@@ -391,6 +412,10 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
     scale.push({ who: a.id, kind, ref, ratio: +ratio.toFixed(2) });
   }
   const seen = vis.filter(inPicture).map((a) => a.id);
+  // 5.7 the lens inside an actor (a giant's leg in front of a worm camera: a black frame on the key word)
+  const insideActor = vis.find((a) => boxes[a.id].some((b) => { const q = point(inv(b.cf), eye); return Math.abs(q[0]) < b.size[0] / 2 && Math.abs(q[1]) < b.size[1] / 2 && Math.abs(q[2]) < b.size[2] / 2; }))?.id ?? null;
+  // 5.6 one actor over nearly the whole frame (a back or a sleeve at the lens)
+  const filled = [...hits.entries()].filter(([k]) => k.startsWith('a:')).map(([k, n]) => ({ who: k.slice(2), share: n / total })).sort((a, b) => b.share - a.share)[0] ?? null;
   const propsSeen = state.props.filter((p) => p.visible).filter((p) => { const [x, y, f] = project(state, pos(p.cf)); return f && x > 0 && x < 1 && y > 0 && y < 1; }).map((p) => p.id);
   // 5.6 the effects' cover: their parts projected on a 18 x 32 grid of the frame
   const GX = 18, GY = 32;
@@ -410,7 +435,31 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
     if (n > fxBest) { fxBest = n; fxKind = f.kind; }
   }
   const fxShare = +(cover.reduce((m, x) => m + x, 0) / (GX * GY)).toFixed(3);
-  return { t: state.t, shot: Number(state.shot), who, wall, blocked, pass, overlap, look, view, giant, tiny, scale, seen, propsSeen, fx: { share: fxShare, kind: fxKind } };
+  // the hero's face and body under an effect, each on a 24 x 24 grid over its own box (the union of what the particles
+  // cover): the face may lose at most a quarter, the body half (fire in the hands sits in front of the body)
+  let fxOnFace = 0, fxOnBody = 0;
+  const heroA = vis.find((a) => a.id === who);
+  const covered = (H: Box): number => {
+    if (!H[4] || H[2] <= H[0] || H[3] <= H[1]) return 0;
+    const G = 24, mark = new Uint8Array(G * G);
+    const sx = (H[2] - H[0]) / G, sy = (H[3] - H[1]) / G;
+    for (const f of state.fx) for (const p of f.instances ?? []) {
+      if (p.transparency >= 0.6) continue;
+      const bx = boxOf(state, p.cf, p.size);
+      if (!bx[4] || bx[2] < H[0] || bx[0] > H[2] || bx[3] < H[1] || bx[1] > H[3]) continue;
+      const x0 = Math.max(0, Math.floor((bx[0] - H[0]) / sx)), x1 = Math.min(G - 1, Math.floor((bx[2] - H[0]) / sx));
+      const y0 = Math.max(0, Math.floor((bx[1] - H[1]) / sy)), y1 = Math.min(G - 1, Math.floor((bx[3] - H[1]) / sy));
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) mark[y * G + x] = 1;
+    }
+    return +(mark.reduce((m, x) => m + x, 0) / (G * G)).toFixed(3);
+  };
+  if (heroA && fxShare > 0) {
+    const k = rig[who].k, hs = rig[who].headSize;
+    const Hc = heroA.parts?.Head as CFrame | undefined, Tc = heroA.parts?.Torso as CFrame | undefined;
+    if (Hc) fxOnFace = covered(boxOf(state, Hc, [hs[0] * 1.1, hs[1] * 1.1, hs[2] * 1.1]));
+    if (Tc) fxOnBody = covered(boxOf(state, Tc, [2 * k, 2 * k, k]));
+  }
+  return { t: state.t, shot: Number(state.shot), who, wall, blocked, pass, overlap, look, view, giant, tiny, scale, seen, propsSeen, fx: { share: fxShare, kind: fxKind, onFace: fxOnFace, onBody: fxOnBody }, insideActor, filled };
 }
 
 /** findings for one world measure, worded for the app (Russian) */
@@ -431,6 +480,10 @@ export function judgeWorld(m: WorldMeasure, shot: ResolvedShot, R: WorldRules = 
     if (!g.highest) add('4.5', `гигант ${g.who} в кадре не выше остальных`);
   }
   for (const t of m.tiny) if (t.bigShare < R.tiny_share) add('4.5', `крошка ${t.who} без большого предмета рядом (${Math.round(t.bigShare * 100)}% кадра)`);
+  if (m.insideActor) add('5.7', `камера внутри актёра ${m.insideActor}`);
+  if (m.filled && m.filled.share > R.one_actor_max) add('5.6', `кадр закрыт актёром ${m.filled.who} (${Math.round(m.filled.share * 100)}%)`);
+  if ((m.fx?.onFace ?? 0) > R.fx_on_face_max) add('5.4', `эффект ${m.fx!.kind ?? ''} закрывает лицо героя (${Math.round(m.fx!.onFace! * 100)}%)`);
+  if ((m.fx?.onBody ?? 0) > R.fx_on_body_max) add('5.4', `эффект ${m.fx!.kind ?? ''} закрывает корпус героя (${Math.round(m.fx!.onBody! * 100)}%)`);
   if (m.fx && m.fx.share > R.fx_max) add('5.6', `эффект ${m.fx.kind ?? ''} закрывает ${Math.round(m.fx.share * 100)}% кадра, предел ${Math.round(R.fx_max * 100)}%`);
   for (const x of m.scale ?? []) {
     const who = x.kind === 'giant' ? `великан ${x.who}` : `крошка ${x.who}`;

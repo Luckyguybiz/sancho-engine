@@ -4,7 +4,9 @@
 import type { CFrame, Vec3, SceneState, GateFinding, ResolvedShot } from '@sancho/schema';
 import { inv, point, mul, cf, scaleRig, rigMetricsOf, type RigMetrics, type EvalContext } from '@sancho/core';
 
-export type Box = [number, number, number, number, boolean]; // x0, y0, x1, y1 in frame fractions (x right, y down), all corners in front
+export type Box = [number, number, number, number, boolean];
+/** the outline of a price tag outside its part, studs on each side at the tag's own size (0.72 studs tall) */
+export const TAG_STROKE = 0.068; // x0, y0, x1, y1 in frame fractions (x right, y down), all corners in front
 
 /** project a world point into the delivered portrait frame */
 export function project(state: SceneState, p: Vec3): [number, number, boolean] {
@@ -30,13 +32,13 @@ const union = (a: Box, b: Box): Box => [Math.min(a[0], b[0]), Math.min(a[1], b[1
 export interface FrameRules {
   safe: { top: number; bottom: number; right: number; left: number }; head_max: number; hero_head_max: number; head_min: number; establish_max_s: number;
   turn_max: number; cover_max: number; caption_band?: number[]; body_min?: number; establish_head_min?: number;
-  /** 5.4 a face turned up or down (lying) is seen from at most this angle */
-  lying_face_max?: number;
+  /** 5.4 a face turned up or down (lying) is seen from at most this angle; a standing face from at most above_max above its line of sight */
+  lying_face_max?: number; above_max?: number;
 }
 
 /** head: the bare head box (as ShotRig measured it); zone: the head with the hat and hair that follow it, for its place
  *  in the frame (5.1, 5.5) */
-export interface FrameMeasure { t: number; shot: number; who: string; head: Box; zone?: Box; tag: Box | null; body: Box; headH: number; bodyH: number; turn: number; faceAway?: number; cover: number; coverBy: string | null;
+export interface FrameMeasure { t: number; shot: number; who: string; head: Box; zone?: Box; tag: Box | null; tagPart?: Box | null; body: Box; headH: number; bodyH: number; turn: number; faceAway?: number; above?: number; cover: number; coverBy: string | null;
   others: { who: string; head: Box; zone?: Box; tag: Box | null }[]; texts: Record<string, string> }
 
 /** the measures of R.check for the shot's camera subject at state.t */
@@ -55,7 +57,9 @@ export function measure(state: SceneState, shot: ResolvedShot, rigs: Record<stri
     const r = rigOf(n), a = actor(n)!;
     let b = bareHead(n);
     const H = a.parts!.Head as CFrame;
-    for (const e of r.extras) if (e.follow === 'Head') b = union(b, boxOf(state, mul(mul(H, inv(r.rest.Head)), e.rest), e.size));
+    // the head as drawn with all it wears (rigs data, from the asset library); without it, the accessory handles
+    if (r.headZone) b = union(b, boxOf(state, mul(H, cf(...(r.headZone.center as [number, number, number]))), r.headZone.size));
+    else for (const e of r.extras) if (e.follow === 'Head') b = union(b, boxOf(state, mul(mul(H, inv(r.rest.Head)), e.rest), e.size));
     // the top and the sides: hair hanging below the chin is not the head under the captions
     const bare = bareHead(n);
     return [b[0], b[1], b[2], bare[3], b[4] && bare[4]] as Box;
@@ -88,7 +92,15 @@ export function measure(state: SceneState, shot: ResolvedShot, rigs: Record<stri
     const bcf: CFrame = [centre[0], centre[1], centre[2], T[3], T[4], T[5], T[6], T[7], T[8], T[9], T[10], T[11]];
     return boxOf(state, bcf, [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]);
   };
-  const tagBox = (n: string) => { const l = state.labels.find((x) => x.id === `Tag_${n}` && x.visible); return l ? boxOf(state, l.cf, l.size) : null; };
+  // the tag as drawn: Studio's dark outline (UIStroke, 9 px at 132 px a stud) lies 0.068 studs outside the part on every
+  // side, scaled with the tag (the render session measured it against Studio on the hook)
+  const tagPart = (n: string) => { const l = state.labels.find((x) => x.id === `Tag_${n}` && x.visible); return l ? boxOf(state, l.cf, l.size) : null; };
+  const tagBox = (n: string) => {
+    const l = state.labels.find((x) => x.id === `Tag_${n}` && x.visible);
+    if (!l) return null;
+    const st = 2 * TAG_STROKE * (l.size[1] / 0.72);
+    return boxOf(state, l.cf, [l.size[0] + st, l.size[1] + st, l.size[2]]);
+  };
   const a = actor(who);
   if (!a) throw new Error(`frame ${state.frame}: subject ${who} is not visible`);
   const head = bareHead(who), body = bodyBox(who), zone = headBox(who);
@@ -103,6 +115,10 @@ export function measure(state: SceneState, shot: ResolvedShot, rigs: Record<stri
   // shot from the ground showed its body and no face, and the turn on the ground plane counted as 0)
   const to3: Vec3 = [eye[0] - hc[0], eye[1] - hc[1], eye[2] - hc[2]];
   const l3 = Math.hypot(look[0], look[1], look[2]), t3 = Math.hypot(to3[0], to3[1], to3[2]);
+  // a standing face (not turned up or down): how far the lens is above its line of sight (views from above on the top of
+  // the head, 5.4); positive when the lens looks down on it
+  const deg = (x: number) => (Math.asin(Math.max(-1, Math.min(1, x))) * 180) / Math.PI;
+  const above = Math.abs(look[1]) <= 0.6 && l3 > 1e-6 && t3 > 1e-6 ? deg(to3[1] / t3) - deg(look[1] / l3) : undefined;
   const faceAway = Math.abs(look[1]) > 0.6 && l3 > 1e-6 && t3 > 1e-6 ? (Math.acos(Math.max(-1, Math.min(1, (look[0] * to3[0] + look[1] * to3[1] + look[2] * to3[2]) / (l3 * t3)))) * 180) / Math.PI : undefined;
   const dSubj = Math.hypot(hc[0] - eye[0], hc[1] - eye[1], hc[2] - eye[2]);
   let cover = 0, coverBy: string | null = null;
@@ -118,7 +134,7 @@ export function measure(state: SceneState, shot: ResolvedShot, rigs: Record<stri
     others.push({ who: n, head: bareHead(n), zone: headBox(n), tag: tagBox(n) });
   }
   const texts = Object.fromEntries(state.labels.filter((l) => l.visible).map((l) => [l.id.replace(/^Tag_/, ''), l.text]));
-  return { t: state.t, shot: Number(state.shot), who, head, zone, tag: tagBox(who), body, headH: head[3] - head[1], bodyH: body[3] - body[1], turn, faceAway, cover, coverBy, others, texts };
+  return { t: state.t, shot: Number(state.shot), who, head, zone, tag: tagBox(who), tagPart: tagPart(who), body, headH: head[3] - head[1], bodyH: body[3] - body[1], turn, faceAway, above, cover, coverBy, others, texts };
 }
 
 /** findings for one measure, worded like shots.py check (Russian, for the app) */
@@ -151,6 +167,8 @@ export function judge(m: FrameMeasure, shot: ResolvedShot, F: FrameRules): GateF
   }
   if (m.turn > F.turn_max) add('5.4', `отвернулся на ${Math.round(m.turn)}°`);
   if (m.faceAway !== undefined && m.faceAway > (F.lying_face_max ?? 65)) add('5.4', `лицо лежащего не видно: камера в ${Math.round(m.faceAway)}° от лица`);
+  // from above only onto a face that looks up (a tiny one looking up at the giant over whose shoulder we look)
+  if (m.above !== undefined && m.above > (F.above_max ?? 35)) add('5.4', `камера сверху на макушку: на ${Math.round(m.above)}° выше взгляда героя`);
   if (m.cover > F.cover_max) add('5.4', `${m.coverBy} перед героем закрывает ${Math.round(m.cover * 100)}% кадра`);
   const inframe = (b: Box | null) => !!b && b[4] && b[2] > 0 && b[0] < 1 && b[3] > 0 && b[1] < 1;
   for (const o of m.others) {

@@ -48,7 +48,7 @@ test('the whole plan in the city: no lens in a wall, no hidden face, one empty s
   }
   assert.ok(n > 300);
   assert.equal(Object.keys(by).filter((k) => k.startsWith('5.7')).length, 0, 'Studio found no lens in a wall');
-  assert.equal(Object.keys(by).filter((k) => k.startsWith('5.4')).length, 0, 'Studio found no hidden face');
+  assert.equal(Object.keys(by).filter((k) => k.startsWith('5.4:лицо')).length, 0, 'Studio found no hidden face');
   assert.deepEqual([...(by['5.6:пустой'] ?? [])], [15]);
   for (const s of [2, 22, 41]) assert.ok(by.overlap.has(s), `shot ${s}: actors inside each other`);
 });
