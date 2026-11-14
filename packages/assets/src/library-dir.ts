@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cloneTree } from '@sancho/platform';
 import { libraryHash, lockedLibrary, verifyLibrary } from './pack.ts';
 
 /** Root of the checkout this code lives in (packages/assets/src -> three levels up). */
@@ -26,10 +27,10 @@ export function requireLibrary(o: { root?: string } = {}): string {
   return dir;
 }
 
-/** Keep a built library as .cache/libraries/<hash>: copied and checked against the manifest. An existing snapshot is
- *  only verified, never overwritten. A copy costs the library's size; a clone (copy on write) needs a program started
- *  through @sancho/platform, which does not offer one yet. */
-export function storeLibrary(src: string, o: { root?: string } = {}): { hash: string; dir: string; files: number; reused: boolean } {
+/** Keep a built library as .cache/libraries/<hash>: cloned (platform cloneTree: an APFS clone on a Mac shares its
+ *  blocks with the build area until either side changes, so a snapshot costs next to nothing; a plain copy elsewhere)
+ *  and checked against the manifest. An existing snapshot is only verified, never overwritten. */
+export function storeLibrary(src: string, o: { root?: string } = {}): { hash: string; dir: string; files: number; reused: boolean; cloned: boolean } {
   const problems = verifyLibrary(src);
   if (problems.length) throw new Error(`библиотека ${src} не цела: ${problems.slice(0, 3).join('; ')}`);
   const hash = libraryHash(src);
@@ -37,12 +38,11 @@ export function storeLibrary(src: string, o: { root?: string } = {}): { hash: st
   if (fs.existsSync(path.join(dir, 'manifest.json'))) {
     const bad = verifyLibrary(dir);
     if (bad.length) throw new Error(`снимок ${dir} испорчен (${bad.slice(0, 3).join('; ')}): удали его вручную и сохрани заново`);
-    return { hash, dir, files: 0, reused: true };
+    return { hash, dir, files: 0, reused: true, cloned: false };
   }
   const tmp = `${dir}.part-${process.pid}`;
   fs.rmSync(tmp, { recursive: true, force: true });
-  fs.mkdirSync(path.dirname(tmp), { recursive: true });
-  fs.cpSync(src, tmp, { recursive: true });
+  const { cloned } = cloneTree(src, tmp);
   let files = 0;
   const count = (d: string) => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { if (f.isDirectory()) count(path.join(d, f.name)); else files++; } };
   count(tmp);
@@ -50,5 +50,5 @@ export function storeLibrary(src: string, o: { root?: string } = {}): { hash: st
   if (bad.length) { fs.rmSync(tmp, { recursive: true, force: true }); throw new Error(`снимок не сошёлся с манифестом: ${bad.slice(0, 3).join('; ')}`); }
   fs.mkdirSync(path.dirname(dir), { recursive: true });
   fs.renameSync(tmp, dir);
-  return { hash, dir, files, reused: false };
+  return { hash, dir, files, reused: false, cloned };
 }

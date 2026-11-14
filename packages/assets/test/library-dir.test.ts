@@ -19,6 +19,8 @@ test('libraries by hash: stored once, reused, never overwritten, the lock picks 
     const a = storeLibrary(build, { root });
     assert.equal(a.dir, libraryDir({ root, hash: h1 }));
     assert.equal(a.reused, false);
+    // on a Mac the snapshot is an APFS clone of the build area (platform cloneTree), elsewhere a copy
+    if (process.platform === 'darwin') assert.equal(a.cloned, true, 'на Mac снимок клоном');
     assert.ok(fs.existsSync(path.join(a.dir, 'zones', 'a.json')));
     // the build area changes: a new hash, a new folder; the first snapshot stays as it was
     fs.writeFileSync(path.join(build, 'zones', 'a.json'), '{"parts":[1]}');

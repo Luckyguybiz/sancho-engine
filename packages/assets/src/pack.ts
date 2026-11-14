@@ -143,7 +143,7 @@ if (import.meta.main) {
     // so a tree or an install with another library fails its self-test instead of using it
     const st = storeLibrary(a);
     fs.writeFileSync(LOCK, JSON.stringify({ _doc: 'Хеш библиотеки ассетов, с которой сделана и проверена эта версия кода (архив sancho-assets-<хеш>.zip, каталог .cache/libraries/<хеш>). Пишет pack.ts lock LIB после сборки библиотеки.', library: st.hash }, null, 1) + '\n');
-    console.log(st.hash, st.dir, st.reused ? 'снимок уже был' : `снимок сделан, файлов ${st.files}`);
+    console.log(st.hash, st.dir, st.reused ? 'снимок уже был' : `снимок сделан ${st.cloned ? 'клоном' : 'копией'}, файлов ${st.files}`);
   } else if (cmd === 'install') {
     // an archive into .cache/libraries/<hash> of the checkout (or of ROOT), checked; prints the folder
     const root = b ?? REPO_ROOT;
