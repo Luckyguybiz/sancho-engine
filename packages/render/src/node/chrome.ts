@@ -20,15 +20,20 @@ export interface Page {
   browser: string;
 }
 
+/** The switches Chrome starts with that can change a pixel (with the GPU switches of platform): the segment key hashes
+ *  these, not this file, so a fix of the process plumbing here keeps the cache. */
+export const CHROME_FLAGS: readonly string[] = [
+  '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio', '--disable-background-timer-throttling',
+  '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-extensions', '--disable-sync',
+  '--force-color-profile=srgb',
+];
+
 export async function launch(opts: { headless?: boolean; args?: string[]; width?: number; height?: number } = {}): Promise<Page> {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'sancho-chrome-'));
   const portFile = path.join(dir, 'DevToolsActivePort');
   const proc = spawnProgram('chrome', [
-    opts.headless === false ? null : '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`,
-    '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--mute-audio', '--disable-background-timer-throttling',
-    '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-extensions', '--disable-sync',
-    `--window-size=${opts.width ?? 1080},${opts.height ?? 1920}`, '--force-color-profile=srgb',
-    ...webgpuFlags(), ...(opts.args ?? []), 'about:blank',
+    opts.headless === false ? null : '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, ...CHROME_FLAGS,
+    `--window-size=${opts.width ?? 1080},${opts.height ?? 1920}`, ...webgpuFlags(), ...(opts.args ?? []), 'about:blank',
   ].filter((x): x is string => !!x), { stdio: ['ignore', 'ignore', 'pipe'] });
   track(proc);
   let err = '';
@@ -38,7 +43,10 @@ export async function launch(opts: { headless?: boolean; args?: string[]; width?
     try { port = fs.readFileSync(portFile, 'utf8').split('\n')[0]; } catch { /* not yet */ }
     if (!port) await new Promise((r) => setTimeout(r, 50));
   }
-  if (!port) { proc.kill(); throw new Error('Chrome не запустился: ' + err.slice(-400)); }
+  if (!port) { proc.kill(); proc.stderr?.destroy(); throw new Error('Chrome не запустился: ' + err.slice(-400)); }
+  // the errors are read only until Chrome is up: its crashpad handler outlives it and holds this pipe, which kept node
+  // from exiting for minutes after close (app's v9 build, 15 Nov)
+  proc.stderr?.destroy();
   const list = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string; webSocketDebuggerUrl: string }[];
   const browser = ((await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()) as { Browser?: string }).Browser ?? '';
   const ws = new WebSocket(list.find((t) => t.type === 'page')!.webSocketDebuggerUrl);
@@ -90,6 +98,8 @@ export async function launch(opts: { headless?: boolean; args?: string[]; width?
       await Promise.race([gone, new Promise((r) => setTimeout(r, 3000))]);
       if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL');
     }
+    // no pipe of Chrome's stays open in node (a helper that outlives Chrome may still hold the other end)
+    proc.stderr?.destroy(); proc.stdout?.destroy();
     await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
   };
   await send('Page.enable');
@@ -142,6 +152,7 @@ export function chromeHost(): RenderHost {
       };
     },
     version: chromeVersion,
+    flags: () => [...CHROME_FLAGS, ...webgpuFlags()],
     available() {
       try { return { ok: true, detail: programPath('chrome') }; } catch (e) { return { ok: false, detail: (e as Error).message }; }
     },

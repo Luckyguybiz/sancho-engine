@@ -24,6 +24,9 @@ export interface RenderHost {
   version(): Promise<string>;
   /** whether the host can run here, and why not */
   available(): { ok: boolean; detail: string };
+  /** the switches the engine starts with that can change a pixel (part of the render cache key; the process plumbing of
+   *  the host is not, so a fix there keeps the segments) */
+  flags?(): readonly string[];
 }
 
 let current: RenderHost | null = null;

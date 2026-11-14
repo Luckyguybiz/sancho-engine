@@ -38,7 +38,7 @@ const haveFfmpeg = hasProgram('ffmpeg') && hasProgram('ffprobe');
 test('the segment key takes the sources that make pixels, not the tools around them', () => {
   const rel = rendererSources().map((p) => p.split('packages/')[1]);
   for (const f of ['render/src/browser/world.ts', 'render/src/browser/materials.ts', 'render/src/node/headless.ts', 'render/src/node/encode.ts', 'render/src/node/server.ts', 'assets/src/keys.ts']) assert.ok(rel.includes(f), `в ключе ${f}`);
-  for (const f of ['render/src/node/compare-videos.ts', 'render/src/node/motion-strip.ts', 'render/src/node/runs.ts', 'backends/own/src/video.ts', 'backends/own/src/stills.ts']) assert.ok(!rel.includes(f), `не в ключе ${f}`);
+  for (const f of ['render/src/node/compare-videos.ts', 'render/src/node/motion-strip.ts', 'render/src/node/runs.ts', 'render/src/node/chrome.ts', 'backends/own/src/video.ts', 'backends/own/src/stills.ts']) assert.ok(!rel.includes(f), `не в ключе ${f}`);
 });
 
 test('segments of different encoders do not join by stream copy', { skip: haveFfmpeg ? false : 'нет ffmpeg' }, () => {

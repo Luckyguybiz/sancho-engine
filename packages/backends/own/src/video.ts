@@ -67,7 +67,8 @@ export function rendererSources(): string[] {
     }
   };
   walk(path.join(RENDER_SRC, 'browser'));
-  for (const f of ['headless.ts', 'server.ts', 'encode.ts', 'chrome.ts']) out.push(path.join(RENDER_SRC, 'node', f));
+  // chrome.ts is the process plumbing: its switches that can change a pixel are hashed as CHROME_FLAGS instead
+  for (const f of ['headless.ts', 'server.ts', 'encode.ts']) out.push(path.join(RENDER_SRC, 'node', f));
   out.push(KEYS_SRC);
   return out;
 }
@@ -87,7 +88,7 @@ function threeVersion(): string {
 export function rendererKey(library: string, v: { browser: string; ffmpeg: string; encoder: string; three?: string }): string {
   const h = createHash('sha256');
   for (const p of rendererSources()) h.update(path.relative(path.dirname(RENDER_SRC), p)).update(fs.readFileSync(p));
-  h.update(webgpuFlags().join(' '));
+  h.update(webgpuFlags().join(' ')).update((renderHost().flags?.() ?? []).join(' '));
   const m = path.join(library, 'manifest.json');
   if (!fs.existsSync(m)) throw new Error(`4.2: у библиотеки ${library} нет manifest.json, рендер без него не кэшируется`);
   h.update(fs.readFileSync(m));
