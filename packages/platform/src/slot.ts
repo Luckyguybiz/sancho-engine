@@ -12,17 +12,38 @@ import { availableGB } from './machine.ts';
 export interface SlotHolder { pid: number; name: string; gb: number; at: string }
 export interface HeavySlot { readonly name: string; release(): void }
 
-/** Folder of the slot files: one per user and machine (SANCHO_LOCK_DIR for tests). */
+/** Folder of the slot files: one per user and machine, the user's id in its name (SANCHO_LOCK_DIR for tests). */
 export function lockDir(): string {
-  return process.env.SANCHO_LOCK_DIR ? path.resolve(process.env.SANCHO_LOCK_DIR) : path.join(os.tmpdir(), 'sancho-engine-locks');
+  if (process.env.SANCHO_LOCK_DIR) return path.resolve(process.env.SANCHO_LOCK_DIR);
+  const u = os.userInfo();
+  const who = u.uid >= 0 ? String(u.uid) : u.username.replace(/[^A-Za-z0-9._-]/g, '_');
+  return path.join(os.tmpdir(), `sancho-engine-locks-${who}`);
+}
+
+/** Create the lock folder for this user only (0700) and refuse one that is a link or belongs to someone else: on a
+ *  system with a shared temp folder another user could otherwise plant it. */
+function ownLockDir(): string {
+  const dir = lockDir();
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (process.platform !== 'win32') {
+    const st = fs.lstatSync(dir);
+    const uid = os.userInfo().uid;
+    if (st.isSymbolicLink() || !st.isDirectory() || st.uid !== uid) throw new Error(`папка замков ${dir} не принадлежит этому пользователю или это ссылка: тяжёлые задачи не запускаю`);
+    if ((st.mode & 0o077) !== 0) fs.chmodSync(dir, 0o700);
+  }
+  return dir;
 }
 
 const SLOT = 'heavy.lock';
 
+/** A holder is alive when its process exists and is ours to signal; a pid of another user (EPERM) is a reused number,
+ *  not a holder of this user's folder. */
 function alive(pid: number): boolean {
   if (pid === process.pid) return true;
-  try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; }
+  try { process.kill(pid, 0); return true; } catch { return false; }
 }
+
+const GRACE_MS = 10_000; // a slot file that still cannot be read after this was left half written
 
 /** Who holds the heavy slot now, or null (a dead holder counts as none). */
 export function slotHolder(): SlotHolder | null {
@@ -46,8 +67,7 @@ function removeOwn(): void {
 /** Take the machine's heavy slot for a job; waits while another live process holds it or while less than gb of
  *  memory is free, up to waitMs (default an hour), then fails with who holds it. */
 export async function heavySlot(name: string, o: { gb?: number; waitMs?: number; pollMs?: number; onWait?: (why: string) => void } = {}): Promise<HeavySlot> {
-  const dir = lockDir();
-  fs.mkdirSync(dir, { recursive: true });
+  const dir = ownLockDir();
   const f = path.join(dir, SLOT);
   const gb = o.gb ?? 0;
   const deadline = Date.now() + (o.waitMs ?? 3600_000);
@@ -65,7 +85,7 @@ export async function heavySlot(name: string, o: { gb?: number; waitMs?: number;
     if (free < gb) why = `ждёт память: свободно ${free.toFixed(1)} ГБ, задаче ${name} нужно ${gb}`;
     else {
       try {
-        const fd = fs.openSync(f, 'wx');
+        const fd = fs.openSync(f, 'wx', 0o600);
         fs.writeSync(fd, JSON.stringify({ pid: process.pid, name, gb, at: new Date().toISOString() } satisfies SlotHolder));
         fs.closeSync(fd);
         return handle();
@@ -73,7 +93,8 @@ export async function heavySlot(name: string, o: { gb?: number; waitMs?: number;
         if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
         let h: SlotHolder | null = null, raw = '';
         try { raw = fs.readFileSync(f, 'utf8'); h = JSON.parse(raw) as SlotHolder; } catch { /* being written: try again */ }
-        if (h && !alive(h.pid)) {
+        const stale = !h && (() => { try { return Date.now() - fs.statSync(f).mtimeMs > GRACE_MS; } catch { return false; } })();
+        if ((h && !alive(h.pid)) || stale) {
           // its process died without letting go: remove that very file, not one another taker wrote meanwhile
           try { if (fs.readFileSync(f, 'utf8') === raw) fs.rmSync(f, { force: true }); } catch { /* gone */ }
           continue;

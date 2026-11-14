@@ -243,6 +243,12 @@ test('heavy slot: one at a time across processes, released on exit, a dead holde
     const b = await heavySlot('после падения', { waitMs: 2000, pollMs: 20 });
     assert.equal(slotHolder()?.name, 'после падения');
     b.release();
+    // a half-written slot file older than the grace period is left over, not a holder
+    fs.writeFileSync(path.join(dir, 'heavy.lock'), '{"pid":');
+    const past = new Date(Date.now() - 60_000);
+    fs.utimesSync(path.join(dir, 'heavy.lock'), past, past);
+    (await heavySlot('после обрывка', { waitMs: 1000, pollMs: 20 })).release();
+    if (process.platform !== 'win32') assert.equal(fs.statSync(dir).mode & 0o777, 0o700, 'папка замков только для своего пользователя');
   } finally {
     if (old === undefined) delete process.env.SANCHO_LOCK_DIR; else process.env.SANCHO_LOCK_DIR = old;
     fs.rmSync(dir, { recursive: true, force: true });
