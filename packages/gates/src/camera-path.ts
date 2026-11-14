@@ -177,3 +177,138 @@ export function pathGates(m: PathMeasure, R = PATH_RULES, ref: PathRef = pathRef
   }
   return out;
 }
+
+// ---------------------------------------------------------------- the video's measures, modelled from the states
+
+/**
+ * What media's measures will read on the finished video, modelled frame by frame from the states (coordinator, 15 Nov:
+ * every check of the camera cost a render and each fix moved one number and broke the next; the layer is now chosen on
+ * this model over all corridors, a render checks the chosen set). The picture as refkit sees it at 108 x 192:
+ *   camera and jumps (camJumps, 30 fps): the net shift between frames as phase correlation finds it, a whole pixel
+ *     (a slow turn of half a pixel a frame reads as a pixel: 28% of the width a second); a jump is 4 px and more with
+ *     both neighbours under half of it; a jump of cutPx and more changes the brightness distribution: a cut;
+ *   frozen (60 fps): the picture under stillChange of the width a second and the actors' own motion under stillActor,
+ *     runs of 1/6 s;
+ *   heroes standing (sceneMotion, 30 fps, the camera's shift and zoom taken out to a fraction of a pixel): the actors'
+ *     own motion under sceneActor and the camera under scenePx a frame (a turn leaves more than the still threshold
+ *     after it is taken out over the sharp ground: v10).
+ * Thresholds marked "v11" are fitted on the frames of the drafts; the model is checked against each new draft
+ * (tools/estimate-vs-video.ts), a measure off by more than 15% is a defect of the model.
+ */
+export interface VideoModel { seconds: number; smooth: number; jumpsPerMin: number; cutsPerMin: number; frozen: number; stillShare: number; longestStill: number; hookCuts: number | null }
+export const VIDEO_MODEL = {
+  jumpPx: 4, cutPx: 13, stillChange: 0.07, stillActor: 0.02, stillRun: 1 / 6, actorPull: 0.8, actorWeight: 2, partReach: 1,
+  /** heroes standing (v10, v11 frame by frame): the camera under 0.15 px a frame at 30 fps, its uneven part (a dolly,
+   *  a zoom, a roll) under 0.2 px, the actors' own weighted motion under 0.02 px */
+  scenePx: 0.15, sceneSpread: 0.2, sceneActor: 0.0056, hookSeconds: 10,
+  /** a key-word shake of this strength and over makes the cut counter see this many cuts on average (v10, v11: 5 and 6
+   *  of 10 shakes; a shake changes the brightness of the frame like a cut, how much depends on what it shakes) */
+  shakeMin: 0.4, shakeCuts: 0.55,
+};
+
+/** per frame of the model (30 fps): the shift as found (px), a jump, a cut, a standing hero; for the check against a video */
+export interface VideoModelTrace { px: number[]; jump: boolean[]; cut: boolean[]; still: boolean[]; dx: number[]; dy: number[] }
+export function videoModel(ctx: EvalContext, t0: number, t1: number, R = VIDEO_MODEL, trace?: VideoModelTrace): VideoModel {
+  const shots = ctx.resolved.shots;
+  const F = 60, n = Math.max(0, Math.round((t1 - t0) * F));
+  // per 60 fps frame: the net shift and the mean shift of the grid (px of 108), the actors' own weighted motion (px), a cut
+  type Step = { dx: number; dy: number; spread: number; act: number; cut: boolean; si: number; adx: number; ady: number; area: number; cand?: [number, number, number][]; fx?: boolean };
+  const fr: Step[] = [];
+  let prev: { st: SceneState; si: number; v: View; parts: Map<string, CFrame> } | null = null;
+  for (let i = 0; i < n; i++) {
+    const t = t0 + i / F;
+    const st = evaluate(ctx, t), si = shotIndexAt(shots, t), v = view(st), parts = partsOf(st);
+    if (!prev || prev.si !== si) fr.push({ dx: 0, dy: 0, spread: 0, act: 0, cut: !!prev, si, adx: 0, ady: 0, area: 0 });
+    else {
+      const target = (prev.st.camera.target as Vec3 | undefined) ?? [prev.v.p[0] + prev.v.look[0] * 10, prev.v.p[1] + prev.v.look[1] * 10, prev.v.p[2] + prev.v.look[2] * 10];
+      const D = Math.max(1, dot(sub(target, prev.v.p), prev.v.look));
+      let sx = 0, sy = 0, spread = 0, k = 0;
+      for (const gx of GRID) for (const gy of GRID) {
+        const q = [0, 1, 2].map((a) => prev!.v.p[a] + D * (prev!.v.look[a] + gx * 2 * prev!.v.tanW * prev!.v.right[a] + gy * 2 * prev!.v.tanW * prev!.v.up[a] * (1 / ASPECT))) as unknown as Vec3;
+        const a0 = screen(prev.v, q), a1 = screen(v, q);
+        if (a0 && a1) { sx += a1[0] - a0[0]; sy += a1[1] - a0[1]; spread += Math.hypot(a1[0] - a0[0], a1[1] - a0[1]); k++; }
+      }
+      // each actor's own motion in the picture (a part's place in this frame seen by the previous camera and this one: the
+      // camera's share is in the grid), and its motion as the picture shows it (camera and its own), with its share of
+      // the frame: a big actor that moves pulls phase correlation with it (v10: the growing giant of 2b, the knocked
+      // jogger of 4b read 1-3 px where the camera moved under half a pixel)
+      const by = new Map<string, { m: number; k: number; y0: number; y1: number; vx: number; vy: number }>();
+      // parts near the picture in both frames (a foot at the lens throws its screen place far out; a giant's parts just
+      // past the edge still pull the picture)
+      const inside = (q: [number, number] | null) => !!q && Math.abs(q[0]) <= R.partReach && Math.abs(q[1]) <= R.partReach / ASPECT;
+      for (const [key, c] of parts) {
+        const c0 = prev.parts.get(key); if (!c0) continue;
+        const a0 = screen(v, pos(c0)), a1 = screen(v, pos(c)), p0 = screen(prev.v, pos(c0)); if (!a0 || !a1 || !p0 || !inside(a0) || !inside(a1) || !inside(p0)) continue;
+        const id = key.slice(0, key.lastIndexOf('/')), e = by.get(id) ?? { m: 0, k: 0, y0: Infinity, y1: -Infinity, vx: 0, vy: 0 };
+        e.m += moved(a0, a1); e.k++; e.y0 = Math.min(e.y0, a1[1]); e.y1 = Math.max(e.y1, a1[1]); e.vx += a1[0] - p0[0]; e.vy += a1[1] - p0[1]; by.set(id, e);
+      }
+      let act = 0, adx = 0, ady = 0, area = 0;
+      const cand: [number, number, number][] = [];
+      for (const e of by.values()) {
+        if (e.k < 2) continue;
+        const h = Math.min(2, (e.y1 - e.y0) * 1.6), sh = Math.min(1, h * h * 0.3 * ASPECT);
+        act += sh * (e.m / e.k); adx += sh * (e.vx / e.k); ady += sh * (e.vy / e.k); area += sh;
+        cand.push([sh, (e.vx / e.k) * 108, (e.vy / e.k) * 108]);
+      }
+      // screen y grows up, the picture's rows down: the sign does not matter to a size
+      // an effect in the picture (smoke, stars, the Z of a snore, cash) changes it: neither frozen nor a hero standing
+      const fxOn = (st.fx ?? []).some((e) => (e as { instances?: { cf: number[] }[] }).instances?.some((q) => { const sp = screen(v, [q.cf[0], q.cf[1], q.cf[2]]); return !!sp && Math.abs(sp[0]) <= 0.5 && Math.abs(sp[1]) <= 0.5 / ASPECT; }));
+      fr.push({ dx: (k ? sx / k : 0) * 108, dy: (k ? sy / k : 0) * 108, spread: (k ? spread / k : 0) * 108, act: act * 108, cut: false, si, adx: adx * 108, ady: ady * 108, area: Math.min(R.actorPull, area), cand, fx: fxOn });
+    }
+    prev = { st, si, v, parts };
+  }
+  const seconds = n / F;
+  // frozen at 60 fps (px a frame against the rates of the rules)
+  const pxs = (w: number) => (w * 108) / F; // frame widths a second to px a 60 fps frame
+  let frozen = 0, run = 0;
+  const runMin = Math.max(1, Math.round(R.stillRun * F));
+  for (const f of fr) { const s = !f.cut && f.spread < pxs(R.stillChange) && f.act < pxs(R.stillActor); run = s ? run + 1 : 0; if (run >= runMin) frozen += run > runMin ? 1 : runMin; }
+  // 30 fps: pairs of 60 fps frames
+  const h: Step[] = [];
+  // the video's 30 fps frames are the even ones of 60: a step of the measure is the 60 fps steps 2k-1 and 2k
+  h.push({ dx: 0, dy: 0, spread: 0, act: 0, cut: false, si: fr[0]?.si ?? 0, adx: 0, ady: 0, area: 0, cand: [] });
+  for (let i = 1; i + 1 < fr.length; i += 2) {
+    const a = fr[i], b = fr[i + 1];
+    // each actor over both steps (the same actors in the same order inside a shot)
+    const cand = (b.cand ?? []).map((c, j) => [c[0], c[1] + (a.cand?.[j]?.[1] ?? 0), c[2] + (a.cand?.[j]?.[2] ?? 0)] as [number, number, number]);
+    h.push({ dx: a.dx + b.dx, dy: a.dy + b.dy, spread: a.spread + b.spread, act: a.act + b.act, cut: a.cut || b.cut, si: b.si, adx: a.adx + b.adx, ady: a.ady + b.ady, area: Math.max(a.area, b.area), cand, fx: a.fx || b.fx });
+  }
+  // the shift phase correlation finds is its strongest peak: the background's (the frame the actors leave) or one big
+  // actor's own way across the picture when its share, twice weighted (a figure has more edges than sky and ground),
+  // is larger (v11, frame by frame: the camera 38.9 against 40.7 on the video, 19 jumps against 19; the background
+  // alone gave 35.0, a weighted mean of both 35.4)
+  const found = (f: (typeof h)[number]): [number, number] => {
+    const tot = (f.cand ?? []).reduce((x, c) => x + c[0], 0);
+    let best: [number, number, number] = [Math.max(0, 1 - tot), f.dx, f.dy];
+    for (const c of f.cand ?? []) if (c[0] * R.actorWeight > best[0]) best = [c[0] * R.actorWeight, c[1], c[2]];
+    return [best[1], best[2]];
+  };
+  const px = h.map((f, i) => { if (i === 0 || f.cut) return 0; const [x, y] = found(f); return Math.hypot(Math.round(x), Math.round(y)); });
+  const big = px.map((v, i) => i > 0 && v >= R.jumpPx && Math.max(px[i - 1] ?? 0, px[i + 1] ?? 0) < v / 2);
+  const jumps = big.filter((b, i) => b && px[i] < R.cutPx).length;
+  const punchCuts = big.filter((b, i) => b && px[i] >= R.cutPx).length;
+  const smooth = h.length > 1 ? (px.slice(1).reduce((s, v, k) => s + (big[k + 1] ? 0 : v), 0) / (h.length - 1)) * (100 * 30) / 108 : 0;
+  const starts = shots.map((s) => s.t0).filter((x) => x > t0 + 1e-6 && x < t1);
+  const shakes = shots.filter((s) => s.t0 >= t0 - 1e-6 && s.t0 < t1 && (s.cam.shake ?? 0) >= R.shakeMin && s.cam.shake_t !== undefined).length;
+  const cuts = new Set(starts).size + punchCuts + shakes * R.shakeCuts;
+  // heroes standing as sceneMotion sees them, per shot runs at 30 fps
+  let still = 0, longest = 0, cur = 0;
+  for (let i = 0; i < h.length; i++) {
+    const f = h[i];
+    if (f.cut) { cur = 0; continue; }
+    const s = !f.fx && f.act < (R.sceneActor * 108) / 30 && Math.hypot(f.dx, f.dy) < R.scenePx && f.spread - Math.hypot(f.dx, f.dy) < R.sceneSpread;
+    cur = s ? cur + 1 : 0; if (s) still++; longest = Math.max(longest, cur);
+  }
+  if (trace) {
+    const stillAt = h.map((f) => !f.cut && !f.fx && f.act < (R.sceneActor * 108) / 30 && Math.hypot(f.dx, f.dy) < R.scenePx && f.spread - Math.hypot(f.dx, f.dy) < R.sceneSpread);
+    Object.assign(trace, { px, jump: big, cut: h.map((f) => f.cut), still: stillAt, dx: h.map((f) => found(f)[0]), dy: h.map((f) => found(f)[1]), area: h.map((f) => f.area),
+      cam: h.map((f) => [+f.dx.toFixed(2), +f.dy.toFixed(2)]), spread60: fr.map((f) => +f.spread.toFixed(2)), net60: fr.map((f) => +Math.hypot(f.dx, f.dy).toFixed(2)), cut60: fr.map((f) => f.cut),
+      act30: h.map((f) => +f.act.toFixed(3)), net30: h.map((f) => +Math.hypot(f.dx, f.dy).toFixed(3)), spread30: h.map((f) => +f.spread.toFixed(3)) });
+  }
+  const hook = t0 <= 1e-6 && t1 >= R.hookSeconds ? shots.filter((s) => s.t0 < R.hookSeconds).length + big.filter((b, i) => b && px[i] >= R.cutPx && i / 30 < R.hookSeconds).length : null;
+  return {
+    seconds: +seconds.toFixed(3), smooth: +smooth.toFixed(2),
+    jumpsPerMin: +((jumps / Math.max(seconds, 1e-6)) * 60).toFixed(1), cutsPerMin: +((cuts / Math.max(seconds, 1e-6)) * 60).toFixed(1),
+    frozen: +(frozen / Math.max(1, fr.length)).toFixed(3), stillShare: +(still / Math.max(1, h.length)).toFixed(3), longestStill: +(longest / 30).toFixed(2), hookCuts: hook,
+  };
+}

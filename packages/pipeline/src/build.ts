@@ -12,7 +12,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { evaluate, shotIndexAt, shotLabel } from '@sancho/core';
 import { dataFile, CAPTION_FONT } from './data.ts';
-import { captionGates, cameraPath, pathGates, pathRefFor, pictureMotion, sceneMotion, sceneGates, NEEDS_WORD, type FrameRules, type PathMeasure } from '@sancho/gates';
+import { captionGates, cameraPath, pathGates, pathRefFor, pictureMotion, sceneMotion, sceneGates, videoModel, NEEDS_WORD, type FrameRules, type PathMeasure, type VideoModel } from '@sancho/gates';
 import { finish, finishKey, mediaTools, readCues, recognize, accept, probe, type FinishInput, type AcceptResult } from '@sancho/media';
 import type { GateFinding } from '@sancho/schema';
 import type { ShotRange } from '@sancho/backend-own/video';
@@ -27,7 +27,7 @@ import { solveEpisode } from './solve.ts';
 
 const sha = (x: string | Buffer) => crypto.createHash('sha256').update(x).digest('hex');
 
-export interface BuildLog { stage: string; key: string; cached: boolean; seconds: number; out: string; error?: string; note?: string }
+export interface BuildLog { stage: string; key: string; cached: boolean; seconds: number; out: string; error?: string; note?: string; model?: VideoModel }
 export interface BuildResult { dir: string; release: string | null; log: BuildLog[]; draft?: string; gates?: BuildGateReport; range: FrameRange; picture?: { drawn: string[]; cached: string[] } }
 
 /** the backends a video is built with: the own renderer only (Studio is the asset factory's reference tool,
@@ -206,8 +206,11 @@ export async function build(id: string, o: BuildOptions = {}): Promise<BuildResu
   const motion = pictureMotion(L.ctx, loadWorldFor(), r.from / r.fps, r.to / r.fps, 30);
   const heroes = sceneMotion(L.ctx, r.from / r.fps, r.to / r.fps, 30);
   const pathFindings: GateFinding[] = [...pathGates(path0), ...sceneGates(motion, heroes)];
-  const pathNote = `движение картинки ${motion.median} (события ${motion.p90}), герои стоят ${Math.round(heroes.standShare * 100)}%, плавная камера ${path0.smooth} %/с, рывков ${path0.jumpsPerMin} и склеек ${path0.cutsPerMin} в минуту, замерло ${Math.round(path0.frozen * 100)}%${path0.hookShots !== null ? `, планов за первые 10 с ${path0.hookShots}` : ''} (образец: ${pathRefFor(path0).name})`;
-  log.push({ stage: 'path', key: '', cached: false, seconds: (Date.now() - tPath) / 1000, out: '', note: pathNote });
+  // the model of media's measures on the video (camera, jumps, cuts, frozen, heroes standing): written beside the accept
+  // of this draft, so every build is one more check of the model (coordinator 15 Nov: off by over 15% is its defect)
+  const model = videoModel(L.ctx, r.from / r.fps, r.to / r.fps);
+  const pathNote = `модель видео: камера ${model.smooth} %/с, рывков ${model.jumpsPerMin} и склеек ${model.cutsPerMin} в минуту, замерло ${Math.round(model.frozen * 100)}%, герой стоит ${Math.round(model.stillShare * 100)}% (до ${model.longestStill} с); движение картинки ${motion.median} (события ${motion.p90}), герои стоят ${Math.round(heroes.standShare * 100)}%, плавная камера ${path0.smooth} %/с, рывков ${path0.jumpsPerMin} и склеек ${path0.cutsPerMin} в минуту, замерло ${Math.round(path0.frozen * 100)}%${path0.hookShots !== null ? `, планов за первые 10 с ${path0.hookShots}` : ''} (образец: ${pathRefFor(path0).name})`;
+  log.push({ stage: 'path', key: '', cached: false, seconds: (Date.now() - tPath) / 1000, out: '', note: pathNote, model });
   const dead = pathFindings.filter((f) => f.severity === 'error');
   if (dead.length) {
     const error = `до рендера: ${dead.map((f) => f.text).join('; ')}`;
