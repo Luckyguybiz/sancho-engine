@@ -15,7 +15,7 @@ import { extendMusic, findLoop } from './music.ts';
 import { placeSfx, type SfxCue } from './sfx.ts';
 import { readCube } from './lut.ts';
 import { probe, type MediaInfo } from './probe.ts';
-import { mediaTools, runTool, toolVersion, type MediaTools } from './tools.ts';
+import { mediaTools, type MediaTools } from './tools.ts';
 
 export const SHARPEN = { studio: 'unsharp=5:5:0.8:5:5:0', engine: 'unsharp=5:5:0.4:5:5:0', none: '' } as const;
 
@@ -73,7 +73,7 @@ export function finishKey(inp: FinishInput, tools: MediaTools = mediaTools()): s
   for (const c of inp.sfxCues ?? []) file(catalogFile(cat, c.id, 'sfx'));
   h.update(JSON.stringify({ fps: inp.fps, frames: inp.frames, words: inp.words, accent: inp.accent ?? '', voiceStart: inp.voiceStart, sfx: inp.sfxCues ?? [], sharpen: inp.sharpen, flashes: inp.flashes ?? [], preset: inp.preset ?? 'refs', crf: inp.crf ?? 17, x264: inp.x264Preset ?? 'slow' }));
   for (const f of fs.readdirSync(HERE).filter((f) => f.endsWith('.ts') && !f.startsWith('_')).sort()) h.update(f).update(fs.readFileSync(path.join(HERE, f)));
-  h.update(toolVersion(tools.ffmpeg));
+  h.update(tools.ffmpegVersion());
   return h.digest('hex');
 }
 
@@ -131,7 +131,7 @@ export function finish(inp: FinishInput, tools: MediaTools = mediaTools()): Fini
     '-c:a', 'aac', '-b:a', '320k', '-ar', '48000', '-ac', '2'];
   if (inp.threads) args.push('-threads', String(inp.threads));
   args.push('-t', dur.toFixed(6), '-shortest', '-movflags', '+faststart', path.resolve(inp.out));
-  runTool(tools.ffmpeg, args, { cwd: inp.work });
+  tools.run('ffmpeg', args, { cwd: inp.work });
   const t3 = Date.now();
   // 4. the file as it came out
   const info = probe(tools, inp.out);

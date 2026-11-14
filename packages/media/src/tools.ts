@@ -1,44 +1,42 @@
 // The ready-made programs the finish may call: ffmpeg and ffprobe (decode, encode, overlay, LUT) and whisper.cpp (speech
-// recognition). In the installed program their paths come from the `platform` package (bundled copies, M7); until then
-// systemTools() finds them through SANCHO_* variables or PATH. Nothing else is called: no Python, no shell.
+// recognition), always through @sancho/platform (the bundled copies in the installed program; in a source tree the
+// vendored ones or, failing that, the system's). Nothing else is started: no Python, no shell. MediaTools is the narrow
+// door the package uses, so a test can hand in its own.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { hasProgram, runProgram, spawnProgram, vendorDir, ffmpegVersion } from '@sancho/platform';
+
+export type MediaProgram = 'ffmpeg' | 'ffprobe' | 'whisper';
+export type Spawned = ReturnType<typeof spawnProgram>;
 
 export interface MediaTools {
-  ffmpeg: string;
-  ffprobe: string;
-  /** whisper.cpp command line program (whisper-cli); null when the machine has none */
-  whisper: string | null;
-  /** ggml model file for whisper.cpp; null when none is installed */
+  /** run to the end, standard output as text; a non-zero exit throws with the program's own message */
+  run(p: MediaProgram, args: string[], o?: { input?: Uint8Array; cwd?: string }): string;
+  /** start with pipes (streaming decode) */
+  stream(p: MediaProgram, args: string[]): Spawned;
+  has(p: MediaProgram): boolean;
+  /** ggml model for whisper.cpp, or null */
   whisperModel: string | null;
+  /** first line of ffmpeg -version: part of every cache key that ffmpeg output feeds */
+  ffmpegVersion(): string;
 }
 
-const EXE = process.platform === 'win32' ? '.exe' : '';
-
-/** the first file named `name` (with .exe on Windows) in PATH, or null */
-export function findInPath(name: string, env: NodeJS.ProcessEnv = process.env): string | null {
-  const dirs = (env.PATH ?? env.Path ?? '').split(path.delimiter).filter(Boolean);
-  for (const d of dirs) {
-    const p = path.join(d, name + EXE);
-    try { if (fs.statSync(p).isFile()) return p; } catch { /* not here */ }
-  }
-  return null;
+/** the whisper.cpp model: SANCHO_WHISPER_MODEL, else the bundled ggml-small-q5_1.bin */
+export function whisperModelPath(env: NodeJS.ProcessEnv = process.env): string | null {
+  if (env.SANCHO_WHISPER_MODEL) return fs.existsSync(env.SANCHO_WHISPER_MODEL) ? env.SANCHO_WHISPER_MODEL : null;
+  const p = path.join(vendorDir(), 'models', 'ggml-small-q5_1.bin');
+  return fs.existsSync(p) ? p : null;
 }
 
-/** tools of this machine: SANCHO_FFMPEG, SANCHO_FFPROBE, SANCHO_WHISPER, SANCHO_WHISPER_MODEL, else PATH */
-export function systemTools(env: NodeJS.ProcessEnv = process.env): MediaTools {
-  const pick = (v: string | undefined, ...names: string[]) => {
-    if (v) return fs.existsSync(v) ? v : null;
-    for (const n of names) { const p = findInPath(n, env); if (p) return p; }
-    return null;
-  };
-  const model = env.SANCHO_WHISPER_MODEL && fs.existsSync(env.SANCHO_WHISPER_MODEL) ? env.SANCHO_WHISPER_MODEL : null;
+/** the tools of @sancho/platform */
+export function systemTools(): MediaTools {
   return {
-    ffmpeg: pick(env.SANCHO_FFMPEG, 'ffmpeg') ?? '',
-    ffprobe: pick(env.SANCHO_FFPROBE, 'ffprobe') ?? '',
-    whisper: pick(env.SANCHO_WHISPER, 'whisper-cli', 'whisper-cpp'),
-    whisperModel: model,
+    run: (p, args, o = {}) => runProgram(p, args, { input: o.input, cwd: o.cwd, maxBuffer: 1 << 30 }),
+    stream: (p, args) => spawnProgram(p, args, { stdio: ['ignore', 'pipe', 'pipe'] }),
+    has: (p) => hasProgram(p),
+    whisperModel: whisperModelPath(),
+    ffmpegVersion: () => ffmpegVersion(),
   };
 }
 
@@ -46,25 +44,13 @@ let cached: MediaTools | null = null;
 /** the tools the finish runs with; stops with a clear message when ffmpeg or ffprobe is missing */
 export function mediaTools(): MediaTools {
   cached ??= systemTools();
-  if (!cached.ffmpeg || !cached.ffprobe) throw new Error('нет ffmpeg или ffprobe: программа ставит их в комплекте, в разработке задай SANCHO_FFMPEG и SANCHO_FFPROBE или добавь в PATH');
+  if (!cached.has('ffmpeg') || !cached.has('ffprobe')) throw new Error('нет ffmpeg или ffprobe: программа ставит их в комплекте (node packages/desktop/tools/vendor.ts fetch в дереве исходников)');
   return cached;
 }
-/** replace the tools (platform package, tests) */
+/** replace the tools (tests) */
 export function setMediaTools(t: MediaTools | null): void { cached = t; }
 
-export interface RunResult { stdout: Buffer; stderr: string }
-
-/** run a tool with arguments (no shell); a non-zero exit is an error with the tool's own message */
-export function runTool(exe: string, args: string[], o: { input?: Buffer | Uint8Array; cwd?: string; maxBuffer?: number } = {}): RunResult {
-  const r = spawnSync(exe, args, { input: o.input, cwd: o.cwd, maxBuffer: o.maxBuffer ?? 2 ** 32 });
-  if (r.error) throw new Error(`${path.basename(exe)}: ${r.error.message}`);
-  const stderr = r.stderr ? r.stderr.toString('utf8') : '';
-  if (r.status !== 0) throw new Error(`${path.basename(exe)} ${args.slice(0, 6).join(' ')}: код ${r.status}: ${stderr.slice(-1500)}`);
-  return { stdout: r.stdout, stderr };
-}
-
-/** ffmpeg -version first line: part of every cache key that ffmpeg output feeds */
-export function toolVersion(exe: string): string {
-  const r = spawnSync(exe, ['-version'], { encoding: 'utf8' });
-  return (r.stdout ?? '').split('\n')[0]?.trim() || 'unknown';
+/** a fresh temporary folder for one run of a program, removed by the caller */
+export function scratchDir(prefix: string): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), `sancho-media-${prefix}-`));
 }

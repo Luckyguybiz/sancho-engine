@@ -8,10 +8,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { finish, resolveMusic, catalogFile, loadCatalog, readWav, writeWav, systemTools, runTool, CAPTION_FONT, integratedLoudness, type FinishInput } from '@sancho/media';
+import { spawnSync } from 'node:child_process';
+import { programPath } from '@sancho/platform';
+import { finish, resolveMusic, catalogFile, loadCatalog, readWav, writeWav, systemTools, CAPTION_FONT, integratedLoudness, type FinishInput } from '@sancho/media';
 
 const tools = systemTools();
-const skip = tools.ffmpeg && tools.ffprobe ? false : 'нет ffmpeg';
+const skip = tools.has('ffmpeg') && tools.has('ffprobe') ? false : 'нет ffmpeg';
+/** ffmpeg with binary output, for the checks of this test only (shipped code goes through platform) */
+const ffmpeg = (args: string[]) => { const r = spawnSync(programPath('ffmpeg'), args, { maxBuffer: 1 << 28 }); if (r.status !== 0) throw new Error(String(r.stderr)); return r.stdout; };
 const SR = 48000;
 const sha = (p: string) => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 const tone = (s: number, f: number, amp: number, nch = 1) => Array.from({ length: nch }, () => Float32Array.from({ length: Math.round(s * SR) }, (_, i) => amp * Math.sin((2 * Math.PI * f * i) / SR) * (1 + 0.3 * Math.sin(i / 900))));
@@ -19,7 +23,7 @@ const tone = (s: number, f: number, amp: number, nch = 1) => Array.from({ length
 function fixture() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'media-finish-'));
   const picture = path.join(dir, 'picture.mp4');
-  runTool(tools.ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=540x960:rate=30:duration=2', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', picture]);
+  ffmpeg(['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=540x960:rate=30:duration=2', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', picture]);
   // voice: three "words" of tone with pauses
   const v = new Float32Array(SR * 2);
   for (const [a, b] of [[0.1, 0.5], [0.7, 1.1], [1.3, 1.8]]) for (let i = Math.round(a * SR); i < Math.round(b * SR); i++) v[i] = 0.25 * Math.sin((2 * Math.PI * 220 * i) / SR) + 0.1 * Math.sin((2 * Math.PI * 1500 * i) / SR);
@@ -74,8 +78,8 @@ test('C6, C7, 3.6: the final has the plan frames, sound as long as the picture, 
     const tail = { rate: SR, ch: mix.ch.map((c) => c.slice(-SR / 2)) };
     assert.ok(integratedLoudness({ rate: SR, ch: tail.ch.map((c) => Float32Array.from({ length: SR }, (_, i) => c[i % c.length])) }) > -40, 'music is still there in the last half second');
     // the caption of "yelled" (frames 21..38) is in the band at frame 25 and not at frame 5 (word 1 is "Mom")
-    const grab = (n: number) => runTool(tools.ffmpeg, ['-v', 'error', '-i', inp.out, '-vf', `select=eq(n\\,${n}),crop=1080:260:0:1214,format=gray`, '-frames:v', '1', '-f', 'rawvideo', '-']).stdout;
-    const pic = (n: number) => runTool(tools.ffmpeg, ['-v', 'error', '-i', inp.picture, '-vf', `select=eq(n\\,${n}),scale=1080:1920:flags=lanczos,crop=1080:260:0:1214,format=gray`, '-frames:v', '1', '-f', 'rawvideo', '-']).stdout;
+    const grab = (n: number) => ffmpeg(['-v', 'error', '-i', inp.out, '-vf', `select=eq(n\\,${n}),crop=1080:260:0:1214,format=gray`, '-frames:v', '1', '-f', 'rawvideo', '-']);
+    const pic = (n: number) => ffmpeg(['-v', 'error', '-i', inp.picture, '-vf', `select=eq(n\\,${n}),scale=1080:1920:flags=lanczos,crop=1080:260:0:1214,format=gray`, '-frames:v', '1', '-f', 'rawvideo', '-']);
     const changed = (a: Buffer, b: Buffer) => { let k = 0; for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 60) k++; return k; };
     assert.ok(changed(grab(25), pic(25)) > 2000, 'caption ink over the picture at frame 25');
     assert.ok(r.captions.blocks.map((b) => [b.text, b.f0]).every(([, f0], i) => f0 === [3, 21, 39][i]));

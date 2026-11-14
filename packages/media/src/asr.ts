@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { decodeAudio, wavBytes } from './audio.ts';
-import { runTool, type MediaTools } from './tools.ts';
+import type { MediaTools } from './tools.ts';
 
 export interface HeardWord { word: string; start: number; end: number; p?: number }
 export interface AsrResult { model: string; engine: 'whisper.cpp'; words: HeardWord[] }
@@ -49,14 +49,14 @@ export function wordsFromWhisperJson(j: { transcription: WSegment[] }): HeardWor
 
 /** recognise the speech of a video or sound file; English, beam 5, one word per segment */
 export function recognize(tools: MediaTools, file: string, o: { language?: string; threads?: number; work?: string } = {}): AsrResult {
-  if (!tools.whisper || !tools.whisperModel) throw new Error('нет whisper.cpp или его модели: программа ставит их в комплекте, в разработке SANCHO_WHISPER и SANCHO_WHISPER_MODEL');
+  if (!tools.has('whisper') || !tools.whisperModel) throw new Error('нет whisper.cpp или его модели: программа ставит их в комплекте (в дереве исходников node packages/desktop/tools/vendor.ts fetch)');
   const dir = fs.mkdtempSync(path.join(o.work ?? os.tmpdir(), 'asr-'));
   try {
     const pcm = decodeAudio(tools, file, { rate: 16000, channels: 1 });
     const wav = path.join(dir, 'a.wav');
     fs.writeFileSync(wav, wavBytes(pcm, 'pcm16'));
     const prefix = path.join(dir, 'out');
-    runTool(tools.whisper, ['-m', tools.whisperModel, '-f', wav, '-l', o.language ?? 'en', '-t', String(o.threads ?? 4), '-bs', '5',
+    tools.run('whisper', ['-m', tools.whisperModel, '-f', wav, '-l', o.language ?? 'en', '-t', String(o.threads ?? 4), '-bs', '5',
       '-ml', '1', '-sow', '-ojf', '-of', prefix, '-np']);
     const j = JSON.parse(fs.readFileSync(`${prefix}.json`, 'utf8'));
     return { model: path.basename(tools.whisperModel), engine: 'whisper.cpp', words: wordsFromWhisperJson(j) };

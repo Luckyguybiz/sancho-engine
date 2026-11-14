@@ -1,7 +1,8 @@
 // Sound in memory: planar Float32 channels at a sample rate. WAV and raw PCM are read and written by own code; other
 // formats (ogg, mp3, aac in a video) are decoded by ffmpeg to float samples.
 import fs from 'node:fs';
-import { runTool, type MediaTools } from './tools.ts';
+import path from 'node:path';
+import { scratchDir, type MediaTools } from './tools.ts';
 
 export interface Pcm { rate: number; ch: Float32Array[] }
 
@@ -16,9 +17,7 @@ export function decodeAudio(tools: MediaTools, file: string, o: { rate?: number;
   const args = ['-nostdin', '-v', 'error'];
   if (o.start) args.push('-ss', String(o.start));
   if (o.dur) args.push('-t', String(o.dur));
-  args.push('-i', file, '-vn', '-f', 'f32le', '-ac', String(nch), '-ar', String(rate), 'pipe:1');
-  const buf = runTool(tools.ffmpeg, args).stdout;
-  return deinterleave(new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength >> 2), nch, rate);
+  return viaFile(tools, (out) => [...args, '-i', file, '-vn', '-f', 'f32le', '-ac', String(nch), '-ar', String(rate), '-y', out], nch, rate);
 }
 
 /** resample with ffmpeg (swresample), channels kept */
@@ -27,9 +26,22 @@ export function resample(tools: MediaTools, p: Pcm, rate: number): Pcm {
   const nch = p.ch.length, n = frames(p);
   const x = new Float32Array(n * nch);
   for (let i = 0; i < n; i++) for (let c = 0; c < nch; c++) x[i * nch + c] = p.ch[c][i];
-  const buf = runTool(tools.ffmpeg, ['-nostdin', '-v', 'error', '-f', 'f32le', '-ar', String(p.rate), '-ac', String(nch), '-i', 'pipe:0',
-    '-f', 'f32le', '-ar', String(rate), '-ac', String(nch), 'pipe:1'], { input: Buffer.from(x.buffer, x.byteOffset, x.byteLength) }).stdout;
-  return deinterleave(new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength >> 2), nch, rate);
+  const input = new Uint8Array(x.buffer, x.byteOffset, x.byteLength);
+  return viaFile(tools, (out) => ['-v', 'error', '-f', 'f32le', '-ar', String(p.rate), '-ac', String(nch), '-i', 'pipe:0',
+    '-f', 'f32le', '-ar', String(rate), '-ac', String(nch), '-y', out], nch, rate, input);
+}
+
+/** ffmpeg writes raw float samples into a temporary file (binary output never goes through a text pipe) */
+function viaFile(tools: MediaTools, args: (out: string) => string[], nch: number, rate: number, input?: Uint8Array): Pcm {
+  const dir = scratchDir('pcm');
+  try {
+    const out = path.join(dir, 'x.f32');
+    tools.run('ffmpeg', args(out), { input });
+    const buf = fs.readFileSync(out);
+    const f = new Float32Array(buf.byteLength >> 2);
+    for (let i = 0; i < f.length; i++) f[i] = buf.readFloatLE(i * 4);
+    return deinterleave(f, nch, rate);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
 export function deinterleave(x: Float32Array, nch: number, rate: number): Pcm {

@@ -5,5 +5,5 @@
   "type": "module",
   "description": "Finish on own code: captions, voice assembly and pauses, mix and loudness, LUT grade, speech recognition (whisper.cpp), refkit measurements, contact sheet",
   "exports": { ".": "./src/index.ts", "./*": "./src/*.ts" },
-  "dependencies": { "@sancho/schema": "0.1.0", "@sancho/core": "0.1.0", "@sancho/assets": "0.1.0", "@sancho/gates": "0.1.0" }
+  "dependencies": { "@sancho/schema": "0.1.0", "@sancho/core": "0.1.0", "@sancho/assets": "0.1.0", "@sancho/gates": "0.1.0", "@sancho/platform": "0.1.0" }
 }

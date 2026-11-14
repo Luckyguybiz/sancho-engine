@@ -7,7 +7,7 @@ import { loadFont } from './captions.ts';
 import { layout, metrics, type Font } from './font.ts';
 import { coverage, edgesOf, fillMask } from './raster.ts';
 import { probe } from './probe.ts';
-import { runTool, type MediaTools } from './tools.ts';
+import type { MediaTools } from './tools.ts';
 
 export interface Rgb { w: number; h: number; px: Uint8Array }
 
@@ -32,7 +32,7 @@ export function drawText(img: Rgb, font: Font, text: string, x: number, y: numbe
 }
 
 export function writeJpeg(tools: MediaTools, img: Rgb, out: string, q = 3): void {
-  runTool(tools.ffmpeg, ['-nostdin', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${img.w}x${img.h}`, '-i', 'pipe:0',
+  tools.run('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${img.w}x${img.h}`, '-i', 'pipe:0',
     '-frames:v', '1', '-q:v', String(q), '-pix_fmt', 'yuvj444p', out], { input: img.px });
 }
 
@@ -87,5 +87,5 @@ export async function contactSheet(tools: MediaTools, videos: SheetVideo[], out:
 /** the first `dur` seconds of a file without re-encoding (from the start: the first frame is a key frame) */
 export function sampleClip(tools: MediaTools, file: string, out: string, dur = 10): void {
   if (fs.existsSync(out)) throw new Error(`${out} уже есть: версии не затираются`);
-  runTool(tools.ffmpeg, ['-nostdin', '-v', 'error', '-i', file, '-t', String(dur), '-c', 'copy', '-movflags', '+faststart', out]);
+  tools.run('ffmpeg', ['-nostdin', '-v', 'error', '-i', file, '-t', String(dur), '-c', 'copy', '-movflags', '+faststart', out]);
 }

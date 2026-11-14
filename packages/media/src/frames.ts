@@ -1,6 +1,5 @@
 // Frames of a video as raw bytes: ffmpeg decodes and scales (area, like refkit), own code reads them as a stream so a
 // two-minute video at 60 frames per second never sits in memory whole.
-import { spawn } from 'node:child_process';
 import type { MediaTools } from './tools.ts';
 
 export interface DecodeOptions { start?: number; dur?: number; fps: number; w: number; h: number; fmt: 'gray' | 'rgb24'; pre?: string }
@@ -17,10 +16,10 @@ export function decodeArgs(file: string, o: DecodeOptions): string[] {
 export function streamFrames(tools: MediaTools, file: string, o: DecodeOptions, each: (frame: Uint8Array, i: number) => void): Promise<number> {
   const size = o.w * o.h * (o.fmt === 'gray' ? 1 : 3);
   return new Promise((resolve, reject) => {
-    const p = spawn(tools.ffmpeg, decodeArgs(file, o), { stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = tools.stream('ffmpeg', decodeArgs(file, o));
     const buf = new Uint8Array(size);
     let fill = 0, n = 0, err = '';
-    p.stdout.on('data', (chunk: Buffer) => {
+    p.stdout!.on('data', (chunk: Buffer) => {
       let off = 0;
       while (off < chunk.length) {
         const take = Math.min(size - fill, chunk.length - off);
@@ -29,7 +28,7 @@ export function streamFrames(tools: MediaTools, file: string, o: DecodeOptions, 
         if (fill === size) { try { each(buf, n++); } catch (e) { p.kill(); reject(e); return; } fill = 0; }
       }
     });
-    p.stderr.on('data', (c: Buffer) => { err += c.toString(); });
+    p.stderr!.on('data', (c: Buffer) => { err += c.toString(); });
     p.on('error', reject);
     p.on('close', (code) => (code === 0 ? resolve(n) : reject(new Error(`ffmpeg: код ${code}: ${err.slice(-800)}`))));
   });

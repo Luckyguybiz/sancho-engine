@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { MotionTrack, summarize, camJumps, detailContrast, saturation, MW, MH, analyzeVideo } from '../src/refkit.ts';
-import { systemTools, runTool } from '../src/tools.ts';
+import { systemTools } from '../src/tools.ts';
 
 /** a smooth random texture (sum of a few sines) sampled at an offset: shifts are whole grid pixels */
 function texture(seed: number, base = 128, amp = 20) {
@@ -82,7 +82,7 @@ test('detail, contrast and saturation of known pictures', () => {
 });
 
 const tools = systemTools();
-test('through ffmpeg: an encoded pan reads its speed and a cut', { skip: tools.ffmpeg ? false : 'нет ffmpeg' }, async () => {
+test('through ffmpeg: an encoded pan reads its speed and a cut', { skip: tools.has('ffmpeg') ? false : 'нет ffmpeg' }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'refkit-'));
   try {
     const W = 216, H = 384, n = 60, t = texture(4), u = texture(9, 200);
@@ -90,7 +90,7 @@ test('through ffmpeg: an encoded pan reads its speed and a cut', { skip: tools.f
     // 4 px a frame at 216 wide = 2 grid pixels at 108; a cut to another texture at frame 40
     for (let i = 0; i < n; i++) raw.set(frame(i < 40 ? t : u, i < 40 ? 4 * i : 0, 0, W, H), i * W * H);
     const file = path.join(dir, 'pan.mp4');
-    runTool(tools.ffmpeg, ['-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', `${W}x${H}`, '-r', '30', '-i', 'pipe:0', '-c:v', 'libx264', '-qp', '0', '-pix_fmt', 'yuv444p', file], { input: raw });
+    tools.run('ffmpeg', ['-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', `${W}x${H}`, '-r', '30', '-i', 'pipe:0', '-c:v', 'libx264', '-qp', '0', '-pix_fmt', 'yuv444p', file], { input: raw });
     const a = await analyzeVideo(tools, file);
     assert.equal(a.summary.fps, 30);
     assert.deepEqual(a.curves.cuts, [Number((40 / 30).toFixed(3))]);
