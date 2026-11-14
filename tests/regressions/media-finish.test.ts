@@ -89,3 +89,24 @@ test('C6, C7, 3.6: the final has the plan frames, sound as long as the picture, 
     assert.ok(r.captions.blocks.map((b) => [b.text, b.f0]).every(([, f0], i) => f0 === [3, 21, 39][i]));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('3.4: a catalog finds its files from its own folder (asset library) and from the project root (production catalog)', { skip }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'media-catalog-'));
+  try {
+    // the asset library: <lib>/audio/sources-catalog.json with sources/music/bed.wav next to it
+    const lib = path.join(dir, 'lib', 'audio');
+    fs.mkdirSync(path.join(lib, 'sources', 'music'), { recursive: true });
+    const bed = path.join(lib, 'sources', 'music', 'bed.wav');
+    writeWav(bed, { rate: SR, ch: tone(0.2, 110, 0.2, 2) }, 'pcm24');
+    fs.writeFileSync(path.join(lib, 'sources-catalog.json'), JSON.stringify({ assets: [{ id: 'bed', media_kind: 'music', path: 'sources/music/bed.wav', sha256: sha(bed) }] }));
+    assert.equal(catalogFile(loadCatalog(path.join(lib, 'sources-catalog.json')), 'bed', 'music'), bed);
+    // the production catalog: <root>/library/audio/sources-catalog.json with paths from <root>
+    const root = path.join(dir, 'proj'), prod = path.join(root, 'library', 'audio');
+    fs.mkdirSync(path.join(prod, 'sources'), { recursive: true });
+    const hit = path.join(prod, 'sources', 'hit.wav');
+    writeWav(hit, { rate: SR, ch: tone(0.1, 900, 0.5) }, 'pcm16');
+    fs.writeFileSync(path.join(prod, 'sources-catalog.json'), JSON.stringify({ assets: [{ id: 'hit', media_kind: 'sfx', path: 'library/audio/sources/hit.wav', sha256: sha(hit) }] }));
+    assert.equal(catalogFile(loadCatalog(path.join(prod, 'sources-catalog.json')), 'hit', 'sfx'), hit);
+    assert.throws(() => catalogFile(loadCatalog(path.join(lib, 'sources-catalog.json')), 'nope'), /не найден/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
