@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { GateFinding, Word } from '@sancho/schema';
 import { autoplan, estimateWords, importShots, resolveEpisode, wordsFromVoiceMap, evaluate, type Rules, type ScriptJson, type ZoneInfo, type EvalContext, type VoiceMap, type ShotsJson } from '@sancho/core';
+import { dataFile, SHOT_RULES_FILE } from './data.ts';
 import { withEngineRules } from './engine-rules.ts';
 import { scriptGates, voiceGates, voiceSettingsGates, similarityGates, rigFor, VOICE_RULES, type Catalogs, type RefTranscript, type FrameRules, type VoiceSettings } from '@sancho/gates';
 import { loadConfig, loadPoses, loadRigs, loadWhProps, type Loaded } from './load.ts';
@@ -103,7 +104,7 @@ export function loadScriptEpisode(id: string, cfg = loadConfig()): ScriptLoaded 
     }
   }
   const planPath = path.join(outDir, 'plan-auto.json');
-  const rules = withEngineRules(readJson<Rules>(path.join(root, 'orchestration/sancho-engine/tools/shots/rules.json')));
+  const rules = withEngineRules(readJson<Rules>(SHOT_RULES_FILE));
   const episode = importShots(plan, words, path.relative(path.join(root, cfg.productionDir), dir), planPath);
   const resolved = resolveEpisode(episode, rules);
   const F = rules.frame;
@@ -148,7 +149,7 @@ function loadVariant(id: string, variant: string, suffix: string, cfg: ReturnTyp
   const plan = readJson<ShotsJson>(planPath);
   const estimated = !plan.voice_map;
   const words: Word[] = estimated ? estimateWords(script, script.rate ?? 2.8) : wordsFromVoiceMap(readJson<VoiceMap>(path.resolve(outDir, plan.voice_map)));
-  const rules = withEngineRules(readJson<Rules>(path.join(root, 'orchestration/sancho-engine/tools/shots/rules.json')));
+  const rules = withEngineRules(readJson<Rules>(SHOT_RULES_FILE));
   const episode = importShots(plan, words, `${path.relative(path.join(root, cfg.productionDir), path.dirname(scriptPath))}:${variant}`, planPath);
   const ctx = contextOf(root, episode, rules);
   const solveDir = path.join(outDir, `solved${suffix}`);
@@ -174,7 +175,7 @@ export function initVariantPlan(id: string, o: { force?: boolean } = {}, cfg = l
 
 /** what the warehouse has, for the script gate 2.7 (library/warehouse/catalog.json, the engine's poses, the audio catalog) */
 export function loadCatalogs(root: string): Catalogs {
-  const c = readJson<Record<string, { id: string }[]>>(path.join(root, 'library/warehouse/catalog.json'));
+  const c = readJson<Record<string, { id: string }[]>>(dataFile('warehouseCatalog', root));
   const ids = (k: string) => (c[k] ?? []).map((x) => x.id);
   const marks = Object.fromEntries(Object.entries(loadZones()).map(([z, v]) => [z, Object.keys(v.marks)]));
   return { zones: ids('zones'), roles: ids('roles'), poses: Object.keys(loadPoses(root)), props: ids('props'), effects: [...ids('effects'), 'sparkles'], marks, ...loadAudioCatalog(root) };

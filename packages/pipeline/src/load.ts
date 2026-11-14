@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import type { Word } from '@sancho/schema';
 import { isPackaged, workspaceDir } from '@sancho/platform';
 import { importShots, resolveEpisode, wordsFromVoiceMap, type Rules, type ShotsJson, type PoseLibrary, type RigMetrics, type EvalContext, type VoiceMap, type WarehouseProp } from '@sancho/core';
+import { dataFile, SHOT_RULES_FILE } from './data.ts';
 import { withEngineRules } from './engine-rules.ts';
 
 import type { StagingMove } from './staging.ts';
@@ -44,9 +45,8 @@ export function planPathOf(id: string, cfg = loadConfig()): string {
 
 export function loadPoses(root: string): PoseLibrary {
   // warehouse poses (staging-lib/poses/poses.json) plus the engine's own (staging-lib/poses.json win on a clash), as shots.py
-  const lib = path.join(root, 'orchestration/sancho-engine/tools/staging-lib');
   const strip = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([k]) => !k.startsWith('_')));
-  return { ...strip(readJson(path.join(lib, 'poses/poses.json'))), ...strip(readJson(path.join(lib, 'poses.json'))) } as PoseLibrary;
+  return { ...strip(readJson(dataFile('poses', root))), ...strip(readJson(dataFile('enginePoses', root))) } as PoseLibrary;
 }
 
 export function loadRigs(): Record<string, RigMetrics> {
@@ -71,7 +71,7 @@ export function loadEpisode(id: string, cfg = loadConfig(), o: { solve?: boolean
   const plan = readJson<ShotsJson>(planPath);
   const base = path.basename(path.dirname(planPath)) === 'build' ? path.dirname(path.dirname(planPath)) : path.dirname(planPath);
   const words = wordsFromVoiceMap(readJson<VoiceMap>(path.resolve(base, plan.voice_map)));
-  const rules = withEngineRules(readJson<Rules>(path.join(root, 'orchestration/sancho-engine/tools/shots/rules.json')));
+  const rules = withEngineRules(readJson<Rules>(SHOT_RULES_FILE));
   const pid = id.endsWith('.json') ? path.relative(path.join(root, cfg.productionDir), planPath).replace('/shots/', '/').replace(/\.json$/, '') : id;
   const episode = importShots(plan, words, pid, planPath);
   const resolved = resolveEpisode(episode, rules);
@@ -89,18 +89,18 @@ export interface FaceRef { key: string; id: number; kind: string }
 
 /** faces of the warehouse catalog (library/warehouse/catalog.json): face id -> catalog asset id */
 export function loadWarehouseFaces(root: string): Record<string, number> {
-  const c = readJson<{ faces: { id: string; source_id: number }[] }>(path.join(root, 'library/warehouse/catalog.json'));
+  const c = readJson<{ faces: { id: string; source_id: number }[] }>(dataFile('warehouseCatalog', root));
   return Object.fromEntries(c.faces.map((f) => [f.id, f.source_id]));
 }
 
 /** Face per actor and emotion as shots.py timeline() resolves it: the character's own face for the emotion, else the
  * emotion table; key and catalog id from warehouse/faces-extra.json (Studio resolves the texture from WH.Data). */
 export function loadFaces(root: string, cast: Record<string, { role?: string }>, used: Record<string, Set<string>>): Record<string, Record<string, FaceRef>> {
-  const emo = readJson<{ calm: { face: string }; emotions: Record<string, { face: string }> }>(path.join(root, 'library/cast/emotions.json'));
+  const emo = readJson<{ calm: { face: string }; emotions: Record<string, { face: string }> }>(dataFile('emotions', root));
   const table: Record<string, string> = Object.fromEntries(Object.entries(emo.emotions).map(([k, v]) => [k, v.face]));
   table.calm = emo.calm.face;
-  const chars = readJson<{ characters: Record<string, { faces?: Record<string, string> }> }>(path.join(root, 'library/cast/characters.json')).characters;
-  const extra = readJson<Record<string, { id: number; kind?: string }>>(path.join(root, 'orchestration/sancho-engine/tools/warehouse/faces-extra.json'));
+  const chars = readJson<{ characters: Record<string, { faces?: Record<string, string> }> }>(dataFile('characters', root)).characters;
+  const extra = readJson<Record<string, { id: number; kind?: string }>>(dataFile('facesExtra', root));
   const whFaces = loadWarehouseFaces(root);
   const out: Record<string, Record<string, FaceRef>> = {};
   for (const [name, a] of Object.entries(cast)) {

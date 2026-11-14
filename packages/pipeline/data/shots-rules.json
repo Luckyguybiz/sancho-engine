@@ -1,0 +1,190 @@
+{
+ "_doc": "Shot rules (Gneef style, research/ref-mining/GNEEF_FORMAT.md). shots.py applies them to every shot before the driver is built: a shot only needs location, who and the camera rig; the key word gets an action, an effect, a camera hit and a punch-in, the camera always moves, location changes get a flash, giant and tiny variants come in on their words. Anything written in the shot itself wins over a rule.",
+ "camera": {
+  "_doc": "every shot moves: dolly in (push, more often and stronger) or out, short orbit and aim sweep alternating side; every pull_every-th shot pulls out; punch = jump closer on the key word. Coordinator 7 Nov: camera speed by refkit 100-150% of the reference, not more (v11 at 239% read as flicker); close and face rigs move gently (orbit and pan x0.3) so the face stays whole in frame. 13 Nov: sweep carries the subject across sweep of the frame width over the shot (the smooth camera speed refkit can see), punch_dx moves the subject sideways on the key word (a soft cut); shots.py check --fix picks the side and size of punch_dx that keeps the frame in the zone. 13 Nov: the soft cut is a 6% closer frame plus a 15% sideways jump, the side picked in the driver from where the subject stands (a 15% zoom blurred the correlation peak and refkit did not see the jump).",
+  "push": 0.1,
+  "orbit": 40,
+  "pull_every": 3,
+  "punch": 0.06,
+  "pan": 0.0,
+  "punch_cut": true,
+  "punch_az": 9,
+  "punch_dx": 0.15,
+  "sweep": 0.34
+ },
+ "emo": {
+  "_doc": "emotion of the key word -> subject face by the warehouse emotion names (library/cast/emotions.json, characters.json: calm, fear, horror, anger, cry, joy, smirk, confusion, pride), pose (snap 0.16 s), effect, camera shake. The face changes ON the key word inside the shot; the shot starts calm.",
+  "shock": {
+   "face": "horror",
+   "pose": "startle",
+   "fx": "flash",
+   "shake": 0.5
+  },
+  "fear": {
+   "face": "fear",
+   "pose": "cower",
+   "fx": "dust",
+   "shake": 0.6
+  },
+  "sad": {
+   "face": "cry",
+   "pose": "sad_slump",
+   "fx": null,
+   "shake": 0.15
+  },
+  "smug": {
+   "face": "smirk",
+   "pose": "point_right",
+   "fx": "sparkles",
+   "shake": 0.25
+  },
+  "anger": {
+   "face": "anger",
+   "pose": "punch_r",
+   "fx": "fire",
+   "shake": 0.6
+  },
+  "joy": {
+   "face": "joy",
+   "pose": "arms_up",
+   "fx": "sparkles",
+   "shake": 0.3
+  },
+  "money": {
+   "face": "smirk",
+   "pose": "show_money_r",
+   "fx": "cash",
+   "shake": 0.3
+  },
+  "power": {
+   "face": "horror",
+   "pose": "power_spread",
+   "fx": "flash",
+   "shake": 0.7
+  },
+  "sold": {
+   "face": "confusion",
+   "pose": "flinch",
+   "fx": "flash",
+   "shake": 0.45
+  },
+  "villain": {
+   "face": "smirk",
+   "pose": "arms_crossed",
+   "fx": "sparkles",
+   "shake": 0.3
+  }
+ },
+ "words": [
+  {
+   "re": "\\b(sold|yours|bought|owns?|owned)\\b",
+   "emo": "sold"
+  },
+  {
+   "re": "\\b(buy|buys|pay|paid|bucks|price|money|dollars?|cash|cents?|dime)\\b",
+   "emo": "money"
+  },
+  {
+   "re": "\\b(scream\\w*|run|ran|afraid|scared|terrified|monster)\\b",
+   "emo": "fear"
+  },
+  {
+   "re": "\\b(cry|cried|sad|alone|nobody|never|trash|bench)\\b",
+   "emo": "sad"
+  },
+  {
+   "re": "\\b(angry|fight|punch\\w*|hit|smash\\w*|fire|burn\\w*)\\b",
+   "emo": "anger"
+  },
+  {
+   "re": "\\b(happy|laugh\\w*|won|win|best)\\b",
+   "emo": "joy"
+  },
+  {
+   "re": "\\b(giant|huge|powerful|mr\\.?|boss|king|lund)\\b",
+   "emo": "power"
+  }
+ ],
+ "scale": {
+  "_doc": "words that bring in a scale variant of the camera subject (an actor declared with variant_of and scale); the camera rig switches to show the scale",
+  "giant": {
+   "re": "\\b(giant|huge|tower\\w*|mr\\.?|lund)\\b",
+   "rig": "low",
+   "dist": 0.7
+  },
+  "tiny": {
+   "re": "\\b(tiny|small|little|single|digits?|cheap|under)\\b",
+   "rig": "close",
+   "dist": 1.8,
+   "_doc": "tiny: camera at the tiny man's eye level a little farther than a close-up, so the furniture around him reads huge (a top view of a 0.15 actor read as a floor pattern in v11)"
+  }
+ },
+ "transition_flash": true,
+ "hook": {
+  "_doc": "Nikita 7 Nov: the first seconds are a physical action of the hero (runs, falls, explodes, transforms, gets grabbed) plus a camera fly plus an effect, in every video; a static shot in the hook is forbidden. Checked by shots.py plan/rec (error).",
+  "seconds": 3.0,
+  "min_orbit": 30,
+  "physical_poses": [
+   "punch_r",
+   "throw_up_r",
+   "arms_up",
+   "cower",
+   "startle",
+   "flinch",
+   "wind_up_r",
+   "power_spread",
+   "recoil",
+   "sit_jolt"
+  ]
+ },
+ "crowd": {
+  "_doc": "a row of standing people is forbidden anywhere: in a shot with 3+ actors at least all but one must have their own action",
+  "min_actors": 3
+ },
+ "start_face": "calm",
+ "close_up": {
+  "_doc": "off since 7 Nov evening (Nikita: faces too close); the hero field of a shot allows one bigger face per video",
+  "emo": [],
+  "rig": "close",
+  "dist": 0.9
+ },
+ "close_rig_gentle": 1.0,
+ "frame": {
+  "_doc": "Nikita 7 Nov (v15): Shorts safe zone and framing, checked by shots.py check (plan and rec run it). The subject's head and price tag must be whole inside the zone on the first and last frame of the shot and on the key word; the head is at most head_max of the frame height (one hero shot per video may go to hero_head_max, shot field hero: true); the subject is turned from the camera by at most turn_max degrees. The driver frames by itself: distance so the head is at most head_target at the end of the shot (after dolly and punch), aim so the tag top is just under the top line; the camera stays within az_max degrees of the subject's face. Nothing may block the face (a ray from the lens to the head) and an actor nearer than the subject may cover at most cover_max of the frame (v16: Rick's red back and Gus's hair filled half the frame). Coordinator 8 Nov evening: the main size is a medium shot (head 15-30%); a wide shot only as a one-second establishing shot (shot field establish) or for scale (giant, tiny). head_target and head_min_auto are the flat head height the driver frames for; the check measures the projected head box, about 1.35 times bigger from a low or high camera. 13 Nov: the subject's head and tag are not under the one-word caption (band 0.63-0.77 of the height). 13 Nov (coordinator, SANCHO_ENGINE_REQUIREMENTS 5.2, 5.5, 5.7): the shot's main character is at least body_min of the frame height (whole bounding box; a tiny actor is shot at its eye level close up, never from above on empty tiles); the frame is checked every check_step seconds inside the shot, not only on its first and last frame; the camera is not inside a wall (nothing solid within 0.6 stud of the lens).",
+  "safe": {
+   "top": 0.15,
+   "bottom": 0.25,
+   "right": 0.12,
+   "left": 0.0
+  },
+  "head_max": 0.3,
+  "hero_head_max": 0.4,
+  "hero_per_video": 1,
+  "turn_max": 35,
+  "head_target": 0.18,
+  "hero_target": 0.34,
+  "az_max": 30,
+  "cover_max": 0.25,
+  "head_min": 0.15,
+  "establish_max_s": 1.0,
+  "head_min_auto": 0.12,
+  "caption_band": [
+   0.63,
+   0.77
+  ],
+  "body_min": 0.2,
+  "check_step": 0.35
+ },
+ "accept": {
+  "_doc": "Coordinator 8 Nov: camera speed is measured with the caption band covered the same way in both videos (honest Gneef 0-14.7 s: 62.7 %/s, not 7.5); corridor 80-130% of it, kept with the v16 framing (safe zone, head up to 30%): faster and wider camera moves, not closer shots. accept.md shows both numbers. Coordinator 8 Nov evening: camera = smooth movement without one-frame jumps, 80-130% of Gneef's smooth speed (about 37 %/s, so 30-48); punch-ins and soft cuts on key words 60-90 a minute (Gneef about 90). 13 Nov: a stretch of half a second or more of almost one colour (luma std on a 54x96 copy below empty_std) is an empty frame and fails (requirements 5.6); sound and picture streams differ by at most a frame (3.7).",
+  "camera_min": 0.8,
+  "camera_max": 1.3,
+  "motion_min": 0.8,
+  "frozen_plus": 0.05,
+  "cuts_tol": 0.2,
+  "color_tol": 0.15,
+  "jumps_min": 60,
+  "jumps_max": 90,
+  "empty_std": 6.0
+ }
+}

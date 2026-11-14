@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { evaluate, shotIndexAt, shotLabel } from '@sancho/core';
+import { dataFile, CAPTION_FONT } from './data.ts';
 import { captionGates, cameraPath, pathGates, pathRefFor, NEEDS_WORD, type FrameRules, type PathMeasure } from '@sancho/gates';
 import { finish, finishKey, mediaTools, readCues, recognize, accept, probe, type FinishInput, type AcceptResult } from '@sancho/media';
 import type { GateFinding } from '@sancho/schema';
@@ -136,8 +137,8 @@ export function finishInput(L: Loaded, r: FrameRange, picture: string, root: str
     // one music, ours by default (the media catalog's numbers-temporex-loop18); another only when the plan names it
     music: rel(ep.audio.music),
     sfxCues: cues ? readCues(JSON.parse(fs.readFileSync(cues, 'utf8'))) : undefined,
-    catalog: path.join(root, 'library/audio/sources-catalog.json'),
-    font: path.join(root, 'library/fonts/Montserrat-Black.ttf'),
+    catalog: dataFile('audioCatalog', root),
+    font: CAPTION_FONT,
     // the LUT the episode names (asset library or episode settings), else none: never a path of one machine. The own
     // render without a LUT and without sharpening sits in the Gneef corridor (media, 14 Nov: saturation 60.1 and contrast
     // 22.8 against 55.3 and 19.8, sharpness 83.8 against 89.8; gneef-look.cube, studio.cube and unsharp leave it)

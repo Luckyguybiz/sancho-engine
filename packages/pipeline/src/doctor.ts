@@ -9,6 +9,7 @@ import { locate, ffmpegVersion, machineProfile, keychainStore, MissingProgramErr
 import { whisperModelPath } from '@sancho/media';
 import { libraryDir } from '@sancho/assets/library-dir';
 import { loadConfig } from './load.ts';
+import { dataFile, DATA_FILES, type DataKey } from './data.ts';
 import { stageDone } from './stage.ts';
 
 export interface DoctorRow { area: string; name: string; state: 'ok' | 'warn' | 'fail'; text: string }
@@ -36,10 +37,14 @@ export function doctor(o: { cache?: boolean } = {}): DoctorRow[] {
   add('библиотека', 'ассеты', fs.existsSync(path.join(lib, 'manifest.json')) ? 'ok' : 'fail', fs.existsSync(path.join(lib, 'manifest.json')) ? lib : `нет ${lib}`);
   if (cfg) {
     const root = cfg.projectRoot;
-    // the project data the build reads
-    for (const p of ['library/warehouse/catalog.json', 'library/cast/emotions.json', 'library/cast/characters.json', 'library/audio/sources-catalog.json', 'library/fonts/Montserrat-Black.ttf', 'orchestration/sancho-engine/tools/shots/rules.json', 'orchestration/sancho-engine/tools/warehouse/faces-extra.json']) {
-      const abs = path.join(root, p);
-      add('библиотека', p, fs.existsSync(abs) ? 'ok' : 'fail', fs.existsSync(abs) ? `${(fs.statSync(abs).size / 1024).toFixed(0)} КБ` : 'нет файла');
+    // the data the build reads: from the asset library, a source tree falls back to the project (warn: the installed
+    // program has only the library)
+    for (const key of Object.keys(DATA_FILES) as DataKey[]) {
+      try {
+        const f = dataFile(key, root);
+        const inLib = f.startsWith(lib);
+        add('библиотека', key, inLib ? 'ok' : 'warn', `${inLib ? 'из библиотеки' : 'из папки проекта (в программе её нет)'}: ${f}`);
+      } catch (e) { add('библиотека', key, 'fail', String((e as Error).message)); }
     }
     // free resources: the machine profile of platform
     const m = machineProfile({ dir: root });

@@ -6,6 +6,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import type { GateFinding } from '@sancho/schema';
 import { evaluate, shotLabel, PROP_KINDS, FX_TYPES } from '@sancho/core';
+import { dataFile } from './data.ts';
 import { measure, judge, sampleTimes, loadWorld, worldMeasure, judgeWorld, phraseCastFindings, classOf, varietyFindings, motionGates, assetGates, planAudioGates, type FrameRules, type World, type AssetLibrary, type MotionStats } from '@sancho/gates';
 import { loadWarehouseFaces, type Loaded } from './load.ts';
 
@@ -21,10 +22,10 @@ export function loadWorldFor(place = 'hub-v003'): World {
 
 export function loadAssetLibrary(L: Loaded): AssetLibrary {
   const root = L.root;
-  const emo = readJson<{ calm: { face: string }; emotions: Record<string, { face: string }> }>(path.join(root, 'library/cast/emotions.json'));
+  const emo = readJson<{ calm: { face: string }; emotions: Record<string, { face: string }> }>(dataFile('emotions', root));
   const emotions: Record<string, string> = { calm: emo.calm.face, ...Object.fromEntries(Object.entries(emo.emotions).map(([k, v]) => [k, v.face])) };
-  const chars = readJson<{ characters: Record<string, { faces?: Record<string, string> }> }>(path.join(root, 'library/cast/characters.json')).characters;
-  const extra = readJson<Record<string, { id: number }>>(path.join(root, 'orchestration/sancho-engine/tools/warehouse/faces-extra.json'));
+  const chars = readJson<{ characters: Record<string, { faces?: Record<string, string> }> }>(dataFile('characters', root)).characters;
+  const extra = readJson<Record<string, { id: number }>>(dataFile('facesExtra', root));
   return {
     emotions, characterFaces: Object.fromEntries(Object.entries(chars).map(([k, v]) => [k, v.faces ?? {}])),
     faceIds: Object.fromEntries(Object.entries(extra).filter(([k]) => !k.startsWith('_')).map(([k, v]) => [k, v.id])),
@@ -37,7 +38,7 @@ export function loadAssetLibrary(L: Loaded): AssetLibrary {
 
 /** sounds with a licence (library/audio/sources-catalog.json) and the music allowed by Nikita's decisions (CLAUDE.md) */
 export function loadAudioCatalog(root: string): { sounds: string[]; music: string[] } {
-  const src = readJson<{ assets: { id: string }[] }>(path.join(root, 'library/audio/sources-catalog.json'));
+  const src = readJson<{ assets: { id: string }[] }>(dataFile('audioCatalog', root));
   return { sounds: src.assets.map((a) => a.id), music: ['numbers-temporex-loop18', 'distant-tension'] };
 }
 
