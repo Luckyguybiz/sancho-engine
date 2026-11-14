@@ -2,7 +2,7 @@
 // as long as the picture (3.7), loudness and true peak (3.5). Each failure is a finding with its requirement number.
 // The file is read by @sancho/media (the bundled ffprobe and ffmpeg through @sancho/platform), the loudness measured by
 // its own EBU R128 meter: no system program.
-import { mediaTools, probe, decodeAudio, measureLoudness, type MediaTools } from '@sancho/media';
+import { mediaTools, probe, fileLoudness, type MediaTools } from '@sancho/media';
 import type { GateFinding } from '@sancho/schema';
 
 export interface MediaInfo { frames: number; width: number; height: number; fps: number; videoS: number; audioS: number | null }
@@ -13,10 +13,11 @@ export function probeMedia(file: string, tools: MediaTools = mediaTools()): Medi
   return { frames: i.frames, width: i.width, height: i.height, fps: i.fps, videoS: i.videoS, audioS: i.audioS };
 }
 
-/** integrated loudness (LUFS) and true peak (dBTP) of the file's sound, by the media meter (the finish masters by it) */
-export function loudness(file: string, tools: MediaTools = mediaTools()): { lufs: number; tp: number } {
-  const m = measureLoudness(decodeAudio(tools, file, { rate: 48000, channels: 2 }));
-  return { lufs: +m.I.toFixed(2), tp: +m.TP.toFixed(2) };
+/** integrated loudness (LUFS) and true peak (dBTP) of the file's sound: media's fileLoudness, the one measure of a
+ *  finished file (the finish masters by the same meter); a file without sound has none */
+export function loudness(file: string, tools: MediaTools = mediaTools()): { lufs: number; tp: number } | null {
+  const m = fileLoudness(tools, file);
+  return m ? { lufs: m.I, tp: m.TP } : null;
 }
 
 export interface FinalRules { width: number; height: number; lufs: number; lufsTol: number; tpMax: number }

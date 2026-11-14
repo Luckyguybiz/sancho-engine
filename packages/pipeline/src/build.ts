@@ -312,7 +312,7 @@ export function releaseBlocked(r: { draft: boolean; lost: number[]; pass: boolea
   return null;
 }
 
-export interface BuildGateReport { pass: boolean; counts: Record<string, number>; findings: GateFinding[]; wer: number; loudness: { lufs: number; tp: number }; media: MediaInfo; seconds: number }
+export interface BuildGateReport { pass: boolean; counts: Record<string, number>; findings: GateFinding[]; wer: number; loudness: { lufs: number; tp: number } | null; media: MediaInfo; seconds: number }
 
 /** every gate of a finished build, with requirement numbers; a range is judged on its own shots and words */
 export function gateReport(L: Loaded, isScript: boolean, finalOut: string, asrFile: string, r: FrameRange): BuildGateReport {

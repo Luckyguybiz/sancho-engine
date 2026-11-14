@@ -113,7 +113,7 @@ async function main() {
       },
     });
     for (const l of r.log) console.log(`${l.stage.padEnd(8)} ${l.cached ? 'из кэша' : fmt(l.seconds, 1) + ' с'}  ${l.out}${l.note ? `  (${l.note})` : ''}`);
-    if (r.gates) console.log(r.gates.pass ? 'ворота пройдены' : `ворота не пройдены: ${Object.entries(r.gates.counts).map(([k, v]) => `${k}: ${v}`).join(', ')}`, `· титры против речи ${fmt(r.gates.wer * 100, 1)}% · ${r.gates.loudness.lufs} LUFS, пик ${r.gates.loudness.tp} dBTP`);
+    if (r.gates) console.log(r.gates.pass ? 'ворота пройдены' : `ворота не пройдены: ${Object.entries(r.gates.counts).map(([k, v]) => `${k}: ${v}`).join(', ')}`, `· титры против речи ${fmt(r.gates.wer * 100, 1)}% · ${r.gates.loudness ? `${r.gates.loudness.lufs} LUFS, пик ${r.gates.loudness.tp} dBTP` : 'звука нет'}`);
     console.log(r.release ? `версия: ${r.release}` : `черновик: ${r.draft}; в выпуск не идёт${r.range.shots ? ` (планы ${r.range.shots[0]}-${r.range.shots[1]})` : ''}`);
   } else if (cmd === 'doctor') {
     const rows = doctor({ cache: !a.includes('--no-cache') });
