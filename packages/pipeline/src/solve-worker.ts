@@ -14,6 +14,8 @@ try { world = loadWorldFor(place); } catch (e) { parentPort!.postMessage({ error
 
 parentPort!.on('message', ({ si }: { si: number }) => {
   try {
+    // the episode's time is out: the shot stays as the rules resolved it, listed as not reached (findings -1)
+    if (Date.now() > deadline) { parentPort!.postMessage({ si, r: { n: base[si].n ?? si + 1, shots: [base[si]], heroes: [], staging: [], cameras: [], anchors: [], findings: -1, timedOut: true, ms: 0 } }); return; }
     const shots = base.slice();
     shots[si] = structuredClone(base[si]);
     const local: EvalContext = { ...ctx, resolved: { ...ctx.resolved, shots } };

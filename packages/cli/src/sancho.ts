@@ -77,7 +77,7 @@ async function main() {
   } else if (cmd === 'solve') {
     const L = load(a[0]);
     const v = await solveStage(L, { force: a.includes('--force') });
-    for (const u of v.unsolved) console.log(`  план ${u.shot}: находок ${u.findings}, ${fmt(u.ms / 1000, 2)} с${u.timedOut ? ', бюджет вышел' : ''}`);
+    for (const u of v.unsolved) console.log(u.findings < 0 ? `  план ${u.shot}: время ролика вышло, план не решался` : `  план ${u.shot}: находок ${u.findings}, ${fmt(u.ms / 1000, 2)} с${u.timedOut ? ', бюджет вышел' : ''}`);
     process.exitCode = 0;
   } else if (cmd === 'build') {
     const r = await build(a[0], { skipPicture: a.includes('--no-picture'), draft: a.includes('--draft') });

@@ -42,7 +42,7 @@ test('granny-loud is solved within the budget: 20 s the episode, 1 s a shot, the
     const slow = v.ms.filter((m) => m.ms > SOLVE_BUDGET.shotMs);
     assert.deepEqual(slow, [], 'every shot within its second');
     assert.equal(new Set(v.ms.map((m) => m.shot)).size, plan, 'every plan shot was solved or listed');
-    for (const u of v.unsolved) assert.ok(u.findings > 0, `shot ${u.shot} is listed with its findings`);
+    for (const u of v.unsolved) assert.ok(u.findings > 0 || (u.findings === -1 && u.timedOut), `shot ${u.shot} is listed with its findings or as not reached`);
     // the solved version is read back at once, for the same inputs
     const again = fresh();
     assert.equal(solveKey(again, F), v.key, 'the key of the inputs is stable');

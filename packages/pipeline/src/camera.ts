@@ -29,10 +29,11 @@ const NO_LIMIT: Clock = { end: Infinity };
 const late = (c: Clock) => performance.now() > c.end;
 
 /** error findings of one shot (frame and world gates, without 4.6 which the staging solver owns) */
-export function shotFindings(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules): GateFinding[] {
+export function shotFindings(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, clock: Clock = NO_LIMIT): GateFinding[] {
   const out: GateFinding[] = [];
   const ms: WorldMeasure[] = [];
   for (const t of sampleTimes(s)) {
+    if (late(clock)) break; // the shot's time is out: what was measured so far
     const st = evaluate(ctx, t);
     const wm = worldMeasure(st, s, world, ctx.rigs, ctx.episode.cast);
     ms.push(wm);
@@ -235,8 +236,9 @@ export function solveCameras(ctx: EvalContext, world: World, F: FrameRules, only
     // the hero by the rule: a group shot is judged (and cheats to the lens) by the actor on the key word or the nearest
     const heroes = heroesNow(ctx, s);
     if (heroes[0] !== s.cam.on) s.cam = { ...s.cam, on: heroes[0] };
-    const found = shotFindings(ctx, s, world, F);
+    const found = shotFindings(ctx, s, world, F, clock);
     const before = found.length;
+    if (late(clock)) { report?.(s.n as number, Math.max(1, before)); continue; } // no time left even to measure: not solved
     // a face turned up (lying, or looking up with the arms up) is seen from above
     const faceUp = found.some((f) => f.text.includes('лежащего'));
     if (!before) { if (s.cam.on !== plan.on) out.push(choiceOf(s, plan, 0, 0)); report?.(s.n as number, 0); continue; }

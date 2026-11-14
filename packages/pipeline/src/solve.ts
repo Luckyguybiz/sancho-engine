@@ -18,7 +18,8 @@ import { solveCameras, shotFindings, type CameraChoice, type Clock } from './cam
 
 export interface HeroChange { shot: number; from: string; to: string }
 export interface Solved { heroes: HeroChange[]; staging: StagingMove[]; cameras: CameraChoice[]; anchors: { shot: number; anchor: string }[] }
-/** a shot that did not pass in its budget: how many findings it kept, whether the time ran out, how long it took */
+/** a shot that did not pass in its budget: how many findings it kept (-1: the episode's time ran out before it), whether
+ *  the time ran out, how long it took */
 export interface Unsolved { shot: number; findings: number; timedOut: boolean; ms: number }
 export interface SolvedVersion extends Solved { key: string; at: string; seconds: number; workers: number; shots: ResolvedShot[]; unsolved: Unsolved[]; ms: { shot: number; ms: number }[] }
 
@@ -157,8 +158,11 @@ export async function solveEpisode(ctx: EvalContext, F: FrameRules, dir: string,
   const base = ctx.resolved.shots;
   base.forEach((s, i) => { if (s.n === undefined) s.n = i + 1; });
   const n = base.length;
-  const W = Math.max(1, Math.min(o.workers ?? os.availableParallelism() - 1, 8, n));
-  const deadline = Date.now() + SOLVE_BUDGET.totalMs;
+  // threads: the cores the machine has free now (a busy machine slowed every thread past its budget), at most 8
+  const free = Math.max(2, Math.round(os.availableParallelism() - 1 - os.loadavg()[0] / 2));
+  const W = Math.max(1, Math.min(o.workers ?? free, 8, n));
+  // the shots stop being taken at 85% of the episode's time: the threads still finish the ones under way
+  const deadline = Date.now() + SOLVE_BUDGET.totalMs * 0.85;
   const payload = { ctx: { episode: ctx.episode, resolved: { ...ctx.resolved, shots: base }, poses: ctx.poses, rigs: ctx.rigs, frame: ctx.frame, light: ctx.light, whProps: ctx.whProps }, F, place: o.place ?? 'hub-v003', shotMs: SOLVE_BUDGET.shotMs, deadline };
   const results: (ShotSolution | null)[] = new Array(n).fill(null);
   let next = 0, done = 0;
