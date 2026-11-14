@@ -2,7 +2,7 @@
 // (downloaded on demand), so the look comes from roughness, metalness and colour; textures arrive with the library (M2).
 
 import * as THREE from 'three/webgpu';
-import { abs, attribute, float, max, mix, normalGeometry, normalWorld, positionGeometry, positionWorld, select, texture, triplanarTexture, vec2, vec4 } from 'three/tsl';
+import { abs, attribute, dot, float, max, mix, normalGeometry, normalView, normalWorld, positionGeometry, positionViewDirection, positionWorld, select, texture, triplanarTexture, vec2, vec4 } from 'three/tsl';
 
 export interface MaterialLook { roughness: number; metalness: number; emissive?: number; glass?: boolean; envIntensity?: number }
 
@@ -51,6 +51,14 @@ export interface MaterialOptions {
 }
 
 /** One material per (Roblox material, transparency bucket, texture). Instance colours come from instanceColor. */
+/** Cover of a soft ball seen from the camera (a puff of dust, not a ball): 1 - r^2 of the projected radius (the squared
+ *  cosine between the surface normal and the view), times two, so the puff carries as much cover over its disc as the
+ *  ball of that transparency the core made, gathered to the middle and gone at the outline. */
+export function softCover(opacity: number): ReturnType<typeof float> {
+  const c = abs(dot(normalView, positionViewDirection));
+  return c.mul(c).mul(2 * opacity).min(1) as unknown as ReturnType<typeof float>;
+}
+
 export function makeMaterial(o: MaterialOptions): THREE.MeshStandardNodeMaterial {
   const l = look(o.material);
   const m = new THREE.MeshStandardNodeMaterial({ roughness: l.roughness, metalness: l.metalness });

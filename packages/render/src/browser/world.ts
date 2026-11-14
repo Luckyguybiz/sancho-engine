@@ -3,7 +3,7 @@
 // One World renders one SceneState at a time; nothing here reads the clock or random state.
 
 import * as THREE from 'three/webgpu';
-import { Fn, acos, asin, cameraPosition, clamp, dot, float, instancedBufferAttribute, mix, mrt, output, pass, positionWorld, renderOutput, smoothstep, sRGBTransferOETF, texture, uniform, vec2, vec3, vec4 } from 'three/tsl';
+import { Fn, acos, asin, cameraPosition, clamp, dot, float, instancedBufferAttribute, mix, mrt, normalWorld, output, pass, positionWorld, renderOutput, smoothstep, sRGBTransferOETF, texture, uniform, vec2, vec3, vec4 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { mul as mulCF, toMatrix, type CFrame } from '@sancho/assets/cframe';
@@ -12,7 +12,7 @@ import { CharacterView } from './character.ts';
 import * as G from './geometry.ts';
 import { drawLabel, labelTexture } from './label.ts';
 import { Library } from './library.ts';
-import { look, makeMaterial } from './materials.ts';
+import { look, makeMaterial, softCover } from './materials.ts';
 import { hiddenPrefixes, isHiddenPath } from './hidden.ts';
 
 /** Look constants that bring three.js lighting to Roblox Future lighting; fitted against Studio frames. */
@@ -137,7 +137,10 @@ export class World {
     const scenePass = pass(this.scene, this.camera, { samples: t.samples });
     // second target: unlit surfaces (SurfaceGui with LightInfluence 0) keep their own colour, past exposure and tone mapping
     // third target: finished pixels (the measured sky) that skip tone mapping and the grade
-    scenePass.setMRT(mrt({ output, unlit: vec4(0), final: vec4(0) }));
+    // 'final' blends by each material: opaque ones overwrite it, effects lay their colour over it (finalModes)
+    const targets = mrt({ output, unlit: vec4(0), final: vec4(0) });
+    targets.setBlendMode('final', new THREE.BlendMode(THREE.MaterialBlending));
+    scenePass.setMRT(targets);
     const color = scenePass.getTextureNode('output');
     const unlit = scenePass.getTextureNode('unlit');
     const fin = scenePass.getTextureNode('final') as unknown as ReturnType<typeof vec4>;
@@ -177,7 +180,8 @@ export class World {
       const l = tintLast ? dot(c, vec3(0.2126, 0.7152, 0.0722)) : dot(c, vec3(0.299, 0.587, 0.114));
       c = mix(vec3(l), c, u.saturation.add(1)) as V3;
       if (tintLast) c = c.mul(u.tint) as V3;
-      c = mix(c, fin.rgb, fin.a) as V3;
+      // 'final' holds finished colours premultiplied by their cover (opaque Neon and the sky 1, soft effects less)
+      c = c.mul(float(1).sub(fin.a)).add(fin.rgb) as V3;
       c = mix(c, vec3(1), u.flash) as V3;
       return vec4(clamp(c, float(0), float(1)), 1);
     })();
@@ -305,8 +309,9 @@ export class World {
 
   /** Instanced parts of a zone chunk, prop or effect. Returns what is missing (4.2): a mesh or texture the library
    *  lacks, a union without its geometry or operands (drawn as its box), another approximation. In a preview the
-   *  missing ones are yellow boxes. */
-  private async addParts(parts0: PartRecord[], into: THREE.Group): Promise<string[]> {
+   *  missing ones are yellow boxes. Style 'soft' (dust, smoke and fire effects) draws balls as puffs: their cover falls
+   *  to nothing at the outline, they write no depth and cast no shadow. */
+  private async addParts(parts0: PartRecord[], into: THREE.Group, style?: 'soft'): Promise<string[]> {
     const gaps = new Set<string>();
     const stand: PartRecord[] = [];
     // unions draw with their tessellated mesh once the library has it, from their operands when the export expanded
@@ -368,18 +373,29 @@ export class World {
         geo.setAttribute('partSize', new THREE.InstancedBufferAttribute(Float32Array.from(list.flatMap((q) => drawnSize(q))), 3));
         detail = { ...detail, part: true };
       }
-      const mat = makeMaterial({ material: p0.material, transparency: Math.round(p0.transparency * 20) / 20, map, detail, side: p0.shape === 'mesh' ? THREE.DoubleSide : THREE.FrontSide, vertexColors: !!geo.getAttribute('color') });
-      if (mat.userData.neon) {
-        // Roblox Neon is the part colour brightened until it saturates, flat, with no halo in Studio's frames: drawn as a
-        // finished colour (sRGB of the instance colour times neon, clipped) past tone mapping, grade and bloom
+      const tb = Math.round(p0.transparency * 20) / 20;
+      const mat = makeMaterial({ material: p0.material, transparency: tb, map, detail, side: p0.shape === 'mesh' ? THREE.DoubleSide : THREE.FrontSide, vertexColors: !!geo.getAttribute('color') });
+      const soft = style === 'soft' && p0.shape === 'ball';
+      if (mat.userData.neon || soft) {
+        // finished colours past tone mapping, grade and bloom: Roblox Neon is the part colour brightened until it
+        // saturates, flat, with no halo in Studio's frames (sRGB of the instance colour times neon, clipped); a soft
+        // puff of dust or smoke is its own colour lightly shaded from above. A transparent Neon part (a fading star)
+        // covers 1 - transparency of what is behind, a soft puff less towards its outline.
         const basic = new THREE.MeshBasicNodeMaterial();
-        basic.name = 'Neon';
+        basic.name = `${mat.userData.neon ? 'Neon' : p0.material}${soft ? '/soft' : ''}`;
         const im = new THREE.InstancedMesh(geo, basic, list.length);
         this.fill(im, list, mtx, col, arr);
         type V3n = ReturnType<typeof vec3>;
-        const ic = instancedBufferAttribute(im.instanceColor!) as unknown as V3n;
-        const lit = clamp((sRGBTransferOETF(ic) as unknown as V3n).mul(this.tune.neon), float(0), float(1)) as unknown as V3n;
-        basic.mrtNode = mrt({ output: vec4(0, 0, 0, 1), unlit: vec4(0), final: vec4(lit, 1) });
+        const ic = sRGBTransferOETF(instancedBufferAttribute(im.instanceColor!) as unknown as V3n) as unknown as V3n;
+        const lit = (mat.userData.neon ? clamp(ic.mul(this.tune.neon), float(0), float(1)) : ic.mul(normalWorld.y.max(0).mul(0.18).add(0.82))) as unknown as V3n;
+        if (tb > 0 || soft) {
+          basic.transparent = true;
+          basic.depthWrite = false;
+          basic.userData.finalMode = 'over';
+          const cover = soft ? softCover(1 - tb) : float(1 - tb);
+          // zero cover keeps 'output' behind; 'final' takes the colour over what it holds (sky, Neon, other puffs)
+          basic.mrtNode = mrt({ output: vec4(0), unlit: vec4(0), final: vec4(lit, cover) });
+        } else basic.mrtNode = mrt({ output: vec4(0, 0, 0, 1), unlit: vec4(0), final: vec4(lit, 1) });
         into.add(im);
         continue;
       }
@@ -569,11 +585,11 @@ export class World {
     const transient = new THREE.Group();
     transient.userData.transient = true;
     // one group per prop and per effect, tagged for the ID buffer
-    const add = async (key: string, parts: PartRecord[]) => {
+    const add = async (key: string, parts: PartRecord[], style?: 'soft') => {
       if (!parts.length) return;
       const g = new THREE.Group();
       g.userData.idKey = key;
-      for (const x of await this.addParts(parts, g)) gaps.add(x);
+      for (const x of await this.addParts(parts, g, style)) gaps.add(x);
       transient.add(g);
     };
     for (const p of s.props) {
@@ -588,7 +604,9 @@ export class World {
         return { ...q, cf: mulCF(p.cf, lc), size: [q.size[0] * k, q.size[1] * k, q.size[2] * k], ...(q.mesh ? { mesh: { ...q.mesh, scale: [q.mesh.scale[0] * k, q.mesh.scale[1] * k, q.mesh.scale[2] * k], offset: [q.mesh.offset[0] * k, q.mesh.offset[1] * k, q.mesh.offset[2] * k] } } : {}) } as PartRecord;
       }));
     }
-    for (const f of s.fx) if (f.instances) await add(`fx:${f.id}`, f.instances);
+    // the core gives the particles (the gates measure them); dust, smoke and fire are drawn as soft puffs, the rest
+    // (stars, rays, money, the baked parts of a Studio recording) as the parts they are
+    for (const f of s.fx) if (f.instances) await add(`fx:${f.id}`, f.instances, f.kind === 'smoke' || f.kind === 'fire' ? 'soft' : undefined);
     this.dynamicGroup.add(transient);
     this.applyLight(s);
     if (this.skyPending) await this.skyPending;
@@ -786,6 +804,7 @@ export class World {
     if (this.tune.debug === 'skymask') { this.scene.background = null; this.renderer.setClearColor(0x000000, 0); this.scene.fog = null; }
     const t0 = performance.now();
     this.nextNodeFrame();
+    this.finalModes();
     this.renderer.setRenderTarget(this.target);
     this.pipeline.render();
     this.renderer.setRenderTarget(null);
@@ -793,6 +812,25 @@ export class World {
     const gpuMs = performance.now() - t0;
     if (this.preview && this.frameGaps.length) markPreview(data, this.width, this.height, this.frameGaps.length);
     return { pixels: data, width: this.width, height: this.height, gpuMs, missing: [...this.frameGaps] };
+  }
+
+  /** Every transparent material that is not an effect clears 'final' where it is drawn, as before effects blended into
+   *  it: glass in front of the sky shows the glass, not the sky. Its colour blends into 'output' as usual; only the
+   *  alpha of 'output' (read by the sky mask alone, which keeps the old way) is not kept. */
+  private finalModes(): void {
+    if (this.tune.debug === 'skymask') return;
+    this.scene.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+      if (!m || Array.isArray(m) || !m.transparent || m.userData.finalMode) return;
+      const nm = m as THREE.NodeMaterial;
+      nm.userData.finalMode = 'erase';
+      nm.blending = THREE.CustomBlending;
+      nm.blendSrc = THREE.SrcAlphaFactor; nm.blendDst = THREE.OneMinusSrcAlphaFactor;
+      nm.blendSrcAlpha = THREE.ZeroFactor; nm.blendDstAlpha = THREE.ZeroFactor;
+      const clear = mrt({ final: vec4(0, 0, 0, 1) });
+      nm.mrtNode = nm.mrtNode ? nm.mrtNode.merge(clear) : clear;
+      nm.needsUpdate = true;
+    });
   }
 
   private idTarget: THREE.RenderTarget | null = null;
