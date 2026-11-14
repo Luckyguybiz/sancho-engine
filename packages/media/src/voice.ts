@@ -155,6 +155,50 @@ export async function generateTakes(provider: VoiceProvider, r: GenerateRequest)
   return { findings, generated: todo, cached, chars };
 }
 
+// ---------------------------------------------------------------- the plan from the locked script (voice_prepare.py)
+
+export interface DeliveryTag { before: string; tag: string }
+export interface PreparedVoice { sha256: string; lines: Record<number, string>; texts: Record<number, string>; plan: VoicePlan }
+
+/**
+ * The voice plan from an approved script-locked-v*.md (port of pipeline/tools/voice_prepare.py): the file must have the
+ * sha256 recorded next to it; its numbered lines are the words, never changed; one-word delivery tags go in square
+ * brackets before an exact word; blocks by meaning: whole sentences, 14 to 28 words, at most 6 lines.
+ */
+export function prepareVoice(locked: Uint8Array, wantSha256: string, base: Partial<VoicePlan> = {}, tags: Record<string, DeliveryTag> = {}): PreparedVoice {
+  const sha = crypto.createHash('sha256').update(locked).digest('hex');
+  if (sha !== wantSha256.trim().split(/\s+/)[0]) throw new Error(`сценарий: sha256 ${sha.slice(0, 12)} не совпадает с утверждённым ${wantSha256.slice(0, 12)} (3.1)`);
+  const lines: Record<number, string> = {};
+  for (const l of Buffer.from(locked).toString('utf8').split(/\r?\n/)) { const m = /^(\d+)\.\s+(.+)$/.exec(l.trim()); if (m) lines[Number(m[1])] = m[2].trim(); }
+  const ids = Object.keys(lines).map(Number).sort((a, b) => a - b);
+  if (!ids.length || ids.some((v, i) => v !== i + 1)) throw new Error('сценарий: строки должны идти по номерам с 1 подряд');
+  const texts: Record<number, string> = { ...lines };
+  for (const [k, t] of Object.entries(tags)) {
+    const n = Number(k);
+    if (!/^\[[a-z ]+\]$/.test(t.tag) || t.tag.includes(' ')) throw new Error(`тег подачи «${t.tag}»: одно слово в квадратных скобках`);
+    const words = (texts[n] ?? '').split(' ');
+    const i = words.indexOf(t.before);
+    if (i < 0) throw new Error(`тег подачи строки ${n}: нет слова «${t.before}»`);
+    words.splice(i, 0, t.tag);
+    texts[n] = words.join(' ');
+  }
+  const strip = (x: string) => x.replace(/\s*\[[^\]]*\]\s*/g, ' ').trim();
+  for (const i of ids) if (strip(texts[i]) !== lines[i]) throw new Error(`тег подачи изменил текст строки ${i}`);
+  const p = voicePlan({ ...base, blocks: {} });
+  const letters = [...Array.from({ length: 26 }, (_, i) => String.fromCharCode(65 + i)), ...Array.from({ length: 19 }, (_, i) => `Z${i + 1}`)];
+  const blocks: VoicePlan['blocks'] = {};
+  let run: number[] = [], words = 0;
+  const flush = () => { blocks[letters[Object.keys(blocks).length]] = { lines: run, tag: p.narrator_tag }; run = []; words = 0; };
+  for (const i of ids) {
+    run.push(i);
+    words += lines[i].split(/\s+/).filter(Boolean).length;
+    const end = /[.!?]$/.test(lines[i].replace(/"+$/, ''));
+    if ((end && words >= 14) || run.length === 6 || words >= 28) flush();
+  }
+  if (run.length) flush();
+  return { sha256: sha, lines, texts, plan: { ...p, blocks, speakers: {}, pauses: {}, tail: 0.8 } };
+}
+
 // ---------------------------------------------------------------- assembly (asm.py, b2.py, voice.py build_en)
 
 const FR = Math.round(0.005 * SR); // 5 ms envelope frames

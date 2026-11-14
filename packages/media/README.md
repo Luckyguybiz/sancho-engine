@@ -8,7 +8,7 @@
 | `finish/captions/make_captions.py` | `captions.ts` (`writeCaptions`, свой растр `font.ts`, `raster.ts`) |
 | `finish/audio/master.py`, `deep.py` | `mix.ts` (`master`), `balance.ts`, `loudness.ts`, `limiter.ts`, `music.ts`, `sfx.ts`, `catalog.ts` |
 | `finish/voice-pace/pace.py`, `measure.py` | `pace.ts` (`pace`, `pauseStats`, ворота 3.2 `pauseGates`) |
-| `pipeline/stages/voice` (`voice.py`, `asm.py`, `b2.py`) | `voice.ts` (`VoiceProvider`, `ElevenLabs`, `StubVoice`, `generateTakes`, `assembleVoice`) |
+| `pipeline/stages/voice` (`voice.py`, `asm.py`, `b2.py`), `pipeline/tools/voice_prepare.py` | `voice.ts` (`prepareVoice`, `VoiceProvider`, `ElevenLabs`, `StubVoice`, `generateTakes`, `assembleVoice`) |
 | `gates/tools/asr_words.py` (faster-whisper) | `asr.ts` (`recognize` через whisper.cpp) |
 | `refkit/refkit.py`, `shots/camjumps.py`, `shots.py accept` | `refkit.ts` (`analyzeVideo`, `camJumps`, `accept`, `acceptMarkdown`) |
 | `shots/sheet.py` | `sheet.ts` (`contactSheet`, `sampleClip`) |

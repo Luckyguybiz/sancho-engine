@@ -2,7 +2,7 @@
 // and words from takes, pauses like the references and gate 3.2, whisper.cpp output to words.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assembleVoice, assertSpeed, ElevenLabs, generateTakes, StubVoice, takeKey, voicePlan, CHANNEL_VOICE, PLAN_DEFAULTS, type VoicePlan, type Take } from '../src/voice.ts';
+import { assembleVoice, assertSpeed, ElevenLabs, generateTakes, StubVoice, takeKey, voicePlan, prepareVoice, CHANNEL_VOICE, PLAN_DEFAULTS, type VoicePlan, type Take } from '../src/voice.ts';
 import { VOICE_RULES } from '@sancho/gates';
 import { pace, pauseGates, pauseStats, classify } from '../src/pace.ts';
 import fs from 'node:fs';
@@ -27,6 +27,20 @@ test('C1: one voice config: the channel voice is the rules gate 3.1 checks, a pl
   const p = voicePlan({ blocks: {} });
   assert.deepEqual(p.settings, { stability: VOICE_RULES.stability, similarity_boost: VOICE_RULES.similarity, speed: 1 });
   assert.equal(voicePlan({ blocks: {}, settings: { stability: 0.38, similarity_boost: 0.75, speed: 1 } }).settings.stability, 0.38);
+});
+
+test('voice plan from the locked script: sha256 checked, tags only in brackets before an exact word, blocks of whole sentences', async () => {
+  const crypto = await import('node:crypto');
+  const md = Buffer.from(['# script', '1. Mom yelled at the bus.', '2. Then she shrank, fast, into a tiny version of herself.', '3. Nobody heard her.', '4. Help.', '5. The end of it all came quickly for everyone.'].join('\n'));
+  const sha = crypto.createHash('sha256').update(md).digest('hex');
+  assert.throws(() => prepareVoice(md, 'f'.repeat(64)), /sha256/);
+  const r = prepareVoice(md, `${sha}  script-locked-v1.md`, {}, { 4: { before: 'Help.', tag: '[whispers]' } });
+  assert.equal(r.texts[4], '[whispers] Help.');
+  assert.equal(r.lines[4], 'Help.');
+  assert.deepEqual(Object.values(r.plan.blocks).map((b) => b.lines), [[1, 2], [3, 4, 5]]); // 16 words end a block on a full stop
+  assert.equal(r.plan.settings.speed, 1);
+  assert.throws(() => prepareVoice(md, sha, {}, { 4: { before: 'Nope', tag: '[whispers]' } }), /нет слова/);
+  assert.throws(() => prepareVoice(md, sha, {}, { 4: { before: 'Help.', tag: '[very quiet]' } }), /одно слово/);
 });
 
 test('the take key is the old voice.py block_key (granny-loud block A is raw/en-A-ah6dcfeb63)', () => {
