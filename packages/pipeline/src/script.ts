@@ -9,7 +9,8 @@ import type { GateFinding, Word } from '@sancho/schema';
 import { autoplan, estimateWords, importShots, resolveEpisode, wordsFromVoiceMap, type Rules, type ScriptJson, type ZoneInfo, type EvalContext, type VoiceMap } from '@sancho/core';
 import { scriptGates, voiceGates, similarityGates, VOICE_RULES, type Catalogs, type RefTranscript } from '@sancho/gates';
 import { loadConfig, loadPoses, loadRigs, loadWhProps, type Loaded } from './load.ts';
-import { loadAudioCatalog } from './gates.ts';
+import { loadAudioCatalog, loadWorldFor } from './gates.ts';
+import { solveStaging } from './staging.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const readJson = <T>(p: string): T => JSON.parse(fs.readFileSync(p, 'utf8')) as T;
@@ -47,7 +48,8 @@ export function loadScriptEpisode(id: string, cfg = loadConfig()): ScriptLoaded 
   const F = rules.frame;
   const ctx: EvalContext = { episode, resolved, poses: loadPoses(root), rigs: loadRigs(), whProps: loadWhProps(),
     frame: { top: F.safe.top, right: F.safe.right, left: F.safe.left, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min } };
-  return { ctx, planPath, plan, words, rules, root, script, scriptPath, outDir, estimated };
+  const staging = solveStaging(ctx, loadWorldFor());
+  return { ctx, planPath, plan, words, rules, root, script, scriptPath, outDir, estimated, staging };
 }
 
 /** what the warehouse has, for the script gate 2.7 (library/warehouse/catalog.json, the engine's poses, the audio catalog) */

@@ -326,7 +326,18 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
     const origin = mul(cf(sat[0], 0, sat[2]), angles(0, rad(sat[3] ?? 0), 0));
     const p = point(origin, [place[0], 0, place[1]]);
     const placeCF = chain(cf(p[0], y + lift, p[2]), angles(0, rad(yaw), 0), angles(rad(tip), 0, 0));
-    const body = applyPose(rig, pose, placeCF);
+    let body = applyPose(rig, pose, placeCF);
+    if (!ctx.compat) {
+      // the body never goes under the floor: a sit or a kneel lowers the hips before the legs have turned, a fall turns the
+      // body around the hips (ShotRig let the feet sink 0.4 studs into the shop floor as Dad sat down, gate 4.6)
+      const groundY = (sat[1] ?? 0) + (place[3] ?? 0);
+      let low = Infinity;
+      for (const [pn, c] of Object.entries(body.parts)) {
+        const half: Vec3 = pn === 'Head' ? [rig.headSize[0] / 2, rig.headSize[1] / 2, rig.headSize[2] / 2] : pn === 'Torso' ? [rig.k, rig.k, rig.k / 2] : [rig.k / 2, rig.k, rig.k / 2];
+        low = Math.min(low, c[1] - Math.abs(c[6]) * half[0] - Math.abs(c[7]) * half[1] - Math.abs(c[8]) * half[2]);
+      }
+      if (low < groundY - 0.02 * rig.k) body = applyPose(rig, pose, mul(cf(0, groundY - low, 0), placeCF));
+    }
     bodies[name] = body; placed[name] = placeCF; tagText[name] = tag ?? null; faces[name] = face;
     facing[name] = chain(cf(p[0], y + lift, p[2]), angles(0, rad(yaw), 0)); // without the tip: where the actor faces on the ground
     actors.push({ id: name, character: c.role ?? name, outfit: String(c.outfit ?? 1), root: body.torso, scale: c.scale ?? 1, joints: body.joints,

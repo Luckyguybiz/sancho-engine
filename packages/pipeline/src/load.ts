@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url';
 import type { Word } from '@sancho/schema';
 import { importShots, resolveEpisode, wordsFromVoiceMap, type Rules, type ShotsJson, type PoseLibrary, type RigMetrics, type EvalContext, type VoiceMap, type WarehouseProp } from '@sancho/core';
 
+import { solveStaging, type StagingMove } from './staging.ts';
+import { loadWorldFor } from './gates.ts';
+
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
 export interface Config { projectRoot: string; productionDir: string; libraryDir: string; referenceVideo: string; appPort: number; studio?: { url: string; tokenFile: string } }
@@ -20,7 +23,7 @@ export function loadConfig(): Config {
 
 const readJson = <T>(p: string): T => JSON.parse(fs.readFileSync(p, 'utf8')) as T;
 
-export interface Loaded { ctx: EvalContext; planPath: string; plan: ShotsJson; words: Word[]; rules: Rules; root: string }
+export interface Loaded { ctx: EvalContext; planPath: string; plan: ShotsJson; words: Word[]; rules: Rules; root: string; staging?: StagingMove[] }
 
 /** id: "<episode>/<plan stem>" (production/<episode>/shots/<stem>.json) or a path to a SHOTS file */
 export function planPathOf(id: string, cfg = loadConfig()): string {
@@ -47,7 +50,7 @@ export function loadWhProps(): Record<string, WarehouseProp> {
   return readJson<{ props: Record<string, WarehouseProp> }>(path.join(REPO, 'packages/backends/studio/data/props-hub-v003.json')).props;
 }
 
-export function loadEpisode(id: string, cfg = loadConfig()): Loaded {
+export function loadEpisode(id: string, cfg = loadConfig(), o: { solve?: boolean } = {}): Loaded {
   const root = cfg.projectRoot;
   const planPath = planPathOf(id, cfg);
   const plan = readJson<ShotsJson>(planPath);
@@ -60,7 +63,9 @@ export function loadEpisode(id: string, cfg = loadConfig()): Loaded {
   const F = rules.frame;
   const ctx: EvalContext = { episode, resolved, poses: loadPoses(root), rigs: loadRigs(), whProps: loadWhProps(),
     frame: { top: F.safe.top, right: F.safe.right, left: F.safe.left, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min } };
-  return { ctx, planPath, plan, words, rules, root };
+  // 4.6: the staging solver moves actors out of walls, furniture and each other before anything is baked or gated
+  const staging = o.solve === false ? undefined : solveStaging(ctx, loadWorldFor());
+  return { ctx, planPath, plan, words, rules, root, staging };
 }
 
 export interface FaceRef { key: string; id: number; kind: string }

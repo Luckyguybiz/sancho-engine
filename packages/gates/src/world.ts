@@ -157,6 +157,17 @@ export function actorBoxes(a: ActorState, r: ScaledRig): { part: string; cf: CFr
   return Object.entries(sizes).filter(([p]) => a.parts?.[p as 'Torso']).map(([part, size]) => ({ part, cf: a.parts![part as 'Torso'] as CFrame, size }));
 }
 
+/** a sitting or kneeling actor (thighs far from upright) rests on what is under its hips: parts below this level are its
+ *  seat, not something it passes through; null when the actor stands */
+export function seatLevel(a: ActorState, k: number): number | null {
+  const legs = (['Right Leg', 'Left Leg'] as const).map((p) => a.parts?.[p]).filter(Boolean) as CFrame[];
+  const torso = a.parts?.Torso as CFrame | undefined;
+  if (!legs.length || !torso) return null;
+  const upright = legs.reduce((m, c) => m + Math.abs(c[7]), 0) / legs.length; // the leg's own up axis against the world up
+  if (upright > 0.6) return null;
+  return torso[1] - Math.abs(torso[7]) * k + 0.15 * k; // the bottom of the torso (2k tall) plus a little
+}
+
 // ---------------------------------------------------------------- rules and measures
 
 export interface WorldRules {
@@ -227,13 +238,13 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
   const pass: WorldMeasure['pass'] = [];
   for (const a of vis) {
     const k = rig[a.id].k;
-    const feet = Math.min(...boxes[a.id].filter((b) => b.part.endsWith('Leg')).map((b) => aabbOf(b.cf, b.size)[0][1]));
+    const feet = Math.max(Math.min(...boxes[a.id].filter((b) => b.part.endsWith('Leg')).map((b) => aabbOf(b.cf, b.size)[0][1])) + R.floor_gap * k, seatLevel(a, k) ?? -Infinity);
     let worst: WorldMeasure['pass'][number] | null = null;
     for (const b of boxes[a.id]) {
       const [lo, hi] = aabbOf(b.cf, b.size);
       for (const i of queryBox(w, lo, hi)) {
         const p = w.parts[i];
-        if (p.kind !== 'block' || !p.collide || p.tr >= 0.5 || p.hi[1] <= feet + R.floor_gap * k) continue;
+        if (p.kind !== 'block' || !p.collide || p.tr >= 0.5 || p.hi[1] <= feet) continue; // the floor, a curb, or the seat
         const depth = boxPenetration(b.cf, b.size, p.cf, p.size);
         if (depth > R.pass_depth * k && (!worst || depth > worst.depth)) worst = { who: a.id, part: b.part, into: p.name, depth: +depth.toFixed(2) };
       }
