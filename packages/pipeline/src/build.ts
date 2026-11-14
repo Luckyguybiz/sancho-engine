@@ -141,9 +141,11 @@ export function finishInput(L: Loaded, r: FrameRange, picture: string, root: str
     sfxCues: cues ? readCues(JSON.parse(fs.readFileSync(cues, 'utf8'))) : undefined,
     catalog: path.join(root, 'library/audio/sources-catalog.json'),
     font: path.join(root, 'library/fonts/Montserrat-Black.ttf'),
-    // the LUT the episode names (asset library or episode settings), else none: never a path of one machine
+    // the LUT the episode names (asset library or episode settings), else none: never a path of one machine. The own
+    // render without a LUT and without sharpening sits in the Gneef corridor (media, 14 Nov: saturation 60.1 and contrast
+    // 22.8 against 55.3 and 19.8, sharpness 83.8 against 89.8; gneef-look.cube, studio.cube and unsharp leave it)
     lut: rel(ep.lut),
-    sharpen: 'engine',
+    sharpen: 'none',
     flashes: L.ctx.resolved.shots.filter((s) => s._flash && s.t0 * r.fps >= r.from && s.t0 * r.fps < r.to).map((s) => +(s.t0 - r.from / r.fps).toFixed(4)),
     // slow for every final; a draft of some shots is a look, the faster preset is enough
     x264Preset: o.draft ? 'medium' : 'slow',
