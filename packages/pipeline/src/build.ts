@@ -16,7 +16,7 @@ import { captionGates, cameraPath, pathGates, pathRefFor, pictureMotion, sceneMo
 import { finish, finishKey, mediaTools, readCues, recognize, accept, probe, type FinishInput, type AcceptResult } from '@sancho/media';
 import type { GateFinding } from '@sancho/schema';
 import type { ShotRange } from '@sancho/backend-own/video';
-import { requireLibrary } from '@sancho/assets/library-dir';
+import { requireLibrary, libraryDir } from '@sancho/assets/library-dir';
 import { heavySlot } from '@sancho/platform';
 import { loadConfig, loadEpisode, type Loaded } from './load.ts';
 import { loadScriptEpisode, scriptStageGates, parseScriptId, type ScriptLoaded } from './script.ts';
@@ -127,8 +127,11 @@ export function episodeLook(L: Loaded): string | null {
   const S = L as Partial<ScriptLoaded>;
   const look = (S.script as { look?: { lut?: string; sha256?: string } } | undefined)?.look;
   if (!look?.lut || !S.scriptPath) return null;
-  const f = path.resolve(path.dirname(S.scriptPath), look.lut);
-  if (!fs.existsSync(f)) throw new Error(`вид эпизода: нет ${f}`);
+  // the episode folder first; the installed program without it finds the look in the asset library (luts/, render 8579bf6)
+  const inEpisode = path.resolve(path.dirname(S.scriptPath), look.lut);
+  const inLibrary = path.join(libraryDir(), 'luts', path.basename(look.lut));
+  const f = [inEpisode, inLibrary].find((p) => fs.existsSync(p));
+  if (!f) throw new Error(`вид эпизода: нет ни ${inEpisode}, ни ${inLibrary} в библиотеке ассетов`);
   if (look.sha256 && fileSha256(f) !== look.sha256) throw new Error(`вид эпизода: сумма ${path.basename(f)} не совпадает с ${look.sha256.slice(0, 12)} из script.json`);
   return f;
 }
