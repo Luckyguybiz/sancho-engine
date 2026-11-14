@@ -88,4 +88,44 @@
 
 | № | Статус | Защита | Тест |
 |---|---|---|---|
-| (заполняется сессиями sancho-engine-app и sancho-engine-render) | | | |
+| (строки render: сессия sancho-engine-render) | | | |
+| A1 | частично | в ядре нет слоя покачивания (`core/evaluate.ts`); ворота 2.1 на действие каждой фразы (`gates/script.ts`); ворот 4.3 нет | `gates/test/script.test.ts` |
+| A2 | есть | ворота 2.2 сценария; проверка хука в resolve (каждый план первых 3 с); правило автоплана: шаг на ключевом слове и пролёт камеры в хуке | `gates/test/script.test.ts`, `core/test/resolve.test.ts` |
+| A3 | частично | лица только по таблице эмоций и лицам склада (`pipeline/load.ts` loadFaces, `gates/assets.ts` 4.2); насколько лицо гипертрофировано, не проверяется | `gates/test/assets.test.ts` |
+| A4 | есть (core, bake, player) | `core` rigMetricsOf: ошибка 4.2 вместо наряда 1, вариант наследует наряд; `bake.ts` неизвестная форма это ошибка; `player.luau` останавливается, если лицо не загрузилось; рендер своей части ведёт render | `tests/regressions/no-silent-substitutes.test.ts` |
+| A6 | есть | ворота 5.2 и 5.3 (`gates/frame.ts`), предел крупности в автокадре | `gates/test/frame.test.ts` |
+| A7 | есть | автокадр по всему пути камеры по вертикали и горизонтали с ценником (`core/evaluate.ts`), ворота 5.1 и 5.5 | `pipeline/test/staging.test.ts` (план «Цены» без 5.1 и 5.5) |
+| A8 | частично | ворота 5.5 на пустой текст и «Label» (`gates/frame.ts`); текст надписи задаётся в состоянии кадра | отдельного теста нет |
+| A9 | есть | ворота 5.6 (`gates/world.ts`: доля стен, предметов и неба, второй герой) и 5.2; ракурс по направлению героя на земле; подбор ракурса | `pipeline/test/staging.test.ts`, `gates/test/world.test.ts` |
+| A10 | есть | ворота 4.5 (`gates/world.ts`); гигант снимается снизу (автоплан, подбор ракурса) | `gates/test/world.test.ts`, `core/test/autoplan.test.ts` |
+| A11 | есть | решатель расстановки (`pipeline/staging.ts`), тело не ниже пола и опора сидящего (`core`), ворота 4.6 и 5.7 по геометрии зоны | `pipeline/test/staging.test.ts`, `gates/test/world.test.ts` |
+| A13 | есть | ворота 5.4: лицо закрыто, доля перекрытия (`gates/world.ts`, `frame.ts`); решатель не ставит соседа перед героем | `gates/test/world.test.ts` |
+| A14 | есть | ворота 5.4 (поворот до 35°); чит лица к камере до 30° в ядре | `pipeline/test/staging.test.ts` (план «Цены» без 5.4) |
+| A15 | частично | ворота 2.3 (зоны) и 5.3 (установочный до 1 с от 12%) | `gates/test/script.test.ts`, `gates/test/frame.test.ts` |
+| B1 | есть | `pipeline/build.ts`: потерянные кадры пишутся в список, дозапись только их планов и вклейка, выпуск только с полным комплектом | `backends/studio/test/repair.test.ts`, `tests/regressions/release-needs-gates.test.ts` |
+| B3 | частично | `push_bake.py` отказывает, если в открытой сцене нет `sancho-render`; проверки порта, номера процесса и хеша сцены нет | нет |
+| B4 | частично | ворота кадра сверены со Studio на 319 пробах «Цены»; метрики движения на эталонных роликах не сверены | `gates/test/frame.test.ts` |
+| B5 | нет | коридоры целей в новом движке не заведены (были в `accept` старого) | нет |
+| B7 | есть | ворота 6.2 (`gates/motion.ts`): рывки на словах, дрожание, замирание, перескок по тазу; ноги и высота тела по S-кривой | `gates/test/motion.test.ts` |
+| C1 | есть | ворота 3.1 (`gates/voice.ts`): текст только из `script-locked-v*.md` со сверкой sha256, id голоса, настройки | `gates/test/voice.test.ts` |
+| C2 | частично | ворота 3.1 требуют скорость 1,0; генерация идёт инструментом `tools/pipeline/stages/voice` | `gates/test/voice.test.ts` |
+| C3 | есть | ворота 3.3 (`gates/script.ts` planAudioGates); музыка по умолчанию наша (`master.py`) | `gates/test/script.test.ts` |
+| C4 | частично | паузы режет `tools/finish/voice-pace`; ворот 3.2 в новом движке нет | нет |
+| C5 | есть | ворота 3.6 (`gates/captions.ts`) обязательным этапом сборки по распознаванию готового файла | `gates/test/captions.test.ts`, `tests/regressions/release-needs-gates.test.ts` |
+| C6 | есть | ворота 3.7 (`pipeline/media.ts`) в этапе финиша и в воротах выпуска | `tests/regressions/release-needs-gates.test.ts` |
+| D1 | есть | ворота сценария 2.1-2.3 (`gates/script.ts`) в `sancho script` до озвучки | `gates/test/script.test.ts` |
+| D2 | есть | ворота 2.5 (`gates/voice.ts`) против 27 расшифровок референсов (`gates/tools/ref_transcripts.py`) | `gates/test/voice.test.ts` |
+| D3 | нет | ворот 1.3 по `targets.json` в новом движке нет (длина проверяется вторым контуром старого приложения) | нет |
+| D4 | есть | ворота 2.7: зоны, роли, позы, предметы, эффекты и метки зон из каталога склада; метки всех 13 зон совпадают с каталогом | `gates/test/script.test.ts`, `gates/test/assets.test.ts` |
+| E1 | частично | тяжёлое через очередь `workspace.py run-heavy` (один слот, запас диска); своего управляющего ресурсами нет | нет |
+| E2 | частично | этапы через временный файл, проверку и манифест (`pipeline/stage.ts`); журнала заданий и `sancho resume` нет | `tests/regressions/stage-atomic.test.ts` |
+| E3 | частично | захват удаляется после проверенного кодирования; предела кэша и проверки диска внутри сборки нет | нет |
+| E4 | частично | `sancho build` от сценария до файла одной командой; озвучка пока отдельной командой | нет |
+| E5 | частично | свой экземпляр по файлу состояния и имени сцены; открыть и закрыть сам бэкенд не умеет | нет |
+| E6 | нет | замечания в новом приложении ещё не перенесены | нет |
+| E7 | частично | выпуск не затирается (номер версии, копия сверяется по sha256), имена этапов по ключу содержимого | `tests/regressions/stage-atomic.test.ts` |
+| E9 | частично | у финала и у отчёта ворот sha256 финала; пакета выкладки в новом движке нет | `tests/regressions/release-needs-gates.test.ts` |
+| E12 | нет | `sancho doctor` ещё нет | нет |
+| E13 | есть | отчёт ворот несёт sha256 финала; ключи кэша по содержимому входов и исходников | `tests/regressions/stage-atomic.test.ts` |
+
+Строки sancho-engine-app сверены 14 ноября 2026 по коммиту 0dfc48c.
