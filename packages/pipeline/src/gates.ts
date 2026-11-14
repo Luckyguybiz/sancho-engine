@@ -6,7 +6,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import type { GateFinding } from '@sancho/schema';
 import { evaluate, shotLabel, PROP_KINDS, FX_TYPES } from '@sancho/core';
-import { measure, judge, sampleTimes, loadWorld, worldMeasure, judgeWorld, phraseCastFindings, motionGates, assetGates, planAudioGates, type FrameRules, type World, type AssetLibrary, type MotionStats } from '@sancho/gates';
+import { measure, judge, sampleTimes, loadWorld, worldMeasure, judgeWorld, phraseCastFindings, classOf, varietyFindings, motionGates, assetGates, planAudioGates, type FrameRules, type World, type AssetLibrary, type MotionStats } from '@sancho/gates';
 import { loadWarehouseFaces, type Loaded } from './load.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -75,6 +75,14 @@ export function runGates(L: Loaded, o: { place?: string } = {}): GateReport {
       }
       findings.push(...phraseCastFindings(ms, s, ep.cast));
     }
+  }
+  // 5.3 variety: the class of every shot on its middle frame (size, people in the picture, angle)
+  if (world && !assetErr) {
+    const classes = ctx.resolved.shots.map((s) => {
+      const st = evaluate(ctx, (s.t0 + s.t1) / 2);
+      return classOf(st, measure(st, s, ctx.rigs, ep.cast), worldMeasure(st, s, world, ctx.rigs, ep.cast).seen ?? []);
+    });
+    findings.push(...varietyFindings(classes));
   }
   const motion = motionGates(ctx);
   findings.push(...motion.findings);
