@@ -1,0 +1,16 @@
+{
+  "name": "@sancho/desktop",
+  "productName": "Sancho Engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The installable program: Electron shell, hidden render windows, bundled ffmpeg and whisper.cpp, key store, working folder, self-test, installers",
+  "main": "src/main.ts",
+  "exports": { "./*": "./src/*.ts" },
+  "dependencies": {
+    "@sancho/assets": "0.1.0",
+    "@sancho/platform": "0.1.0",
+    "@sancho/render": "0.1.0",
+    "@sancho/schema": "0.1.0"
+  }
+}

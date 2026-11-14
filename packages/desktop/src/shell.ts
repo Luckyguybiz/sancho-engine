@@ -1,0 +1,151 @@
+// Main process of the program. Sets the Chromium switches (WebGPU on Metal or Direct3D 12, sRGB, no throttling of
+// hidden pages), registers the hidden-window render host, serves the interface and the API over sancho://app/ (no
+// port), opens the main window. With --selftest it opens no window: runs the self-test, writes the report, prints it
+// and exits with 0 (passed) or 1.
+//
+//   Sancho Engine [--selftest] [--workspace DIR] [--config-dir DIR] [--no-golden] [--write-reference] [--show-pages]
+
+import { app, BrowserWindow, dialog, protocol, safeStorage, shell } from 'electron';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  configDir, currentOs, encryptedFileStore, gpuSwitches, hasProgram, keychainStore, locate, loadSettings, logsDir, writeFileAtomic,
+  type Cipher, type SecretStore,
+} from '@sancho/platform';
+import { setRenderHost } from '@sancho/render/node/host';
+import { appHandler, selftestNow, type ShellBridge } from './api.ts';
+import { PAGE_SWITCHES, windowHost } from './pages.ts';
+import { reportText, writeReport } from './report.ts';
+import { runSelftest } from './selftest.ts';
+
+const argv = process.argv;
+const flag = (f: string) => argv.includes(f);
+const value = (f: string) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : undefined; };
+
+const selftestMode = flag('--selftest');
+if (value('--config-dir')) process.env.SANCHO_CONFIG_DIR = path.resolve(value('--config-dir')!);
+
+app.setName('Sancho Engine');
+// Chromium's own profile (caches, GPU shader cache) lives with our settings; a self-test run gets a throwaway one so it
+// can run beside an open program
+const chromiumDir = selftestMode ? fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-shell-selftest-')) : path.join(configDir(), 'chromium');
+app.setPath('userData', chromiumDir);
+app.setPath('sessionData', chromiumDir);
+for (const [k, v] of [...gpuSwitches(currentOs(), { developer: true }), ...PAGE_SWITCHES]) app.commandLine.appendSwitch(k, v);
+
+protocol.registerSchemesAsPrivileged([{ scheme: 'sancho', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: false } }]);
+
+// render (encode.ts) still finds ffmpeg through SANCHO_FFMPEG until it moves to @sancho/platform: point it at the bundle
+for (const [p, env] of [['ffmpeg', 'SANCHO_FFMPEG'], ['ffprobe', 'SANCHO_FFPROBE']] as const) {
+  if (!process.env[env] && hasProgram(p)) process.env[env] = locate(p).path;
+}
+
+let mainWindow: BrowserWindow | null = null;
+
+const safeStorageCipher: Cipher = {
+  name: currentOs() === 'win' ? 'DPAPI Windows (safeStorage)' : 'safeStorage',
+  available: () => safeStorage.isEncryptionAvailable(),
+  encrypt: (s) => safeStorage.encryptString(s),
+  decrypt: (b) => safeStorage.decryptString(b),
+};
+
+let store: SecretStore | null = null;
+function secrets(): { store: SecretStore | null; problem?: string } {
+  try {
+    store ??= currentOs() === 'mac' ? keychainStore() : encryptedFileStore(path.join(configDir(), 'secrets.json'), safeStorageCipher);
+    if (store.kind === 'encrypted-file' && !safeStorage.isEncryptionAvailable()) return { store: null, problem: 'шифрование системы недоступно (safeStorage)' };
+    return { store };
+  } catch (e) {
+    return { store: null, problem: (e as Error).message };
+  }
+}
+
+const open = (o: Electron.OpenDialogOptions) => (mainWindow ? dialog.showOpenDialog(mainWindow, o) : dialog.showOpenDialog(o));
+
+const bridge: ShellBridge = {
+  async pickFolder(o) {
+    const r = await open({ title: o.title, defaultPath: o.defaultPath, properties: ['openDirectory', ...(o.create ? ['createDirectory' as const] : [])] });
+    return r.canceled ? null : r.filePaths[0] ?? null;
+  },
+  async pickFile(o) {
+    const r = await open({ title: o.title, defaultPath: o.defaultPath, filters: o.filters, properties: ['openFile'] });
+    return r.canceled ? null : r.filePaths[0] ?? null;
+  },
+  async openPath(p) {
+    const err = await shell.openPath(p);
+    if (err) throw new Error(err);
+  },
+  secrets,
+};
+
+function logError(where: string, e: unknown): void {
+  const line = `${new Date().toISOString()} ${where}: ${(e as Error)?.stack ?? String(e)}\n`;
+  try { fs.mkdirSync(logsDir(), { recursive: true }); fs.appendFileSync(path.join(logsDir(), 'shell.log'), line); } catch { /* no log folder */ }
+  console.error(line);
+}
+process.on('uncaughtException', (e) => logError('uncaughtException', e));
+process.on('unhandledRejection', (e) => logError('unhandledRejection', e));
+
+function createMainWindow(): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 1280, height: 860, minWidth: 900, minHeight: 600, show: false, title: 'Sancho Engine', backgroundColor: '#14161a',
+    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\//.test(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('sancho://app/')) e.preventDefault(); });
+  win.once('ready-to-show', () => win.show());
+  win.on('closed', () => { mainWindow = null; });
+  void win.loadURL('sancho://app/index.html');
+  return win;
+}
+
+async function selftestRun(): Promise<number> {
+  const ws = value('--workspace') ?? loadSettings().workspace ?? null;
+  const r = await runSelftest({
+    workspace: ws, secrets: secrets(), golden: !flag('--no-golden'), writeReference: flag('--write-reference'),
+    onCheck: (c) => process.stdout.write(`${c.ok ? 'да ' : c.required ? 'НЕТ' : 'нет'} · ${c.name} · ${c.detail}\n`),
+  });
+  const files = writeReport(r);
+  if (value('--report')) writeFileAtomic(path.resolve(value('--report')!), JSON.stringify(r, null, 1) + '\n');
+  process.stdout.write(`${reportText(r).split('\n')[0]}\nотчёт: ${files.text}\n`);
+  return r.ok ? 0 : 1;
+}
+
+if (!selftestMode && !app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => { if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); } });
+  app.on('window-all-closed', () => { if (!selftestMode) app.quit(); });
+  app.whenReady().then(async () => {
+    setRenderHost(windowHost({ show: flag('--show-pages') }));
+    protocol.handle('sancho', appHandler(bridge));
+    if (selftestMode) {
+      let code = 1;
+      try { code = await selftestRun(); } catch (e) { logError('selftest', e); }
+      fs.rmSync(chromiumDir, { recursive: true, force: true });
+      app.exit(code);
+      return;
+    }
+    mainWindow = createMainWindow();
+    const shot = value('--screenshot');
+    if (shot) {
+      // development check of the interface: wait for the page and the first self-test, save the window, quit
+      const win = mainWindow;
+      const wait = Number(value('--screenshot-wait') ?? 4000);
+      win.webContents.on('did-finish-load', () => setTimeout(async () => {
+        if (value('--view')) await win.webContents.executeJavaScript(`document.querySelector('[data-view="${value('--view')!.replace(/[^a-z]/g, '')}"]')?.click()`);
+        setTimeout(async () => {
+          const img = await win.webContents.capturePage();
+          writeFileAtomic(path.resolve(shot), img.toPNG());
+          app.exit(0);
+        }, 1500);
+      }, wait));
+    }
+    // the first start runs the self-test by itself once a working folder is chosen; the window shows its progress
+    if (loadSettings().workspace && !loadSettings().selftest) void selftestNow(bridge).catch((e) => logError('selftest', e));
+  }).catch((e) => { logError('start', e); app.exit(1); });
+}

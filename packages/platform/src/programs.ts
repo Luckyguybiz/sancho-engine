@@ -52,9 +52,11 @@ export function onPath(name: string, sys: Os = currentOs()): string | null {
 /** Where a program is and where it came from, or a MissingProgramError that says what to do. */
 export function locate(name: Program): ProgramInfo {
   const env = process.env[ENV[name]];
+  const bundled = name === 'chrome' ? null : path.join(vendorDir(), 'bin', exe(FILE[name]));
   if (env) {
     if (!fs.existsSync(env)) throw new MissingProgramError(name, `${ENV[name]}=${env}, такого файла нет`);
-    return { name, path: env, source: 'env' };
+    // the shell points SANCHO_FFMPEG at the bundled copy for modules that still read the variable
+    return { name, path: env, source: bundled && path.resolve(env) === path.resolve(bundled) ? 'bundled' : 'env' };
   }
   const packaged = isPackaged();
   if (name === 'chrome') {
@@ -63,8 +65,7 @@ export function locate(name: Program): ProgramInfo {
     if (!hit) throw new MissingProgramError(name, `Chrome не найден (${chromeCandidates().join(', ')}). Укажи путь в SANCHO_CHROME`);
     return { name, path: hit, source: 'system' };
   }
-  const bundled = path.join(vendorDir(), 'bin', exe(FILE[name]));
-  if (fs.existsSync(bundled)) return { name, path: bundled, source: 'bundled' };
+  if (bundled && fs.existsSync(bundled)) return { name, path: bundled, source: 'bundled' };
   if (packaged) throw new MissingProgramError(name, `в комплекте программы нет ${bundled}: установка повреждена, поставь её заново`);
   const sys = onPath(FILE[name]) ?? (name === 'whisper' ? onPath('whisper-cpp') : null);
   if (sys) return { name, path: sys, source: 'system' };

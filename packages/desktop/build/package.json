@@ -1,0 +1,9 @@
+{
+  "name": "sancho-desktop-build",
+  "private": true,
+  "description": "Pinned shell and installer builder for packages/desktop; installed into .cache/desktop-build by packages/desktop/tools/setup.ts, not a workspace dependency (other worktrees never download Electron)",
+  "devDependencies": {
+    "electron": "45.3.2",
+    "electron-builder": "26.18.0"
+  }
+}

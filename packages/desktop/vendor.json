@@ -1,0 +1,71 @@
+{
+ "doc": "Programs and models the installed program carries (Resources/vendor/<what>), per target. Exact versions and SHA256 of what is downloaded; packages/desktop/tools/vendor.ts fetches them into .cache/vendor/<target> (shared by worktrees) and refuses a file whose hash differs. Choice and licences: docs/adr/0005-desktop-shell.md.",
+ "version": 1,
+ "shared": {
+  "whisper-model": {
+   "version": "small q5_1 (whisper.cpp ggml)",
+   "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin",
+   "sha256": "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+   "bytes": 190085487,
+   "to": "models/ggml-small-q5_1.bin"
+  },
+  "speech-sample": {
+   "version": "whisper.cpp b5454 samples/jfk.wav (public domain speech, 11 s, 16 kHz mono)",
+   "url": "https://raw.githubusercontent.com/ggml-org/whisper.cpp/b5454/samples/jfk.wav",
+   "sha256": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e",
+   "bytes": 352078,
+   "to": "samples/jfk.wav"
+  }
+ },
+ "targets": {
+  "mac-arm64": [
+   {
+    "id": "ffmpeg",
+    "version": "9.0.2 (Martin Riedl static build: libx264, h264_videotoolbox, GPL)",
+    "url": "https://ffmpeg.martin-riedl.de/download/macos/arm64/1789931890_9.0.2/ffmpeg.zip",
+    "sha256": "c8ed4c4e6978a03c485edbfe4e0a5dc2380f8a30bba5150531b31b094492d924",
+    "bytes": 28395699,
+    "extract": { "ffmpeg": "bin/ffmpeg" }
+   },
+   {
+    "id": "ffprobe",
+    "version": "9.0.2 (Martin Riedl static build)",
+    "url": "https://ffmpeg.martin-riedl.de/download/macos/arm64/1789931890_9.0.2/ffprobe.zip",
+    "sha256": "fcbe839537485eaee7a7a8bc5cbc0f90d53617e80943e8a5b2e31cb851197ea6",
+    "bytes": 28317701,
+    "extract": { "ffprobe": "bin/ffprobe" }
+   },
+   {
+    "id": "whisper",
+    "version": "whisper.cpp b5454, built here: static, Metal with the shader library embedded",
+    "url": "https://github.com/ggml-org/whisper.cpp/archive/refs/tags/b5454.tar.gz",
+    "sha256": "9aa617f410d9c7f0dae952eb2b77eafdcfb310c2d622cca1f83633fd89a213bc",
+    "bytes": 9626957,
+    "build": "cmake",
+    "produces": "bin/whisper-cli"
+   },
+   "whisper-model",
+   "speech-sample"
+  ],
+  "win-x64": [
+   {
+    "id": "ffmpeg",
+    "version": "9.0.2-57-gd838f9f9ae (BtbN autobuild 2026-11-14, win64 GPL shared: libx264, h264_nvenc, h264_qsv, h264_amf)",
+    "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-14-12-37/ffmpeg-n9.0.2-57-gd838f9f9ae-win64-gpl-shared-9.0.zip",
+    "sha256": "aa06cc722051d5906071f75eaaf3dce23d67b574e062fc4aee836bd65c2eeef5",
+    "bytes": 85880191,
+    "extract": { "*/bin/ffmpeg.exe": "bin/ffmpeg.exe", "*/bin/ffprobe.exe": "bin/ffprobe.exe", "*/bin/*.dll": "bin/", "*/LICENSE.txt": "licenses/ffmpeg-LICENSE.txt" }
+   },
+   {
+    "id": "whisper",
+    "version": "whisper.cpp b5454 (release build whisper-blas-bin-x64: CPU with OpenBLAS)",
+    "url": "https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whisper-blas-bin-x64.zip",
+    "sha256": "b1158bd10edf92c9799149a6fc5d3e58da3f495241d6fb3423088130e88ffbf3",
+    "bytes": 21715607,
+    "extract": { "*whisper-cli.exe": "bin/whisper-cli.exe", "*.dll": "bin/" }
+   },
+   "whisper-model",
+   "speech-sample"
+  ]
+ }
+}
