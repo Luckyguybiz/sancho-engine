@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { actionOffsets, beatPulse, bodyActions, ease, evaluate, growKeys, growthAt, growthMax, importShots, popEase, resolveEpisode, type PoseLibrary, type RigMetrics, type Rules, type ShotsJson } from '../src/index.ts';
+import { actionOffsets, beatPulse, bodyActions, cameraGrowth, ease, evaluate, growKeys, growthAt, growthMax, importShots, popEase, resolveEpisode, type PoseLibrary, type RigMetrics, type Rules, type ShotsJson } from '../src/index.ts';
 import type { Word } from '@sancho/schema';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -119,4 +119,18 @@ test('a shouting hero: the body on the words of the phrase, the camera starts on
   assert.notDeepEqual(a(on).parts!.Head, a(off).parts!.Head, 'голова двигается на слове');
   assert.ok(Math.abs(tilt(on) - tilt(off)) > 0.05, 'корпус наклоняется');
   assert.notDeepEqual(on.camera.cf, off.camera.cf, 'камера вздрагивает на слове');
+});
+
+test('cam.grow follow: the camera frames the hero at its size before the word and pulls back after it', () => {
+  const keys = [{ t: 0.2, grow: 2 }];
+  assert.equal(cameraGrowth(0.1, 1, keys, false), 2, 'по умолчанию камера на наибольшем размере');
+  assert.equal(cameraGrowth(0.1, 1, keys, true), 1, 'до слова камера на текущем размере');
+  assert.ok(cameraGrowth(0.35, 1, keys, true) < growthAt(0.35, 1, keys, ease), 'на слове камера отстаёт от роста');
+  assert.ok(Math.abs(cameraGrowth(1.5, 1, keys, true) - 2) < 1e-9, 'потом догоняет');
+  for (let u = 0; u < 2; u += 0.01) assert.ok(cameraGrowth(u, 1, keys, true) <= 2 + 1e-9, 'без перелёта');
+  const { ctx, shot, hero } = context({ keys: [{ t: 0.2, grow: 2 }] });
+  (shot.cam as Record<string, unknown>).grow = 'follow';
+  const plain = context();
+  assert.deepEqual(evaluate(ctx, shot.t0 + 0.1).camera, evaluate(plain.ctx, shot.t0 + 0.1).camera, 'до слова кадр как без роста');
+  void hero;
 });

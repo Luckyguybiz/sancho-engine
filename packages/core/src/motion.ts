@@ -60,6 +60,15 @@ export function growthMax(g0: number, keys: readonly GrowKey[]): number {
   return Math.max(g0, ...keys.map((k) => k.grow));
 }
 
+/** The size the camera frames on, when the shot asks it to follow the growth (cam.grow 'follow'): the growth a little
+ *  later and slower, without the pop, so the hero reads at its size before the word, bursts out of the frame on it and
+ *  the camera pulls back to it. Otherwise the largest size of the shot. */
+export const FOLLOW_LAG = 0.08, FOLLOW_SLOW = 1.6;
+export function cameraGrowth(u: number, g0: number, keys: readonly GrowKey[], follow: boolean): number {
+  if (!follow || !keys.length) return growthMax(g0, keys);
+  return growthAt(u - FOLLOW_LAG, g0, keys.map((k) => ({ t: k.t, grow: k.grow, dur: (k.dur ?? GROW_DUR) * FOLLOW_SLOW, ease: 'smooth' })), ease);
+}
+
 type ShotActors = { actors: Record<string, Parameters<typeof growKeys>[0]> };
 
 /** The largest size of an actor in a resolved shot (cast scale times its largest growth): what staging and the walls
@@ -122,10 +131,11 @@ export function actionOffsets(u: number, actions: readonly BodyAction[]): JointO
     if (!env) continue;
     if (a.do === 'shout') {
       const p = actionPulse(u, a);
-      add('torso', [5 * env + 9 * p, 0, 0]);
-      add('neck', [-16 * p, 0, 0]);
-      add('rshoulder', [14 * p, 0, 0]);
-      add('lshoulder', [6 * p, 0, 0]);
+      // a burst on the word, not a slow sway (the references peak hard between pauses): measured on the 1b and 3a stills
+      add('torso', [5 * env + 14 * p, 0, 0]);
+      add('neck', [-24 * p, 0, 0]);
+      add('rshoulder', [22 * p, 0, 0]);
+      add('lshoulder', [10 * p, 0, 0]);
     }
   }
   return out;

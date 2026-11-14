@@ -4,7 +4,7 @@
 // part effects (cash, flash, dust, fire, poof, sparkles). Pure: everything it needs comes in as arguments.
 import type { CFrame, Vec3, RGB, Episode, Resolved, ResolvedShot, SceneState, ActorState, PropState, LabelState, FxState, LightState, PartRecord, R6Joint, R6Part } from '@sancho/schema';
 import { add, sub, scale, dot, cross, len, unit, UP, cf, at, mul, chain, inv, point, position, rotation, angles, rad, deg, lookAt, fromAxisAngle, vector } from './cframe.ts';
-import { actionOffsets, beatPulse, bodyActions, ease, growKeys, growthAt, growthMax } from './motion.ts';
+import { actionOffsets, beatPulse, bodyActions, cameraGrowth, ease, growKeys, growthAt } from './motion.ts';
 
 // ---------------------------------------------------------------- inputs
 
@@ -370,7 +370,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     if (rigs[name]) return rigs[name];
     const c = ep.cast[name];
     const g = growthOf(name);
-    return (rigs[name] = scaleRig(rigMetricsOf(ctx.rigs, ep.cast, name), (c.scale ?? 1) * growthMax(g.g0, g.keys)));
+    return (rigs[name] = scaleRig(rigMetricsOf(ctx.rigs, ep.cast, name), (c.scale ?? 1) * cameraGrowth(u, g.g0, g.keys, s.cam.grow === 'follow')));
   };
   const grown: Record<string, number> = {}, camBodies: Record<string, Body> = {};
   // starts of the words in seconds into this shot: the beats of the body actions (ADR 0008)
@@ -389,8 +389,8 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     }
     const rigCam = rigOf(name);
     const gk = growthOf(name), gNow = gk.keys.length || gk.g0 !== 1 ? growthAt(u, gk.g0, gk.keys, ease) : 1;
-    const gMax = growthMax(gk.g0, gk.keys);
-    const rig = gNow === gMax ? rigCam : scaleRig(rigMetricsOf(ctx.rigs, ep.cast, name), (c.scale ?? 1) * gNow);
+    const gCam = cameraGrowth(u, gk.g0, gk.keys, s.cam.grow === 'follow');
+    const rig = gNow === gCam ? rigCam : scaleRig(rigMetricsOf(ctx.rigs, ep.cast, name), (c.scale ?? 1) * gNow);
     grown[name] = (c.scale ?? 1) * gNow;
     let pose: Pose = poseOf(spec.pose);
     let face = spec.face;
