@@ -23,7 +23,7 @@ test('the same finding on consecutive probes is one stretch; a gap or another fi
 
 test('the probes of a shot cover its whole path every 1/30 s and the frames of both punch cuts', () => {
   const s = { t0: 2, t1: 3.2, cam: { punch_t: 0.4, punch2_t: 0.8 } } as unknown as ResolvedShot;
-  const ts = sampleTimes(s, GATE_STEP);
+  const ts = sampleTimes(s, GATE_STEP, true);
   assert.ok(ts.length >= 34, `проб ${ts.length}`);
   for (const p of [0.4, 0.8]) assert.ok(ts.some((t) => Math.abs(t - (s.t0 + p + 0.15)) < 1e-6) && ts.some((t) => Math.abs(t - (s.t0 + p - 0.03)) < 1e-6), `рывок ${p}`);
 });

@@ -67,7 +67,9 @@ export interface FrameMeasure { t: number; shot: number; who: string; head: Box;
    *  (do knocked): its small size there is the event, not a framing (the director, 15 Nov) */
   growing?: boolean; knocked?: boolean;
   /** the other actors in the frame; key: on the shot's key word (a key hero of the frame, as the camera subject) */
-  others: { who: string; head: Box; zone?: Box; tag: Box | null; body?: Box; key?: boolean }[]; texts: Record<string, string> }
+  others: { who: string; head: Box; zone?: Box; tag: Box | null; body?: Box; key?: boolean; hero?: boolean; part?: boolean }[]; texts: Record<string, string>;
+  /** the camera subject is framed in part on purpose (actor.framed) */
+  part?: boolean }
 
 /** the measures of R.check for the shot's camera subject at state.t */
 export function measure(state: SceneState, shot: ResolvedShot, rigs: Record<string, RigMetrics>, cast: EvalContext['episode']['cast']): FrameMeasure {
@@ -152,7 +154,7 @@ export function measure(state: SceneState, shot: ResolvedShot, rigs: Record<stri
   const dSubj = Math.hypot(hc[0] - eye[0], hc[1] - eye[1], hc[2] - eye[2]);
   let cover = 0, coverBy: string | null = null;
   const others: FrameMeasure['others'] = [];
-  const onKey = new Set(keyActors(shot));
+  const onKey = new Set(keyActors(shot)), heroes = planHeroes(shot);
   for (const n of Object.keys(shot.actors)) {
     if (n === who || !actor(n)) continue;
     const ob = bodyBox(n);
@@ -161,15 +163,30 @@ export function measure(state: SceneState, shot: ResolvedShot, rigs: Record<stri
       const w = Math.max(0, Math.min(1, ob[2]) - Math.max(0, ob[0])), h = Math.max(0, Math.min(1, ob[3]) - Math.max(0, ob[1]));
       if (w * h > cover) { cover = w * h; coverBy = n; }
     }
-    others.push({ who: n, head: bareHead(n), zone: headBox(n), tag: tagBox(n), body: ob, key: onKey.has(n) });
+    others.push({ who: n, head: bareHead(n), zone: headBox(n), tag: tagBox(n), body: ob, key: onKey.has(n), hero: heroes.has(n), part: partFramed(shot, n) });
   }
   const texts = Object.fromEntries(state.labels.filter((l) => l.visible).map((l) => [l.id.replace(/^Tag_/, ''), l.text]));
   const u = state.t - shot.t0;
   const now = state.actors.find((a) => a.id === who)?.scale ?? cast[who].scale ?? 1;
   const growing = now < maxScale(shot, who, cast[who].scale ?? 1) - 1e-3;
   const knocked = knockedAt(shot, who, u);
-  return { t: state.t, shot: Number(state.shot), who, head, zone, tag: tagBox(who), tagPart: tagPart(who), body, headH: head[3] - head[1], bodyH: body[3] - body[1], turn, faceAway, above, cover, coverBy, others, texts, growing, knocked };
+  return { t: state.t, shot: Number(state.shot), who, head, zone, tag: tagBox(who), tagPart: tagPart(who), body, headH: head[3] - head[1], bodyH: body[3] - body[1], turn, faceAway, above, cover, coverBy, others, texts, growing, knocked, part: partFramed(shot, who) };
 }
+
+/**
+ * The heroes of a plan (coordinator, 15 Nov: 57 of 81 plans unsolved, 5.1 in 44, mostly heads of the crowd): the camera's
+ * subject (cam.on), its partner (cam.with) and the actors of the key word. Only theirs are the faces and the main action
+ * Nikita's rule is about: 5.1 (the head in the zone), 5.3 (small), 5.5 (under the captions) judge them; the crowd and the
+ * second plane are free of these and still must not cover a hero (5.4) nor pass through anyone (4.6).
+ */
+export function planHeroes(shot: ResolvedShot): Set<string> {
+  const c = shot.cam as { on?: string; with?: string | string[] };
+  const withs = Array.isArray(c.with) ? c.with : c.with ? [c.with] : [];
+  return new Set([c.on, ...withs, ...keyActors(shot)].filter((x): x is string => !!x));
+}
+/** an actor the plan frames in part on purpose (actor.framed: 'waist' or 'legs', a giant's feet around a tiny hero): its
+ *  head out of the frame is the shot, its head gates are silent */
+export const partFramed = (shot: ResolvedShot, who: string): boolean => ['waist', 'legs'].includes(String((shot.actors[who] as { framed?: string } | undefined)?.framed ?? ''));
 
 /** the flight of a hero knocked back by a blow (do knocked, ADR 0008: on its back in about 0.6 s): its small size is the
  *  event for KNOCK_WINDOW seconds from the blow, then it lies there and is judged as any hero */
@@ -184,30 +201,32 @@ export const CAPTION_FIGURE = { small: 0.3, covered: 0.4 };
 /** findings for one measure, worded like shots.py check (Russian, for the app) */
 export function judge(m: FrameMeasure, shot: ResolvedShot, F: FrameRules): GateFinding[] {
   const out: GateFinding[] = [];
-  const add = (requirement: string, text: string) => out.push({ gate: 'frame', requirement, severity: 'error', shot: m.shot, t: +m.t.toFixed(3), text });
+  const add = (requirement: string, text: string, severity: GateFinding['severity'] = 'error') => out.push({ gate: 'frame', requirement, severity, shot: m.shot, t: +m.t.toFixed(3), text });
   const z = F.safe;
   const lim = shot.hero ? F.hero_head_max : F.head_max;
-  if (!m.head[4]) add('5.1', 'голова за камерой');
-  if (m.headH > lim) add('5.2', `голова ${Math.round(m.headH * 100)}% кадра > ${Math.round(lim * 100)}%`);
+  // a subject framed in part on purpose (a giant by the legs): its head is not in the shot
+  const face = !m.part;
+  if (face && !m.head[4]) add('5.1', 'голова за камерой');
+  if (face && m.headH > lim) add('5.2', `голова ${Math.round(m.headH * 100)}% кадра > ${Math.round(lim * 100)}%`);
   // an establishing wide shot up to establish_max_s may hold the head down to establish_head_min (12%, coordinator
   // 14 Nov), every other shot to head_min (15%); a scale shot shows size, not a face
   const minHead = shot.establish && shot.t1 - shot.t0 <= F.establish_max_s ? (F.establish_head_min ?? 0.12) : F.head_min;
   const smallIsEvent = m.growing || m.knocked;
-  if (!shot.scale_shot && !smallIsEvent && m.headH < minHead - 0.005)
+  if (face && !shot.scale_shot && !smallIsEvent && m.headH < minHead - 0.005)
     add('5.3', `мелко: голова ${Math.round(m.headH * 100)}% < ${Math.round(minHead * 100)}%`);
   if (F.body_min && !shot.establish && !smallIsEvent && m.bodyH < F.body_min - 0.005) add('5.2', `герой мелко: ${Math.round(m.bodyH * 100)}% высоты кадра < ${Math.round(F.body_min * 100)}%`);
-  const outside = (b: Box, name: string) => {
+  const outside = (b: Box, name: string, severity: GateFinding['severity'] = 'error') => {
     const o: string[] = [];
     if (b[1] < z.top) o.push('сверху');
     if (b[3] > 1 - z.bottom) o.push('снизу');
     if (b[2] > 1 - z.right) o.push('справа');
     if (b[0] < z.left) o.push('слева');
-    if (o.length) add(name.startsWith('ценник') ? '5.5' : '5.1', `${name} вне зоны (${o.join(', ')})`);
+    if (o.length) add(name.startsWith('ценник') ? '5.5' : '5.1', `${name} вне зоны (${o.join(', ')})`, severity);
   };
-  outside(m.zone ?? m.head, 'голова');
+  if (face) outside(m.zone ?? m.head, 'голова');
   if (m.tag) outside(m.tag, 'ценник');
   const cb = F.caption_band;
-  if (cb) for (const [name, b] of [['голова', m.zone ?? m.head], ['ценник', m.tag]] as [string, Box | null][]) {
+  if (cb) for (const [name, b] of [['голова', face ? m.zone ?? m.head : null], ['ценник', m.tag]] as [string, Box | null][]) {
     if (b && b[4] && b[3] > cb[0] && b[1] < cb[1] && b[2] > 0 && b[0] < 1) add('5.5', `${name} под титром`);
   }
   // a key hero of the frame besides the camera subject (on the key word: the tiny one at the giant's feet, granny-loud
@@ -217,7 +236,7 @@ export function judge(m: FrameMeasure, shot: ResolvedShot, F: FrameRules): GateF
     if (h > 0 && h <= CAPTION_FIGURE.small && under / h > CAPTION_FIGURE.covered) add('5.5', `фигура героя под титром (${Math.round((under / h) * 100)}%)`);
   }
   if (cb) for (const o of m.others) {
-    if (!o.key) continue;
+    if (!(o.hero ?? o.key) || o.part) continue;
     const face = o.zone ?? o.head;
     if (face && face[4] && face[3] > cb[0] && face[1] < cb[1] && face[2] > 0 && face[0] < 1) { add('5.5', `лицо ${o.who} под титром`); continue; }
     const b = o.body;
@@ -227,14 +246,17 @@ export function judge(m: FrameMeasure, shot: ResolvedShot, F: FrameRules): GateF
       if (h > 0 && h <= CAPTION_FIGURE.small && under / h > CAPTION_FIGURE.covered) add('5.5', `фигура ${o.who} под титром (${Math.round((under / h) * 100)}%)`);
     }
   }
-  if (m.turn > F.turn_max) add('5.4', `отвернулся на ${Math.round(m.turn)}°`);
-  if (m.faceAway !== undefined && m.faceAway > (F.lying_face_max ?? 65)) add('5.4', `лицо лежащего не видно: камера в ${Math.round(m.faceAway)}° от лица`);
+  if (face && m.turn > F.turn_max) add('5.4', `отвернулся на ${Math.round(m.turn)}°`);
+  if (face && m.faceAway !== undefined && m.faceAway > (F.lying_face_max ?? 65)) add('5.4', `лицо лежащего не видно: камера в ${Math.round(m.faceAway)}° от лица`);
   // from above only onto a face that looks up (a tiny one looking up at the giant over whose shoulder we look)
-  if (m.above !== undefined && m.above > (F.above_max ?? 35)) add('5.4', `камера сверху на макушку: на ${Math.round(m.above)}° выше взгляда героя`);
+  if (face && m.above !== undefined && m.above > (F.above_max ?? 35)) add('5.4', `камера сверху на макушку: на ${Math.round(m.above)}° выше взгляда героя`);
   if (m.cover > F.cover_max) add('5.4', `${m.coverBy} перед героем закрывает ${Math.round(m.cover * 100)}% кадра`);
   const inframe = (b: Box | null) => !!b && b[4] && b[2] > 0 && b[0] < 1 && b[3] > 0 && b[1] < 1;
+  // the heads of the plan's other heroes in the zone; the crowd's heads may leave it (its price tags may not: Nikita's rule
+  // keeps tags, signs, faces and the main action whole in the zone)
   for (const o of m.others) {
-    if (inframe(o.zone ?? o.head)) outside(o.zone ?? o.head, `голова ${o.who}`);
+    // a head of the crowd at the edge is a note (the solver still prefers a frame that keeps it in), not a refusal
+    if (!o.part && inframe(o.zone ?? o.head)) outside(o.zone ?? o.head, `голова ${o.who}${o.hero ?? true ? '' : ' (не герой плана)'}`, o.hero ?? true ? 'error' : 'warning');
     if (inframe(o.tag)) outside(o.tag as Box, `ценник ${o.who}`);
   }
   for (const [n, txt] of Object.entries(m.texts)) if (!txt || ['', 'Label'].includes(txt.trim())) add('5.5', `ценник ${n} без текста (${JSON.stringify(txt)})`);
@@ -242,12 +264,14 @@ export function judge(m: FrameMeasure, shot: ResolvedShot, F: FrameRules): GateF
 }
 
 /** sample times of a shot as shots.py check takes them: start, end, the key word, and every step inside */
-export function sampleTimes(s: ResolvedShot, step = 0.35): number[] {
+export function sampleTimes(s: ResolvedShot, step = 0.35, whole = false): number[] {
   const ts = [s.t0 + ((s.cam.whip_dur as number) ?? 0) + 0.04, s.t1 - 0.04];
-  // the punch: just after it (the cut frame) and just before it (the last frame of the move it cuts from)
-  for (const p of [s.cam.punch_t, s.cam.punch2_t as number | undefined]) if (p !== undefined) { ts.push(s.t0 + p + 0.15); if (p > 0.1) ts.push(s.t0 + p - 0.03); }
+  // the punch: just after it (the cut frame) and just before it (the last frame of the move it cuts from); the whole path
+  // of the build's report takes the second punch cut's frames as well (the solver keeps its probes, B19)
+  for (const p of whole ? [s.cam.punch_t, s.cam.punch2_t as number | undefined] : [s.cam.punch_t]) if (p !== undefined) { ts.push(s.t0 + p + 0.15); if (p > 0.1) ts.push(s.t0 + p - 0.03); }
   for (let k = 1; s.t0 + k * step < s.t1 - 0.1; k++) ts.push(s.t0 + k * step);
-  return [...new Set(ts.filter((t) => s.t0 < t && t < s.t1).map((t) => Math.round(t * 1e6) / 1e6))].sort((x, y) => x - y);
+  const inside = ts.filter((t) => s.t0 < t && t < s.t1);
+  return whole ? [...new Set(inside.map((t) => Math.round(t * 1e6) / 1e6))].sort((x, y) => x - y) : inside.map((t) => Math.round(t * 1000) / 1000);
 }
 
 export { mul, cf };

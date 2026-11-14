@@ -224,7 +224,7 @@ export interface WorldMeasure {
   tiny: { who: string; bigShare: number }[];             // 4.5
   /** 4.5 the reference a giant or a tiny one is read against (null: none in the picture) and how many times bigger or
    *  smaller it looks on the screen */
-  scale: { who: string; kind: 'giant' | 'tiny'; ref: string | null; ratio: number }[];
+  scale: { who: string; kind: 'giant' | 'tiny'; ref: string | null; ratio: number; ground?: boolean }[];
   /** the actors in the picture: the head inside the frame, or the body on at least ref_share of it */
   seen?: string[];
   /** the hand props in the picture (their position inside the frame, in front of the lens) */
@@ -461,24 +461,38 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
   };
   const recognisable = (o: ActorState) => (seenAt(o, pos(o.parts!.Head as CFrame)) && seenAt(o, pos(o.parts!.Torso as CFrame))) || (hits.get(`a:${o.id}`) ?? 0) / total >= R.ref_whole;
   void partHits;
+  // a foot on the ground in the picture: the bottom of a leg (a leg is two studs at the rig's size, down its own axis)
+  // inside the frame and reached by a ray from the lens; with both feet of two figures seen, the eye reads their sizes
+  // by the ground and the depth, whatever their heights on the screen (coordinator, 15 Nov: 1b and 2b of v11, the giant
+  // deeper than the man, accepted by eye and refused by the ratio on the screen)
+  const footY = (o: ActorState) => Math.min(...(['Left Leg', 'Right Leg'] as const).map((n) => { const c = o.parts?.[n] as CFrame | undefined; return c ? c[1] - c[7] * rig[o.id].k : Infinity; }));
+  const feetSeen = (o: ActorState) => (['Left Leg', 'Right Leg'] as const).some((n) => {
+    const c = o.parts?.[n] as CFrame | undefined; if (!c) return false;
+    const k = rig[o.id].k, up: Vec3 = [c[4], c[7], c[10]];
+    return seenAt(o, [c[0] - up[0] * k * 0.95, c[1] - up[1] * k * 0.95, c[2] - up[2] * k * 0.95]);
+  });
   const scale: WorldMeasure['scale'] = [];
   for (const a of vis) {
     const s = sizeOf(a.id);
     const kind = s >= R.giant_min ? 'giant' : s <= R.tiny_max ? 'tiny' : null;
     if (!kind || !inPicture(a) || growing(a.id)) continue;
     const mine = screen(a);
-    let ref: string | null = null, ratio = 0;
-    const take = (name: string, other: number) => {
+    const myFeet = feetSeen(a);
+    let ref: string | null = null, ratio = 0, ground = false;
+    // the ratio on the screen, or with both on the ground in the picture the ratio of their sizes in the world
+    const take = (name: string, other: number, world?: number) => {
       if (!(mine > 0 && other > 0)) return;
-      const r = kind === 'giant' ? mine / other : other / mine;
-      if (r > ratio) { ratio = r; ref = name; }
+      const rs = kind === 'giant' ? mine / other : other / mine;
+      const rw = world !== undefined ? (kind === 'giant' ? world : 1 / world) : 0;
+      const r = Math.max(rs, rw);
+      if (r > ratio) { ratio = r; ref = name; ground = rw > rs; }
     };
     for (const o of vis) {
       const so = sizeOf(o.id);
       // a reference reads when something recognisable of it is in the frame: its head or a foot (a patch of trousers
       // behind a tiny one read as a dark wall)
       if (o.id === a.id || so >= R.giant_min || so <= R.tiny_max || !recognisable(o)) continue;
-      take(o.id, screen(o));
+      take(o.id, screen(o), myFeet && feetSeen(o) ? s / so : undefined);
     }
     // a thing of known size (a bus, a car, a door, a bench): read as a person-sized reference at its own depth
     for (const [k, n] of hits) {
@@ -487,9 +501,11 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
       // a name on the path, without its number and with spaces for underscores: Park_Bench_1 is a park bench
       if (!part.name.split('.').some((x) => known.test(x.replace(/[_\s]*\d+$/, '').replace(/_/g, ' ').trim()))) continue;
       const z = depth([(part.lo[0] + part.hi[0]) / 2, (part.lo[1] + part.hi[1]) / 2, (part.lo[2] + part.hi[2]) / 2]);
-      if (z > 0.1) take(part.name.split('.').slice(-2).join('.'), 5 / z);
+      // a thing standing on the ground beside a figure whose feet are seen: the sizes read by the ground as well
+      const onGround = Math.abs(part.lo[1] - footY(a)) <= 1;
+      if (z > 0.1) take(part.name.split('.').slice(-2).join('.'), 5 / z, myFeet && onGround ? s : undefined);
     }
-    scale.push({ who: a.id, kind, ref, ratio: +ratio.toFixed(2) });
+    scale.push({ who: a.id, kind, ref, ratio: +ratio.toFixed(2), ...(ground ? { ground } : {}) });
   }
   const seen = vis.filter(inPicture).map((a) => a.id);
   // 5.7 the lens inside an actor (a giant's leg in front of a worm camera: a black frame on the key word)
@@ -564,7 +580,9 @@ export function judgeWorld(m: WorldMeasure, shot: ResolvedShot, R: WorldRules = 
   if (v.topShare > R.view.one_part_max) add('5.6', `кадр почти весь одна деталь: ${short(v.top as string)} (${Math.round(v.topShare * 100)}%)`);
   for (const g of m.giant) {
     if (!g.low) add('4.5', `гигант ${g.who} снят не снизу`);
-    if (!g.highest) add('4.5', `гигант ${g.who} в кадре не выше остальных`);
+    // a giant deeper than the others whose size reads by the ground (both on it, feet seen) needs not top the screen
+    const byGround = (m.scale ?? []).some((x) => x.who === g.who && x.ground && x.ratio >= R.scale_ratio);
+    if (!g.highest && !byGround) add('4.5', `гигант ${g.who} в кадре не выше остальных`);
   }
   for (const t of m.tiny) if (t.bigShare < R.tiny_share) add('4.5', `крошка ${t.who} без большого предмета рядом (${Math.round(t.bigShare * 100)}% кадра)`);
   if (m.insideActor) add('5.7', `камера внутри актёра ${m.insideActor}`);

@@ -72,11 +72,15 @@ function score(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, w
   for (const t of times) { if (fused(clock)) return cap; states.push(evaluate(ctx, t)); }
   if (fused(clock)) return cap;
   const err = (fs: GateFinding[]) => fs.filter((f) => f.severity === 'error' && f.requirement !== '4.6').length;
+  // a head of the crowd at the edge is no finding, but of two frames the one that keeps it in wins (a tenth of a finding:
+  // the Price plan's shot 2 dollied in past the customers' heads and their price tags went with them)
+  const crowd = (fs: GateFinding[]) => 0.1 * fs.filter((f) => f.severity === 'warning' && f.requirement === '5.1').length;
   let n = 0, groupOut = false;
   for (const st of states) {
     if (fused(clock)) return cap;
     const m = measure(st, s, ctx.rigs, ctx.episode.cast);
-    n += err(judge(m, s, F));
+    const fs = judge(m, s, F);
+    n += err(fs) + crowd(fs);
     if (wholeGroup && !groupOut) for (const b of [m.head, ...m.others.map((o) => o.head)]) if (!b[4] || b[0] < 0 || b[2] > 1 || b[1] < 0 || b[3] > 1) groupOut = true;
     if (n >= cap) return n;
   }

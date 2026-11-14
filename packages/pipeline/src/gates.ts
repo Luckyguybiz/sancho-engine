@@ -87,7 +87,7 @@ export function runGates(L: Loaded, o: { place?: string; step?: number } = {}): 
     for (const s of shots) {
       const ms = [];
       const probes: (GateFinding & { t?: number })[] = [];
-      for (const t of sampleTimes(s, o.step ?? GATE_STEP)) {
+      for (const t of sampleTimes(s, o.step ?? GATE_STEP, true)) {
         const st = evaluate(ctx, t);
         samples++;
         for (const f of [...judge(measure(st, s, ctx.rigs, ep.cast), s, F)]) probes.push({ ...f, t });

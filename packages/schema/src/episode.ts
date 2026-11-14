@@ -54,6 +54,9 @@ export interface ActorInShot {
   /** the actors this one carries or holds in the shot (on its hands, its shoulder, in its backpack): their touch is
    *  staged, gate 4.6 lets the pair touch up to a contact depth (coordinator, 15 Nov) */
   holds?: string[];
+  /** framed in part on purpose ('waist': from the waist down, 'legs': its legs and feet only, a giant around a tiny hero):
+   *  its head gates (5.1 and the face) are silent (coordinator, 15 Nov) */
+  framed?: 'waist' | 'legs';
   [k: string]: unknown;
 }
 
