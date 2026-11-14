@@ -12,6 +12,7 @@
 //   sancho reference ID OUT_DIR          the episode with its solved shots and SceneStates per shot, for another backend
 //   sancho doctor [--no-cache]           environment, bundled programs, library, free resources, keys, cache against manifests
 //   sancho gates ID [--json]             every gate computed from the plan and SceneState, with requirement numbers
+import { exitWhenDone } from './exit.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -214,3 +215,6 @@ async function stills() {
 const opt = (n: string) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : undefined; };
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 await main();
+// a finished command leaves by itself: a pipe a child's survivor keeps open (Chrome's crash reporter) must not hold the
+// run-heavy queue (coordinator 15 Nov); the loop gets five seconds to empty, then the holders are named and it exits
+exitWhenDone();
