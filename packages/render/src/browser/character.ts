@@ -6,7 +6,7 @@ import * as THREE from 'three/webgpu';
 import { mul, toMatrix, type CFrame } from '@sancho/assets/cframe';
 import type { ActorState, CharacterAsset, R6Part } from '@sancho/assets/contract';
 import { R6_PARTS } from '@sancho/assets/contract';
-import { partCFrames, partSize } from '@sancho/assets/r6';
+import { partCFrames, partSize, type Motors } from '@sancho/assets/r6';
 import { head as headGeometry, limb } from './geometry.ts';
 import { look } from './materials.ts';
 import type { Library } from './library.ts';
@@ -141,7 +141,9 @@ export class CharacterView {
   }
 
   async setFace(face: string): Promise<void> {
-    const id = this.asset.faces[face] ?? (face.startsWith('rbx') || /^\d+$/.test(face) ? face : this.asset.faces[this.asset.defaultFace]);
+    // the character's own face for an emotion, else any warehouse face by key (roar, tired, w_...), else its default
+    const table = await this.lib.faces();
+    const id = this.asset.faces[face] ?? table[face] ?? (face.startsWith('rbx') || /^\d+$/.test(face) ? face : this.asset.faces[this.asset.defaultFace] ?? table[this.asset.defaultFace]);
     if (!id || id === this.faceId) return;
     this.faceId = id;
     const t = await this.lib.texture(id);
@@ -153,7 +155,7 @@ export class CharacterView {
   update(s: ActorState & { parts?: Partial<Record<R6Part, CFrame>> }): void {
     this.group.visible = s.visible;
     // the core may hand over finished part CFrames (rigs with non-default sizes); otherwise forward kinematics of R6
-    const fk = partCFrames(s.root, s.joints, s.scale);
+    const fk = partCFrames(s.root, s.joints, s.scale, (this.asset as CharacterAsset & { motors?: Motors }).motors);
     const cfs = s.parts ? { ...fk, ...s.parts } as Record<R6Part, CFrame> : fk;
     const k = s.scale;
     const sizes = (this.asset as CharacterAsset & { bodySizes?: Record<R6Part, readonly number[]> }).bodySizes;

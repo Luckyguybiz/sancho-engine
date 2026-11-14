@@ -17,6 +17,13 @@ export class Library {
   private textures = new Map<string, Promise<THREE.Texture | null>>();
   private meshes = new Map<string, Promise<THREE.BufferGeometry | null>>();
   private meshIndex: Promise<Set<string>> | null = null;
+  private faceTable: Promise<Record<string, string>> | null = null;
+
+  /** faces.json: every warehouse face key -> texture id (empty when the library has none). */
+  faces(): Promise<Record<string, string>> {
+    this.faceTable ??= this.json<Record<string, string>>('faces.json').catch(() => ({}));
+    return this.faceTable;
+  }
 
   /** Whether the library has a mesh, without fetching it (meshes/index.json lists the stems). */
   async hasMesh(id: string): Promise<boolean> {

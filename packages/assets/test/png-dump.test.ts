@@ -117,3 +117,10 @@ test('mesh: synthetic version 2.00 file', async () => {
   assert.deepEqual([...m.indices], [0, 1, 2]);
   assert.deepEqual(m.max, [1, 2, 0]);
 });
+
+test('mesh: text version 1.01', async () => {
+  const body = 'version 1.01\n1\n[0,0,0][0,0,1][0,0,0][1,0,0][0,0,1][1,0,0][0,2,0][0,0,1][0,1,0]';
+  const m = await parseMesh(Buffer.from(body, 'latin1'));
+  assert.deepEqual([...m.indices], [0, 1, 2]);
+  assert.deepEqual(m.max, [1, 2, 0]);
+});

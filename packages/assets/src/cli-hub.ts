@@ -26,6 +26,8 @@ const lf = inside(out, `lighting/${prefix}.json`);
 const old = fs.existsSync(lf) ? JSON.parse(fs.readFileSync(lf, 'utf8')) : {};
 w(`lighting/${prefix}.json`, { ...h.lighting, ...(old.skyGradient ? { skyGradient: old.skyGradient } : {}) }, true);
 for (const c of h.characters) w(`characters/${safeId(c.id, 'персонажа')}.json`, c, true);
+w('faces.json', h.faces, true);
+for (const p of h.props) w(`props/${safeId(p.id, 'пропса')}.json`, p);
 w('library.json', { zoneIndex: `zones/index-${prefix}.json`, lighting: `lighting/${prefix}.json` }, true);
 const clothing = [...new Set(h.characters.flatMap((c) => Object.values(c.outfits).flatMap((o) => [o.shirt?.image, o.pants?.image].filter((x): x is string => !!x))))].sort();
 w(`needs-${prefix}.json`, { images: h.images, clothing, meshes: h.meshes, unions: h.unions, sources: h.sources }, true);

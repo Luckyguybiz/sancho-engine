@@ -30,10 +30,13 @@ export const JOINT_ORDER: readonly R6Joint[] = ['Root', 'Neck', 'Right Shoulder'
 
 const scaled = (a: CFrame, s: number): CFrame => [a[0] * s, a[1] * s, a[2] * s, a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11]];
 
-export function partCFrames(root: CFrame, joints: Partial<Record<R6Joint, CFrame>>, scale = 1): Record<R6Part, CFrame> {
+/** Motor offsets of one body: the default R6, or the character's own (child and crowd bodies differ). */
+export type Motors = Partial<Record<R6Joint, { c0: CFrame; c1: CFrame }>>;
+
+export function partCFrames(root: CFrame, joints: Partial<Record<R6Joint, CFrame>>, scale = 1, own?: Motors): Record<R6Part, CFrame> {
   const out = { HumanoidRootPart: root } as Record<R6Part | 'HumanoidRootPart', CFrame>;
   for (const j of JOINT_ORDER) {
-    const m = MOTORS[j];
+    const m = { ...MOTORS[j], ...(own?.[j] ?? {}) };
     const t = joints[j] ?? IDENTITY;
     const ts: CFrame = scale === 1 ? t : scaled(t, scale);
     out[m.part1] = mul(mul(mul(out[m.part0], scaled(m.c0, scale)), ts), inv(scaled(m.c1, scale)));

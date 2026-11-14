@@ -10,6 +10,8 @@ Studio does not hand catalog meshes and images to scripts (CreateEditable*Async:
   studio_assets.py ui                                   print the windows and sheets of the warehouse Studio (to adapt)
   studio_assets.py gltf NEEDS.json OUTDIR [--only N]    -> OUTDIR/hub-export.glb and OUTDIR/hub-export-map.json
   studio_assets.py images NEEDS.json OUTDIR [--only N]  -> OUTDIR/<id>.png (skips the ones already there)
+  studio_assets.py meshsizes NEEDS.json OUT.json         MeshSize of every needed mesh id (AssetService:CreateMeshPartAsync);
+                                                        it also makes Studio download the mesh into its cache, where import-studio.ts finds it
   studio_assets.py materials OUTDIR [NAME ...]          flat-lit top views of material samples -> OUTDIR/<Material>.png
   studio_assets.py ccprobe OUTDIR                       unlit colour grid with the place grade on and off -> OUTDIR/cc-on.png, cc-off.png
 Run only while no engine recording is going (pgrep -f "studio_rec.py rec") and after `wh.py open`.
@@ -195,6 +197,56 @@ def capture(asset, out, w, h):
     return loaded == 'true'
 
 
+SHOWN = r'''
+local SG = game:GetService("StarterGui")
+SG.ShowDevelopmentGui = true
+local g = SG:FindFirstChild("SanchoCap") or Instance.new("ScreenGui")
+g.Name = "SanchoCap" g.IgnoreGuiInset = true g.DisplayOrder = 1000 g.Parent = SG
+local bg = g:FindFirstChild("Bg") or Instance.new("Frame")
+bg.Name = "Bg" bg.Size = UDim2.fromScale(1, 1) bg.BorderSizePixel = 0 bg.Parent = g
+bg.BackgroundColor3 = __BG__
+for _, c in bg:GetChildren() do c:Destroy() end
+local H = game:GetService("HttpService")
+local ids = H:JSONDecode(__IDS__)
+local list = {}
+for i, id in ids do
+  local im = Instance.new("ImageLabel") im.BackgroundTransparency = 1 im.ScaleType = Enum.ScaleType.Stretch im.Image = id
+  im.Size = UDim2.fromOffset(__C__, __C__) im.Position = UDim2.fromOffset(((i - 1) % __COLS__) * (__C__ + 8), math.floor((i - 1) / __COLS__) * (__C__ + 8))
+  im.Parent = bg table.insert(list, im)
+end
+game:GetService("ContentProvider"):PreloadAsync(list)
+local R = game:GetService("RunService") for _ = 1, 10 do R.Heartbeat:Wait() end
+local ok = {} for _, im in list do table.insert(ok, im.IsLoaded and 1 or 0) end
+out(H:JSONEncode(ok) .. " " .. workspace.CurrentCamera.ViewportSize.X .. " " .. workspace.CurrentCamera.ViewportSize.Y)
+'''
+
+
+def capture_batch(ids, outs, cell=256, cols=4):
+    """Up to cols x 2 images per pair of screenshots (black, then white background); each cell saved with alpha."""
+    from PIL import Image
+    import numpy as np
+    shots, vp, loaded = [], None, []
+    for bg in ('Color3.new(0, 0, 0)', 'Color3.new(1, 1, 1)'):
+        code = (SHOWN.replace('__BG__', bg).replace('__IDS__', lua_str(json.dumps(ids)))
+                .replace('__C__', str(int(cell))).replace('__COLS__', str(int(cols))))
+        r = wh.call(code, 180).strip().splitlines()[-1]
+        flags, vx, vy = r.rsplit(' ', 2)
+        loaded = json.loads(flags)
+        vp = (float(vx), float(vy))
+        shots.append(grab())
+    wh.call(HIDE)
+    blk, wht = shots
+    k = blk.shape[1] / vp[0]
+    for i, out in enumerate(outs):
+        x0, y0 = int(round((i % cols) * (cell + 8) * k)), int(round((i // cols) * (cell + 8) * k))
+        n = int(round(cell * k))
+        b, w = blk[y0:y0 + n, x0:x0 + n], wht[y0:y0 + n, x0:x0 + n]
+        a = np.clip(1 - (w - b).mean(axis=2) / 255.0, 0, 1)
+        rgb = np.where(a[..., None] > 1e-3, b / np.maximum(a[..., None], 1e-3), 0)
+        Image.fromarray(np.dstack([np.clip(rgb, 0, 255), a * 255]).astype(np.uint8), 'RGBA').save(out)
+    return [bool(x) for x in loaded]
+
+
 STAGE = r'''
 -- a sample far from every zone, flat light, no grade; the old Lighting values come back with __RESTORE__
 local L = game:GetService("Lighting")
@@ -285,6 +337,39 @@ def cmd_ccprobe(outdir):
         print(wh.call(RESTORE, 60).strip())
 
 
+MESHSIZE = r'''
+local H = game:GetService("HttpService")
+local AS = game:GetService("AssetService")
+local ids = H:JSONDecode(__IDS__)
+local res = {}
+local left = #ids
+for _, id in ids do
+  task.spawn(function()
+    local ok, mp = pcall(function() return AS:CreateMeshPartAsync(Content.fromUri(id)) end)
+    if ok and mp then local s = mp.MeshSize res[id] = {s.X, s.Y, s.Z} mp:Destroy() else res[id] = tostring(mp):sub(1, 80) end
+    left -= 1
+  end)
+end
+local t = os.clock() while left > 0 and os.clock() - t < 90 do task.wait(0.1) end
+out(H:JSONEncode(res))
+'''
+
+
+def cmd_meshsizes(needs, out):
+    ids = json.loads(Path(needs).read_text())['meshes']
+    res = json.loads(Path(out).read_text()) if Path(out).exists() else {}
+    todo = [i for i in ids if not isinstance(res.get(i), list)]
+    for j in range(0, len(todo), 20):
+        part = todo[j:j + 20]
+        if j:
+            time.sleep(3)  # the asset service throttles bursts: 40 at once failed after about 170
+        r = wh.call(MESHSIZE.replace('__IDS__', lua_str(json.dumps(part))), 180).strip().splitlines()[-1]
+        res.update(json.loads(r))
+        Path(out).write_text(json.dumps(res, indent=1))
+        ok = sum(1 for i in part if isinstance(res.get(i), list))
+        print(f'сетки {j + len(part)}/{len(todo)}: размер есть у {ok} из {len(part)}', flush=True)
+
+
 def key(asset):
     """Same file stem as packages/assets/src/keys.ts libraryKey: the numeric id, else a plain sanitised name."""
     m = re.search(r'(?:id=|rbxassetid://)(\d+)', asset)
@@ -308,16 +393,21 @@ def cmd_images(needs, outdir, only=None):
     outdir = Path(outdir); outdir.mkdir(parents=True, exist_ok=True)
     clothing = set(n.get('clothing', []))
     bad = []
-    for i, asset in enumerate(ids):
-        f = inside(outdir, f'{key(asset)}.png')
-        if f.exists():
-            continue
+    todo = [a for a in ids if not inside(outdir, f'{key(a)}.png').exists()]
+    # clothing templates one by one at their own size (585 x 559 GUI px, 2x on Retina); the rest 8 at a time, 256 GUI px
+    for i, asset in enumerate([a for a in todo if a in clothing]):
         t = time.time()
-        w, h = (585, 559) if asset in clothing else (512, 512)
-        ok = capture(asset, f, w, h)
+        ok = capture(asset, inside(outdir, f'{key(asset)}.png'), 585, 559)
         if not ok:
             bad.append(asset)
-        print(f'{i + 1}/{len(ids)} {asset} {"ok" if ok else "НЕ ЗАГРУЗИЛОСЬ"} {time.time() - t:.1f} с', flush=True)
+        print(f'одежда {i + 1} {asset} {"ok" if ok else "НЕ ЗАГРУЗИЛОСЬ"} {time.time() - t:.1f} с', flush=True)
+    rest = [a for a in todo if a not in clothing]
+    for j in range(0, len(rest), 8):
+        t = time.time()
+        part = rest[j:j + 8]
+        ok = capture_batch(part, [inside(outdir, f'{key(a)}.png') for a in part])
+        bad += [a for a, o in zip(part, ok) if not o]
+        print(f'картинки {j + len(part)}/{len(rest)} {sum(ok)} из {len(part)} {time.time() - t:.1f} с', flush=True)
     (outdir / 'images-report.json').write_text(json.dumps({'not_loaded': bad}, indent=1))
 
 
@@ -334,6 +424,8 @@ def main():
         cmd_gltf(a[1], a[2], only)
     elif a[0] == 'images':
         cmd_images(a[1], a[2], only)
+    elif a[0] == 'meshsizes':
+        cmd_meshsizes(a[1], a[2])
     elif a[0] == 'materials':
         cmd_materials(a[1], a[2:])
     elif a[0] == 'ccprobe':

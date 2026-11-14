@@ -2,6 +2,7 @@
 // Integration tool (imports the pipeline loader); the product path will be `sancho build --backend own` in the app.
 //
 //   node packages/backends/own/tools/render-episode.ts PLAN_ID OUT.mp4 [--lib .cache/library] [--workers N] [--final] [--from S --to S]
+import fs from 'node:fs';
 import path from 'node:path';
 import { evaluate, shotIndexAt } from '@sancho/core';
 import { loadEpisode } from '@sancho/pipeline';
@@ -32,4 +33,5 @@ const res = await renderVideo({
   onProgress: (p) => { if (p.done - last >= 60 || p.done === p.total) { last = p.done; process.stderr.write(`\r${p.done}/${p.total} кадров`); } },
 });
 process.stderr.write('\n');
+fs.writeFileSync(path.resolve(out).replace(/\.mp4$/, '.shots.json'), JSON.stringify(shots));
 console.log(JSON.stringify({ ...res, shots: res.shots.map((s) => `${s.id}:${s.frames}${s.cached ? ' кэш' : ` ${s.seconds.toFixed(1)}с`}`) }, null, 1));

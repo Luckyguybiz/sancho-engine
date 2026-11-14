@@ -78,7 +78,22 @@ export async function parseMesh(b: Buffer): Promise<ParsedMesh> {
   const version = b.subarray(8, nl).toString('latin1').trim();
   let o = nl + 1;
   let m: Omit<ParsedMesh, 'version' | 'min' | 'max'>;
-  if (version.startsWith('2.')) {
+  if (version.startsWith('1.')) {
+    // text: face count, then per vertex [x,y,z][nx,ny,nz][u,v,w]; version 1.00 stores positions at twice the size
+    const text = b.subarray(nl + 1).toString('latin1');
+    const lines = text.split('\n');
+    const nf = parseInt(lines[0], 10);
+    const nums = (lines[1] ?? '').match(/-?[\d.]+(?:e[-+]?\d+)?/gi)?.map(Number) ?? [];
+    const nv = nf * 3, k = version === '1.00' ? 0.5 : 1;
+    const positions = new Float32Array(nv * 3), normals = new Float32Array(nv * 3), uvs = new Float32Array(nv * 2);
+    for (let i = 0; i < nv; i++) {
+      const o = i * 9;
+      positions[i * 3] = nums[o] * k; positions[i * 3 + 1] = nums[o + 1] * k; positions[i * 3 + 2] = nums[o + 2] * k;
+      normals[i * 3] = nums[o + 3]; normals[i * 3 + 1] = nums[o + 4]; normals[i * 3 + 2] = nums[o + 5];
+      uvs[i * 2] = nums[o + 6]; uvs[i * 2 + 1] = nums[o + 7];
+    }
+    m = { positions, normals, uvs, indices: Uint32Array.from({ length: nv }, (_, i) => i) };
+  } else if (version.startsWith('2.')) {
     const vsize = b.readUInt8(o + 2), nv = b.readUInt32LE(o + 4), nf = b.readUInt32LE(o + 8);
     o += b.readUInt16LE(o);
     m = { ...plainVerts(b, o, nv, vsize), indices: facesAt(b, o + nv * vsize, nf) };

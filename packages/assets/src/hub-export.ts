@@ -8,6 +8,7 @@ import type { AccessoryAsset, CharacterAsset, DecalRecord, FaceName, GuiRecord, 
 import { R6_PARTS } from './contract.ts';
 import { cframeOf, type Inst, type Place } from './rbxl.ts';
 import { assetId, bounds } from './studio-dump.ts';
+import { embeddedUnion } from './unions.ts';
 
 export const MATERIALS: Record<number, string> = {
   256: 'Plastic', 272: 'SmoothPlastic', 288: 'Neon', 512: 'Wood', 528: 'WoodPlanks', 784: 'Marble', 788: 'Basalt', 800: 'Slate',
@@ -133,12 +134,44 @@ function isCharacter(m: Inst | null): boolean {
   return false;
 }
 
+/** Every face of the warehouse by key (w_..., roar, tired) -> texture id: the renderer resolves any face name with it. */
+export function faceTable(data: Record<string, any>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, f] of Object.entries((data.faces ?? {}) as Record<string, { texture?: string }>)) {
+    const t = f.texture ? assetId(String(f.texture).trim()) : null;
+    if (t) out[k] = t;
+  }
+  return out;
+}
+
+/** Warehouse props (ServerStorage.WH.Props): parts relative to the model pivot, at the model's current scale. */
+export interface PropAsset { id: string; parts: PartRecord[] }
+
+function exportProps(place: Place): PropAsset[] {
+  const lib = place.roots.find((r) => r.name === 'ServerStorage')?.child('WH')?.child('Props');
+  const out: PropAsset[] = [];
+  for (const m of lib?.children ?? []) {
+    if (!/^[A-Za-z0-9_]+$/.test(m.name)) continue;
+    const parts = [...m.descendants()].filter((x) => BASEPARTS.has(x.cls)).map((x) => ({ x, r: partFromInst(x) })).filter((q) => q.r && q.r.transparency < 0.999);
+    if (!parts.length) continue;
+    const wp = m.props.WorldPivotData;
+    let pivot = cframeOf(wp as never);
+    if (!pivot) { const pp = m.props.PrimaryPart; const prim = typeof pp === 'number' ? place.insts.get(pp) : null; pivot = cframeOf(prim?.props.CFrame); }
+    if (!pivot) pivot = cframeOf(parts[0].x.props.CFrame);
+    const P = orthonormalize(pivot as unknown as CFrame);
+    out.push({ id: m.name, parts: parts.map(({ r }) => ({ ...r!, cf: relative(P, r!.cf), path: r!.path })) });
+  }
+  return out;
+}
+
 export interface HubExport {
   chunks: ZoneChunk[];
   lights: Record<string, LightRecord[]>;
   index: ZoneIndexEntry[];
   lighting: LightState;
   characters: CharacterAsset[];
+  props: PropAsset[];
+  faces: Record<string, string>;
   images: string[];
   meshes: string[];
   unions: string[];
@@ -179,7 +212,8 @@ export function exportHub(place: Place, o: { place: string; prefix: string; emot
     const ls = lightsOf(x, r.cf, r.size);
     if (ls.length) lights.set(z, [...(lights.get(z) ?? []), ...ls]);
     if (r.transparency >= 0.999 && !r.decals && !r.gui) { skipped.hidden++; continue; }
-    chunks.set(z, [...(chunks.get(z) ?? []), r]);
+    const ops = r.approx?.startsWith('union') ? embeddedUnion(x, r) : null;
+    chunks.set(z, [...(chunks.get(z) ?? []), ...(ops ?? [r])]);
   }
   const outChunks: ZoneChunk[] = [], index: ZoneIndexEntry[] = [];
   for (const [z, parts] of [...chunks].sort((a, b) => a[0].localeCompare(b[0]))) {
@@ -211,16 +245,21 @@ export function exportHub(place: Place, o: { place: string; prefix: string; emot
   }
   if (atm) lighting.atmosphere = { density: num(atm.props.Density), offset: num(atm.props.Offset), color: c3(atm.props.Color), decay: c3(atm.props.Decay), glare: num(atm.props.Glare), haze: num(atm.props.Haze) };
   if (bloom) lighting.bloom = { intensity: num(bloom.props.Intensity), size: num(bloom.props.Size), threshold: num(bloom.props.Threshold) };
+  const images = new Set<string>();
   const characters = exportCast(place, data, o.emotions ?? {});
-  const images = new Set<string>(), meshes = new Set<string>(), unions = new Set<string>();
+  const props = exportProps(place);
+  const faces = faceTable(data);
+  Object.values(faces).forEach((x) => images.add(x));
+  const meshes = new Set<string>(), unions = new Set<string>();
   const sources = { meshes: {} as Record<string, string>, unions: {} as Record<string, string> };
   const visit = (r: PartRecord) => {
-    if (r.mesh) { meshes.add(r.mesh.id); if (r.path) sources.meshes[r.mesh.id] ??= r.path; }
+    if (r.mesh && !r.mesh.id.startsWith('union:')) { meshes.add(r.mesh.id); if (r.path) sources.meshes[r.mesh.id] ??= r.path; }
     if (r.textureId) images.add(r.textureId);
     for (const d of r.decals ?? []) images.add(d.image);
     if (r.approx?.startsWith('union') && r.path) { const key = unionKey(r); unions.add(key); sources.unions[key] ??= r.path; }
   };
   for (const c of outChunks) c.parts.forEach(visit);
+  for (const p of props) p.parts.forEach(visit);
   for (const ch of characters) {
     Object.values(ch.faces).forEach((x) => images.add(x));
     for (const of of Object.values(ch.outfits)) {
@@ -235,7 +274,7 @@ export function exportHub(place: Place, o: { place: string; prefix: string; emot
   }
   if (lighting.sky) for (const k of ['bk', 'dn', 'ft', 'lf', 'rt', 'up'] as const) if (lighting.sky[k]) images.add(lighting.sky[k]);
   return {
-    chunks: outChunks, lights: Object.fromEntries([...lights].map(([k, v]) => [`${o.prefix}-${k}`, v])), index, lighting, characters,
+    chunks: outChunks, lights: Object.fromEntries([...lights].map(([k, v]) => [`${o.prefix}-${k}`, v])), index, lighting, characters, props, faces,
     images: [...images].sort(), meshes: [...meshes].sort(), unions: [...unions].sort(), sources, skipped,
   };
 }
@@ -270,7 +309,10 @@ function exportCast(place: Place, data: Record<string, any>, emotions: Record<st
     return f?.texture ? assetId(String(f.texture).trim()) : null;
   };
   const out: CharacterAsset[] = [];
-  for (const [role, def] of Object.entries((data.characters ?? {}) as Record<string, { name?: string; faces?: Record<string, string> }>)) {
+  // the ten heroes from WH.Data.characters plus every other dressed actor of the warehouse (extras: baker, jogger, ...)
+  const defs: Record<string, { name?: string; faces?: Record<string, string> }> = { ...(data.characters ?? {}) };
+  for (const m of models) { const r = m.name.replace(/__[^_]+$/, ''); if (/^[A-Za-z0-9_]+$/.test(r)) defs[r] ??= { name: r }; }
+  for (const [role, def] of Object.entries(defs)) {
     const outfits: Record<string, Outfit> = {};
     let body: Inst | null = null;
     for (const m of models.filter((x) => x.name.startsWith(role + '__'))) {
@@ -300,9 +342,25 @@ function exportCast(place: Place, data: Record<string, any>, emotions: Record<st
       bodySizes: Object.fromEntries(R6_PARTS.map((p) => [p, v3(part(p)?.props.size, p === 'Torso' ? [2, 2, 1] : p === 'Head' ? [2, 1, 1] : [1, 2, 1])])) as Record<R6Part, Vec3>,
     };
     if (own && !Object.values(faces).includes(own)) asset.faces.own = own;
+    const motors = motorsOf(body);
+    if (Object.keys(motors).length) (asset as CharacterAsset & { motors?: typeof motors }).motors = motors;
     out.push(asset);
   }
   return out.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/** C0 and C1 of the body's Motor6Ds (Root under HumanoidRootPart, the rest under Torso). */
+function motorsOf(body: Inst): Partial<Record<string, { c0: CFrame; c1: CFrame }>> {
+  const out: Partial<Record<string, { c0: CFrame; c1: CFrame }>> = {};
+  const names: Record<string, string> = { RootJoint: 'Root', Neck: 'Neck', 'Left Shoulder': 'Left Shoulder', 'Right Shoulder': 'Right Shoulder', 'Left Hip': 'Left Hip', 'Right Hip': 'Right Hip' };
+  for (const holder of [body.child('HumanoidRootPart'), body.child('Torso')]) {
+    for (const m of holder?.children ?? []) {
+      if (m.cls !== 'Motor6D' || !names[m.name]) continue;
+      const c0 = cframeOf(m.props.C0), c1 = cframeOf(m.props.C1);
+      if (c0 && c1) out[names[m.name]] = { c0: c0 as unknown as CFrame, c1: c1 as unknown as CFrame };
+    }
+  }
+  return out;
 }
 
 function outfitOf(m: Inst): Outfit {

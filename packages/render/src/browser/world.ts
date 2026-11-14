@@ -5,7 +5,7 @@
 import * as THREE from 'three/webgpu';
 import { Fn, asin, cameraPosition, clamp, dot, float, mix, mrt, output, pass, positionWorld, renderOutput, sRGBTransferOETF, texture, uniform, vec2, vec3, vec4 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
-import { toMatrix, type CFrame } from '@sancho/assets/cframe';
+import { mul as mulCF, toMatrix, type CFrame } from '@sancho/assets/cframe';
 import type { CharacterAsset, DecalRecord, FaceName, LabelState, LightState, PartRecord, SceneState, ZoneChunk } from '@sancho/assets/contract';
 import { CharacterView } from './character.ts';
 import * as G from './geometry.ts';
@@ -449,7 +449,18 @@ export class World {
     const transient = new THREE.Group();
     transient.userData.transient = true;
     const parts: PartRecord[] = [];
-    for (const p of s.props) if (p.visible && p.part) parts.push({ ...p.part, cf: p.cf });
+    for (const p of s.props) {
+      if (!p.visible) continue;
+      if (p.part) { parts.push({ ...p.part, cf: p.cf }); continue; }
+      // warehouse prop: parts relative to its pivot, scaled about the pivot like Model:ScaleTo
+      const def = await this.propAsset(p.asset);
+      if (!def) continue;
+      const k = p.scale ?? 1;
+      for (const q of def.parts) {
+        const lc = [q.cf[0] * k, q.cf[1] * k, q.cf[2] * k, ...q.cf.slice(3)] as unknown as CFrame;
+        parts.push({ ...q, cf: mulCF(p.cf, lc), size: [q.size[0] * k, q.size[1] * k, q.size[2] * k], ...(q.mesh ? { mesh: { ...q.mesh, scale: [q.mesh.scale[0] * k, q.mesh.scale[1] * k, q.mesh.scale[2] * k], offset: [q.mesh.offset[0] * k, q.mesh.offset[1] * k, q.mesh.offset[2] * k] } } : {}) });
+      }
+    }
     for (const f of s.fx) if (f.instances) parts.push(...f.instances);
     if (parts.length) await this.addParts(parts, transient);
     this.dynamicGroup.add(transient);
@@ -534,6 +545,18 @@ export class World {
       this.bloomNode.radius.value = b ? Math.min(1, b.size / 56) : 0;
       this.bloomNode.threshold.value = b ? Math.min(0.99, b.threshold / 1.6) : 1;
     }
+  }
+
+  private propDefs = new Map<string, Promise<{ parts: PartRecord[] } | null>>();
+  /** props/<kind>.json for asset ids like "wh:backpack" (or a bare kind). */
+  private propAsset(asset: string): Promise<{ parts: PartRecord[] } | null> {
+    const kind = asset.replace(/^wh:/, '');
+    let p = this.propDefs.get(kind);
+    if (!p) {
+      p = /^[A-Za-z0-9_]+$/.test(kind) ? this.lib.json<{ parts: PartRecord[] }>(`props/${kind}.json`).catch(() => { this.lib.missing.add(`prop ${asset}`); return null; }) : Promise.resolve(null);
+      this.propDefs.set(kind, p);
+    }
+    return p;
   }
 
   private materialIndex: Promise<Record<string, { studs: number }>> | null = null;

@@ -9,20 +9,26 @@ import { robloxStorage } from './platform.ts';
 
 export interface CacheMesh { key: string; atime: number; version: string; verts: number; tris: number; size: [number, number, number]; min: [number, number, number] }
 
-function rows(): { key: string; atime: number; body: Buffer }[] {
+/** Body of a cache entry: inside the index, or a file in one of the storage folders. */
+export function entryBody(id: string, content: Uint8Array | null, dirs: string[]): Buffer | null {
+  if (content && content.length) return Buffer.from(content);
+  const k = id.toLowerCase();
+  for (const d of dirs) {
+    const direct = path.join(d, k.slice(0, 2), k);
+    if (fs.existsSync(direct)) return fs.readFileSync(direct);
+  }
+  return null;
+}
+
+export function rows(filter: (b: Buffer) => Buffer | null = meshBody): { key: string; atime: number; body: Buffer }[] {
   const st = robloxStorage();
   if (!st || !fs.existsSync(st.db)) return [];
   const db = new DatabaseSync(st.db, { readOnly: true });
   const out: { key: string; atime: number; body: Buffer }[] = [];
   try {
-    const dirs = fs.existsSync(st.dir) ? fs.readdirSync(st.dir) : [];
     for (const r of db.prepare('select hex(id) as id, content, atime from files').all() as { id: string; content: Uint8Array | null; atime: number }[]) {
-      let buf: Buffer | null = r.content ? Buffer.from(r.content) : null;
-      if (!buf) {
-        const f = dirs.map((d) => path.join(st.dir, d, r.id.toLowerCase())).find((p) => fs.existsSync(p));
-        if (f) buf = fs.readFileSync(f);
-      }
-      const body = buf && meshBody(buf);
+      const buf = entryBody(r.id, r.content, st.dirs);
+      const body = buf && filter(buf);
       if (body) out.push({ key: r.id.toLowerCase(), atime: r.atime, body });
     }
   } finally {

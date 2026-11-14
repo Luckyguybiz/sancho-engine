@@ -12,6 +12,8 @@ import { decodePng, encodePng, toRgb } from './png.ts';
 import { libraryKey } from './keys.ts';
 import { writeManifest } from './manifest.ts';
 import { inside } from './safe-path.ts';
+import { listCacheMeshes, readCacheMesh } from './studio-cache.ts';
+import { cachedUnions, expandUnions } from './unions.ts';
 
 interface MapItem { name: string; key: string; path: string; size?: number[]; meshSize?: number[]; cls?: string }
 
@@ -109,6 +111,30 @@ export function importImages(lib: string, dir: string): number {
   return n;
 }
 
+/** Meshes by MeshSize (studio_assets.py meshsizes): the Studio cache entry with the same bounding box is the asset. */
+export async function importCacheMeshes(lib: string, sizesFile: string): Promise<{ written: number; ambiguous: string[]; missing: string[] }> {
+  const sizes = JSON.parse(fs.readFileSync(sizesFile, 'utf8')) as Record<string, number[] | string>;
+  const cache = await listCacheMeshes(0);
+  const missing: string[] = [], ambiguous: string[] = [];
+  let written = 0;
+  fs.mkdirSync(path.join(lib, 'meshes'), { recursive: true });
+  for (const [id, s] of Object.entries(sizes)) {
+    if (!Array.isArray(s) || id.startsWith('union:')) { if (!id.startsWith('union:')) missing.push(id); continue; }
+    const tol = (a: number, b: number) => Math.abs(a - b) <= 1e-3 * Math.max(1, Math.abs(b));
+    const hits = cache.filter((m) => m.size.every((v, k) => tol(v, s[k])));
+    if (!hits.length) { missing.push(id); continue; }
+    // the same mesh is often cached twice (versions 4 and 7): prefer the newest format, then the most triangles
+    const keys = new Set(hits.map((h) => `${h.verts}|${h.tris}`));
+    if (keys.size > 1) ambiguous.push(id);
+    const best = hits.sort((a, b) => (parseFloat(b.version) - parseFloat(a.version)) || (b.tris - a.tris))[0];
+    const m = await readCacheMesh(best.key);
+    const r = (a: Float32Array | null) => (a ? Array.from(a, (x) => Math.round(x * 1e5) / 1e5) : null);
+    fs.writeFileSync(inside(lib, `meshes/${libraryKey(id)}.json`), JSON.stringify({ id, source: `studio-cache:${best.key}`, version: m.version, min: m.min, max: m.max, positions: r(m.positions), normals: r(m.normals), uvs: r(m.uvs), indices: Array.from(m.indices) }));
+    written++;
+  }
+  return { written, ambiguous, missing };
+}
+
 /** Material samples (studio_assets.py materials): colour map divided by the white SmoothPlastic sample, 16 studs a tile. */
 export function importMaterials(lib: string, dir: string): string[] {
   const refFile = path.join(dir, 'SmoothPlastic.png');
@@ -141,6 +167,20 @@ if (import.meta.main) {
   if (arg('--gltf')) out.gltf = importGltf(lib, arg('--gltf')!, arg('--map')!);
   if (arg('--images')) out.images = importImages(lib, arg('--images')!);
   if (arg('--materials')) out.materials = importMaterials(lib, arg('--materials')!);
+  if (arg('--meshsizes')) out.meshes = await importCacheMeshes(lib, arg('--meshsizes')!);
+  if (process.argv.includes('--unions')) {
+    const defs = cachedUnions();
+    const res: Record<string, unknown> = { cached: defs.length };
+    const zd = path.join(lib, 'zones');
+    for (const f of fs.readdirSync(zd)) {
+      if (!/^hub-v003-[a-z_-]+\.json$/.test(f) || f.endsWith('.lights.json') || f === 'hub-v003-hook.json') continue;
+      const z = JSON.parse(fs.readFileSync(path.join(zd, f), 'utf8')) as ZoneChunk;
+      const r = expandUnions(z, defs);
+      if (r.replaced) fs.writeFileSync(path.join(zd, f), JSON.stringify(z));
+      res[f] = r;
+    }
+    out.unions = res;
+  }
   writeManifest(lib);
   console.log(JSON.stringify(out, null, 1));
 }

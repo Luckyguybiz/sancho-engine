@@ -91,7 +91,8 @@ const SPECIAL: Record<number, number[]> = (() => {
 function readValues(r: Reader, t: number, n: number, sstr: Buffer[]): RbxValue[] | null {
   const zip = (...cols: number[][]) => Array.from({ length: n }, (_, i) => cols.map((c) => c[i]));
   switch (t) {
-    case 0x01: return Array.from({ length: n }, () => r.str().toString('utf8'));
+    // strings are usually text; binary blobs stored as strings (ChildData, MeshData) stay bytes
+    case 0x01: return Array.from({ length: n }, () => { const b = r.str(); const t = b.toString('utf8'); return t.includes('\uFFFD') ? Buffer.from(b) : t; });
     case 0x02: return Array.from(r.take(n), (x) => !!x);
     case 0x03: return r.i32s(n);
     case 0x04: return r.f32s(n);
