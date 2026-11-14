@@ -266,8 +266,8 @@ local f = workspace:FindFirstChild("SanchoMat") or Instance.new("Folder") f.Name
 local p = Instance.new("Part") p.Anchored = true p.Size = Vector3.new(64, 1, 64) p.CFrame = CFrame.new(0, 5000, 0) p.Color = Color3.new(1, 1, 1)
 p.Material = Enum.Material[__MAT__] p.TopSurface = Enum.SurfaceType.Smooth p.Parent = f
 local cam = workspace.CurrentCamera cam.FieldOfView = 20
--- 16 studs across the viewport height: distance = 8 / tan(10 deg)
-cam.CFrame = CFrame.new(Vector3.new(0, 5000.5 + 8 / math.tan(math.rad(10)), 0), Vector3.new(0, 5000.5, 0)) * CFrame.Angles(0, 0, 0)
+-- __STUDS__ studs across the viewport height: distance = half of it / tan(10 deg)
+cam.CFrame = CFrame.new(Vector3.new(0, 5000.5 + (__STUDS__ / 2) / math.tan(math.rad(10)), 0), Vector3.new(0, 5000.5, 0)) * CFrame.Angles(0, 0, 0)
 game:GetService("ContentProvider"):PreloadAsync({p})
 local R = game:GetService("RunService") for _ = 1, 20 do R.Heartbeat:Wait() end
 out("ok " .. cam.ViewportSize.X .. " " .. cam.ViewportSize.Y)
@@ -315,7 +315,7 @@ def cmd_matprobe(outdir, mat='Brick'):
         raise SystemExit(f'недопустимое имя материала {mat!r}')
     outdir = Path(outdir); outdir.mkdir(parents=True, exist_ok=True)
     try:
-        wh.call(STAGE.replace('__MAT__', lua_str(mat)), 120)
+        wh.call(STAGE.replace('__MAT__', lua_str(mat)).replace('__STUDS__', '16'), 120)
         for name, size, dx, rot, face in PROBE_CASES:
             code = (PROBE.replace('__MAT__', lua_str(mat)).replace('__SIZE__', '{' + ','.join(map(str, size)) + '}')
                     .replace('__DX__', str(dx)).replace('__ROT__', str(rot)).replace('__FACE__', lua_str(face)))
@@ -334,7 +334,9 @@ HUB_MATERIALS = ['SmoothPlastic', 'Plastic', 'Wood', 'WoodPlanks', 'Brick', 'Con
                  'Marble', 'Granite', 'Sand', 'Pebble', 'Ice', 'Cobblestone', 'CorrodedMetal', 'Foil', 'Pavement', 'Basalt', 'Carpet', 'Plaster', 'RoofShingles']
 
 
-def cmd_materials(outdir, names):
+def cmd_materials(outdir, names, studs=16, px=512):
+    """Top views of material samples: `studs` studs across the square (8 is one tile of most materials, so it repeats
+    without a seam), saved at `px` pixels. The detail is the viewport's: a crop smaller than px is said, not hidden."""
     import numpy as np
     from PIL import Image
     outdir = Path(outdir); outdir.mkdir(parents=True, exist_ok=True)
@@ -342,13 +344,14 @@ def cmd_materials(outdir, names):
         for m in names or HUB_MATERIALS:
             if not re.fullmatch(r'[A-Za-z]+', m):
                 raise SystemExit(f'недопустимое имя материала {m!r}')
-            r = wh.call(STAGE.replace('__MAT__', lua_str(m)), 120)
+            r = wh.call(STAGE.replace('__MAT__', lua_str(m)).replace('__STUDS__', str(int(studs))), 120)
             img = grab()
             h, w = img.shape[:2]
-            c = img[:, (w - h) // 2:(w - h) // 2 + h]  # square: 16 x 16 studs
-            Image.fromarray(np.clip(c, 0, 255).astype(np.uint8)).resize((512, 512), Image.LANCZOS).save(outdir / f'{m}.png')
-            print(m, r.strip().splitlines()[-1], flush=True)
-        (outdir / 'materials.json').write_text(json.dumps({'studs': 16, 'note': 'top view, white part, ambient 1, no sun, no post'}, indent=1))
+            c = img[:, (w - h) // 2:(w - h) // 2 + h]  # square: studs x studs
+            note = '' if h >= px else f' (снято {h} пикселей, растянуто до {px})'
+            Image.fromarray(np.clip(c, 0, 255).astype(np.uint8)).resize((px, px), Image.LANCZOS).save(outdir / f'{m}.png')
+            print(m, r.strip().splitlines()[-1], f'{h / studs:.0f} пикселей на студ{note}', flush=True)
+        (outdir / 'materials.json').write_text(json.dumps({'studs': studs, 'px': px, 'note': 'top view, white part, ambient 1, no sun, no post'}, indent=1))
     finally:
         print(wh.call(RESTORE, 60).strip())
 
@@ -381,7 +384,7 @@ def cmd_ccprobe(outdir):
     outdir = Path(outdir); outdir.mkdir(parents=True, exist_ok=True)
     try:
         # flat light and no post or atmosphere first (STAGE), then only the place grade is switched on and off
-        wh.call(STAGE.replace('__MAT__', lua_str('SmoothPlastic')), 120)
+        wh.call(STAGE.replace('__MAT__', lua_str('SmoothPlastic')).replace('__STUDS__', '16'), 120)
         for on in ('false', 'true'):
             wh.call(CC.replace('__ON__', on), 120)
             img = grab()
@@ -569,7 +572,13 @@ def main():
     elif a[0] == 'meshsizes':
         cmd_meshsizes(a[1], a[2])
     elif a[0] == 'materials':
-        cmd_materials(a[1], a[2:])
+        # materials OUTDIR [--studs 8] [--px 1024] [NAME ...]
+        rest, studs, px = a[2:], 16, 512
+        while rest and rest[0] in ('--studs', '--px'):
+            if rest[0] == '--studs': studs = int(rest[1])
+            else: px = int(rest[1])
+            rest = rest[2:]
+        cmd_materials(a[1], rest, studs, px)
     elif a[0] == 'ccprobe':
         cmd_ccprobe(a[1])
     elif a[0] == 'matprobe':
