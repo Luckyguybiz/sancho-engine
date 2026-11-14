@@ -6,17 +6,17 @@
   {
    "state": "states/hook-v18/state-2.500.json",
    "ref": ".cache/dumps/hook-v18/studio/frame-2.500.png",
-   "min": 0.895
+   "min": 0.87
   },
   {
    "state": "states/hook-v18/state-2.700.json",
    "ref": ".cache/dumps/hook-v18/studio/frame-2.700.png",
-   "min": 0.885
+   "min": 0.87
   },
   {
    "state": "states/hook-v18/state-2.900.json",
    "ref": ".cache/dumps/hook-v18/studio/frame-2.900.png",
-   "min": 0.875
+   "min": 0.865
   }
  ],
  "fonts": {
@@ -28,5 +28,6 @@
   "approx Workspace.City_v003.Suburban_House_2.Union",
   "approx Workspace.City_v003.Suburban_House_4.Union",
   "approx Workspace.City_v003.Suburban_House_6.Union"
- ]
+ ],
+ "min_note": "14 ноября 2026: материалы рисуются по граням детали в полную силу, как в Studio (кирпич, доски, черепица); узор не совпадает со Studio по фазе, и SSIM полного кадра упал с 0,906 / 0,895 / 0,888 до 0,879 / 0,878 / 0,873. Координатор снял SSIM 0,93 как приёмку (приёмка по ID-маскам, облику против Gneef и просмотру), SSIM остаётся числом для слежения; пороги стоят чуть ниже новых значений и ловят поломку рендера."
 }

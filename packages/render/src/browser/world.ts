@@ -40,7 +40,7 @@ export interface Tune {
  *  of sancho-engine-app, then coordinate descent on mean SSIM (packages/render/src/node/calibrate.ts). */
 export const DEFAULT_TUNE: Tune = {
   sun: 1.55, hemi: 1.3, ambient: 0.7, env: 0.6, bg: 0.62, exposure: 2, toneMapping: 'neutral', bloomScale: 0.6, fog: 0.0022,
-  shadowRadius: 60, shadowMap: 4096, samples: 4, ccOrder: 'tint-first', maxLights: 16, localLight: 2, materialDetail: 0.25, materialTile: 0.5, debug: '',
+  shadowRadius: 60, shadowMap: 4096, samples: 4, ccOrder: 'tint-first', maxLights: 16, localLight: 2, materialDetail: 1, materialTile: 1, debug: '',
 };
 
 const SRGB = THREE.SRGBColorSpace;
@@ -340,7 +340,13 @@ export class World {
       if (!geo) { gaps.add(`mesh ${p0.mesh?.id ?? '?'}`); stand.push(...list); continue; }
       const map = p0.textureId ? await this.lib.texture(p0.textureId) : null;
       if (p0.textureId && !map) gaps.add(`image ${p0.textureId}`);
-      const detail = map ? null : await this.materialDetail(p0.material);
+      let detail = map ? null : await this.materialDetail(p0.material);
+      // plain shapes take the material on their faces, sized per instance; meshes keep the world-aligned projection
+      if (detail && p0.shape !== 'mesh' && p0.shape !== 'head') {
+        geo = geo.clone();
+        geo.setAttribute('partSize', new THREE.InstancedBufferAttribute(Float32Array.from(list.flatMap((q) => drawnSize(q))), 3));
+        detail = { ...detail, part: true };
+      }
       const mat = makeMaterial({ material: p0.material, transparency: Math.round(p0.transparency * 20) / 20, map, detail, side: p0.shape === 'mesh' ? THREE.DoubleSide : THREE.FrontSide, vertexColors: !!geo.getAttribute('color') });
       if (mat.userData.neon) {
         const basic = new THREE.MeshBasicNodeMaterial();
@@ -659,10 +665,10 @@ export class World {
   }
 
   private materialIndex: Promise<Record<string, { studs: number }>> | null = null;
-  private details = new Map<string, Promise<{ map: THREE.Texture; studs: number; strength: number } | null>>();
+  private details = new Map<string, Promise<{ map: THREE.Texture; studs: number; strength: number; part?: boolean } | null>>();
 
   /** Captured Roblox material texture for a material name (materials/index.json), or null. */
-  private materialDetail(name: string): Promise<{ map: THREE.Texture; studs: number; strength: number } | null> {
+  private materialDetail(name: string): Promise<{ map: THREE.Texture; studs: number; strength: number; part?: boolean } | null> {
     this.materialIndex ??= this.lib.json<Record<string, { studs: number }>>('materials/index.json').catch(() => ({}));
     let p = this.details.get(name);
     if (!p) {
@@ -816,6 +822,14 @@ export class World {
     if (!nf) throw new Error('three: у рендерера нет nodeFrame, кадр нельзя перерисовать надёжно');
     nf.update();
   }
+}
+
+/** The size a plain part is drawn at (cylinders round on the smaller of Y and Z, balls on the smallest side), as fill() does. */
+function drawnSize(p: PartRecord): [number, number, number] {
+  let [sx, sy, sz] = p.size;
+  if (p.shape === 'cylinder') { const d = Math.min(sy, sz); sy = sz = d; }
+  if (p.shape === 'ball') { const d = Math.min(sx, sy, sz); sx = sy = sz = d; }
+  return [sx, sy, sz];
 }
 
 /** Preview mark along the bottom of the frame: a dark band with the count of missing assets (software 2D canvas). */

@@ -2,7 +2,7 @@
 // (downloaded on demand), so the look comes from roughness, metalness and colour; textures arrive with the library (M2).
 
 import * as THREE from 'three/webgpu';
-import { float, mix, normalWorld, positionWorld, texture, triplanarTexture, vec4 } from 'three/tsl';
+import { abs, attribute, float, max, mix, normalGeometry, normalWorld, positionGeometry, positionWorld, select, texture, triplanarTexture, vec2, vec4 } from 'three/tsl';
 
 export interface MaterialLook { roughness: number; metalness: number; emissive?: number; glass?: boolean; envIntensity?: number }
 
@@ -42,8 +42,10 @@ export interface MaterialOptions {
   material: string;
   transparency: number;
   map?: THREE.Texture | null;
-  /** Roblox material colour map captured from Studio (white part, flat light), normalised to white SmoothPlastic */
-  detail?: { map: THREE.Texture; studs: number; strength: number } | null;
+  /** Roblox material colour map captured from Studio (white part, flat light), normalised to white SmoothPlastic.
+   *  part: the geometry carries a per-instance "partSize" (studs) and the map lies on the faces of the part, from its
+   *  maximum corner, as Roblox anchors it (measured: studio_assets.py matprobe); otherwise world-aligned triplanar. */
+  detail?: { map: THREE.Texture; studs: number; strength: number; part?: boolean } | null;
   vertexColors?: boolean;
   side?: THREE.Side;
 }
@@ -54,7 +56,16 @@ export function makeMaterial(o: MaterialOptions): THREE.MeshStandardNodeMaterial
   const m = new THREE.MeshStandardNodeMaterial({ roughness: l.roughness, metalness: l.metalness });
   m.name = `${o.material}${o.transparency ? '/t' + o.transparency.toFixed(2) : ''}`;
   if (o.map) { m.map = o.map; m.transparent = true; m.alphaTest = 0.02; }
-  else if (o.detail) {
+  else if (o.detail && o.detail.part) {
+    // on the part: studs from its maximum corner, the face picked by the geometry normal; the captured top view has the
+    // X axis down the image and Z across, and Roblox runs the long side of bricks and planks along X on every face
+    // (along Z on the X faces)
+    const size = attribute('partSize', 'vec3');
+    const d = positionGeometry.mul(size).sub(size.mul(0.5)).div(o.detail.studs);
+    const n = abs(normalGeometry);
+    const uv = select(n.y.greaterThan(max(n.x, n.z)), vec2(d.z, d.x), select(n.z.greaterThan(n.x), vec2(d.y, d.x), vec2(d.y, d.z))).add(0.5);
+    m.colorNode = mix(vec4(1, 1, 1, 1), texture(o.detail.map, uv), float(o.detail.strength));
+  } else if (o.detail) {
     // world-aligned triplanar tiling: the instance colour multiplies it like Part.Color tints a Roblox material
     const tex = triplanarTexture(texture(o.detail.map), null, null, float(1 / o.detail.studs), positionWorld, normalWorld);
     // strength 0 is a plain colour, 1 the full captured colour map
