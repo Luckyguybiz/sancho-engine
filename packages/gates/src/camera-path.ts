@@ -11,13 +11,26 @@
 import type { CFrame, SceneState, GateFinding, Vec3 } from '@sancho/schema';
 import { evaluate, shotIndexAt, type EvalContext } from '@sancho/core';
 
-export interface PathMeasure { seconds: number; fps: number; smooth: number; jumpsPerMin: number; frozen: number; hookShots: number | null; shots: number }
+export interface PathMeasure { seconds: number; fps: number; smooth: number; jumpsPerMin: number; cutsPerMin: number; frozen: number; hookShots: number | null; shots: number; start: number }
 
-/** Gneef (research/refs-video/IbGoMtWk6-0.mp4, 0-18.8 s, measured by media 14 Nov) and the corridors of 1.2 */
+export interface PathRef { name: string; smooth: number; jumpsPerMin: number; cutsPerMin: number; frozen: number; hookShots: number }
+/**
+ * Gneef (research/refs-video/IbGoMtWk6-0.mp4) measured by media, 14 Nov: its opening (0-18.8 s) for a draft of the first
+ * shots, the whole video for an episode; the hook is far denser than the rest (jumps 76.6 a minute against 22.6), so a
+ * corridor of the opening never judges a whole episode.
+ */
+export const PATH_REFS: Record<'hook' | 'full', PathRef> = {
+  hook: { name: 'начало Gneef (0-18,8 с)', smooth: 31.2, jumpsPerMin: 76.6, cutsPerMin: 60.6, frozen: 0.06, hookShots: 10 },
+  full: { name: 'Gneef целиком', smooth: 25.2, jumpsPerMin: 22.6, cutsPerMin: 43.2, frozen: 0.08, hookShots: 10 },
+};
+/** the reference of a span: the opening for a span that starts the video and lasts up to 25 s, else the whole video */
+export const pathRefFor = (m: Pick<PathMeasure, 'start' | 'seconds'>): PathRef => (m.start <= 1e-6 && m.seconds <= 25 ? PATH_REFS.hook : PATH_REFS.full);
+
+/** the corridors of 1.2 */
 export const PATH_RULES = {
-  ref: { smooth: 31.2, jumpsPerMin: 76.6, frozen: 0.08, hookShots: 10 },
   smooth: [0.8, 1.3] as [number, number],
-  jumps: [60, 90] as [number, number],
+  jumps: [0.8, 1.3] as [number, number],
+  cuts: 0.2,
   frozenPlus: 0.05,
   hook: [0.8, 1.2] as [number, number],
   hookSeconds: 10,
@@ -100,9 +113,11 @@ export function cameraPath(ctx: EvalContext, t0: number, t1: number, fps = 30, R
   let frozen = 0, run = 0;
   for (const s of still) { run = s ? run + 1 : 0; if (run >= R.stillRun) frozen += run > R.stillRun ? 1 : R.stillRun; }
   const starts = shots.map((s) => s.t0).filter((x) => x >= t0 - 1e-6 && x < t1);
+  const cuts = new Set(starts.filter((x) => x > t0 + 1e-6)).size;
   return {
-    seconds: +seconds.toFixed(3), fps, smooth: +smooth.toFixed(2),
+    seconds: +seconds.toFixed(3), fps, start: t0, smooth: +smooth.toFixed(2),
     jumpsPerMin: +((jump.filter(Boolean).length / Math.max(seconds, 1e-6)) * 60).toFixed(1),
+    cutsPerMin: +((cuts / Math.max(seconds, 1e-6)) * 60).toFixed(1),
     frozen: +(frozen / Math.max(1, n)).toFixed(3),
     hookShots: t0 <= 1e-6 && t1 >= R.hookSeconds ? starts.filter((x) => x < R.hookSeconds).length : null,
     shots: new Set(starts).size,
@@ -110,19 +125,21 @@ export function cameraPath(ctx: EvalContext, t0: number, t1: number, fps = 30, R
 }
 
 /** 1.2 before the render: a corridor missed is a warning; a dead camera (far below) is an error, the render waits for it */
-export function pathGates(m: PathMeasure, R = PATH_RULES): GateFinding[] {
+export function pathGates(m: PathMeasure, R = PATH_RULES, ref: PathRef = pathRefFor(m)): GateFinding[] {
   const out: GateFinding[] = [];
   const add = (severity: GateFinding['severity'], text: string) => out.push({ gate: 'camera-path', requirement: '1.2', severity, text });
   const pct = (x: number) => `${Math.round(x * 100)}%`;
-  const [s0, s1] = R.smooth.map((k) => k * R.ref.smooth);
-  if (m.smooth < R.dead.smooth * R.ref.smooth) add('error', `мёртвая камера: плавная камера ${m.smooth} %/с при ${R.ref.smooth} у Gneef (ниже ${pct(R.dead.smooth)})`);
-  else if (m.smooth < s0 || m.smooth > s1) add('warning', `плавная камера ${m.smooth} %/с вне коридора от ${s0.toFixed(1)} до ${s1.toFixed(1)} (Gneef ${R.ref.smooth})`);
-  if (m.frozen > R.dead.frozen) add('error', `мёртвая камера: замерло ${pct(m.frozen)} кадров (Gneef ${pct(R.ref.frozen)})`);
-  else if (m.frozen > R.ref.frozen + R.frozenPlus) add('warning', `замерло ${pct(m.frozen)} кадров, больше ${pct(R.ref.frozen + R.frozenPlus)}`);
-  if (m.jumpsPerMin < R.jumps[0] || m.jumpsPerMin > R.jumps[1]) add('warning', `рывков и мягких склеек ${m.jumpsPerMin} в минуту вне коридора от ${R.jumps[0]} до ${R.jumps[1]}`);
+  const [s0, s1] = R.smooth.map((k) => k * ref.smooth);
+  if (m.smooth < R.dead.smooth * ref.smooth) add('error', `мёртвая камера: плавная камера ${m.smooth} %/с при ${ref.smooth} (${ref.name}), ниже ${pct(R.dead.smooth)}`);
+  else if (m.smooth < s0 || m.smooth > s1) add('warning', `плавная камера ${m.smooth} %/с вне коридора от ${s0.toFixed(1)} до ${s1.toFixed(1)} (${ref.name} ${ref.smooth})`);
+  if (m.frozen > R.dead.frozen) add('error', `мёртвая камера: замерло ${pct(m.frozen)} кадров (${ref.name} ${pct(ref.frozen)})`);
+  else if (m.frozen > ref.frozen + R.frozenPlus) add('warning', `замерло ${pct(m.frozen)} кадров, больше ${pct(ref.frozen + R.frozenPlus)}`);
+  const [j0, j1] = R.jumps.map((k) => k * ref.jumpsPerMin);
+  if (m.jumpsPerMin < j0 || m.jumpsPerMin > j1) add('warning', `рывков ${m.jumpsPerMin} в минуту вне коридора от ${j0.toFixed(1)} до ${j1.toFixed(1)} (${ref.name} ${ref.jumpsPerMin})`);
+  if (Math.abs(m.cutsPerMin - ref.cutsPerMin) > R.cuts * ref.cutsPerMin) add('warning', `склеек ${m.cutsPerMin} в минуту, коридор ${ref.cutsPerMin} ±${pct(R.cuts)} (${ref.name})`);
   if (m.hookShots !== null) {
-    const [h0, h1] = R.hook.map((k) => k * R.ref.hookShots);
-    if (m.hookShots < h0 || m.hookShots > h1) add('warning', `хук: ${m.hookShots} планов за первые ${R.hookSeconds} с, коридор от ${Math.ceil(h0)} до ${Math.floor(h1)} (Gneef ${R.ref.hookShots})`);
+    const [h0, h1] = R.hook.map((k) => k * ref.hookShots);
+    if (m.hookShots < h0 || m.hookShots > h1) add('warning', `хук: ${m.hookShots} планов за первые ${R.hookSeconds} с, коридор от ${Math.ceil(h0)} до ${Math.floor(h1)} (Gneef ${ref.hookShots})`);
   }
   return out;
 }

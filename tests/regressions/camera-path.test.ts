@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { importShots, resolveEpisode, type Rules, type ShotsJson, type RigMetrics, type PoseLibrary, type EvalContext } from '@sancho/core';
-import { cameraPath, pathGates, PATH_RULES } from '@sancho/gates';
+import { cameraPath, pathGates, pathRefFor, PATH_RULES, PATH_REFS } from '@sancho/gates';
 import type { Word } from '@sancho/schema';
 import { withEngineRules, acceptFindings } from '@sancho/pipeline';
 
@@ -34,7 +34,7 @@ test('a plan whose every shot is still never reaches the renderer: a dead camera
   // every shot framed by hand and still (a rig camera follows its moving subject, which the video sees as motion)
   const ctx = price((p) => p.shots.forEach((s) => { const c = (s as { cam: Record<string, unknown> }).cam; (s as { cam: Record<string, unknown> }).cam = { on: c.on, eye: [3, 4.6, 5], look: [0, 3.6, -3], fov: 55, still: true, shake: 0 }; }));
   const m = cameraPath(ctx, 0, 20, 30);
-  assert.ok(m.smooth < PATH_RULES.dead.smooth * PATH_RULES.ref.smooth, `smooth ${m.smooth}`);
+  assert.ok(m.smooth < PATH_RULES.dead.smooth * pathRefFor(m).smooth, `smooth ${m.smooth}`);
   const f = pathGates(m);
   assert.ok(f.some((x) => x.severity === 'error' && /мёртвая камера/.test(x.text)), JSON.stringify(f));
   assert.equal(m.jumpsPerMin, 0);
@@ -42,11 +42,21 @@ test('a plan whose every shot is still never reaches the renderer: a dead camera
 
 test('the Price plan with the motion layer moves: no dead camera, jumps from the punch cuts', () => {
   const m = cameraPath(price(), 0, 20, 30);
-  assert.ok(m.smooth > PATH_RULES.dead.smooth * PATH_RULES.ref.smooth, `smooth ${m.smooth}`);
+  assert.ok(m.smooth > PATH_RULES.dead.smooth * pathRefFor(m).smooth, `smooth ${m.smooth}`);
   assert.ok(m.jumpsPerMin > 20, `jumps ${m.jumpsPerMin}`);
   assert.ok(m.frozen < PATH_RULES.dead.frozen, `frozen ${m.frozen}`);
   assert.ok(m.hookShots !== null && m.hookShots > 0);
   assert.deepEqual(pathGates(m).filter((x) => x.severity === 'error'), []);
+});
+
+test('the opening of a video is judged against the opening of the reference, a whole episode against the whole reference', () => {
+  // the hook is far denser: 76.6 jumps a minute in Gneef's first 18.8 s, 22.6 over the whole video (media, 14 Nov)
+  assert.equal(pathRefFor({ start: 0, seconds: 18.8 }), PATH_REFS.hook);
+  assert.equal(pathRefFor({ start: 0, seconds: 117 }), PATH_REFS.full);
+  assert.equal(pathRefFor({ start: 20, seconds: 18 }), PATH_REFS.full);
+  const m = { seconds: 117, fps: 30, start: 0, smooth: 26, jumpsPerMin: 24, cutsPerMin: 45, frozen: 0.05, hookShots: 10, shots: 80 };
+  assert.deepEqual(pathGates(m), [], 'a whole episode with Gneef\'s whole-video numbers passes');
+  assert.ok(pathGates({ ...m, seconds: 18.8 }).some((f) => /рывков 24 в минуту/.test(f.text)), 'the same numbers miss the opening corridor');
 });
 
 test('every corridor the finished file misses next to the reference is a finding of 1.2', () => {

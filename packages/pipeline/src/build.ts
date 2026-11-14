@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { evaluate, shotIndexAt, shotLabel } from '@sancho/core';
-import { captionGates, cameraPath, pathGates, NEEDS_WORD, type FrameRules, type PathMeasure } from '@sancho/gates';
+import { captionGates, cameraPath, pathGates, pathRefFor, NEEDS_WORD, type FrameRules, type PathMeasure } from '@sancho/gates';
 import { finish, finishKey, mediaTools, readCues, recognize, accept, probe, type FinishInput, type AcceptResult } from '@sancho/media';
 import type { GateFinding } from '@sancho/schema';
 import type { ShotRange } from '@sancho/backend-own/video';
@@ -186,7 +186,7 @@ export async function build(id: string, o: BuildOptions = {}): Promise<BuildResu
   const tPath = Date.now();
   const path0 = cameraPath(L.ctx, r.from / r.fps, r.to / r.fps, 30);
   const pathFindings = pathGates(path0);
-  const pathNote = `плавная камера ${path0.smooth} %/с, рывков ${path0.jumpsPerMin} в минуту, замерло ${Math.round(path0.frozen * 100)}%${path0.hookShots !== null ? `, планов за первые 10 с ${path0.hookShots}` : ''}`;
+  const pathNote = `плавная камера ${path0.smooth} %/с, рывков ${path0.jumpsPerMin} и склеек ${path0.cutsPerMin} в минуту, замерло ${Math.round(path0.frozen * 100)}%${path0.hookShots !== null ? `, планов за первые 10 с ${path0.hookShots}` : ''} (образец: ${pathRefFor(path0).name})`;
   log.push({ stage: 'path', key: '', cached: false, seconds: (Date.now() - tPath) / 1000, out: '', note: pathNote });
   const dead = pathFindings.filter((f) => f.severity === 'error');
   if (dead.length) {
