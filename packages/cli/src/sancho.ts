@@ -9,10 +9,11 @@
 //   sancho finish ID PICTURE NAME        finish a picture that exists into engine/<plan>/NAME.mp4 (a draft, not a release)
 //   sancho script ID [--json]            script.json -> Episode (autoplan), script and voice-text gates, then the plan gates
 //   sancho reference ID OUT_DIR          the episode with its solved shots and SceneStates per shot, for another backend
+//   sancho doctor [--no-cache]           environment, versions, library, free resources, Studio, cache against manifests
 //   sancho gates ID [--json]             every gate computed from the plan and SceneState, with requirement numbers
 import fs from 'node:fs';
 import { evaluate } from '@sancho/core';
-import { loadEpisode, loadFaces, build, runGates, finishDraft, loadScriptEpisode, scriptStageGates, exportReference, loadConfig } from '@sancho/pipeline';
+import { loadEpisode, loadFaces, build, runGates, finishDraft, loadScriptEpisode, scriptStageGates, exportReference, loadConfig, doctor } from '@sancho/pipeline';
 import type { GateFinding } from '@sancho/schema';
 import { bake, type BakedHeader } from '@sancho/backend-studio';
 
@@ -58,6 +59,14 @@ function main() {
     for (const l of r.log) console.log(`${l.stage.padEnd(8)} ${l.cached ? 'из кэша' : fmt(l.seconds, 1) + ' с'}  ${l.out}`);
     if (r.gates) console.log(r.gates.pass ? 'ворота пройдены' : `ворота не пройдены: ${Object.entries(r.gates.counts).map(([k, v]) => `${k}: ${v}`).join(', ')}`, `· титры против речи ${fmt(r.gates.wer * 100, 1)}% · ${r.gates.loudness.lufs} LUFS, пик ${r.gates.loudness.tp} dBTP`);
     console.log(r.release ? `версия: ${r.release}` : r.draft ? `черновик: ${r.draft}; в выпуск не идёт${r.lost?.length ? `, потеряно кадров ${r.lost.length} (${r.lost.join(', ')}), они закрыты повтором` : ''}` : 'финала нет: нет записи');
+  } else if (cmd === 'doctor') {
+    const rows = doctor({ cache: !a.includes('--no-cache') });
+    const mark = { ok: '✓', warn: '·', fail: '×' } as const;
+    let area = '';
+    for (const r of rows) { if (r.area !== area) { console.log(`\n${r.area}`); area = r.area; } console.log(`  ${mark[r.state]} ${r.name}: ${r.text}`); }
+    const bad = rows.filter((r) => r.state === 'fail').length;
+    console.log(bad ? `\nне готово: ${bad}` : '\nготово к сборке');
+    process.exitCode = bad ? 1 : 0;
   } else if (cmd === 'reference') {
     const cfg = loadConfig();
     const isScript = fs.existsSync(`${cfg.projectRoot}/${cfg.productionDir}/${a[0]}/script.json`);
