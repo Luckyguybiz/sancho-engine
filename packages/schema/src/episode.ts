@@ -32,6 +32,9 @@ export interface ActSpec {
   cycle?: string; cdur?: number;
   /** size on this word: factor on the cast scale, reached over dur (0.45 s) with a pop unless ease names another (ADR 0008) */
   grow?: number;
+  /** a body action of the phrase on this word (shout ...) for ddur seconds, to the end of the shot by default; the word
+   *  starts inside it are its beats (ADR 0008) */
+  do?: string; ddur?: number;
   dur?: number; ease?: 'out' | 'snap' | 'smooth' | 'linear' | string;
   [k: string]: unknown;
 }

@@ -4,7 +4,7 @@
 // part effects (cash, flash, dust, fire, poof, sparkles). Pure: everything it needs comes in as arguments.
 import type { CFrame, Vec3, RGB, Episode, Resolved, ResolvedShot, SceneState, ActorState, PropState, LabelState, FxState, LightState, PartRecord, R6Joint, R6Part } from '@sancho/schema';
 import { add, sub, scale, dot, cross, len, unit, UP, cf, at, mul, chain, inv, point, position, rotation, angles, rad, deg, lookAt, fromAxisAngle, vector } from './cframe.ts';
-import { ease, growKeys, growthAt, growthMax } from './motion.ts';
+import { actionOffsets, beatPulse, bodyActions, ease, growKeys, growthAt, growthMax } from './motion.ts';
 
 // ---------------------------------------------------------------- inputs
 
@@ -373,6 +373,8 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     return (rigs[name] = scaleRig(rigMetricsOf(ctx.rigs, ep.cast, name), (c.scale ?? 1) * growthMax(g.g0, g.keys)));
   };
   const grown: Record<string, number> = {}, camBodies: Record<string, Body> = {};
+  // starts of the words in seconds into this shot: the beats of the body actions (ADR 0008)
+  const shotWords = ep.words.map((w) => w.start - (ep.start ?? 0) - s.t0).filter((x) => x > -0.01 && x < dur + 0.01);
 
   // actors
   const facing: Record<string, CFrame> = {};
@@ -436,6 +438,16 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
         } else if (a.cycle === 'shake') {
           q.neck[1] += 30 * Math.sin(ph * 1.6); q.torso[2] += 6 * Math.sin(ph * 1.6);
         }
+        pose = q;
+      }
+    }
+    // body actions of the phrase on their words (shout ...): joint offsets over the pose, nothing outside them
+    const doing = bodyActions(acts, dur, shotWords);
+    if (doing.length) {
+      const off = actionOffsets(u, doing);
+      if (Object.keys(off).length) {
+        const q = mix(pose, pose, 0);
+        for (const [j, v] of Object.entries(off)) for (let i = 0; i < 3; i++) q[j as keyof FullPose][i] += v![i];
         pose = q;
       }
     }
@@ -859,6 +871,18 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       const e = (1 - su / 0.35) * c.shake * k;
       eye = add(eye, [Math.sin(su * 91) * e, Math.cos(su * 77) * e, Math.sin(su * 63) * e * 0.5]);
       roll += Math.sin(su * 70) * c.shake * 6 * (1 - su / 0.35);
+    }
+  }
+  // the camera starts on every word the hero shouts (ADR 0008): a short jolt in time with the phrase, smaller than a
+  // key-word shake
+  for (const a of bodyActions(s.actors[subj]?.act, dur, shotWords)) {
+    if (a.do !== 'shout' || u < a.t || u > a.t + a.dur) continue;
+    for (const b of a.beats) {
+      const su = u - b;
+      if (su < 0 || su >= 0.25) continue;
+      const e = (1 - su / 0.25) * 0.12 * k * beatPulse(su + 0.09);
+      eye = add(eye, [Math.sin(su * 91 + b) * e, Math.cos(su * 77 + b) * e, Math.sin(su * 63 + b) * e * 0.5]);
+      roll += Math.sin(su * 70 + b) * 1.2 * (1 - su / 0.25);
     }
   }
   const floor = (sat[1] ?? 0) + 0.3 * k;

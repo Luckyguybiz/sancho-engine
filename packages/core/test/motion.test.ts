@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ease, evaluate, growKeys, growthAt, growthMax, importShots, popEase, resolveEpisode, type PoseLibrary, type RigMetrics, type Rules, type ShotsJson } from '../src/index.ts';
+import { actionOffsets, beatPulse, bodyActions, ease, evaluate, growKeys, growthAt, growthMax, importShots, popEase, resolveEpisode, type PoseLibrary, type RigMetrics, type Rules, type ShotsJson } from '../src/index.ts';
 import type { Word } from '@sancho/schema';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -92,4 +92,31 @@ test('an actor grows on its word: the drawn size follows, the camera stays on th
 test('plans without grow are evaluated exactly as before', () => {
   const a = context(), b = context({ g0: 1, keys: [] });
   for (const u of [0.1, 0.5, 1]) assert.deepEqual(evaluate(a.ctx, a.shot.t0 + u), evaluate(b.ctx, b.shot.t0 + u));
+});
+
+test('a shout pushes on every word of its phrase and leaves the pose as it found it', () => {
+  assert.ok(Math.abs(beatPulse(0.09) - 1) < 1e-12 && beatPulse(-0.01) === 0 && beatPulse(0.4) < 0.3);
+  const acts = bodyActions([{ t: 0.2, do: 'shout' }, { t: 0.1, pose: 'x' } as never], 1.5, [0.1, 0.6, 1.0, 1.6]);
+  assert.deepEqual(acts, [{ do: 'shout', t: 0.2, dur: 1.3, beats: [0.2, 0.6, 1.0] }], 'слова фразы внутри действия это его такты');
+  assert.deepEqual(bodyActions([{ t: 0, do: 'shout', ddur: 0.5 }], 2, [0.3, 0.9])[0].beats, [0, 0.3]);
+  assert.deepEqual(actionOffsets(0.1, acts), {}, 'до крика ничего');
+  assert.deepEqual(actionOffsets(1.6, acts), {}, 'после крика ничего');
+  const peak = actionOffsets(0.6 + 0.09, acts), between = actionOffsets(0.55, acts);
+  assert.ok(peak.torso![0] > 12 && peak.neck![0] < -14, `на слове корпус вперёд ${peak.torso![0].toFixed(1)}, голова назад ${peak.neck![0].toFixed(1)}`);
+  assert.ok(between.torso![0] < peak.torso![0] - 5, 'между словами корпус возвращается');
+});
+
+test('a shouting hero: the body on the words of the phrase, the camera starts on them, nothing before the shout', () => {
+  const plain = context();
+  const { ctx, shot, hero } = context({ keys: [{ t: 0.3, do: 'shout' } as never] });
+  const t = (u: number) => shot.t0 + u;
+  const a = (st: ReturnType<typeof evaluate>) => st.actors.find((x) => x.id === hero)!;
+  // before the shout: the same frame
+  assert.deepEqual(evaluate(ctx, t(0.2)), evaluate(plain.ctx, t(0.2)));
+  // on its word: the torso leans in, the head goes back, the camera starts
+  const on = evaluate(ctx, t(0.3 + 0.09)), off = evaluate(plain.ctx, t(0.3 + 0.09));
+  const tilt = (st: ReturnType<typeof evaluate>) => a(st).parts!.Torso![10]; // the torso's look vector y: forward lean lowers it
+  assert.notDeepEqual(a(on).parts!.Head, a(off).parts!.Head, 'голова двигается на слове');
+  assert.ok(Math.abs(tilt(on) - tilt(off)) > 0.05, 'корпус наклоняется');
+  assert.notDeepEqual(on.camera.cf, off.camera.cf, 'камера вздрагивает на слове');
 });

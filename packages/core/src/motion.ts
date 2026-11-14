@@ -78,3 +78,66 @@ export function scaleAt(shot: ShotActors, actor: string, castScale: number, u: n
   const g = growKeys(spec);
   return castScale * (g.keys.length || g.g0 !== 1 ? growthAt(u, g.g0, g.keys, ease) : 1);
 }
+
+// ---------------------------------------------------------------- body actions on words
+
+/** Joint offsets in degrees, added to the pose of the moment (the pose library's joints and signs: torso x forward, neck x
+ *  negative looks up, shoulder x forward). */
+export type JointOffsets = Partial<Record<'neck' | 'rshoulder' | 'lshoulder' | 'rhip' | 'lhip' | 'torso', [number, number, number]>>;
+
+/** A body action of a phrase: from t (seconds into the shot) for dur seconds, with the starts of the phrase's words inside
+ *  it as its beats (each word is a push of the shout, a breath of the snore). */
+export interface BodyAction { do: string; t: number; dur: number; beats: number[] }
+
+export const ACTIONS = ['shout'] as const;
+
+/** A beat: up to its peak in 0.09 s, then down over about 0.3 s (x seconds after the beat). */
+export function beatPulse(x: number, rise = 0.09): number {
+  if (x < 0) return 0;
+  const y = x / rise;
+  return y * Math.exp(1 - y);
+}
+
+/** In over 0.12 s, out over the last 0.15 s: the action leaves the pose where it found it. */
+function envelope(u: number, a: BodyAction): number {
+  const x = u - a.t;
+  if (x < 0 || x > a.dur) return 0;
+  return Math.min(1, x / 0.12, (a.dur - x) / 0.15);
+}
+
+/** The strongest beat of an action at u, 0 outside it. */
+export function actionPulse(u: number, a: BodyAction): number {
+  const env = envelope(u, a);
+  if (!env) return 0;
+  return env * Math.max(0, ...a.beats.filter((b) => b <= u + 1e-9).map((b) => beatPulse(u - b)));
+}
+
+/** Joint offsets of the body actions at u. A shout: leaning in for the whole phrase, and on every word the torso
+ *  pushes forward, the head goes back at the peak, the pointing arm jabs. Nothing outside the action: no idle sway. */
+export function actionOffsets(u: number, actions: readonly BodyAction[]): JointOffsets {
+  const out: JointOffsets = {};
+  const add = (j: keyof JointOffsets, v: [number, number, number]) => { const o = out[j] ?? [0, 0, 0]; out[j] = [o[0] + v[0], o[1] + v[1], o[2] + v[2]]; };
+  for (const a of actions) {
+    const env = envelope(u, a);
+    if (!env) continue;
+    if (a.do === 'shout') {
+      const p = actionPulse(u, a);
+      add('torso', [5 * env + 9 * p, 0, 0]);
+      add('neck', [-16 * p, 0, 0]);
+      add('rshoulder', [14 * p, 0, 0]);
+      add('lshoulder', [6 * p, 0, 0]);
+    }
+  }
+  return out;
+}
+
+/** The body actions of an actor in a shot: `do` on its word for `ddur` seconds (to the end of the shot by default; `dur`
+ *  stays the time of the pose change, as for every action), the word starts inside it as beats (the action's own start
+ *  always one). `wordTimes` are word starts in seconds into the shot. */
+export function bodyActions(acts: readonly { t?: number; do?: unknown; ddur?: unknown }[] | undefined, shotDur: number, wordTimes: readonly number[]): BodyAction[] {
+  return (acts ?? []).filter((a) => typeof a.do === 'string').map((a) => {
+    const t = a.t ?? 0, dur = typeof a.ddur === 'number' && a.ddur > 0 ? a.ddur : Math.max(0, shotDur - t);
+    const beats = [t, ...wordTimes.filter((w) => w > t + 0.05 && w < t + dur)];
+    return { do: a.do as string, t, dur, beats };
+  });
+}
