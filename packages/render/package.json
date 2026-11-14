@@ -5,7 +5,6 @@
   "type": "module",
   "description": "Own renderer: three.js WebGPU scene builder from SceneState, headless driver, compare tools",
   "exports": {
-    ".": "./src/index.ts",
     "./*": "./src/*.ts"
   },
   "dependencies": {

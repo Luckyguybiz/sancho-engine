@@ -21,9 +21,9 @@ export const REGIONS: Record<string, [number, number, number, number]> = {
   'центр (герой)': [0.2, 0.3, 0.8, 0.9],
 };
 
-export async function compare(o: { lib: string; pairs: ComparePair[]; out: string; tune?: object; fonts?: Record<string, string>; repeat?: number }): Promise<{ rows: CompareRow[]; info: Record<string, string>; warmMs: number[] }> {
+export async function compare(o: { lib: string; pairs: ComparePair[]; out: string; tune?: object; fonts?: Record<string, string>; repeat?: number; accept?: string[] }): Promise<{ rows: CompareRow[]; info: Record<string, string>; warmMs: number[] }> {
   fs.mkdirSync(o.out, { recursive: true });
-  const r = await HeadlessRenderer.start({ library: o.lib, tune: o.tune, fonts: o.fonts });
+  const r = await HeadlessRenderer.start({ library: o.lib, tune: o.tune, fonts: o.fonts, accept: o.accept });
   const rows: CompareRow[] = [];
   const warmMs: number[] = [];
   try {
@@ -62,8 +62,10 @@ if (import.meta.main) {
   const lib = arg('--lib'), set = arg('--states'), refs = arg('--refs'), out = arg('--out');
   const pairs = arg('--pairs').split(',').map((x) => { const [t, f] = x.split('='); return { state: `${set}/state-${t}.json`, ref: path.join(refs, f) }; });
   const tune = JSON.parse(arg('--tune', '{}'));
+  // known gaps accepted by name (a golden file's "accept"), every other missing asset stops the run (4.2)
+  const accept = process.argv.includes('--accept') ? (JSON.parse(fs.readFileSync(arg('--accept'), 'utf8')) as { accept?: string[] }).accept ?? [] : [];
   const fonts = { SanchoBlack: 'fonts/Montserrat-Black.ttf', SanchoBold: 'fonts/Montserrat-Bold.ttf' };
-  const res = await compare({ lib, pairs, out, tune, fonts, repeat: Number(arg('--repeat', '0')) });
+  const res = await compare({ lib, pairs, out, tune, fonts, repeat: Number(arg('--repeat', '0')), accept });
   fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify(res, null, 1));
   console.log(JSON.stringify(res.info));
   for (const x of res.rows) console.log(path.basename(x.state), 'SSIM', x.ssim.toFixed(4), 'half', x.ssimHalf.toFixed(4), Object.entries(x.regions).map(([k, v]) => `${k} ${v.toFixed(3)}`).join(', '), 'ms', JSON.stringify(x.timing), x.missing.length ? 'missing ' + x.missing.join(', ') : '');

@@ -4,7 +4,7 @@
 import type { CharacterAsset, SceneState, ZoneChunk } from '@sancho/assets/contract';
 import { World, type Tune } from './world.ts';
 
-interface InitOptions { width: number; height: number; library: string; tune?: Partial<Tune>; fonts?: Record<string, string>; hide?: string[] }
+interface InitOptions { width: number; height: number; library: string; tune?: Partial<Tune>; fonts?: Record<string, string>; hide?: string[]; preview?: boolean }
 
 let world: World | null = null;
 

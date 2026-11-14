@@ -5,7 +5,8 @@
   "type": "module",
   "description": "RenderBackend implementation on the own renderer",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
   },
   "dependencies": {
     "@sancho/schema": "0.1.0",

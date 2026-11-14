@@ -29,7 +29,8 @@ if (import.meta.main) {
   const idx = JSON.parse(fs.readFileSync(path.join(lib, JSON.parse(fs.readFileSync(path.join(lib, 'library.json'), 'utf8')).zoneIndex), 'utf8')) as Entry[];
   const light = JSON.parse(fs.readFileSync(path.join(lib, 'lighting', 'hub-v003.json'), 'utf8'));
   fs.mkdirSync(out, { recursive: true });
-  const r = await HeadlessRenderer.start({ library: lib, width: w, height: h, fonts: { SanchoBlack: 'fonts/Montserrat-Black.ttf' } });
+  // a zone overview is a preview: what is missing is drawn yellow, counted on the frame and printed below
+  const r = await HeadlessRenderer.start({ library: lib, width: w, height: h, fonts: { SanchoBlack: 'fonts/Montserrat-Black.ttf' }, mode: 'preview' });
   try {
     for (const z of idx) for (const c of want) {
       const cam = z.cams?.[c];

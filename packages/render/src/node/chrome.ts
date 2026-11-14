@@ -15,6 +15,8 @@ export interface Page {
   close(): Promise<void>;
   proc: ChildProcess;
   console: string[];
+  /** product and version, e.g. "HeadlessChrome/157.0.7465.12" */
+  browser: string;
 }
 
 export async function launch(opts: { headless?: boolean; args?: string[]; width?: number; height?: number } = {}): Promise<Page> {
@@ -36,6 +38,7 @@ export async function launch(opts: { headless?: boolean; args?: string[]; width?
   }
   if (!port) { proc.kill(); throw new Error('Chrome не запустился: ' + err.slice(-400)); }
   const list = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string; webSocketDebuggerUrl: string }[];
+  const browser = ((await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()) as { Browser?: string }).Browser ?? '';
   const ws = new WebSocket(list.find((t) => t.type === 'page')!.webSocketDebuggerUrl);
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
   let id = 0;
@@ -75,5 +78,12 @@ export async function launch(opts: { headless?: boolean; args?: string[]; width?
   };
   await send('Page.enable');
   await send('Runtime.enable');
-  return { send, on, evaluate, close, proc, console: consoleLines };
+  return { send, on, evaluate, close, proc, console: consoleLines, browser };
+}
+
+let versionOnce: Promise<string> | null = null;
+/** Chrome's product and version, from a short launch (part of the render cache key). */
+export function browserVersion(): Promise<string> {
+  versionOnce ??= (async () => { const p = await launch({ width: 64, height: 64 }); try { return p.browser; } finally { await p.close(); } })();
+  return versionOnce;
 }

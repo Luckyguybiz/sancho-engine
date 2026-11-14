@@ -14,11 +14,11 @@ import { HeadlessRenderer } from './headless.ts';
 type NumKey = 'sun' | 'hemi' | 'ambient' | 'env' | 'bg' | 'exposure' | 'bloomScale' | 'fog';
 const STEPS: Record<NumKey, number> = { sun: 0.25, hemi: 0.15, ambient: 0.15, env: 0.15, bg: 0.08, exposure: 0.15, bloomScale: 0.3, fog: 0.0006 };
 
-export async function calibrate(o: { lib: string; pairs: { state: string; ref: string }[]; start?: Partial<Tune>; rounds?: number; fonts?: Record<string, string>; log?: (s: string) => void }): Promise<{ tune: Tune; score: number; history: { tune: Partial<Tune>; score: number }[] }> {
+export async function calibrate(o: { lib: string; pairs: { state: string; ref: string }[]; start?: Partial<Tune>; rounds?: number; fonts?: Record<string, string>; log?: (s: string) => void; accept?: string[] }): Promise<{ tune: Tune; score: number; history: { tune: Partial<Tune>; score: number }[] }> {
   const log = o.log ?? (() => {});
   const states = o.pairs.map((p) => JSON.parse(fs.readFileSync(path.join(o.lib, p.state), 'utf8')) as SceneState);
   const refs = o.pairs.map((p) => downscale(toRgb(decodePng(fs.readFileSync(p.ref))), 2));
-  const r = await HeadlessRenderer.start({ library: o.lib, tune: o.start, fonts: o.fonts });
+  const r = await HeadlessRenderer.start({ library: o.lib, tune: o.start, fonts: o.fonts, accept: o.accept });
   const history: { tune: Partial<Tune>; score: number }[] = [];
   let tune: Tune = { ...DEFAULT_TUNE, ...(o.start ?? {}) };
   const score = async (t: Tune): Promise<number> => {
@@ -66,6 +66,8 @@ if (import.meta.main) {
   const lib = arg('--lib'), set = arg('--states'), refs = arg('--refs');
   const pairs = arg('--pairs').split(',').map((x) => { const [t, f] = x.split('='); return { state: `${set}/state-${t}.json`, ref: path.join(refs, f) }; });
   const fonts = { SanchoBlack: 'fonts/Montserrat-Black.ttf', SanchoBold: 'fonts/Montserrat-Bold.ttf' };
-  const res = await calibrate({ lib, pairs, rounds: Number(arg('--rounds', '2')), start: JSON.parse(arg('--start', '{}')), fonts, log: (s) => console.log(s) });
+  // known gaps accepted by name (a golden file's "accept"), every other missing asset stops the run (4.2)
+  const accept = process.argv.includes('--accept') ? (JSON.parse(fs.readFileSync(arg('--accept'), 'utf8')) as { accept?: string[] }).accept ?? [] : [];
+  const res = await calibrate({ lib, pairs, rounds: Number(arg('--rounds', '2')), start: JSON.parse(arg('--start', '{}')), fonts, log: (s) => console.log(s), accept });
   console.log(JSON.stringify({ tune: res.tune, score: res.score, evals: res.history.length }));
 }

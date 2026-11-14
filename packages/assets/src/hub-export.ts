@@ -23,7 +23,9 @@ const BASEPARTS = new Set(['Part', 'MeshPart', 'WedgePart', 'CornerWedgePart', '
 
 export interface LightRecord { kind: 'point' | 'spot' | 'surface'; cf: CFrame; size: Vec3; face?: FaceName; color: RGB; brightness: number; range: number; angle?: number; shadows: boolean; path: string }
 export interface ZoneCam { pos: Vec3; look: Vec3; fov: number }
-export interface ZoneIndexEntry { id: string; chunk: string; center: Vec3; bounds: { min: Vec3; max: Vec3 }; parts: number; ru?: string; kind?: string; light?: string; cams?: Record<string, ZoneCam> }
+/** A warehouse mark of a zone (WH.Data marks, and seats as Seat_1, Seat_2, ... in their order, as catalog.json names them). */
+export interface ZoneMark { pos: Vec3; yaw: number }
+export interface ZoneIndexEntry { id: string; chunk: string; center: Vec3; bounds: { min: Vec3; max: Vec3 }; parts: number; ru?: string; kind?: string; light?: string; cams?: Record<string, ZoneCam>; marks?: Record<string, ZoneMark> }
 
 type V = number[];
 const num = (x: unknown, d = 0) => (typeof x === 'number' && Number.isFinite(x) ? x : d);
@@ -222,9 +224,15 @@ export function exportHub(place: Place, o: { place: string; prefix: string; emot
     const bd = bounds(parts);
     outChunks.push({ id, source: { place: o.place }, bounds: bd, parts });
     const center = zoneCenters.find(([k]) => k === z)?.[1] ?? [(bd.min[0] + bd.max[0]) / 2, 0, (bd.min[2] + bd.max[2]) / 2] as Vec3;
-    const zd = (data.zones ?? {})[z] as { ru?: string; kind?: string; light?: string; cams?: Record<string, { pos: number[]; look: number[]; fov: number }> } | undefined;
+    type RawMark = { pos: number[]; yaw?: number };
+    const zd = (data.zones ?? {})[z] as { ru?: string; kind?: string; light?: string; cams?: Record<string, { pos: number[]; look: number[]; fov: number }>; marks?: Record<string, RawMark>; seats?: RawMark[] } | undefined;
     const cams = zd?.cams ? Object.fromEntries(Object.entries(zd.cams).map(([k, c]) => [k, { pos: v3(c.pos), look: v3(c.look), fov: num(c.fov, 50) }])) : undefined;
-    index.push({ id: z, chunk: id, center, bounds: bd, parts: parts.length, ...(zd?.ru ? { ru: zd.ru } : {}), ...(zd?.kind ? { kind: zd.kind } : {}), ...(zd?.light ? { light: zd.light } : {}), ...(cams ? { cams } : {}) });
+    const mark = (m: RawMark): ZoneMark => ({ pos: v3(m.pos), yaw: num(m.yaw, 0) });
+    const marks = zd?.marks || zd?.seats ? Object.fromEntries([
+      ...Object.entries(zd.marks ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([k, m]) => [k, mark(m)] as const),
+      ...(zd.seats ?? []).map((m, i) => [`Seat_${i + 1}`, mark(m)] as const),
+    ]) : undefined;
+    index.push({ id: z, chunk: id, center, bounds: bd, parts: parts.length, ...(zd?.ru ? { ru: zd.ru } : {}), ...(zd?.kind ? { kind: zd.kind } : {}), ...(zd?.light ? { light: zd.light } : {}), ...(cams ? { cams } : {}), ...(marks ? { marks } : {}) });
   }
   // lighting preset from the place
   const L = place.roots.find((r) => r.name === 'Lighting')!;

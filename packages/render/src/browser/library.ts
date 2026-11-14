@@ -44,6 +44,19 @@ export async function mipChain(img: ImageBitmap, srgb: boolean): Promise<ImageBi
   return levels;
 }
 
+/** A texture from a drawn canvas (price tags, clothing) with its mip levels from the CPU, like library images (B8). */
+export async function canvasTexture(canvas: OffscreenCanvas | HTMLCanvasElement, srgb = true): Promise<THREE.Texture> {
+  const bmp = await createImageBitmap(canvas, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+  const t = new THREE.Texture(bmp as unknown as HTMLImageElement);
+  t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  t.flipY = true;
+  t.anisotropy = 8;
+  t.mipmaps = (await mipChain(bmp, srgb)) as unknown as typeof t.mipmaps;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.needsUpdate = true;
+  return t;
+}
+
 export class Library {
   readonly base: string;
   readonly missing = new Set<string>();

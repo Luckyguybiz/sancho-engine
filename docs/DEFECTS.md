@@ -45,6 +45,7 @@
 | B6 | Два рендера одного кадра различались | видеокарта рисовала текст по-разному | тест детерминизма: один хеш в свежих страницах; текст и одежда программным растром | render |
 | B7 | Рывки ног и высоты тела, дрожание | переходы поз без сглаживания | ворота 6.2: рывок только на слове, скачок меряется по тазу | core, gates |
 | B8 | Свежая страница рендера иногда давала другой хеш (3 пикселя на 1 уровень) | мип-уровни текстур строила видеокарта | мип-уровни считаются на процессоре; тест детерминизма сверяет три свежие страницы | render |
+| B9 | Свой рендер иногда отдавал прошлый кадр целиком | three перерисовывает проход сцены раз в свой кадр узлов, а его продвигает только цикл requestAnimationFrame: два быстрых кадра в одном тике давали одну картинку | каждый кадр рендера сам продвигает кадр узлов three | render |
 
 ## C. Звук, голос, титры
 
@@ -94,7 +95,18 @@
 | (строки render: сессия sancho-engine-render) | | | |
 | A16 | есть | `render/browser/hidden.ts` и `World.setHidden`, список из плана в `backends/own` (видео и кадры) | `tests/regressions/render-scene-sources.test.ts` |
 | A17 | есть | `assets/roblox-mesh.ts`, ветка текстового формата | `tests/regressions/render-scene-sources.test.ts` |
-| B8 | есть | `render/browser/library.ts` mipChain для каждой текстуры библиотеки | `tests/render-golden.test.ts` (одна страница и три свежие) |
+| B8 | есть | `render/browser/library.ts` mipChain для каждой текстуры библиотеки и холста (ценники, одежда) | `tests/render-golden.test.ts` (одна страница и три свежие) |
+| B9 | есть | `World.nextNodeFrame` в `render/browser/world.ts`: каждый кадр продвигает кадр узлов three | `tests/regressions/render-frames.test.ts` (шесть чередований кадра с предметом и без) |
+| A3 (render) | есть | при сборке библиотеки лицо каждой эмоции персонажа сверяется с лицом из таблицы склада (`assets/catalog-check.ts`); лица нет в кадре: 4.2 вместо лица по умолчанию (`render/browser/character.ts`) | `tests/regressions/library-catalog.test.ts`, `tests/regressions/render-missing-assets.test.ts` |
+| A4 (render) | есть | пропуск ассета в кадре это ошибка 4.2 (`render/node/headless.ts` MissingAssetsError): сетки, картинки, объединения коробкой, лица, наряды, персонажи, предметы, зоны, небо, индекс и свет библиотеки; жёлтая болванка только в режиме preview с пометкой внизу кадра; `backends/own/video.ts` останавливает ролик и не кладёт сегмент в кэш; известные пропуски проверок только списком точных ключей (`tests/golden/hook-v18.json` accept) | `tests/regressions/render-missing-assets.test.ts` |
+| A5 | есть | персонаж только из `characters/<id>.json` библиотеки, чужой id это 4.2 `character <id>`; роли и наряды библиотеки сверяются с каталогом склада | `tests/regressions/render-missing-assets.test.ts`, `tests/regressions/library-catalog.test.ts` |
+| A12 | есть | кадр строится из состояния: предметы и эффекты пересоздаются каждый кадр, персонажи вне состояния скрыты; состояние после другого состояния даёт те же байты | `tests/regressions/render-frames.test.ts`, `tests/render-golden.test.ts` |
+| B1 (render) | есть | свой рендер считает кадры, а не снимает экран: кодировщик сверяет число кадров сегмента и ролика, кадр не того размера это ошибка | `tests/regressions/render-frames.test.ts` |
+| B2 (render) | есть | ролик по планам: сегмент на план, кэш по ключу, запись во временный файл и переименование; склейка без перекодирования только одинаковых потоков | `tests/regressions/render-cache-key.test.ts` |
+| B6 | есть | один хеш в одной странице и в трёх свежих; текст и одежда программным растром; мипы на процессоре (B8); кадр узлов на каждый кадр (B9) | `tests/render-golden.test.ts`, `tests/regressions/render-frames.test.ts` |
+| D4 (render) | есть | индекс зон несёт камеры, метки и сиденья склада (Seat_N по порядку `seats`); сборка библиотеки кладёт каталог в `catalog/warehouse.json`; архив ассетов (`assets/pack.ts`) не собирается при пробеле против каталога; известные пробелы только в `assets/known-gaps.json` с причиной: торт и чёрный телефон (объединения CSG), полицейская машина (32 сетки) | `tests/regressions/library-catalog.test.ts` |
+| E10 (render) | частично | ключей в отслеживаемых файлах нет (проверка содержимого); токен страницы рендера одноразовый и не печатается; общего хранилища ключей и маскирования в пакете platform нет | `tests/regressions/no-secrets.test.ts` |
+| E12 (render) | есть | самотест (`install.sh`, `install.ps1`) показывает версию и коммит (Git или штамп `VERSION`, который заполняет `git archive`), сверяет хеш библиотеки с `assets/library.lock.json` (`pack.ts lock` после сборки библиотеки) и с каталогом склада, печатает окружение (система, Node, Chrome, ffmpeg) | `tests/regressions/install-version.test.ts` |
 | A1 | частично | в ядре нет слоя покачивания (`core/evaluate.ts`); ворота 2.1 на действие каждой фразы (`gates/script.ts`); ворот 4.3 нет | `gates/test/script.test.ts` |
 | A2 | есть | ворота 2.2 сценария; проверка хука в resolve (каждый план первых 3 с); правило автоплана: шаг на ключевом слове и пролёт камеры в хуке | `gates/test/script.test.ts`, `core/test/resolve.test.ts` |
 | A3 | частично | лица только по таблице эмоций и лицам склада (`pipeline/load.ts` loadFaces, `gates/assets.ts` 4.2); насколько лицо гипертрофировано, не проверяется | `gates/test/assets.test.ts` |

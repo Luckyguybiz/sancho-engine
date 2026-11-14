@@ -53,6 +53,9 @@ export interface LibraryIndex { zoneIndex?: string; lighting?: string }
 export interface ZoneIndexEntry { id: string; chunk: string; center: number[]; bounds: ZoneChunk['bounds']; parts: number }
 export interface ZoneLight { kind: 'point' | 'spot' | 'surface'; cf: number[]; size: number[]; face?: FaceName; color: number[]; brightness: number; range: number; angle?: number; shadows: boolean; path: string }
 
+/** missing: what this frame should show and the library lacks (requirement 4.2), one key each: "mesh <id>", "image <id>",
+ *  "union <path>" (a CSG union drawn as its box), "face <character>/<emotion>", "zone <id>", ... A final render stops on
+ *  any of them; a preview draws them (yellow boxes for meshes) and marks the frame. */
 export interface FrameResult { pixels: Uint8Array; width: number; height: number; gpuMs: number; missing: string[] }
 
 export class World {
@@ -77,7 +80,12 @@ export class World {
     tint: uniform(new THREE.Color(1, 1, 1)), brightness: uniform(0), contrast: uniform(0), saturation: uniform(0), flash: uniform(0), exposure: uniform(0.725),
   };
   private bloomNode: ReturnType<typeof bloom> | null = null;
-  private chunks = new Map<string, { group: THREE.Group; bounds: ZoneChunk['bounds']; lights: ZoneLight[] }>();
+  private chunks = new Map<string, { group: THREE.Group; bounds: ZoneChunk['bounds']; lights: ZoneLight[]; gaps: string[] }>();
+  private libraryGaps = new Set<string>();
+  private frameGaps: string[] = [];
+  private skyGaps: string[] = [];
+  /** preview: draw what is missing as a stand-in and mark the frame; otherwise the caller stops on FrameResult.missing */
+  readonly preview: boolean;
   private activeChunks: string[] = [];
   private index: LibraryIndex | null = null;
   private zoneIndex: ZoneIndexEntry[] = [];
@@ -89,8 +97,9 @@ export class World {
   private pipelineKey = '';
   private hidden: string[] = [];
 
-  constructor(canvas: HTMLCanvasElement | OffscreenCanvas, opts: { width: number; height: number; library: string; tune?: Partial<Tune>; hide?: readonly string[] }) {
+  constructor(canvas: HTMLCanvasElement | OffscreenCanvas, opts: { width: number; height: number; library: string; tune?: Partial<Tune>; hide?: readonly string[]; preview?: boolean }) {
     this.width = opts.width; this.height = opts.height;
+    this.preview = !!opts.preview;
     this.tune = { ...DEFAULT_TUNE, ...(opts.tune ?? {}) };
     this.setHidden(opts.hide ?? []);
     this.lib = new Library(opts.library);
@@ -194,8 +203,8 @@ export class World {
     if (this.chunks.has(zone.id)) return;
     const g = new THREE.Group();
     g.name = zone.id;
-    await this.addParts(this.hidden.length ? zone.parts.filter((p) => !this.isHidden(p.path)) : zone.parts, g);
-    this.chunks.set(zone.id, { group: g, bounds: zone.bounds, lights: [] });
+    const gaps = await this.addParts(this.hidden.length ? zone.parts.filter((p) => !this.isHidden(p.path)) : zone.parts, g);
+    this.chunks.set(zone.id, { group: g, bounds: zone.bounds, lights: [], gaps });
     this.zoneGroup.add(g);
     try {
       const ls = await this.lib.json<ZoneLight[]>(`zones/${encodeURIComponent(zone.id)}.lights.json`);
@@ -205,29 +214,33 @@ export class World {
 
   private async libraryIndex(): Promise<LibraryIndex> {
     if (!this.index) {
-      try { this.index = await this.lib.json<LibraryIndex>('library.json'); } catch { this.index = {}; }
+      try { this.index = await this.lib.json<LibraryIndex>('library.json'); } catch { this.index = {}; this.libraryGaps.add('library library.json'); }
       if (this.index.zoneIndex) {
-        try { this.zoneIndex = await this.lib.json<ZoneIndexEntry[]>(this.index.zoneIndex); } catch { this.zoneIndex = []; }
+        try { this.zoneIndex = await this.lib.json<ZoneIndexEntry[]>(this.index.zoneIndex); } catch { this.zoneIndex = []; this.libraryGaps.add(`library ${this.index.zoneIndex}`); }
       }
       if (this.index.lighting) {
-        try { this.placeLight = await this.lib.json<LightState>(this.index.lighting); } catch { this.placeLight = null; }
+        try { this.placeLight = await this.lib.json<LightState>(this.index.lighting); } catch { this.placeLight = null; this.libraryGaps.add(`lighting ${this.index.lighting}`); }
       }
     }
     return this.index;
   }
 
-  /** Chunks to show for a state: the named zone or chunk, else every chunk near the camera. */
-  private async showZones(s: SceneState): Promise<void> {
+  /** Chunks to show for a state: the named zone or chunk, else every chunk near the camera. Zone "none" is an empty
+   *  world (cast sheets); any other state without a chunk is a missing zone. Returns what the frame lacks. */
+  private async showZones(s: SceneState): Promise<string[]> {
     await this.libraryIndex();
+    const gaps: string[] = [];
     const want = new Set<string>();
     const byName = this.zoneIndex.find((z) => z.id === s.zone || z.chunk === s.zone);
-    if (byName) want.add(byName.chunk);
+    if (s.zone === 'none') { /* nothing */ }
+    else if (byName) want.add(byName.chunk);
     else if (this.zoneIndex.length && !s.zone.startsWith('hub-v003-hook')) {
       const p = this.camera.position, m = 250;
       for (const z of this.zoneIndex) {
         const b = z.bounds;
         if (p.x > b.min[0] - m && p.x < b.max[0] + m && p.z > b.min[2] - m && p.z < b.max[2] + m) want.add(z.chunk);
       }
+      if (!want.size) gaps.push(`zone ${s.zone}`);
     } else want.add(s.zone);
     for (const id of want) {
       if (this.chunks.has(id)) continue;
@@ -236,6 +249,11 @@ export class World {
     }
     for (const [id, c] of this.chunks) c.group.visible = want.has(id);
     this.activeChunks = [...want];
+    for (const id of want) {
+      const c = this.chunks.get(id);
+      if (c) gaps.push(...c.gaps); else gaps.push(`zone ${id}`);
+    }
+    return gaps;
   }
 
   /** Interior and street lights of the visible chunks: the nearest ones to the camera, without shadows. */
@@ -270,12 +288,25 @@ export class World {
     }
   }
 
-  private async addParts(parts0: PartRecord[], into: THREE.Group): Promise<void> {
-    // unions draw with their tessellated mesh once the library has it, as a box until then
+  /** Instanced parts of a zone chunk, prop or effect. Returns what is missing (4.2): a mesh or texture the library
+   *  lacks, a union without its geometry or operands (drawn as its box), another approximation. In a preview the
+   *  missing ones are yellow boxes. */
+  private async addParts(parts0: PartRecord[], into: THREE.Group): Promise<string[]> {
+    const gaps = new Set<string>();
+    const stand: PartRecord[] = [];
+    // unions draw with their tessellated mesh once the library has it, from their operands when the export expanded
+    // them ("union operand"), and as a box only as a gap
     const parts: PartRecord[] = [];
     for (const p of parts0) {
-      if (p.approx?.startsWith('union') && p.mesh && (await this.lib.hasMesh(p.mesh.id))) parts.push({ ...p, shape: 'mesh' });
-      else parts.push(p);
+      const visible = p.transparency < 0.999;
+      if (p.approx?.startsWith('union') && p.approx !== 'union operand') {
+        if (p.mesh && (await this.lib.hasMesh(p.mesh.id))) { parts.push({ ...p, shape: 'mesh' }); continue; }
+        if (visible) { gaps.add(`union ${p.path ?? p.mesh?.id ?? '?'}`); if (this.preview) { stand.push(p); continue; } }
+      } else if (p.approx && p.approx !== 'union operand' && visible) {
+        gaps.add(`approx ${p.path ?? p.approx}`);
+        if (this.preview) { stand.push(p); continue; }
+      }
+      parts.push(p);
     }
     const groups = new Map<string, PartRecord[]>();
     for (const p of parts) {
@@ -296,13 +327,19 @@ export class World {
         case 'cylinder': geo = G.cylinderX(); break;
         case 'cylinderY': geo = G.cylinderY(); break;
         case 'ball': geo = G.ball(); break;
-        case 'head': { const h = await this.lib.mesh('rbxasset://avatar/heads/head.mesh'); geo = h ? h.clone().scale(1 / 1.2, 1 / 1.2, 1 / 1.2) : G.head(); break; }
+        case 'head': {
+          const h = await this.lib.mesh('rbxasset://avatar/heads/head.mesh');
+          if (!h) gaps.add('mesh rbxasset://avatar/heads/head.mesh');
+          geo = h ? h.clone().scale(1 / 1.2, 1 / 1.2, 1 / 1.2) : G.head();
+          break;
+        }
         case 'truss': geo = G.truss(); break;
         case 'mesh': geo = p0.mesh ? await this.lib.mesh(p0.mesh.id) : null; break;
         default: geo = G.box();
       }
-      if (!geo) continue; // recorded in lib.missing
+      if (!geo) { gaps.add(`mesh ${p0.mesh?.id ?? '?'}`); stand.push(...list); continue; }
       const map = p0.textureId ? await this.lib.texture(p0.textureId) : null;
+      if (p0.textureId && !map) gaps.add(`image ${p0.textureId}`);
       const detail = map ? null : await this.materialDetail(p0.material);
       const mat = makeMaterial({ material: p0.material, transparency: Math.round(p0.transparency * 20) / 20, map, detail, side: p0.shape === 'mesh' ? THREE.DoubleSide : THREE.FrontSide });
       if (mat.userData.neon) {
@@ -322,9 +359,17 @@ export class World {
       into.add(im);
     }
     for (const p of parts) {
-      if (p.decals) for (const d of p.decals) await this.addDecal(p, d, into);
-      if (p.gui) for (const g of p.gui) if (g.text) this.addGuiText(p, g.face, g.text, { font: g.font ?? 'GothamBlack', fg: g.fg ?? [0, 0, 0], bg: g.bg ?? [255, 255, 255], stroke: g.stroke ?? undefined, pixelsPerStud: g.pixelsPerStud, lit: g.lit }, into);
+      if (p.decals) for (const d of p.decals) { if (!(await this.addDecal(p, d, into))) gaps.add(`image ${d.image}`); }
+      if (p.gui) for (const g of p.gui) if (g.text) await this.addGuiText(p, g.face, g.text, { font: g.font ?? 'GothamBlack', fg: g.fg ?? [0, 0, 0], bg: g.bg ?? [255, 255, 255], stroke: g.stroke ?? undefined, pixelsPerStud: g.pixelsPerStud, lit: g.lit }, into);
     }
+    // preview stand-ins: a yellow box of the part's size for every missing mesh and box-drawn union
+    if (this.preview && stand.length) {
+      const boxes = stand.map((q) => ({ ...q, shape: 'box' as const, mesh: undefined, textureId: undefined, decals: undefined, gui: undefined, color: [255, 214, 0] as typeof q.color, material: 'SmoothPlastic', transparency: 0 }));
+      const im = new THREE.InstancedMesh(G.box(), makeMaterial({ material: 'SmoothPlastic', transparency: 0 }), boxes.length);
+      this.fill(im, boxes, mtx, col, arr);
+      into.add(im);
+    }
+    return [...gaps];
   }
 
   private fill(im: THREE.InstancedMesh, list: PartRecord[], mtx: THREE.Matrix4, col: THREE.Color, arr: number[]): void {
@@ -378,9 +423,10 @@ export class World {
     return m;
   }
 
-  private async addDecal(p: PartRecord, d: DecalRecord, into: THREE.Group): Promise<void> {
+  /** false when the decal's image is missing */
+  private async addDecal(p: PartRecord, d: DecalRecord, into: THREE.Group): Promise<boolean> {
     const t = await this.lib.texture(d.image, { repeat: d.kind === 'texture' });
-    if (!t) return;
+    if (!t) return false;
     const mat = new THREE.MeshStandardNodeMaterial({ roughness: look(p.material).roughness, metalness: 0, transparent: true, alphaTest: 0.02 });
     mat.color.setRGB(d.color[0] / 255, d.color[1] / 255, d.color[2] / 255, SRGB);
     mat.opacity = 1 - d.transparency;
@@ -396,13 +442,14 @@ export class World {
       mat.map = tex;
     } else mat.map = t;
     into.add(plane);
+    return true;
   }
 
-  private addGuiText(p: PartRecord, face: FaceName, text: string, style: LabelState['style'], into: THREE.Group): THREE.Mesh {
+  private async addGuiText(p: PartRecord, face: FaceName, text: string, style: LabelState['style'], into: THREE.Group): Promise<THREE.Mesh> {
     const w = face === 'Left' || face === 'Right' ? p.size[2] : p.size[0];
     const h = face === 'Top' || face === 'Bottom' ? p.size[2] : p.size[1];
     const c = drawLabel(text, w, h, style);
-    const map = labelTexture(c);
+    const map = await labelTexture(c);
     let mat: THREE.Material;
     if (style.lit) {
       const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.6, metalness: 0, transparent: true });
@@ -466,20 +513,22 @@ export class World {
     const cm = new THREE.Matrix4().fromArray(toMatrix(c.cf));
     cm.decompose(this.camera.position, this.camera.quaternion, this.camera.scale);
     this.camera.updateMatrixWorld(true);
-    await this.showZones(s);
+    const gaps = new Set<string>(this.libraryGaps);
+    for (const g of await this.showZones(s)) gaps.add(g);
     this.placeLights();
     // actors
     const seen = new Set<string>();
     for (const a of s.actors) {
       const v = await this.actorView(a.id, a.character, a.outfit);
-      if (!v) continue;
+      if (!v) { if (a.visible) gaps.add(`character ${a.character}`); continue; }
       seen.add(`${a.id}|${a.character}|${a.outfit}`);
       await v.setFace(a.face);
       v.update(a);
+      if (a.visible) for (const g of v.missing) gaps.add(g);
     }
     for (const [k, v] of this.actors) v.group.visible = seen.has(k) && v.group.visible;
     // labels
-    for (const l of s.labels) this.setLabel(l);
+    for (const l of s.labels) await this.setLabel(l);
     for (const [id, l] of this.labels) if (!s.labels.some((x) => x.id === id && x.visible)) l.mesh.visible = false;
     // props and baked effects: rebuilt every frame (a handful of parts)
     for (const ch of [...this.dynamicGroup.children]) if (ch.userData.transient) { this.dynamicGroup.remove(ch); disposeTree(ch); }
@@ -491,7 +540,7 @@ export class World {
       if (p.part) { parts.push({ ...p.part, cf: p.cf }); continue; }
       // warehouse prop: parts relative to its pivot, scaled about the pivot like Model:ScaleTo
       const def = await this.propAsset(p.asset);
-      if (!def) continue;
+      if (!def) { gaps.add(`prop ${p.asset}`); continue; }
       const k = p.scale ?? 1;
       for (const q of def.parts) {
         const lc = [q.cf[0] * k, q.cf[1] * k, q.cf[2] * k, ...q.cf.slice(3)] as unknown as CFrame;
@@ -499,12 +548,15 @@ export class World {
       }
     }
     for (const f of s.fx) if (f.instances) parts.push(...f.instances);
-    if (parts.length) await this.addParts(parts, transient);
+    if (parts.length) for (const g of await this.addParts(parts, transient)) gaps.add(g);
     this.dynamicGroup.add(transient);
     this.applyLight(s);
+    if (this.skyPending) await this.skyPending;
+    for (const g of this.skyGaps) gaps.add(g);
+    this.frameGaps = [...gaps].sort();
   }
 
-  private setLabel(l: LabelState): void {
+  private async setLabel(l: LabelState): Promise<void> {
     const key = `${l.text}|${l.size.join(',')}|${l.style.bg.join(',')}|${l.style.fg.join(',')}`;
     let e = this.labels.get(l.id);
     if (!e || e.key !== key) {
@@ -514,7 +566,7 @@ export class World {
       const boardMat = new THREE.MeshStandardNodeMaterial({ roughness: look('SmoothPlastic').roughness, metalness: 0 });
       boardMat.color.setRGB(l.style.bg[0] / 255, l.style.bg[1] / 255, l.style.bg[2] / 255, SRGB);
       group.add(new THREE.Mesh(new THREE.BoxGeometry(l.size[0], l.size[1], l.size[2]), boardMat));
-      for (const f of l.faces) this.addGuiText(board, f, l.text, l.style, group);
+      for (const f of l.faces) await this.addGuiText(board, f, l.text, l.style, group);
       const mesh = group as unknown as THREE.Mesh;
       mesh.matrixAutoUpdate = false;
       this.dynamicGroup.add(mesh);
@@ -655,9 +707,11 @@ export class World {
   private loadSky(): Promise<void> {
     const sky = this.skyKey ? this.skyKey.split('|') : [];
     this.skyPending = (async () => {
+      this.skyGaps = [];
       if (!sky.length) { this.scene.background = new THREE.Color(0x7fb2e5); return; }
       const imgs = await Promise.all(sky.map((id) => this.lib.image(id)));
-      if (imgs.some((x) => !x)) { this.scene.background = new THREE.Color(0x7fb2e5); return; }
+      this.skyGaps = sky.filter((_, i) => !imgs[i]).map((id) => `image ${id}`);
+      if (this.skyGaps.length) { this.scene.background = new THREE.Color(0x7fb2e5); return; }
       const cube = new THREE.CubeTexture(imgs as unknown as HTMLImageElement[]);
       cube.colorSpace = SRGB;
       cube.needsUpdate = true;
@@ -674,18 +728,45 @@ export class World {
     if (this.skyPending) await this.skyPending;
     if (this.tune.debug === 'skymask') { this.scene.background = null; this.renderer.setClearColor(0x000000, 0); this.scene.fog = null; }
     const t0 = performance.now();
+    this.nextNodeFrame();
     this.renderer.setRenderTarget(this.target);
     this.pipeline.render();
     this.renderer.setRenderTarget(null);
     const data = (await this.renderer.readRenderTargetPixelsAsync(this.target, 0, 0, this.width, this.height)) as Uint8Array;
     const gpuMs = performance.now() - t0;
-    return { pixels: data, width: this.width, height: this.height, gpuMs, missing: [...this.lib.missing] };
+    if (this.preview && this.frameGaps.length) markPreview(data, this.width, this.height, this.frameGaps.length);
+    return { pixels: data, width: this.width, height: this.height, gpuMs, missing: [...this.frameGaps] };
   }
 
   /** Same picture on the page canvas (live preview in the app). */
   present(): void {
+    this.nextNodeFrame();
     this.pipeline.render();
   }
+
+  /** three advances its node frame only from its requestAnimationFrame loop, and the scene pass and bloom redraw once
+   *  per node frame: two of our frames inside one tick gave the previous picture again (DEFECTS B9). Every frame of
+   *  ours is a node frame of its own. Pinned three 0.187 (ADR 0003): the field is checked, not assumed. */
+  private nextNodeFrame(): void {
+    const nf = (this.renderer as unknown as { _nodes?: { nodeFrame?: { update(): void } } })._nodes?.nodeFrame;
+    if (!nf) throw new Error('three: у рендерера нет nodeFrame, кадр нельзя перерисовать надёжно');
+    nf.update();
+  }
+}
+
+/** Preview mark along the bottom of the frame: a dark band with the count of missing assets (software 2D canvas). */
+function markPreview(px: Uint8Array, w: number, h: number, n: number): void {
+  const bh = Math.max(24, Math.round(h * 0.03));
+  const c = new OffscreenCanvas(w, bh);
+  const g = c.getContext('2d', { willReadFrequently: true })!;
+  g.fillStyle = 'rgb(20,20,20)';
+  g.fillRect(0, 0, w, bh);
+  g.fillStyle = 'rgb(255,214,0)';
+  g.font = `bold ${Math.round(bh * 0.6)}px sans-serif`;
+  g.textBaseline = 'middle';
+  g.fillText(`ПРЕДПРОСМОТР · нет ассетов: ${n}`, Math.round(bh * 0.4), bh / 2);
+  const band = g.getImageData(0, 0, w, bh).data;
+  px.set(band.subarray(0, w * bh * 4), (h - bh) * w * 4);
 }
 
 function disposeTree(o: THREE.Object3D): void {

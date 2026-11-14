@@ -1,6 +1,8 @@
 // A whole video on the own renderer: frames from a pure state function, one segment per shot, several workers
-// (headless pages) in parallel, a cache of finished segments keyed by the hash of the shot's states, the library
-// manifest and the renderer code. Segments join without re-encoding; the final frame count is checked.
+// (headless pages) in parallel, a cache of finished segments keyed by the hash of everything that makes the pixels:
+// the shot's states, the library manifest, the renderer code, three, Chrome, ffmpeg and the encoder settings, the mode.
+// A frame that lacks an asset stops the job (4.2) unless the job is an explicit preview. Segments join without
+// re-encoding only when their streams match; the final frame count is checked.
 
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -8,7 +10,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { SceneState } from '@sancho/schema';
 import { HeadlessRenderer } from '@sancho/render/node/headless';
-import { Encoder, concat, countFrames, type Quality } from '@sancho/render/node/encode';
+import { browserVersion } from '@sancho/render/node/chrome';
+import { Encoder, codecArgs, concat, countFrames, ffmpegVersion, type Quality } from '@sancho/render/node/encode';
 import { budget } from '@sancho/render/node/resources';
 
 export interface ShotRange { id: string; start: number; end: number } // frames [start, end)
@@ -28,6 +31,8 @@ export interface VideoJob {
   fonts?: Record<string, string>;
   /** models the plan hides (hide_models), names or dotted paths from Workspace */
   hide?: string[];
+  /** final (default): a frame without an asset stops the job with 4.2; preview: stand-ins and a mark on the frame */
+  mode?: 'final' | 'preview';
   onProgress?: (p: { done: number; total: number; shot: string; cached: boolean }) => void;
 }
 
@@ -37,20 +42,36 @@ export interface VideoResult {
 }
 
 const RENDER_SRC = path.resolve(path.dirname(fileURLToPath(import.meta.resolve('@sancho/render/node/headless'))), '..');
+const KEYS_SRC = fileURLToPath(import.meta.resolve('@sancho/assets/keys'));
+const OWN_SRC = path.dirname(fileURLToPath(import.meta.url));
 
-/** Hash of everything that changes pixels besides the states: renderer sources and the library manifest. */
-export function rendererKey(library: string): string {
+/** three's version from its package.json (the module entry sits under build/). */
+function threeVersion(): string {
+  for (let d = path.dirname(fileURLToPath(import.meta.resolve('three'))); d !== path.dirname(d); d = path.dirname(d)) {
+    const p = path.join(d, 'package.json');
+    if (fs.existsSync(p)) { const j = JSON.parse(fs.readFileSync(p, 'utf8')) as { name?: string; version?: string }; if (j.name === 'three') return j.version ?? '?'; }
+  }
+  throw new Error('не найдена версия three');
+}
+
+/** Hash of everything that changes pixels or the stream besides the states: the renderer, its page and this module's
+ *  sources, the library manifest and index, three, Chrome, ffmpeg and the encoder settings (audit К2). */
+export function rendererKey(library: string, v: { browser: string; ffmpeg: string; encoder: string; three?: string }): string {
   const h = createHash('sha256');
   const walk = (d: string) => {
     for (const f of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       const p = path.join(d, f.name);
-      if (f.isDirectory()) walk(p); else if (f.name.endsWith('.ts')) h.update(f.name).update(fs.readFileSync(p));
+      if (f.isDirectory()) walk(p); else if (f.name.endsWith('.ts')) h.update(path.relative(RENDER_SRC, p)).update(fs.readFileSync(p));
     }
   };
-  walk(path.join(RENDER_SRC, 'browser'));
+  walk(RENDER_SRC);
+  walk(OWN_SRC);
+  h.update(fs.readFileSync(KEYS_SRC));
   const m = path.join(library, 'manifest.json');
-  if (fs.existsSync(m)) h.update(fs.readFileSync(m));
+  if (!fs.existsSync(m)) throw new Error(`4.2: у библиотеки ${library} нет manifest.json, рендер без него не кэшируется`);
+  h.update(fs.readFileSync(m));
   for (const f of ['library.json']) if (fs.existsSync(path.join(library, f))) h.update(fs.readFileSync(path.join(library, f)));
+  h.update(`three ${v.three ?? threeVersion()}|${v.browser}|${v.ffmpeg}|${v.encoder}`);
   return h.digest('hex').slice(0, 16);
 }
 
@@ -64,12 +85,14 @@ export async function renderVideo(job: VideoJob): Promise<VideoResult> {
   const t0 = performance.now();
   const width = job.width ?? 1080, height = job.height ?? 1920, quality = job.quality ?? 'draft';
   fs.mkdirSync(job.cacheDir, { recursive: true });
-  const base = rendererKey(job.library);
+  const mode = job.mode ?? 'final';
+  const encoder = codecArgs({ quality, hardware: true }).join(' ');
+  const base = rendererKey(job.library, { browser: await browserVersion(), ffmpeg: ffmpegVersion(), encoder });
   const covered = job.shots.reduce((s, x) => s + (x.end - x.start), 0);
   if (covered !== job.frames || job.shots.some((s, i) => i && s.start !== job.shots[i - 1].end)) throw new Error('планы не покрывают ролик подряд');
   const plan = job.shots.map((s) => {
     const states = Array.from({ length: s.end - s.start }, (_, k) => job.state(s.start + k));
-    const key = shotKey(states, base, `${width}x${height}|${job.fps}|${quality}|${(job.hide ?? []).join(',')}`);
+    const key = shotKey(states, base, `${width}x${height}|${job.fps}|${quality}|${mode}|${(job.hide ?? []).join(',')}`);
     const file = path.join(job.cacheDir, `${key}.mp4`);
     let cached = false;
     if (fs.existsSync(file)) { try { cached = countFrames(file) === states.length; } catch { cached = false; } }
@@ -86,7 +109,7 @@ export async function renderVideo(job: VideoJob): Promise<VideoResult> {
   const queue = [...todo];
   const worker = async () => {
     if (!queue.length) return;
-    const r = await HeadlessRenderer.start({ library: job.library, width, height, hide: job.hide, fonts: job.fonts ?? { SanchoBlack: 'fonts/Montserrat-Black.ttf', SanchoBold: 'fonts/Montserrat-Bold.ttf' } });
+    const r = await HeadlessRenderer.start({ library: job.library, width, height, hide: job.hide, mode, fonts: job.fonts ?? { SanchoBlack: 'fonts/Montserrat-Black.ttf', SanchoBold: 'fonts/Montserrat-Bold.ttf' } });
     try {
       for (let p = queue.shift(); p; p = queue.shift()) {
         const ts = performance.now();
@@ -95,6 +118,7 @@ export async function renderVideo(job: VideoJob): Promise<VideoResult> {
         codec = enc.codec;
         try {
           for (const s of p.states) {
+            // final mode: render() throws 4.2 on a missing asset, the segment is dropped and never cached
             const f = await r.render(s);
             await enc.write(f.rgba);
             framesDone++;

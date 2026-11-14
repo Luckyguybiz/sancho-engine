@@ -13,6 +13,20 @@ export interface HeadlessOptions {
   tune?: Partial<Tune>;
   fonts?: Record<string, string>; // family -> path inside the library
   hide?: string[];          // models the plan hides (hide_models), names or dotted paths from Workspace
+  /** final (default): a frame that lacks an asset stops with a 4.2 error. preview: missing assets are drawn as stand-ins
+   *  and the frame carries a mark along the bottom. */
+  mode?: 'final' | 'preview';
+  /** exact keys of known gaps a check accepts on purpose (golden frames of the hook dump chunk), never a pattern */
+  accept?: string[];
+}
+
+/** A frame lacks assets of the library (requirement 4.2). */
+export class MissingAssetsError extends Error {
+  readonly missing: string[];
+  constructor(shot: string, missing: string[]) {
+    super(`4.2: в кадре ${shot} нет ассетов (${missing.length}): ${missing.slice(0, 12).join(', ')}${missing.length > 12 ? ', ...' : ''}`);
+    this.missing = missing;
+  }
 }
 
 export interface FrameTiming { setupMs: number; gpuMs: number; renderMs: number; postMs: number; totalMs: number }
@@ -24,8 +38,12 @@ export class HeadlessRenderer {
   readonly info: Record<string, string>;
   readonly width: number;
   readonly height: number;
-  private constructor(page: Page, server: PageServer, info: Record<string, string>, width: number, height: number) {
+  readonly mode: 'final' | 'preview';
+  private readonly accept: Set<string>;
+  private constructor(page: Page, server: PageServer, info: Record<string, string>, width: number, height: number, o: HeadlessOptions) {
     this.page = page; this.server = server; this.info = info; this.width = width; this.height = height;
+    this.mode = o.mode ?? 'final';
+    this.accept = new Set(o.accept ?? []);
   }
   private waiting = new Map<string, (f: { data: Buffer; w: number; h: number }) => void>();
   private seq = 0;
@@ -45,8 +63,8 @@ export class HeadlessRenderer {
       }
       if (!(await page.evaluate<boolean>('!!window.sancho'))) throw new Error('страница рендера не загрузилась: ' + page.console.slice(-5).join(' | '));
       const fonts = Object.fromEntries(Object.entries(o.fonts ?? {}).map(([k, v]) => [k, '/lib/' + v]));
-      const info = await page.evaluate<Record<string, string>>(`window.sancho.init(${JSON.stringify({ width, height, library: '/lib', tune: o.tune ?? {}, fonts, hide: o.hide ?? [] })})`);
-      const r = new HeadlessRenderer(page, server, info, width, height);
+      const info = await page.evaluate<Record<string, string>>(`window.sancho.init(${JSON.stringify({ width, height, library: '/lib', tune: o.tune ?? {}, fonts, hide: o.hide ?? [], preview: o.mode === 'preview' })})`);
+      const r = new HeadlessRenderer(page, server, { ...info, browser: page.browser }, width, height, o);
       server.onFrame((id, data, w, h) => { const f = r.waiting.get(id); if (f) { r.waiting.delete(id); f({ data, w, h }); } });
       return r;
     } catch (e) {
@@ -76,6 +94,10 @@ export class HeadlessRenderer {
     const f = await arrived;
     if (f.data.length !== f.w * f.h * 4) throw new Error(`кадр ${id}: ${f.data.length} байт вместо ${f.w * f.h * 4}`);
     const { missing, ...timing } = t;
+    if (this.mode === 'final') {
+      const bad = missing.filter((m) => !this.accept.has(m));
+      if (bad.length) throw new MissingAssetsError(state.shot, bad);
+    }
     return { rgba: new Uint8Array(f.data.buffer, f.data.byteOffset, f.data.byteLength), width: f.w, height: f.h, missing, timing: { ...timing, totalMs: performance.now() - t0 } };
   }
 

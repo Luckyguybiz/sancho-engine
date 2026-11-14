@@ -30,11 +30,14 @@ export interface RenderBackend {
   close(): Promise<void>;
 }
 
+/** mode final (default): a frame that lacks an asset rejects with 4.2; accept: exact known gaps a check allows */
+export interface OwnOptions { library: string; width?: number; height?: number; tune?: Partial<Tune>; fonts?: Record<string, string>; mode?: 'final' | 'preview'; accept?: string[] }
+
 export class OwnBackend implements RenderBackend {
   private r: HeadlessRenderer | null = null;
-  private readonly opts: { library: string; width?: number; height?: number; tune?: Partial<Tune>; fonts?: Record<string, string> };
+  private readonly opts: OwnOptions;
 
-  constructor(opts: { library: string; width?: number; height?: number; tune?: Partial<Tune>; fonts?: Record<string, string> }) {
+  constructor(opts: OwnOptions) {
     this.opts = { fonts: { SanchoBlack: 'fonts/Montserrat-Black.ttf', SanchoBold: 'fonts/Montserrat-Bold.ttf' }, ...opts };
   }
 

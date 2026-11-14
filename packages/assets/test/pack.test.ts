@@ -7,7 +7,8 @@ import { test } from 'node:test';
 import { pack, unpack, unzip, verifyLibrary, zip } from '../src/pack.ts';
 
 function lib(dir: string): void {
-  const files: Record<string, string> = { 'zones/a.json': '{"parts":[]}', 'images/1.png': 'x'.repeat(5000) };
+  // the archive refuses a library without its warehouse catalog: an empty catalog here
+  const files: Record<string, string> = { 'zones/a.json': '{"parts":[]}', 'images/1.png': 'x'.repeat(5000), 'catalog/warehouse.json': '{"zones":[],"roles":[],"faces":[],"props":[]}' };
   const entries = Object.entries(files).map(([p, d]) => {
     fs.mkdirSync(path.join(dir, path.dirname(p)), { recursive: true });
     fs.writeFileSync(path.join(dir, p), d);

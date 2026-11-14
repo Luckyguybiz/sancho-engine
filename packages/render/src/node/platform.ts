@@ -25,6 +25,8 @@ export function chromePath(sys: Os = currentOs()): string {
 export function webgpuFlags(sys: Os = currentOs()): string[] {
   const common = ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--enable-gpu-rasterization'];
   if (sys === 'mac') return [...common, '--use-angle=metal'];
+  // WebGPU itself runs on Dawn's Direct3D 12 backend on Windows (ARCHITECTURE.md); ANGLE only serves the 2D canvas and
+  // WebGL, and D3D11 is its default and most tested path there
   if (sys === 'win') return [...common, '--use-angle=d3d11'];
   return [...common, '--enable-features=Vulkan', '--use-angle=vulkan'];
 }

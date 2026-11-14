@@ -9,7 +9,7 @@ import { R6_PARTS } from '@sancho/assets/contract';
 import { partCFrames, partSize, type Motors } from '@sancho/assets/r6';
 import { head as headGeometry, limb } from './geometry.ts';
 import { look } from './materials.ts';
-import type { Library } from './library.ts';
+import { canvasTexture, type Library } from './library.ts';
 
 export const HEAD_MESH = 'rbxasset://avatar/heads/head.mesh';
 const SRGB = THREE.SRGBColorSpace;
@@ -44,12 +44,6 @@ function composite(part: R6Part, body: readonly number[], shirt: { img: Img; col
   return c;
 }
 
-function canvasTexture(c: OffscreenCanvas): THREE.Texture {
-  const t = new THREE.CanvasTexture(c as unknown as HTMLCanvasElement);
-  t.colorSpace = SRGB;
-  t.anisotropy = 8;
-  return t;
-}
 
 export class CharacterView {
   readonly group = new THREE.Group();
@@ -58,6 +52,9 @@ export class CharacterView {
   private faceMesh!: THREE.Mesh;
   private faceMat!: THREE.MeshStandardNodeMaterial;
   private faceId = '';
+  /** what this character lacks in the library (4.2): outfit, clothing images, head mesh, accessories; and the face */
+  private gaps: string[] = [];
+  private faceGap: string | null = null;
   private headSize: [number, number, number] = [1.25, 1.25, 1.25];
   private headNorm = 1;
   private headPart: [number, number, number] = [1, 1, 1];
@@ -75,18 +72,22 @@ export class CharacterView {
 
   private async build(outfitId: string): Promise<void> {
     const a = this.asset;
+    // an unknown outfit is a gap; the first outfit stands in only so a preview has something to show
+    if (!a.outfits[outfitId]) this.gaps.push(`outfit ${a.id}/${outfitId}`);
     const outfit = a.outfits[outfitId] ?? Object.values(a.outfits)[0];
     const [shirtImg, pantsImg] = await Promise.all([
       outfit?.shirt ? this.lib.image(outfit.shirt.image) : null,
       outfit?.pants ? this.lib.image(outfit.pants.image) : null,
     ]);
+    if (outfit?.shirt && !shirtImg) this.gaps.push(`image ${outfit.shirt.image}`);
+    if (outfit?.pants && !pantsImg) this.gaps.push(`image ${outfit.pants.image}`);
     const shirt = shirtImg && outfit?.shirt ? { img: shirtImg, color: outfit.shirt.color } : null;
     const pants = pantsImg && outfit?.pants ? { img: pantsImg, color: outfit.pants.color } : null;
     const plastic = look('Plastic');
     for (const p of R6_PARTS) {
       if (p === 'Head') continue;
       const mat = new THREE.MeshStandardNodeMaterial({ roughness: plastic.roughness, metalness: 0 });
-      mat.map = canvasTexture(composite(p, a.bodyColors[p], shirt, pants));
+      mat.map = await canvasTexture(composite(p, a.bodyColors[p], shirt, pants));
       const m = new THREE.Mesh(limb(p), mat);
       m.name = `${a.id}.${p}`;
       m.castShadow = true; m.receiveShadow = true;
@@ -95,7 +96,10 @@ export class CharacterView {
       this.group.add(m);
     }
     // head: classic head mesh from Studio content when the library has it, the built-in barrel otherwise
-    const hg = (a.head.kind === 'classic' ? await this.lib.mesh(HEAD_MESH) : await this.lib.mesh(a.head.mesh.id)) ?? headGeometry();
+    const headId = a.head.kind === 'classic' ? HEAD_MESH : a.head.mesh.id;
+    const hm = await this.lib.mesh(headId);
+    if (!hm) this.gaps.push(`mesh ${headId}`);
+    const hg = hm ?? headGeometry();
     hg.computeBoundingBox();
     const bb = hg.boundingBox!;
     // the Head mesh type fits head.mesh (1.2 studs) to the part height (1) and multiplies by Scale: 1.25 studs
@@ -130,11 +134,12 @@ export class CharacterView {
     this.group.add(this.faceMesh);
     // accessories
     for (const acc of outfit?.accessories ?? []) {
-      if (!acc.mesh) continue;
+      if (!acc.mesh) { this.gaps.push(`accessory ${a.id}/${acc.name}`); continue; }
       const g = await this.lib.mesh(acc.mesh.id);
-      if (!g) continue;
+      if (!g) { this.gaps.push(`mesh ${acc.mesh.id}`); continue; }
       const mat = new THREE.MeshStandardNodeMaterial({ roughness: look(acc.material).roughness, metalness: 0 });
       const tex = acc.textureId ? await this.lib.texture(acc.textureId) : null;
+      if (acc.textureId && !tex) this.gaps.push(`image ${acc.textureId}`);
       if (tex) { mat.map = tex; mat.alphaTest = 0.3; }
       else mat.color.setRGB(acc.color[0] / 255, acc.color[1] / 255, acc.color[2] / 255, SRGB);
       const m = new THREE.Mesh(g, mat);
@@ -147,13 +152,19 @@ export class CharacterView {
   async setFace(face: string): Promise<void> {
     // the character's own face for an emotion, else any warehouse face by key (roar, tired, w_...), else its default
     const table = await this.lib.faces();
-    const id = this.asset.faces[face] ?? table[face] ?? (face.startsWith('rbx') || /^\d+$/.test(face) ? face : this.asset.faces[this.asset.defaultFace] ?? table[this.asset.defaultFace]);
-    if (!id || id === this.faceId) return;
-    this.faceId = id;
-    const t = await this.lib.texture(id);
-    this.faceMat.map = t;
-    this.faceMat.needsUpdate = true;
-    this.faceMesh.visible = !!t;
+    const own = this.asset.faces[face] ?? table[face] ?? (face.startsWith('rbx') || /^\d+$/.test(face) ? face : null);
+    // an unknown emotion is a gap (4.2); the default face stands in only for a preview
+    this.faceGap = own ? null : `face ${this.asset.id}/${face}`;
+    const id = own ?? this.asset.faces[this.asset.defaultFace] ?? table[this.asset.defaultFace];
+    if (!id) { this.faceGap ??= `face ${this.asset.id}/${this.asset.defaultFace}`; return; }
+    if (id !== this.faceId) {
+      this.faceId = id;
+      const t = await this.lib.texture(id);
+      this.faceMat.map = t;
+      this.faceMat.needsUpdate = true;
+      this.faceMesh.visible = !!t;
+    }
+    if (!this.faceMat.map) this.faceGap ??= `image ${id}`;
   }
 
   update(s: ActorState & { parts?: Partial<Record<R6Part, CFrame>> }): void {
@@ -191,4 +202,7 @@ export class CharacterView {
   }
 
   get headDimensions(): readonly number[] { return this.headSize; }
+
+  /** What the character lacks for the current outfit and face (requirement 4.2). */
+  get missing(): string[] { return this.faceGap ? [...this.gaps, this.faceGap] : [...this.gaps]; }
 }

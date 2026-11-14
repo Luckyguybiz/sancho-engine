@@ -62,13 +62,32 @@ export class Encoder {
   kill(): void { this.proc.kill('SIGKILL'); }
 }
 
+let ffmpegOnce = '';
+/** First line of `ffmpeg -version` (part of the render cache key). */
+export function ffmpegVersion(): string {
+  ffmpegOnce ||= execFileSync(ffmpegPath(), ['-hide_banner', '-version'], { encoding: 'utf8' }).split('\n')[0].replace(/\s+Copyright.*$/, '').trim();
+  return ffmpegOnce;
+}
+
+/** What has to match for a join without re-encoding: codec, profile, size, pixel format, rate, time base, encoder. */
+export function segmentFormat(file: string): string {
+  const out = execFileSync(ffprobePath(), ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,profile,width,height,pix_fmt,r_frame_rate,time_base:stream_tags=encoder', '-of', 'json', file], { encoding: 'utf8' });
+  const s = (JSON.parse(out) as { streams: Record<string, unknown>[] }).streams[0] ?? {};
+  const tags = (s.tags ?? {}) as { encoder?: string };
+  return [s.codec_name, s.profile, s.width, s.height, s.pix_fmt, s.r_frame_rate, s.time_base, tags.encoder ?? ''].join('|');
+}
+
 export function countFrames(file: string): number {
   const out = execFileSync(ffprobePath(), ['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', file], { encoding: 'utf8' });
   return Number(out.trim());
 }
 
-/** Join segments of the same codec without re-encoding. */
+/** Join segments without re-encoding. Segments from different encoders or settings (VideoToolbox next to NVENC, a draft
+ *  next to a final) are refused: a stream copy would glue incompatible streams into one file. */
 export function concat(segments: string[], out: string, listFile: string): void {
+  const formats = new Map<string, string[]>();
+  for (const s of segments) { const f = segmentFormat(s); formats.set(f, [...(formats.get(f) ?? []), s]); }
+  if (formats.size > 1) throw new Error(`склейка без перекодирования невозможна, сегменты разного формата: ${[...formats].map(([f, l]) => `${f} (${l.length})`).join('; ')}`);
   fs.writeFileSync(listFile, segments.map((s) => `file '${s.replace(/'/g, "'\\''")}'`).join('\n') + '\n');
   execFileSync(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-c', 'copy', '-movflags', '+faststart', out]);
 }

@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { checkLibrary, type WarehouseCatalog } from './catalog-check.ts';
 import type { Manifest } from './contract.ts';
 
 const CRC = (() => {
@@ -87,9 +88,29 @@ export function unzip(buf: Buffer): { name: string; data: Buffer }[] {
   return out;
 }
 
+const KNOWN_GAPS = new URL('../known-gaps.json', import.meta.url);
+const LOCK = new URL('../library.lock.json', import.meta.url);
+
+/** The library's hash: the first 12 hex of its manifest's SHA-256, as in the archive name sancho-assets-<hash>.zip. */
+export function libraryHash(lib: string): string { return sha256(fs.readFileSync(path.join(lib, 'manifest.json'))).slice(0, 12); }
+
+/** The library this code version was made and tested with (packages/assets/library.lock.json, written by `pack.ts lock`). */
+export function lockedLibrary(): string { return (JSON.parse(fs.readFileSync(LOCK, 'utf8')) as { library: string }).library; }
+
+/** What the library lacks against its warehouse catalog (catalog/warehouse.json), minus the gaps listed with a reason in
+ *  packages/assets/known-gaps.json. A library without the catalog is itself a gap. */
+export function libraryGaps(lib: string): string[] {
+  const cf = path.join(lib, 'catalog', 'warehouse.json');
+  if (!fs.existsSync(cf)) return ['4.2: в библиотеке нет catalog/warehouse.json (сборка cli-hub.ts кладёт его туда)'];
+  const known = new Set((JSON.parse(fs.readFileSync(KNOWN_GAPS, 'utf8')) as { gaps: { problem: string }[] }).gaps.map((g) => g.problem));
+  return checkLibrary(lib, JSON.parse(fs.readFileSync(cf, 'utf8')) as WarehouseCatalog).filter((p) => !known.has(p));
+}
+
 export function pack(lib: string, outDir: string): { file: string; sha256: string; entries: number; bytes: number } {
   const problems = verifyLibrary(lib);
   if (problems.length) throw new Error('библиотека не цела: ' + problems.slice(0, 5).join('; '));
+  const gaps = libraryGaps(lib);
+  if (gaps.length) throw new Error(`библиотека не сходится с каталогом склада (${gaps.length}): ${gaps.slice(0, 5).join('; ')}`);
   const manifestBytes = fs.readFileSync(path.join(lib, 'manifest.json'));
   const m = readManifest(lib);
   const files = [{ name: 'manifest.json', data: manifestBytes }, ...m.entries.map((e) => ({ name: e.path, data: fs.readFileSync(path.join(lib, e.path)) }))];
@@ -114,7 +135,12 @@ export function unpack(zipFile: string, lib: string): string[] {
 if (import.meta.main) {
   const [cmd, a, b] = process.argv.slice(2);
   if (cmd === 'pack') console.log(JSON.stringify(pack(a, b)));
-  else if (cmd === 'verify') { const p = verifyLibrary(a); console.log(p.length ? p.join('\n') : 'библиотека цела'); process.exitCode = p.length ? 1 : 0; }
+  else if (cmd === 'verify') { const p = [...verifyLibrary(a), ...libraryGaps(a)]; console.log(p.length ? p.join('\n') : 'библиотека цела и сходится с каталогом'); process.exitCode = p.length ? 1 : 0; }
   else if (cmd === 'unpack') { const p = unpack(a, b); console.log(p.length ? p.join('\n') : 'распаковано и проверено'); process.exitCode = p.length ? 1 : 0; }
-  else console.log('pack LIB OUTDIR | verify LIB | unpack ZIP LIB');
+  else if (cmd === 'lock') {
+    // after a library change: record its hash with the code, so an install with another library fails its self-test
+    const h = libraryHash(a);
+    fs.writeFileSync(LOCK, JSON.stringify({ _doc: 'Хеш библиотеки ассетов, с которой сделана и проверена эта версия кода (архив sancho-assets-<хеш>.zip). Пишет pack.ts lock LIB после сборки библиотеки.', library: h }, null, 1) + '\n');
+    console.log(h);
+  } else console.log('pack LIB OUTDIR | verify LIB | unpack ZIP LIB | lock LIB');
 }

@@ -1,7 +1,9 @@
 // Stills of a plan with the own renderer: the middle frame of every shot (or the given times), one PNG each, plus a
 // contact sheet. A quick look at zones, props, effects and scale before a full video render.
 //
-//   node packages/backends/own/tools/render-stills.ts PLAN OUT_DIR [--lib .cache/library] [--shots 1,5,9] [--at 2.5,10] [--sheet] [--states]
+//   node packages/backends/own/tools/render-stills.ts PLAN OUT_DIR [--lib .cache/library] [--shots 1,5,9] [--at 2.5,10] [--sheet] [--states] [--preview]
+//
+// Without --preview a frame that lacks an asset stops the run with 4.2; with it the gaps are yellow and marked.
 import fs from 'node:fs';
 import path from 'node:path';
 import { evaluate } from '@sancho/core';
@@ -25,7 +27,7 @@ const picks = at.length
   : shots.map((s, i) => ({ i, s })).filter(({ i }) => !want.length || want.includes(i))
     .map(({ i, s }) => ({ name: `shot-${String(i).padStart(3, '0')}`, t: (s.t0 + s.t1) / 2 }));
 fs.mkdirSync(outDir, { recursive: true });
-const r = await HeadlessRenderer.start({ library: lib, hide: L.ctx.episode.hide, fonts: { SanchoBlack: 'fonts/Montserrat-Black.ttf', SanchoBold: 'fonts/Montserrat-Bold.ttf' } });
+const r = await HeadlessRenderer.start({ library: lib, hide: L.ctx.episode.hide, mode: a.includes('--preview') ? 'preview' : 'final', fonts: { SanchoBlack: 'fonts/Montserrat-Black.ttf', SanchoBold: 'fonts/Montserrat-Bold.ttf' } });
 const log: { name: string; t: number; zone: string; missing: string[] }[] = [];
 try {
   for (const p of picks) {

@@ -12,7 +12,8 @@ const statePath = path.join(lib, 'states/hook-v18/state-2.700.json');
 const skip = !fs.existsSync(statePath) ? 'нет библиотеки хука (.cache): npm run assets:hook' : !machineInfo().chrome ? 'нет Chrome' : false;
 
 test('own backend: capabilities and frames of the right size in order', { skip, timeout: 120000 }, async () => {
-  const b = new OwnBackend({ library: lib });
+  const golden = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/golden/hook-v18.json'), 'utf8')) as { accept: string[] };
+  const b = new OwnBackend({ library: lib, accept: golden.accept });
   try {
     const cap = await b.capabilities();
     assert.equal(cap.id, 'own');

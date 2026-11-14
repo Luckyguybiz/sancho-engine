@@ -19,10 +19,10 @@ export function elevation(state: SceneState, x: number, y: number, w: number, h:
   return (Math.asin(Math.max(-1, Math.min(1, wy / n))) * 180) / Math.PI;
 }
 
-export async function fitSky(o: { lib: string; pairs: { state: string; ref: string }[]; step?: number; minPixels?: number }): Promise<number[][]> {
+export async function fitSky(o: { lib: string; pairs: { state: string; ref: string }[]; step?: number; minPixels?: number; accept?: string[] }): Promise<number[][]> {
   const step = o.step ?? 0.5;
   const bins = new Map<number, number[][]>();
-  const r = await HeadlessRenderer.start({ library: o.lib, tune: { debug: 'skymask' } });
+  const r = await HeadlessRenderer.start({ library: o.lib, tune: { debug: 'skymask' }, accept: o.accept });
   try {
     for (const p of o.pairs) {
       const state = JSON.parse(fs.readFileSync(path.join(o.lib, p.state), 'utf8')) as SceneState;
@@ -59,7 +59,9 @@ if (import.meta.main) {
   const arg = (n: string) => { const i = process.argv.indexOf(n); if (i < 0) throw new Error('нужен ' + n); return process.argv[i + 1]; };
   const lib = arg('--lib'), set = arg('--states'), refs = arg('--refs');
   const pairs = arg('--pairs').split(',').map((x) => { const [t, f] = x.split('='); return { state: `${set}/state-${t}.json`, ref: path.join(refs, f) }; });
-  const g = await fitSky({ lib, pairs });
+  // known gaps accepted by name (a golden file's "accept"), every other missing asset stops the fit (4.2)
+  const accept = process.argv.includes('--accept') ? (JSON.parse(fs.readFileSync(arg('--accept'), 'utf8')) as { accept?: string[] }).accept ?? [] : [];
+  const g = await fitSky({ lib, pairs, accept });
   const lf = path.join(lib, arg('--lighting'));
   const L = JSON.parse(fs.readFileSync(lf, 'utf8'));
   L.skyGradient = g;

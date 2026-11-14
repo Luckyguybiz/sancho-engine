@@ -2,6 +2,7 @@
 // UIStroke on the border outside the frame, TextLabel 92 x 84 % with TextScaled) and shown on a plane in the world.
 
 import * as THREE from 'three/webgpu';
+import { canvasTexture } from './library.ts';
 import type { LabelStyle } from '@sancho/assets/contract';
 
 /** Roblox font enum -> font family available to the page (loaded from the library fonts folder). */
@@ -46,11 +47,6 @@ export function drawLabel(text: string, w: number, h: number, style: LabelStyle,
   return { canvas, strokePx: stroke, widthPx: cw, heightPx: ch };
 }
 
-export function labelTexture(c: LabelCanvas): THREE.Texture {
-  const t = new THREE.CanvasTexture(c.canvas as unknown as HTMLCanvasElement);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
-  t.generateMipmaps = true;
-  t.minFilter = THREE.LinearMipmapLinearFilter;
-  return t;
+export function labelTexture(c: LabelCanvas): Promise<THREE.Texture> {
+  return canvasTexture(c.canvas as unknown as OffscreenCanvas);
 }
