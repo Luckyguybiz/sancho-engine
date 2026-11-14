@@ -641,7 +641,10 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       else { look = add(look, [0, dy, 0]); eye = add(eye, [0, dy, 0]); }
     }
   }
-  const m = ease(u / dur, (c.ease as string) ?? 'linear');
+  // the camera moves, then holds (cam.hold: the share at the end of the shot it stands still, the engine's rules give the
+  // motion layer one: a picture that never stops never reads as a pause, coordinator 15 Nov)
+  const hold = Math.max(0, Math.min(0.8, (c.hold as number | undefined) ?? 0));
+  const m = ease(Math.min(1, u / (dur * (1 - hold))), (c.ease as string) ?? 'linear');
   let push = c.push ?? 0, orbit = c.orbit ?? 0, pan = c.pan ?? 0, tilt = c.tilt ?? 0, rise = c.rise ?? 0, zoom = c.zoom ?? 0;
   const mv = c.move, amt = c.amt ?? 0.12;
   if (mv === 'push') push += amt; else if (mv === 'pull') push -= amt;

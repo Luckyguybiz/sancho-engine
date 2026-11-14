@@ -26,7 +26,9 @@ export interface Rules {
      *  again on its second stressed word; after them only an event shot cuts (the energy of strong and over) */
     punch_hook?: number;
     /** after the opening a shot cuts on its key word only at this energy and over (an event: anger, fear, power) */
-    punch_rest?: number };
+    punch_rest?: number;
+    /** the share at the end of a shot the layer's camera holds still (it eases out of its path before) */
+    hold?: number };
   emo: Record<string, EmoRule>;
   words: { re: string; emo: string }[];
   scale: Record<string, { re: string; rig: string; dist?: number } | string>;
@@ -170,6 +172,8 @@ export function applyRules(ep: Episode, R: Rules): string[] {
         if (!has(c, 'pan') && R.camera.pan) c.pan = pyRound(R.camera.pan * sign * share, 4);
         if (!has(c, 'sweep') && truthy(R.camera.sweep)) { c.sweep = pyRound((R.camera.sweep as number) * sign * share, 4); added.push(`sweep ${sgn(c.sweep as number, 2)}`); }
         if (added.length) note.push(`cam ${added.join(' ')}`);
+        // move, then hold: the layer's path ends before the shot does (the plan's own ease and hold stay)
+        if (R.camera.hold && !has(c, 'hold') && !has(c, 'ease')) { c.hold = R.camera.hold; c.ease = 'out'; }
         layerKeys.push(...['push', 'orbit', 'pan', 'sweep'].filter((k) => added.some((a) => a.startsWith(k)) || (k === 'pan' && has(c, 'pan') && !planKeys.has('pan'))));
       }
     } else if (!MOVE_KEYS.some((k) => has(c, k))) {
