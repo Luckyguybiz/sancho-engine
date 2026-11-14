@@ -5,6 +5,7 @@ export * from './script.ts';
 export * from './staging.ts';
 export * from './camera.ts';
 export * from './solve.ts';
+export * from './engine-rules.ts';
 export * from './stage.ts';
 export * from './media.ts';
 export * from './reference.ts';

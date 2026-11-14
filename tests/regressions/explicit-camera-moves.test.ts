@@ -1,0 +1,72 @@
+// Regression B13 (coordinator, 14 Nov, probe of granny-loud 1-12 on the own renderer): the camera hardly moved (smooth
+// camera 3.2 %/s against Gneef's 31.2, 3.2 jumps a minute against 76.6, 60% of the time frozen against 8%). The director
+// writes every camera explicitly (eye, look, fov, _fitted) with a small push of its own; the rules took any move key as
+// the whole motion (no orbit, no sweep), and an explicit eye switched the whip and the punch cut off and halved the
+// punch. The motion layer now works over any base camera: the plan's camera is the base frame, its own move values stay,
+// the missing ones come from the rules, the key word gets the punch cut; a shot stays still only when the plan says so.
+// The old rules (shots.py parity, the golden tests of core) keep the old behaviour: the layer is the engine's rule
+// camera.over_explicit, set by the loader.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { importShots, resolveEpisode, evaluate, type Rules, type ShotsJson, type RigMetrics, type PoseLibrary, type EvalContext } from '@sancho/core';
+import { measure, type FrameRules } from '@sancho/gates';
+import type { Word } from '@sancho/schema';
+import { ENGINE_RULES, withEngineRules } from '@sancho/pipeline';
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const read = (p: string) => JSON.parse(fs.readFileSync(path.join(REPO, p), 'utf8'));
+const fx = read('packages/gates/test/fixtures/full-70s-frame-check.json');
+const poses: PoseLibrary = read('packages/core/test/fixtures/lib/poses-2026-11-13.json');
+const rigs: Record<string, RigMetrics> = read('packages/backends/studio/data/rigs-hub-v003.json').actors;
+const words: Word[] = fx.words.map((w: Word, i: number) => ({ ...w, i }));
+const N = 4; // shot 5 of the Price plan: Bought alone, the word "they're"
+
+/** the Price plan with shot 5 framed by hand as the director frames it, resolved by the given rules */
+function directed(R: Rules, cam: Record<string, unknown>): EvalContext {
+  const plan = structuredClone(fx.plan) as ShotsJson;
+  (plan.shots[N] as { cam: Record<string, unknown> }).cam = { eye: [3, 4.6, 5], look: [0.2, 3.6, -3.4], fov: 55, on: 'Bought', push: 0.08, _fitted: true, ...cam };
+  const ep = importShots(plan, words, 'price-argon-009/full-70s');
+  const F = R.frame;
+  return { episode: ep, resolved: resolveEpisode(ep, R), poses, rigs, frame: { top: F.safe.top, right: F.safe.right, left: F.safe.left, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min } };
+}
+/** how far the hero's head travels across the frame over the shot, in frame widths a second */
+function travel(ctx: EvalContext): number {
+  const s = ctx.resolved.shots[N];
+  const xs: [number, number][] = [];
+  for (let t = s.t0 + 0.05; t < s.t1 - 0.02; t += 1 / 30) {
+    const m = measure(evaluate(ctx, t), s, rigs, ctx.episode.cast);
+    if (m.head[4]) xs.push([t, (m.head[0] + m.head[2]) / 2]);
+  }
+  let d = 0;
+  for (let i = 1; i < xs.length; i++) if (xs[i][0] - xs[i - 1][0] < 0.1) d += Math.abs(xs[i][1] - xs[i - 1][1]);
+  return d / (s.t1 - s.t0);
+}
+
+test('B13: an explicit camera keeps its own push and gets the motion layer, the punch cut on its key word', () => {
+  const R = withEngineRules(fx.rules as Rules);
+  assert.equal(ENGINE_RULES.camera.over_explicit, true);
+  const ctx = directed(R, {});
+  const c = ctx.resolved.shots[N].cam;
+  assert.equal(c.push, 0.08, "the director's own push stays");
+  assert.ok(Math.abs((c.orbit as number) ?? 0) > 0, 'an orbit around the aim');
+  assert.ok(Math.abs((c.sweep as number) ?? 0) > 0, 'a sweep across the frame');
+  assert.ok((c.punch as number) >= (fx.rules as Rules).camera.punch && c.punch_cut === true, 'the punch cut on the key word, not half a zoom');
+  assert.ok(c.punch_t !== undefined);
+  // the picture moves: the hero's head crosses the frame as fast as on the Price shots (the corridor of Gneef's 31 %/s)
+  const v = travel(ctx);
+  assert.ok(v > 0.12, `the head travels ${(v * 100).toFixed(1)}% of the width a second`);
+});
+
+test('B13: a still shot only when the plan says so, and the old rules keep shots.py parity', () => {
+  const R = withEngineRules(fx.rules as Rules);
+  const still = directed(R, { still: true }).resolved.shots[N].cam;
+  assert.ok(!still.orbit && !still.sweep && !still.punch && !still.whip_deg, 'still: no move added');
+  assert.equal(still.push, 0.08, 'the plan’s own values stay even in a still shot');
+  // the rules of shots.py (no over_explicit): a move key of the plan is the whole motion, as before
+  const old = directed(fx.rules as Rules, {}).resolved.shots[N].cam;
+  assert.ok(!old.orbit && !old.sweep && !old.punch_cut);
+  assert.ok(travel(directed(fx.rules as Rules, {})) < travel(directed(R, {})));
+});

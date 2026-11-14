@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { GateFinding, Word } from '@sancho/schema';
 import { autoplan, estimateWords, importShots, resolveEpisode, wordsFromVoiceMap, evaluate, type Rules, type ScriptJson, type ZoneInfo, type EvalContext, type VoiceMap, type ShotsJson } from '@sancho/core';
+import { withEngineRules } from './engine-rules.ts';
 import { scriptGates, voiceGates, voiceSettingsGates, similarityGates, rigFor, VOICE_RULES, type Catalogs, type RefTranscript, type FrameRules, type VoiceSettings } from '@sancho/gates';
 import { loadConfig, loadPoses, loadRigs, loadWhProps, type Loaded } from './load.ts';
 import { loadAudioCatalog, loadWorldFor } from './gates.ts';
@@ -102,7 +103,7 @@ export function loadScriptEpisode(id: string, cfg = loadConfig()): ScriptLoaded 
     }
   }
   const planPath = path.join(outDir, 'plan-auto.json');
-  const rules = readJson<Rules>(path.join(root, 'orchestration/sancho-engine/tools/shots/rules.json'));
+  const rules = withEngineRules(readJson<Rules>(path.join(root, 'orchestration/sancho-engine/tools/shots/rules.json')));
   const episode = importShots(plan, words, path.relative(path.join(root, cfg.productionDir), dir), planPath);
   const resolved = resolveEpisode(episode, rules);
   const F = rules.frame;
@@ -147,7 +148,7 @@ function loadVariant(id: string, variant: string, suffix: string, cfg: ReturnTyp
   const plan = readJson<ShotsJson>(planPath);
   const estimated = !plan.voice_map;
   const words: Word[] = estimated ? estimateWords(script, script.rate ?? 2.8) : wordsFromVoiceMap(readJson<VoiceMap>(path.resolve(outDir, plan.voice_map)));
-  const rules = readJson<Rules>(path.join(root, 'orchestration/sancho-engine/tools/shots/rules.json'));
+  const rules = withEngineRules(readJson<Rules>(path.join(root, 'orchestration/sancho-engine/tools/shots/rules.json')));
   const episode = importShots(plan, words, `${path.relative(path.join(root, cfg.productionDir), path.dirname(scriptPath))}:${variant}`, planPath);
   const ctx = contextOf(root, episode, rules);
   const solveDir = path.join(outDir, `solved${suffix}`);

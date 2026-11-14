@@ -46,6 +46,42 @@ const planFindings = (ctx: EvalContext, n: number, world: World, F: FrameRules) 
 
 export interface ShotSolution extends Solved { n: number; shots: ResolvedShot[]; findings: number; timedOut: boolean; ms: number; units: number; fused: boolean }
 
+/** shares of the rules' motion a shot may keep, largest first (B13: the layer over an explicit camera) */
+export const LAYER_STEPS = [1, 0.7, 0.5, 0.35, 0.2];
+/** units the fit of the motion layer keeps for itself: a measure (3) at each share and one without the layer */
+export const LAYER_FIT_UNITS = 3 * (LAYER_STEPS.length + 1);
+
+/**
+ * The motion the rules added over the plan's camera (cam._layer: orbit, sweep, push, punch, its turn and side shift) may
+ * carry the hero out of the safe zone that the plan's own frame keeps (a director's fitted camera, coordinator 14 Nov).
+ * Scale it down, the same share for every added field, to the largest share that adds no finding to the shot without the
+ * layer; when every share adds some, the one with the fewest. The plan's own values are never touched, a still shot has
+ * no layer. Returns the share kept and the findings left, or null for a shot without a layer.
+ */
+export function fitLayer(ctx: EvalContext, world: World, F: FrameRules, s: ResolvedShot, clock: Clock): { share: number; findings: number } | null {
+  const keys = (s.cam as { _layer?: string[] })._layer;
+  if (!keys?.length) return null;
+  const cam = s.cam as Record<string, unknown>;
+  const base = Object.fromEntries(keys.map((k) => [k, cam[k]]));
+  const set = (m: number) => { for (const k of keys) if (typeof base[k] === 'number') cam[k] = +((base[k] as number) * m).toFixed(4); };
+  const measure = (m: number) => { set(m); return shotFindings(ctx, s, world, F, clock).length; };
+  const room = () => clock.left === undefined || clock.left >= 3;
+  if (!room()) { set(1); return { share: 1, findings: -1 }; }
+  const full = measure(1);
+  if (full === 0 || !room()) { set(1); return { share: 1, findings: full }; }
+  const bare = measure(0);
+  let best = { share: 1, findings: full };
+  for (const m of LAYER_STEPS.slice(1)) {
+    if (!room()) break;
+    const f = measure(m);
+    if (f <= bare) { best = { share: m, findings: f }; break; }
+    if (f < best.findings) best = { share: m, findings: f };
+  }
+  set(best.share);
+  cam._layer_share = best.share;
+  return best;
+}
+
 /**
  * Solve one plan shot in place (index si of ctx.resolved.shots): its hero by the rule, the staging around it, the camera
  * (a dolly, a split, a rig); a group shot that still fails is laid out again around the other actors on the key word and
@@ -58,11 +94,16 @@ export function solveShot(ctx: EvalContext, world: World, F: FrameRules, si: num
   const shots = ctx.resolved.shots;
   const s = shots[si];
   const n = (s.n ??= si + 1);
-  // a shot the director placed exactly (solve: false) keeps every actor and its camera; it is only measured
+  // a shot the director placed exactly (solve: false) keeps every actor and its camera; only the motion the rules added
+  // over it is fitted, then it is measured
   if ((s as { solve?: boolean }).solve === false) {
-    const f = shotFindings(ctx, s, world, F, clock).length;
+    const fit = fitLayer(ctx, world, F, s, clock);
+    const f = fit && fit.findings >= 0 ? fit.findings : shotFindings(ctx, s, world, F, clock).length;
     return { n, shots: [s], heroes: [], staging: [], cameras: [], anchors: [], findings: f, timedOut: late(clock), ...done() };
   }
+  // the fit of the motion layer keeps its units out of the search (the search runs with the layer whole)
+  const reserve = (s.cam as { _layer?: string[] })._layer?.length && clock.left !== undefined ? Math.min(LAYER_FIT_UNITS, Math.floor(clock.left / 3)) : 0;
+  if (reserve) clock.left! -= reserve;
   const p = { on: s.cam.on, actors: structuredClone(s.actors), cam: structuredClone(s.cam) };
   const heroes: HeroChange[] = [];
   if (isGroupShot(s)) {
@@ -99,7 +140,15 @@ export function solveShot(ctx: EvalContext, world: World, F: FrameRules, si: num
     }
     if (!passed) { s.actors = first.actors; s.cam = first.cam; staging = first.staging; cameras = first.cameras; }
   }
-  return { n, shots: shots.filter((x) => x.n === n), heroes, staging, cameras, anchors, findings: left, timedOut: late(clock), ...done() };
+  if (reserve) clock.left! += reserve;
+  // the motion layer of every part, fitted to the solved camera
+  const parts = shots.filter((x) => x.n === n);
+  if (parts.some((x) => (x.cam as { _layer?: string[] })._layer?.length)) {
+    let f = 0;
+    for (const x of parts) { const r = fitLayer(ctx, world, F, x, clock); f += r && r.findings >= 0 ? r.findings : 0; }
+    if (parts.every((x) => (x.cam as { _layer?: string[] })._layer?.length)) left = f;
+  }
+  return { n, shots: parts, heroes, staging, cameras, anchors, findings: left, timedOut: late(clock), ...done() };
 }
 
 const merge = (all: ShotSolution[]): Solved => ({

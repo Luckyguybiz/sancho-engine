@@ -182,7 +182,8 @@ export function judge(m: FrameMeasure, shot: ResolvedShot, F: FrameRules): GateF
 /** sample times of a shot as shots.py check takes them: start, end, the key word, and every step inside */
 export function sampleTimes(s: ResolvedShot, step = 0.35): number[] {
   const ts = [s.t0 + ((s.cam.whip_dur as number) ?? 0) + 0.04, s.t1 - 0.04];
-  if (s.cam.punch_t !== undefined) ts.push(s.t0 + s.cam.punch_t + 0.15);
+  // the punch: just after it (the cut frame) and just before it (the last frame of the move it cuts from)
+  if (s.cam.punch_t !== undefined) { ts.push(s.t0 + s.cam.punch_t + 0.15); if (s.cam.punch_t > 0.1) ts.push(s.t0 + s.cam.punch_t - 0.03); }
   for (let k = 1; s.t0 + k * step < s.t1 - 0.1; k++) ts.push(s.t0 + k * step);
   return ts.filter((t) => s.t0 < t && t < s.t1).map((t) => Math.round(t * 1000) / 1000);
 }

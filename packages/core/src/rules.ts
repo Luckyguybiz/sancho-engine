@@ -7,7 +7,14 @@ import { cleanWord, pyRound } from './words.ts';
 export interface EmoRule { face: string; pose: string; fx: string | null; shake: number }
 export interface Rules {
   camera: { push: number; orbit: number; pull_every: number; punch: number; pan?: number; punch_cut?: boolean; punch_az?: number; punch_dx?: number; sweep?: number;
-    whip?: { deg: number; dur: number; dirs: string[] } };
+    whip?: { deg: number; dur: number; dirs: string[] };
+    /** the motion layer works over any base camera (coordinator, 14 Nov, B13): the plan's camera, explicit or a rig, is the
+     *  base frame; its own move values stay, the missing ones come from these rules, the key word gets the punch cut, a
+     *  place change the whip; a shot stays still only by cam.still. Off: shots.py's rules (a move key of the plan is the
+     *  whole motion, an explicit eye has no whip and half a punch) */
+    over_explicit?: boolean;
+    /** the whip on a place change when the layer is on and the rules name no whip */
+    place_whip?: { deg: number; dur: number; dirs: string[] } };
   emo: Record<string, EmoRule>;
   words: { re: string; emo: string }[];
   scale: Record<string, { re: string; rig: string; dist?: number } | string>;
@@ -114,7 +121,31 @@ export function applyRules(ep: Episode, R: Rules): string[] {
       s.fx = [fx as never];
       note.push(`fx ${E.fx}`);
     }
-    if (!MOVE_KEYS.some((k) => has(c, k))) {
+    const layer = !!R.camera.over_explicit;
+    // the fields of the motion the rules add over the plan's camera: the solver may scale them down so the motion keeps the
+    // hero in the safe zone (_layer), never the plan's own values
+    const planKeys = new Set(Object.keys(c));
+    const layerKeys: string[] = [];
+    const still = layer && (truthy(c.still) || c.move === 'still');
+    const placeChange = prevAt !== null && (s.at[0] !== prevAt[0] || s.at[1] !== prevAt[1] || s.at[2] !== prevAt[2]);
+    if (layer) {
+      if (!still) {
+        // the layer over the plan's camera, component by component: what the plan set stays, the rest comes from the rules
+        nMoves += 1;
+        const sign = nMoves % 2 ? 1 : -1;
+        const added: string[] = [];
+        if (!has(c, 'push') && c.move === undefined) { c.push = nMoves % R.camera.pull_every === 0 ? -R.camera.push * 0.7 : R.camera.push; added.push(`push ${sgn(c.push as number, 2)}`); }
+        if (!has(c, 'orbit')) {
+          c.orbit = R.camera.orbit * sign;
+          if (words[s.w].start - (ep.start ?? 0) < R.hook.seconds) c.orbit = Math.max(R.hook.min_orbit + 4, R.camera.orbit) * sign;
+          added.push(`orbit ${sgnInt(c.orbit as number)}`);
+        }
+        if (!has(c, 'pan') && R.camera.pan) c.pan = R.camera.pan * sign;
+        if (!has(c, 'sweep') && truthy(R.camera.sweep)) { c.sweep = (R.camera.sweep as number) * sign; added.push(`sweep ${sgn(c.sweep as number, 2)}`); }
+        if (added.length) note.push(`cam ${added.join(' ')}`);
+        layerKeys.push(...['push', 'orbit', 'pan', 'sweep'].filter((k) => added.some((a) => a.startsWith(k)) || (k === 'pan' && has(c, 'pan') && !planKeys.has('pan'))));
+      }
+    } else if (!MOVE_KEYS.some((k) => has(c, k))) {
       nMoves += 1;
       const sign = nMoves % 2 ? 1 : -1;
       c.push = nMoves % R.camera.pull_every === 0 ? -R.camera.push * 0.7 : R.camera.push;
@@ -131,16 +162,32 @@ export function applyRules(ep: Episode, R: Rules): string[] {
       if (!has(c, 'punch')) c.punch = 0;
     }
     const W = R.camera.whip;
-    if (W && !has(c, 'whip_deg') && !truthy(c.eye)) {
-      c.whip_deg = W.deg; c.whip_dur = W.dur; c.whip_dir = W.dirs[i % W.dirs.length];
-    }
-    if (!has(c, 'punch')) {
-      c.punch = R.camera.punch; c.punch_w = key;
-      if (truthy(c.eye)) c.punch = pyRound(R.camera.punch * 0.5, 3);
-      else if (R.camera.punch_cut) {
+    if (layer) {
+      // the whip on a place change, the punch cut on the key word, over an explicit camera too
+      const PW = W ?? R.camera.place_whip;
+      if (!still && PW && placeChange && !has(c, 'whip_deg')) { c.whip_deg = PW.deg; c.whip_dur = PW.dur; c.whip_dir = PW.dirs[i % PW.dirs.length]; note.push('whip'); }
+      if (!still && !has(c, 'punch')) { c.punch = R.camera.punch; c.punch_w = key; }
+      if (!still && truthy(c.punch) && !has(c, 'punch_cut') && R.camera.punch_cut) {
+        if (!has(c, 'punch_w')) c.punch_w = key;
         c.punch_cut = true;
         if (!has(c, 'punch_az')) c.punch_az = (R.camera.punch_az ?? 9) * (i % 2 ? 1 : -1);
         if (!has(c, 'punch_dx')) c.punch_dx = (R.camera.punch_dx ?? 0) * (i % 2 ? 1 : -1);
+        note.push('punch cut');
+      }
+      for (const k of ['punch', 'punch_az', 'punch_dx']) if (has(c, k) && !planKeys.has(k)) layerKeys.push(k);
+      if (layerKeys.length) c._layer = [...new Set(layerKeys)];
+    } else {
+      if (W && !has(c, 'whip_deg') && !truthy(c.eye)) {
+        c.whip_deg = W.deg; c.whip_dur = W.dur; c.whip_dir = W.dirs[i % W.dirs.length];
+      }
+      if (!has(c, 'punch')) {
+        c.punch = R.camera.punch; c.punch_w = key;
+        if (truthy(c.eye)) c.punch = pyRound(R.camera.punch * 0.5, 3);
+        else if (R.camera.punch_cut) {
+          c.punch_cut = true;
+          if (!has(c, 'punch_az')) c.punch_az = (R.camera.punch_az ?? 9) * (i % 2 ? 1 : -1);
+          if (!has(c, 'punch_dx')) c.punch_dx = (R.camera.punch_dx ?? 0) * (i % 2 ? 1 : -1);
+        }
       }
     }
     if (has(c, 'az') && !truthy(c.eye) && !truthy(c.over) && !truthy(c.az_free)) {

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import type { Word } from '@sancho/schema';
 import { isPackaged, workspaceDir } from '@sancho/platform';
 import { importShots, resolveEpisode, wordsFromVoiceMap, type Rules, type ShotsJson, type PoseLibrary, type RigMetrics, type EvalContext, type VoiceMap, type WarehouseProp } from '@sancho/core';
+import { withEngineRules } from './engine-rules.ts';
 
 import type { StagingMove } from './staging.ts';
 import type { CameraChoice } from './camera.ts';
@@ -70,7 +71,7 @@ export function loadEpisode(id: string, cfg = loadConfig(), o: { solve?: boolean
   const plan = readJson<ShotsJson>(planPath);
   const base = path.basename(path.dirname(planPath)) === 'build' ? path.dirname(path.dirname(planPath)) : path.dirname(planPath);
   const words = wordsFromVoiceMap(readJson<VoiceMap>(path.resolve(base, plan.voice_map)));
-  const rules = readJson<Rules>(path.join(root, 'orchestration/sancho-engine/tools/shots/rules.json'));
+  const rules = withEngineRules(readJson<Rules>(path.join(root, 'orchestration/sancho-engine/tools/shots/rules.json')));
   const pid = id.endsWith('.json') ? path.relative(path.join(root, cfg.productionDir), planPath).replace('/shots/', '/').replace(/\.json$/, '') : id;
   const episode = importShots(plan, words, pid, planPath);
   const resolved = resolveEpisode(episode, rules);
