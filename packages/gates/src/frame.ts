@@ -27,6 +27,30 @@ export function boxOf(state: SceneState, c: CFrame, size: Vec3): Box {
   return [x0, y0, x1, y1, ok];
 }
 
+/** the box on the screen of the rounded box inscribed in a part (a head with its hair and hat is round, its box's
+ *  corners are air: projected corners made a head zone a third of the frame wide, the director 15 Nov; a pure ellipsoid
+ *  cut the flat top of a hat): points of its surface in 26 directions (the axes, the diagonals of faces and of corners) */
+const ROUND = 6; // the exponent of the rounded box |x|^p + |y|^p + |z|^p = 1: 2 an ellipsoid, the box at infinity
+const DIRS: Vec3[] = (() => {
+  const out: Vec3[] = [];
+  for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) for (const z of [-1, 0, 1]) {
+    if (!x && !y && !z) continue;
+    // on the rounded box: the axes reach the face, a face diagonal 2^(-1/p) of the box, a corner 3^(-1/p)
+    const k = Math.pow(Math.abs(x) + Math.abs(y) + Math.abs(z), -1 / ROUND);
+    out.push([x * k, y * k, z * k]);
+  }
+  return out;
+})();
+export function ellipsoidOf(state: SceneState, c: CFrame, size: Vec3): Box {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, ok = true;
+  for (const d of DIRS) {
+    const [x, y, f] = project(state, point(c, [d[0] * size[0] / 2, d[1] * size[1] / 2, d[2] * size[2] / 2]));
+    ok = ok && f;
+    x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+  }
+  return [x0, y0, x1, y1, ok];
+}
+
 const union = (a: Box, b: Box): Box => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3]), a[4] && b[4]];
 
 export interface FrameRules {
@@ -63,7 +87,7 @@ export function measure(state: SceneState, shot: ResolvedShot, rigs: Record<stri
     let b = bareHead(n);
     const H = a.parts!.Head as CFrame;
     // the head as drawn with all it wears (rigs data, from the asset library); without it, the accessory handles
-    if (r.headZone) b = union(b, boxOf(state, mul(H, cf(...(r.headZone.center as [number, number, number]))), r.headZone.size));
+    if (r.headZone) b = union(b, ellipsoidOf(state, mul(H, cf(...(r.headZone.center as [number, number, number]))), r.headZone.size));
     else for (const e of r.extras) if (e.follow === 'Head') b = union(b, boxOf(state, mul(mul(H, inv(r.rest.Head)), e.rest), e.size));
     // the top and the sides: hair hanging below the chin is not the head under the captions
     const bare = bareHead(n);
