@@ -50,7 +50,7 @@ export function alignPhrases(script: ScriptJson, words: Word[]): number[] {
 
 const actorKey = (a: ScriptActor) => (a.name ?? a.role).replace(/[^A-Za-z0-9]/g, '') || a.role;
 
-export interface AutoplanOptions { voiceMap?: string; voice?: string; lut?: string; tail?: number; hide?: string[] }
+export interface AutoplanOptions { voiceMap?: string; voice?: string; lut?: string; tail?: number; hide?: string[]; hookSeconds?: number }
 
 export function autoplan(script: ScriptJson, words: Word[], zones: Record<string, ZoneInfo>, o: AutoplanOptions = {}): ShotsJson {
   const starts = alignPhrases(script, words);
@@ -94,6 +94,19 @@ export function autoplan(script: ScriptJson, words: Word[], zones: Record<string
       subject ??= k;
     }
     if (!subject) throw new Error(`phrase ${ph.n}: no actors`);
+    // the hook (shots that start in the first 3 s): something physical happens and the camera flies in every shot. A
+    // faster voice pulls a shot into the hook: its second actor flinches a step back on the key word (the one actor
+    // steps forward), and the camera gets a pan on top of its own move (rules: orbit, pan or rise)
+    const inHook = (words[w0]?.start ?? 0) - (words[0]?.start ?? 0) < (o.hookSeconds ?? 3);
+    if (inHook) {
+      const keys = Object.keys(actors);
+      const physical = keys.some((k) => (actors[k].act as Record<string, unknown>[]).some((x) => x.move || x.lift || x.tip || x.turn || x.cycle));
+      if (!physical) {
+        const who = keys.length > 1 ? keys[keys.length - 1] : keys[0];
+        const act = (actors[who].act as Record<string, unknown>[])[0];
+        Object.assign(act, { move: [0, keys.length > 1 ? -1.5 : 1.5], dur: Math.max((act.dur as number) ?? 0.2, 0.4), ease: 'out' });
+      }
+    }
     const fx = (ph.effect ?? []).map((e) => FX[e]).filter(Boolean).map((type) => ({ type, on: subject as string, w: keyW }));
     // a giant reads as a giant only from below (4.5): the script's eye-level rig gives way to a low one
     const giantSubject = (ph.actors.find((a) => actorKey(a) === subject.replace(/(Giant|Tiny)$/, ''))?.scale ?? 1) > 1.5;
@@ -102,6 +115,7 @@ export function autoplan(script: ScriptJson, words: Word[], zones: Record<string
     const cam: Record<string, unknown> = { rig, on: subject };
     // a plain push is what the rules give every shot (push, orbit, pan, sweep, the hook's flight): leave it to them
     if (ph.cam?.move && MOVE.has(ph.cam.move) && ph.cam.move !== 'push') cam.move = ph.cam.move;
+    if (inHook && cam.move && !['orbit', 'drift_l', 'drift_r', 'rise'].includes(cam.move as string)) cam.pan = 0.15;
     const shot: ShotsJson['shots'][number] = { w: w0, check: words[w0]?.word?.replace(/[.,!?]+$/, ''), at: [c[0], floor, c[2], 0], key: keyW, actors, cam: cam as never };
     if (fx.length) shot.fx = fx as never;
     if (giant || (ph.scale ?? []).some((x) => (typeof x === 'string' ? x.startsWith('scale') : (x.value ?? 1) !== 1))) shot.scale_shot = true;

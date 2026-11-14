@@ -7,8 +7,8 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { GateFinding, Word } from '@sancho/schema';
-import { autoplan, estimateWords, importShots, resolveEpisode, wordsFromVoiceMap, type Rules, type ScriptJson, type ZoneInfo, type EvalContext, type VoiceMap } from '@sancho/core';
-import { scriptGates, voiceGates, similarityGates, VOICE_RULES, type Catalogs, type RefTranscript, type FrameRules } from '@sancho/gates';
+import { autoplan, estimateWords, importShots, resolveEpisode, wordsFromVoiceMap, evaluate, type Rules, type ScriptJson, type ZoneInfo, type EvalContext, type VoiceMap } from '@sancho/core';
+import { scriptGates, voiceGates, similarityGates, rigFor, VOICE_RULES, type Catalogs, type RefTranscript, type FrameRules } from '@sancho/gates';
 import { loadConfig, loadPoses, loadRigs, loadWhProps, type Loaded } from './load.ts';
 import { loadAudioCatalog, loadWorldFor } from './gates.ts';
 import { solveStaging } from './staging.ts';
@@ -17,7 +17,7 @@ import { solveCameras } from './camera.ts';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const readJson = <T>(p: string): T => JSON.parse(fs.readFileSync(p, 'utf8')) as T;
 
-export interface ScriptLoaded extends Loaded { script: ScriptJson & { voice?: string; rate?: number }; scriptPath: string; outDir: string; estimated: boolean }
+export interface ScriptLoaded extends Loaded { script: ScriptJson & { voice?: string; rate?: number }; staged: ScriptJson; scriptPath: string; outDir: string; estimated: boolean }
 
 /** id: "<scripts folder>/<slug>" under production, or a path to script.json */
 export function scriptPathOf(id: string, cfg = loadConfig()): string {
@@ -31,29 +31,93 @@ export function loadZones(place = 'hub-v003'): Record<string, ZoneInfo> {
   return readJson(path.join(REPO, `packages/backends/studio/data/zones-${place}.json`));
 }
 
+export interface StagingOverride { move?: string | null; act?: string; pose?: string; emotion?: string; world?: [number, number]; yaw?: number; standOn?: number; sitOn?: number }
+export type StagingOverrides = Record<string, Record<string, StagingOverride>>;
+
+/** the voice of the episode: the paced take of engine/voice-ep (voice-pace), else a voice map next to the script */
+function voiceOf(dir: string): { map: string; wav: string | null } | null {
+  const paced = path.join(dir, 'engine', 'voice-ep', 'paced');
+  if (fs.existsSync(path.join(paced, 'voice-map-paced.json'))) return { map: path.join(paced, 'voice-map-paced.json'), wav: path.join(paced, 'voice-paced.wav') };
+  const vm = path.join(dir, 'voice', 'voice-map.json');
+  return fs.existsSync(vm) ? { map: vm, wav: null } : null;
+}
+
 export function loadScriptEpisode(id: string, cfg = loadConfig()): ScriptLoaded {
   const root = cfg.projectRoot;
   const scriptPath = scriptPathOf(id, cfg);
   const dir = path.dirname(scriptPath);
   const script = readJson<ScriptLoaded['script']>(scriptPath);
-  const vm = path.join(dir, 'voice', 'voice-map.json');
-  const estimated = !fs.existsSync(vm);
-  const words: Word[] = estimated ? estimateWords(script, script.rate ?? 2.8) : wordsFromVoiceMap(readJson<VoiceMap>(vm));
-  const plan = autoplan(script, words, loadZones(), { voiceMap: estimated ? '' : path.relative(path.join(dir, 'engine'), vm) });
   const outDir = path.join(dir, 'engine');
   fs.mkdirSync(outDir, { recursive: true });
+  // staging actions approved without changing the text (engine/staging-overrides.json): the script file stays as written
+  const ovFile = path.join(outDir, 'staging-overrides.json');
+  const overrides: StagingOverrides = fs.existsSync(ovFile) ? readJson(ovFile) : {};
+  const staged = structuredClone(script);
+  for (const [n, byActor] of Object.entries(overrides)) {
+    if (n.startsWith('_')) continue;
+    const ph = staged.phrases.find((p) => p.n === Number(n));
+    for (const [name, o] of Object.entries(byActor)) {
+      const a = ph?.actors.find((x) => (x.name ?? x.role) === name);
+      if (!a) throw new Error(`staging-overrides: phrase ${n} has no actor ${name}`);
+      if (o.move !== undefined) a.move = o.move;
+      if (o.act) a.act = o.act;
+      if (o.pose) a.pose = o.pose;
+      if (o.emotion) a.emotion = o.emotion;
+      if (o.world) delete a.mark; // placed by world position below
+    }
+  }
+  const voice = voiceOf(dir);
+  const estimated = !voice;
+  const words: Word[] = estimated ? estimateWords(script, script.rate ?? 2.8) : wordsFromVoiceMap(readJson<VoiceMap>(voice!.map));
+  const zones = loadZones();
+  const plan = autoplan(staged, words, zones, { voiceMap: voice ? path.relative(outDir, voice.map) : '', voice: voice?.wav ? path.relative(outDir, voice.wav) : undefined });
+  // world positions of the overrides: place relative to the shot's zone centre (autoplan puts the shot there, yaw 0)
+  for (const [n, byActor] of Object.entries(overrides)) {
+    if (n.startsWith('_')) continue;
+    const shot = plan.shots[Number(n) - 1];
+    const ph = staged.phrases[Number(n) - 1];
+    const z = zones[ph.zone];
+    const c = z.marks.center?.pos ?? (z.origin as number[]);
+    const floor = z.floor ?? c[1] ?? 0;
+    for (const [name, o] of Object.entries(byActor)) {
+      if (!o.world) continue;
+      const base = name.replace(/[^A-Za-z0-9]/g, '');
+      const key = Object.keys(shot.actors).find((k) => k === base || k === `${base}Giant` || k === `${base}Tiny`);
+      if (!key) throw new Error(`staging-overrides: shot ${n} has no actor ${name}`);
+      const dy = o.standOn !== undefined ? o.standOn - floor : 0;
+      shot.actors[key].place = [+(o.world[0] - c[0]).toFixed(3), +(o.world[1] - c[2]).toFixed(3), o.yaw ?? 0, +dy.toFixed(3)];
+    }
+  }
   const planPath = path.join(outDir, 'plan-auto.json');
-  fs.writeFileSync(planPath, JSON.stringify(plan, null, 1));
   const rules = readJson<Rules>(path.join(root, 'orchestration/sancho-engine/tools/shots/rules.json'));
   const episode = importShots(plan, words, path.relative(path.join(root, cfg.productionDir), dir), planPath);
   const resolved = resolveEpisode(episode, rules);
   const F = rules.frame;
   const ctx: EvalContext = { episode, resolved, poses: loadPoses(root), rigs: loadRigs(), whProps: loadWhProps(),
     frame: { top: F.safe.top, right: F.safe.right, left: F.safe.left, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min } };
+  // sitOn: the actor's hips rest on the surface (the torso bottom at that height in the middle of the shot)
+  for (const [n, byActor] of Object.entries(overrides)) {
+    if (n.startsWith('_')) continue;
+    const s = resolved.shots[Number(n) - 1];
+    for (const [name, o] of Object.entries(byActor)) {
+      if (o.sitOn === undefined) continue;
+      const base = name.replace(/[^A-Za-z0-9]/g, '');
+      const key = Object.keys(s.actors).find((k) => k === base || k === `${base}Giant` || k === `${base}Tiny`)!;
+      for (let it = 0; it < 3; it++) {
+        const st = evaluate(ctx, (s.t0 + s.t1) / 2);
+        const T = st.actors.find((a) => a.id === key)!.parts!.Torso as unknown as number[];
+        const k = rigFor(episode.cast, ctx.rigs, key).k;
+        const bottom = T[1] - Math.abs(T[7]) * k - Math.abs(T[6]) * k - Math.abs(T[8]) * k / 2;
+        const pl = s.actors[key].place ?? [0, 0, 0];
+        s.actors[key].place = [pl[0], pl[1], pl[2] ?? 0, +(((pl[3] ?? 0) + o.sitOn - bottom)).toFixed(3)];
+      }
+    }
+  }
+  fs.writeFileSync(planPath, JSON.stringify(plan, null, 1));
   const world = loadWorldFor();
   const staging = solveStaging(ctx, world);
   const cameras = solveCameras(ctx, world, rules.frame as unknown as FrameRules);
-  return { ctx, planPath, plan, words, rules, root, script, scriptPath, outDir, estimated, staging, cameras };
+  return { ctx, planPath, plan, words, rules, root, script, staged, scriptPath, outDir, estimated, staging, cameras };
 }
 
 /** what the warehouse has, for the script gate 2.7 (library/warehouse/catalog.json, the engine's poses, the audio catalog) */
@@ -91,7 +155,7 @@ export function loadLocked(dir: string): LockedScript | { error: string } | null
 /** gates of the script stage (2.1 to 2.8) and of the voice request (3.1: the locked text as it would be sent, against the
  *  phrases of script.json the plan is built from) */
 export function scriptStageGates(S: ScriptLoaded): { findings: GateFinding[]; voiceText: string; refs: number; locked: LockedScript | null } {
-  const findings = scriptGates(S.script, loadCatalogs(S.root));
+  const findings = scriptGates(S.staged, loadCatalogs(S.root)); // with the approved staging actions
   const lk = loadLocked(path.dirname(S.scriptPath));
   const locked = lk && 'text' in lk ? lk : null;
   if (!lk) findings.push({ gate: 'voice', requirement: '3.1', severity: 'error', text: 'нет утверждённого текста (script-locked-v*.md с .sha256): озвучку не запускать' });

@@ -5,13 +5,17 @@ import type { ResolvedShot, GateFinding } from '@sancho/schema';
 import { evaluate, type EvalContext } from '@sancho/core';
 import { measure, judge, worldMeasure, judgeWorld, sampleTimes, type World, type FrameRules } from '@sancho/gates';
 
-export interface CameraChoice { shot: number; az: number; dist: number; rig: string; before: number; after: number }
+export interface CameraChoice { shot: number; az: number; dist: number; rig: string; up?: number; orbit?: number; before: number; after: number }
 
 const AZ = [0, 20, -20, 40, -40, 60, -60];
 const DIST = [1, 1.25, 0.85, 1.5, 0.7];
 /** other rigs a shot may fall back to, in order: a giant reads from below (4.5), a top view of one actor on the floor
  *  becomes a wide shot with the place in it (5.6), a face too big becomes a medium (5.2) */
-const FALLBACK: Record<string, string[]> = { high: ['wide'], top: ['high', 'wide'], face: ['close', 'medium'], close: ['medium'] };
+const FALLBACK: Record<string, string[]> = { high: ['wide', 'medium'], top: ['high', 'wide'], face: ['close', 'medium'], close: ['medium'] };
+/** the lens raised by this many rig units, tried only when azimuth, distance and rig found no clean camera */
+const UP = [0, 0.6, 1.2];
+/** the orbit kept (a long orbit at ground level ran the lens along a wall), tried last */
+const ORBIT = [1, 0.5, 0];
 
 /** error findings of one shot (frame and world gates, without 4.6 which the staging solver owns) */
 export function shotFindings(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules): GateFinding[] {
@@ -34,17 +38,20 @@ export function solveCameras(ctx: EvalContext, world: World, F: FrameRules): Cam
     const own = cam0.rig as string;
     const rigs = [own, ...(scale > 1.5 ? ['low', 'worm'] : FALLBACK[own] ?? [])].filter((r, i, a) => a.indexOf(r) === i);
     let best = { az: (cam0.az as number) ?? 0, dist: (cam0.dist as number) ?? 1, rig: cam0.rig as string, n: base, rank: 0 };
-    let rank = 0;
-    search: for (const rig of rigs) for (const dist of DIST) for (const daz of AZ) {
+    let rank = 0, bestUp = (cam0.up as number) ?? 0;
+    let bestOrbit = cam0.orbit as number | undefined;
+    search: for (const ok of ORBIT) for (const up of UP) for (const rig of rigs) for (const dist of DIST) for (const daz of AZ) {
       rank++;
       if (rank === 1) continue; // the plan's own camera, measured above
-      s.cam = { ...cam0, rig, az: ((cam0.az as number) ?? 0) + daz, dist: ((cam0.dist as number) ?? 1) * dist } as ResolvedShot['cam'];
+      const orbit = cam0.orbit === undefined ? undefined : (cam0.orbit as number) * ok;
+      if (ok !== 1 && !cam0.orbit) continue;
+      s.cam = { ...cam0, rig, az: ((cam0.az as number) ?? 0) + daz, dist: ((cam0.dist as number) ?? 1) * dist, up: ((cam0.up as number) ?? 0) + up, orbit } as ResolvedShot['cam'];
       const n = shotFindings(ctx, s, world, F).length;
-      if (n < best.n) best = { az: s.cam.az as number, dist: s.cam.dist as number, rig, n, rank };
+      if (n < best.n) { best = { az: s.cam.az as number, dist: s.cam.dist as number, rig, n, rank }; bestUp = s.cam.up as number; bestOrbit = orbit; }
       if (best.n === 0) break search;
     }
-    s.cam = best.rank === 0 ? cam0 : ({ ...cam0, rig: best.rig, az: best.az, dist: best.dist } as ResolvedShot['cam']);
-    if (best.rank !== 0) out.push({ shot: si + 1, az: best.az, dist: +best.dist.toFixed(2), rig: best.rig, before: base, after: best.n });
+    s.cam = best.rank === 0 ? cam0 : ({ ...cam0, rig: best.rig, az: best.az, dist: best.dist, up: bestUp, orbit: bestOrbit } as ResolvedShot['cam']);
+    if (best.rank !== 0) out.push({ shot: si + 1, az: best.az, dist: +best.dist.toFixed(2), rig: best.rig, up: bestUp, orbit: bestOrbit, before: base, after: best.n });
   });
   return out;
 }
