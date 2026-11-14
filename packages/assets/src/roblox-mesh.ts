@@ -1,5 +1,5 @@
 // Roblox mesh file parser (versions 2.00, 3.0x, 4.0x, 5.00 plain; 6.00 and 7.00 chunked with COREMESH v1 plain or
-// v2 Draco, LODS). Returns LOD0 triangles in mesh units. Version 1.x (text) is not used by our scenes.
+// v2 Draco, LODS) and the 1.x text format. Returns LOD0 triangles in mesh units.
 
 import draco3d from 'draco3d';
 
@@ -90,7 +90,8 @@ export async function parseMesh(b: Buffer): Promise<ParsedMesh> {
       const o = i * 9;
       positions[i * 3] = nums[o] * k; positions[i * 3 + 1] = nums[o + 1] * k; positions[i * 3 + 2] = nums[o + 2] * k;
       normals[i * 3] = nums[o + 3]; normals[i * 3 + 1] = nums[o + 4]; normals[i * 3 + 2] = nums[o + 5];
-      uvs[i * 2] = nums[o + 6]; uvs[i * 2 + 1] = nums[o + 7];
+      // texture v grows upwards in version 1: stored v down, as 2.00 and later keep it
+      uvs[i * 2] = nums[o + 6]; uvs[i * 2 + 1] = 1 - nums[o + 7];
     }
     m = { positions, normals, uvs, indices: Uint32Array.from({ length: nv }, (_, i) => i) };
   } else if (version.startsWith('2.')) {

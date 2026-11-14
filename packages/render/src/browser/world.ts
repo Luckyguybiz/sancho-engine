@@ -12,6 +12,7 @@ import * as G from './geometry.ts';
 import { drawLabel, labelTexture } from './label.ts';
 import { Library } from './library.ts';
 import { look, makeMaterial } from './materials.ts';
+import { hiddenPrefixes, isHiddenPath } from './hidden.ts';
 
 /** Look constants that bring three.js lighting to Roblox Future lighting; fitted against Studio frames. */
 export interface Tune {
@@ -86,10 +87,12 @@ export class World {
   private skyKey = '';
   private envDiffuse = 0.5;
   private pipelineKey = '';
+  private hidden: string[] = [];
 
-  constructor(canvas: HTMLCanvasElement | OffscreenCanvas, opts: { width: number; height: number; library: string; tune?: Partial<Tune> }) {
+  constructor(canvas: HTMLCanvasElement | OffscreenCanvas, opts: { width: number; height: number; library: string; tune?: Partial<Tune>; hide?: readonly string[] }) {
     this.width = opts.width; this.height = opts.height;
     this.tune = { ...DEFAULT_TUNE, ...(opts.tune ?? {}) };
+    this.setHidden(opts.hide ?? []);
     this.lib = new Library(opts.library);
     this.renderer = new THREE.WebGPURenderer({ canvas: canvas as HTMLCanvasElement, antialias: false, alpha: false });
     this.renderer.setPixelRatio(1);
@@ -172,16 +175,31 @@ export class World {
 
   // ---------------------------------------------------------------- zone
 
+  /** Models the plan hides (hide_models): a name or a dotted path from Workspace, as the Studio player resolves them
+   *  (Battery_Film, Hub.Stage). Loaded chunks are dropped and load again without them. */
+  setHidden(names: readonly string[]): void {
+    const h = hiddenPrefixes(names);
+    if (h.join('|') === this.hidden.join('|')) return;
+    this.hidden = h;
+    for (const c of this.chunks.values()) this.zoneGroup.remove(c.group);
+    this.chunks.clear();
+    this.lightsKey = '';
+  }
+
+  private isHidden(path: string | undefined): boolean {
+    return isHiddenPath(path, this.hidden);
+  }
+
   async loadZone(zone: ZoneChunk): Promise<void> {
     if (this.chunks.has(zone.id)) return;
     const g = new THREE.Group();
     g.name = zone.id;
-    await this.addParts(zone.parts, g);
+    await this.addParts(this.hidden.length ? zone.parts.filter((p) => !this.isHidden(p.path)) : zone.parts, g);
     this.chunks.set(zone.id, { group: g, bounds: zone.bounds, lights: [] });
     this.zoneGroup.add(g);
     try {
       const ls = await this.lib.json<ZoneLight[]>(`zones/${encodeURIComponent(zone.id)}.lights.json`);
-      this.chunks.get(zone.id)!.lights = ls;
+      this.chunks.get(zone.id)!.lights = ls.filter((l) => !this.isHidden(l.path));
     } catch { /* a zone without lights */ }
   }
 

@@ -27,7 +27,7 @@ for (let i = from; i < to; i++) {
 }
 let last = 0;
 const res = await renderVideo({
-  library: lib, frames: to - from, fps, state: (i) => evaluate(L.ctx, (i + from) / fps), shots, out: path.resolve(out),
+  library: lib, hide: ep.hide, frames: to - from, fps, state: (i) => evaluate(L.ctx, (i + from) / fps), shots, out: path.resolve(out),
   cacheDir: path.resolve(lib, '..', 'segments'), quality: a.includes('--final') ? 'final' : 'draft',
   workers: opt('--workers') ? Number(opt('--workers')) : undefined,
   onProgress: (p) => { if (p.done - last >= 60 || p.done === p.total) { last = p.done; process.stderr.write(`\r${p.done}/${p.total} кадров`); } },

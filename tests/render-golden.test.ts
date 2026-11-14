@@ -48,9 +48,12 @@ test('determinism: the same state renders to the same bytes, in one page and in 
   } finally {
     await a.close();
   }
-  const b = await HeadlessRenderer.start({ library: lib, fonts: golden.fonts });
-  let h3 = '';
-  try { h3 = sha((await b.render(state)).rgba); } finally { await b.close(); }
+  // three fresh pages: the GPU mip pass differed in one fresh page out of four or five (DEFECTS B8)
+  const fresh: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    const b = await HeadlessRenderer.start({ library: lib, fonts: golden.fonts });
+    try { fresh.push(sha((await b.render(state)).rgba)); } finally { await b.close(); }
+  }
   assert.equal(h2, h1, 'повтор в той же странице');
-  assert.equal(h3, h1, 'новая страница');
+  for (const h3 of fresh) assert.equal(h3, h1, 'новая страница');
 });

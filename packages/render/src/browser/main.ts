@@ -4,7 +4,7 @@
 import type { CharacterAsset, SceneState, ZoneChunk } from '@sancho/assets/contract';
 import { World, type Tune } from './world.ts';
 
-interface InitOptions { width: number; height: number; library: string; tune?: Partial<Tune>; fonts?: Record<string, string> }
+interface InitOptions { width: number; height: number; library: string; tune?: Partial<Tune>; fonts?: Record<string, string>; hide?: string[] }
 
 let world: World | null = null;
 
@@ -47,6 +47,7 @@ const api = {
     return { setupMs: t1 - t0, gpuMs: r.gpuMs, renderMs: t2 - t1, postMs: performance.now() - t2, missing: r.missing };
   },
   tune(t: Partial<Tune>) { world?.setTune(t); },
+  hide(names: string[]) { world?.setHidden(names); },
 };
 
 (window as unknown as { sancho: typeof api }).sancho = api;

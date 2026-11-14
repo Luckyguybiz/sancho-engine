@@ -26,6 +26,8 @@ export interface VideoJob {
   width?: number;
   height?: number;
   fonts?: Record<string, string>;
+  /** models the plan hides (hide_models), names or dotted paths from Workspace */
+  hide?: string[];
   onProgress?: (p: { done: number; total: number; shot: string; cached: boolean }) => void;
 }
 
@@ -67,7 +69,7 @@ export async function renderVideo(job: VideoJob): Promise<VideoResult> {
   if (covered !== job.frames || job.shots.some((s, i) => i && s.start !== job.shots[i - 1].end)) throw new Error('планы не покрывают ролик подряд');
   const plan = job.shots.map((s) => {
     const states = Array.from({ length: s.end - s.start }, (_, k) => job.state(s.start + k));
-    const key = shotKey(states, base, `${width}x${height}|${job.fps}|${quality}`);
+    const key = shotKey(states, base, `${width}x${height}|${job.fps}|${quality}|${(job.hide ?? []).join(',')}`);
     const file = path.join(job.cacheDir, `${key}.mp4`);
     let cached = false;
     if (fs.existsSync(file)) { try { cached = countFrames(file) === states.length; } catch { cached = false; } }
@@ -84,7 +86,7 @@ export async function renderVideo(job: VideoJob): Promise<VideoResult> {
   const queue = [...todo];
   const worker = async () => {
     if (!queue.length) return;
-    const r = await HeadlessRenderer.start({ library: job.library, width, height, fonts: job.fonts ?? { SanchoBlack: 'fonts/Montserrat-Black.ttf', SanchoBold: 'fonts/Montserrat-Bold.ttf' } });
+    const r = await HeadlessRenderer.start({ library: job.library, width, height, hide: job.hide, fonts: job.fonts ?? { SanchoBlack: 'fonts/Montserrat-Black.ttf', SanchoBold: 'fonts/Montserrat-Bold.ttf' } });
     try {
       for (let p = queue.shift(); p; p = queue.shift()) {
         const ts = performance.now();

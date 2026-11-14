@@ -123,4 +123,6 @@ test('mesh: text version 1.01', async () => {
   const m = await parseMesh(Buffer.from(body, 'latin1'));
   assert.deepEqual([...m.indices], [0, 1, 2]);
   assert.deepEqual(m.max, [1, 2, 0]);
+  // version 1 texture v grows upwards; stored v down like 2.00 and later (Leo's beanie mapped hair onto the cap)
+  assert.deepEqual([...m.uvs!], [0, 1, 1, 1, 0, 0]);
 });

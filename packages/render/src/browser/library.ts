@@ -10,6 +10,40 @@ export const assetKey = libraryKey;
 
 interface MeshJson { positions: number[]; normals: number[] | null; uvs: number[] | null; indices: number[] }
 
+const SRGB_TO_LINEAR = Float32Array.from({ length: 256 }, (_, i) => { const v = i / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+const linearToSrgb = (v: number) => Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055));
+
+/** Mip levels computed here, a 2x2 box in linear light like the GPU pass: the GPU mip pass of a fresh page sometimes
+ *  came out one level off in a few pixels (DEFECTS B6), these bytes are the same on every run. */
+export async function mipChain(img: ImageBitmap, srgb: boolean): Promise<ImageBitmap[]> {
+  let w = img.width, h = img.height;
+  const c = new OffscreenCanvas(w, h);
+  const g = c.getContext('2d', { willReadFrequently: true })!;
+  g.drawImage(img, 0, 0);
+  let px: Uint8ClampedArray = g.getImageData(0, 0, w, h).data;
+  const levels: ImageBitmap[] = [img];
+  while (w > 1 || h > 1) {
+    const nw = Math.max(1, w >> 1), nh = Math.max(1, h >> 1);
+    const out = new Uint8ClampedArray(nw * nh * 4);
+    for (let y = 0; y < nh; y++) {
+      const y0 = Math.min(h - 1, 2 * y), y1 = Math.min(h - 1, 2 * y + 1);
+      for (let x = 0; x < nw; x++) {
+        const x0 = Math.min(w - 1, 2 * x), x1 = Math.min(w - 1, 2 * x + 1);
+        const a = (y0 * w + x0) * 4, b = (y0 * w + x1) * 4, cc = (y1 * w + x0) * 4, d = (y1 * w + x1) * 4, o = (y * nw + x) * 4;
+        for (let k = 0; k < 3; k++) {
+          out[o + k] = srgb
+            ? linearToSrgb((SRGB_TO_LINEAR[px[a + k]] + SRGB_TO_LINEAR[px[b + k]] + SRGB_TO_LINEAR[px[cc + k]] + SRGB_TO_LINEAR[px[d + k]]) / 4)
+            : Math.round((px[a + k] + px[b + k] + px[cc + k] + px[d + k]) / 4);
+        }
+        out[o + 3] = Math.round((px[a + 3] + px[b + 3] + px[cc + 3] + px[d + 3]) / 4);
+      }
+    }
+    levels.push(await createImageBitmap(new ImageData(out, nw, nh), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }));
+    px = out; w = nw; h = nh;
+  }
+  return levels;
+}
+
 export class Library {
   readonly base: string;
   readonly missing = new Set<string>();
@@ -57,12 +91,14 @@ export class Library {
     const k = `${id.startsWith('materials/') ? id : assetKey(id)}|${opts.srgb !== false}|${!!opts.repeat}`;
     let p = this.textures.get(k);
     if (!p) {
-      p = this.image(id).then((img) => {
+      p = this.image(id).then(async (img) => {
         if (!img) return null;
         const t = new THREE.Texture(img as unknown as HTMLImageElement);
         t.colorSpace = opts.srgb === false ? THREE.NoColorSpace : THREE.SRGBColorSpace;
         t.flipY = true;
         t.anisotropy = 8;
+        // mip levels from the CPU, never the GPU pass (DEFECTS B6)
+        if (img instanceof ImageBitmap) t.mipmaps = await mipChain(img, opts.srgb !== false) as unknown as typeof t.mipmaps;
         if (opts.repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
         t.needsUpdate = true;
         return t;

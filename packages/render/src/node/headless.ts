@@ -12,6 +12,7 @@ export interface HeadlessOptions {
   height?: number;
   tune?: Partial<Tune>;
   fonts?: Record<string, string>; // family -> path inside the library
+  hide?: string[];          // models the plan hides (hide_models), names or dotted paths from Workspace
 }
 
 export interface FrameTiming { setupMs: number; gpuMs: number; renderMs: number; postMs: number; totalMs: number }
@@ -44,7 +45,7 @@ export class HeadlessRenderer {
       }
       if (!(await page.evaluate<boolean>('!!window.sancho'))) throw new Error('страница рендера не загрузилась: ' + page.console.slice(-5).join(' | '));
       const fonts = Object.fromEntries(Object.entries(o.fonts ?? {}).map(([k, v]) => [k, '/lib/' + v]));
-      const info = await page.evaluate<Record<string, string>>(`window.sancho.init(${JSON.stringify({ width, height, library: '/lib', tune: o.tune ?? {}, fonts })})`);
+      const info = await page.evaluate<Record<string, string>>(`window.sancho.init(${JSON.stringify({ width, height, library: '/lib', tune: o.tune ?? {}, fonts, hide: o.hide ?? [] })})`);
       const r = new HeadlessRenderer(page, server, info, width, height);
       server.onFrame((id, data, w, h) => { const f = r.waiting.get(id); if (f) { r.waiting.delete(id); f({ data, w, h }); } });
       return r;
