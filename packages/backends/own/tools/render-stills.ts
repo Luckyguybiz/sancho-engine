@@ -9,7 +9,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { evaluate } from '@sancho/core';
 import { loadEpisode, solveEpisode } from '@sancho/pipeline';
-import type { FrameRules } from '@sancho/gates';
 import { renderStills, type StillPick } from '../src/stills.ts';
 
 const a = process.argv.slice(2);
@@ -18,7 +17,7 @@ const [id, outDir] = a;
 if (!id || !outDir) { console.log('render-stills.ts PLAN OUT_DIR [--lib DIR] [--shots 1,5] [--at 2.5,10] [--sheet] [--states] [--preview]'); process.exit(2); }
 const L = loadEpisode(id);
 // the solved version of the plan (staging and cameras): read back when it exists, solved within the budget otherwise
-await solveEpisode(L.ctx, L.rules.frame as unknown as FrameRules, L.solveDir);
+await solveEpisode(L.ctx, L.rules.frame as unknown as Parameters<typeof solveEpisode>[1], L.solveDir);
 const shots = L.ctx.resolved.shots;
 const want = (opt('--shots') ?? '').split(',').filter(Boolean).map(Number);
 const at = (opt('--at') ?? '').split(',').filter(Boolean).map(Number);

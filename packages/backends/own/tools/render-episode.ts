@@ -6,7 +6,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { evaluate, shotIndexAt } from '@sancho/core';
 import { loadEpisode, solveEpisode } from '@sancho/pipeline';
-import type { FrameRules } from '@sancho/gates';
 import { renderVideo, type ShotRange } from '../src/video.ts';
 import { requireLibrary } from '@sancho/assets/library-dir';
 
@@ -17,7 +16,7 @@ if (!id || !out) { console.log('render-episode.ts PLAN_ID OUT.mp4 [--lib DIR] [-
 const lib = opt('--lib') ? path.resolve(opt('--lib')!) : requireLibrary();
 const L = loadEpisode(id);
 // the solved version of the plan (staging and cameras): read back when it exists, solved within the budget otherwise
-await solveEpisode(L.ctx, L.rules.frame as unknown as FrameRules, L.solveDir);
+await solveEpisode(L.ctx, L.rules.frame as unknown as Parameters<typeof solveEpisode>[1], L.solveDir);
 const ep = L.ctx.episode;
 const fps = ep.fps;
 const total = Math.round(Math.round((ep.end - ep.start) * 1e4) / 1e4 * fps);

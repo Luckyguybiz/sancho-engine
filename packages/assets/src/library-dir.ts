@@ -3,7 +3,6 @@
 // (packages/assets/library.lock.json) picks the one it was made with. Worktrees with different locks share the cache
 // without stepping on each other (DEFECTS E11). .cache/library stays the build area of the import tools only.
 
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,9 +26,9 @@ export function requireLibrary(o: { root?: string } = {}): string {
   return dir;
 }
 
-/** Keep a built library as .cache/libraries/<hash>: on a Mac the tree is cloned (cp -c, copy on write on APFS: no
- *  space until a file changes; Node's own copy cannot clone there), elsewhere copied; checked against the manifest.
- *  An existing snapshot is only verified, never overwritten. */
+/** Keep a built library as .cache/libraries/<hash>: copied and checked against the manifest. An existing snapshot is
+ *  only verified, never overwritten. A copy costs the library's size; a clone (copy on write) needs a program started
+ *  through @sancho/platform, which does not offer one yet. */
 export function storeLibrary(src: string, o: { root?: string } = {}): { hash: string; dir: string; files: number; reused: boolean } {
   const problems = verifyLibrary(src);
   if (problems.length) throw new Error(`библиотека ${src} не цела: ${problems.slice(0, 3).join('; ')}`);
@@ -43,8 +42,7 @@ export function storeLibrary(src: string, o: { root?: string } = {}): { hash: st
   const tmp = `${dir}.part-${process.pid}`;
   fs.rmSync(tmp, { recursive: true, force: true });
   fs.mkdirSync(path.dirname(tmp), { recursive: true });
-  if (process.platform === 'darwin') execFileSync('cp', ['-c', '-R', path.resolve(src), tmp]);
-  else fs.cpSync(src, tmp, { recursive: true });
+  fs.cpSync(src, tmp, { recursive: true });
   let files = 0;
   const count = (d: string) => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { if (f.isDirectory()) count(path.join(d, f.name)); else files++; } };
   count(tmp);

@@ -21,7 +21,7 @@
 
 ## Библиотека по хешу
 
-Каждая собранная библиотека хранится как `.cache/libraries/<хеш>` (12 знаков SHA-256 её манифеста, как в `sancho-assets-<хеш>.zip`) и больше не переписывается; код читает ту, что записана в `packages/assets/library.lock.json` (`libraryDir()`, `requireLibrary()` в `assets/library-dir.ts`, `SANCHO_LIBRARY` подменяет для установленной копии). `.cache/library` только рабочая папка импорта. После сборки: `node packages/assets/src/pack.ts lock .cache/library` кладёт снимок (на Mac клоном `cp -c`, место не тратится) и пишет замок; установка: `pack.ts install sancho-assets-<хеш>.zip`. Деревья с разными замками не мешают друг другу (E11).
+Каждая собранная библиотека хранится как `.cache/libraries/<хеш>` (12 знаков SHA-256 её манифеста, как в `sancho-assets-<хеш>.zip`) и больше не переписывается; код читает ту, что записана в `packages/assets/library.lock.json` (`libraryDir()`, `requireLibrary()` в `assets/library-dir.ts`, `SANCHO_LIBRARY` подменяет для установленной копии). `.cache/library` только рабочая папка импорта. После сборки: `node packages/assets/src/pack.ts lock .cache/library` кладёт снимок (копией: клон без лишнего места появится, когда его даст @sancho/platform) и пишет замок; установка: `pack.ts install sancho-assets-<хеш>.zip`. Деревья с разными замками не мешают друг другу (E11).
 
 ## Хост страницы
 
