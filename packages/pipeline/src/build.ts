@@ -121,6 +121,18 @@ export function segmentStates(L: Pick<Loaded, 'ctx'>, r: FrameRange): { id: stri
   });
 }
 
+/** the episode's look for the own render (script.json look { lut, sha256 }, the path from the script's folder): the file
+ *  must have the sum the episode names, a changed or missing file stops the finish */
+export function episodeLook(L: Loaded): string | null {
+  const S = L as Partial<ScriptLoaded>;
+  const look = (S.script as { look?: { lut?: string; sha256?: string } } | undefined)?.look;
+  if (!look?.lut || !S.scriptPath) return null;
+  const f = path.resolve(path.dirname(S.scriptPath), look.lut);
+  if (!fs.existsSync(f)) throw new Error(`вид эпизода: нет ${f}`);
+  if (look.sha256 && fileSha256(f) !== look.sha256) throw new Error(`вид эпизода: сумма ${path.basename(f)} не совпадает с ${look.sha256.slice(0, 12)} из script.json`);
+  return f;
+}
+
 /** the finish input of a range: the caption words and the voice of its frames, the episode's sound and look */
 export function finishInput(L: Loaded, r: FrameRange, picture: string, root: string, o: { draft: boolean }): FinishInput {
   const ep = L.ctx.episode;
@@ -139,10 +151,10 @@ export function finishInput(L: Loaded, r: FrameRange, picture: string, root: str
     sfxCues: cues ? readCues(JSON.parse(fs.readFileSync(cues, 'utf8'))) : undefined,
     catalog: dataFile('audioCatalog', root),
     font: CAPTION_FONT,
-    // the LUT the episode names (asset library or episode settings), else none: never a path of one machine. The own
-    // render without a LUT and without sharpening sits in the Gneef corridor (media, 14 Nov: saturation 60.1 and contrast
-    // 22.8 against 55.3 and 19.8, sharpness 83.8 against 89.8; gneef-look.cube, studio.cube and unsharp leave it)
-    lut: rel(ep.lut),
+    // the look of the own render: the plan's lut, else the episode's (script.json look: own-look fitted by media over the
+    // whole episode against the whole of Gneef, checked by its sha256), else none; never a path of one machine.
+    // No sharpening (media, 14 Nov: sharpness 83.8 against Gneef's 89.8, unsharp 0.4 overshoots to 145.9)
+    lut: rel(ep.lut) ?? episodeLook(L),
     sharpen: 'none',
     flashes: L.ctx.resolved.shots.filter((s) => s._flash && s.t0 * r.fps >= r.from && s.t0 * r.fps < r.to).map((s) => +(s.t0 - r.from / r.fps).toFixed(4)),
     // slow for every final; a draft of some shots is a look, the faster preset is enough

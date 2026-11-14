@@ -85,3 +85,20 @@ test('the strength of the motion follows the phrase: a quiet phrase moves the ca
   assert.ok((quiet.punch as number) < (blow.punch as number), 'the punch of a quiet phrase is softer');
   assert.equal(blow.punch, (fx.rules as Rules).camera.punch, 'a blow gets the whole punch');
 });
+
+test('the punch cuts as Gneef jumps: two in a long shot of the opening, none on a calm shot after it', () => {
+  // the opening: "the louder you are the bigger you get" over 2.4 s in one shot, the accent "bigger" as its second stress
+  const ws: Word[] = 'the louder you are the bigger you get'.split(' ').map((w, i) => ({ i, word: w, start: i * 0.3, end: i * 0.3 + 0.25 }));
+  const shot = (w: number, extra: Record<string, unknown> = {}) => ({ w, at: fx.plan.shots[N].at, actors: { Bought: { place: [0.2, -3.4, -63.4], pose: 'idle_relaxed', face: 'calm' } }, cam: { eye: [3, 4.6, 5], look: [0.2, 3.6, -3.4], fov: 55, on: 'Bought' }, key: 1, ...extra });
+  const R = withEngineRules(fx.rules as Rules);
+  const open = { ...structuredClone(fx.plan), start: 0, end: 2.4, accent: 'louder|bigger', shots: [shot(0)] } as unknown as ShotsJson;
+  const c = resolveEpisode(importShots(open, ws, 'hook'), R).shots[0].cam;
+  assert.ok(c.punch_cut && (c.punch as number) > 0);
+  assert.equal(c.punch2_w, 5, 'the second stressed word, "bigger"');
+  assert.ok((c.punch2_t as number) > (c.punch_t as number) + 0.3);
+  // the same words again as a calm shot 30 s into the clip (after the opening): no punch cut
+  const both: Word[] = [...ws, ...ws.map((w, i) => ({ ...w, i: i + ws.length, start: w.start + 30, end: w.end + 30 }))];
+  const after = { ...open, end: 32.4, shots: [shot(0), shot(ws.length, { pace: 'calm', key: ws.length + 1 })] } as unknown as ShotsJson;
+  const d = resolveEpisode(importShots(after, both, 'rest'), R).shots[1].cam;
+  assert.ok(!d.punch_cut && !d.punch2_w, JSON.stringify(d));
+});

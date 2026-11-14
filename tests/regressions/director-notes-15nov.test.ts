@@ -57,6 +57,10 @@ test('a close-up of a giant whose size a shot of the last seconds showed needs n
   assert.deepEqual(judgeWorld(m, { ...g, _scale_known: ['G'] } as unknown as ResolvedShot).filter((f) => f.requirement === '4.5'), []);
   // a wide shot is no close-up: the reference is still needed
   assert.ok(judgeWorld({ ...m, heroHead: 0.08 }, { ...g, _scale_known: ['G'] } as unknown as ResolvedShot).some((f) => /без ориентира/.test(f.text)));
+  // the giant's mouth from below (3a of granny-loud): its head 12-14% of the height, the giant over half the frame
+  assert.deepEqual(judgeWorld({ ...m, heroHead: 0.13, filled: { who: 'G', share: 0.52 } }, { ...g, _scale_known: ['G'] } as unknown as ResolvedShot).filter((f) => f.requirement === '4.5'), []);
+  // the same close-up with no shot of the giant in the last 8 s: the reference is needed
+  assert.ok(judgeWorld({ ...m, heroHead: 0.13, filled: { who: 'G', share: 0.52 } }, g).some((f) => /без ориентира/.test(f.text)));
 });
 
 test('the rules remember a giant shown in the last 8 s', () => {

@@ -667,12 +667,13 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
   };
   /** the cut-in punch: a narrower lens, the lens turned punch_az around the aim point, and moved to one side by punch_dx
    *  of the frame width (side +1 when the subject sits right of 0.46); returns the camera and the side used */
-  const punchCut = (e0: Vec3, l0: Vec3, fv0: number, side?: number): [Vec3, Vec3, number, number] => {
-    const fv = fv0 * (1 - (c.punch ?? 0));
-    let e = add(l0, rotY(c.punch_az ?? 9, sub(e0, l0)));
+  const punchCut = (e0: Vec3, l0: Vec3, fv0: number, side?: number, o: { punch?: number; az?: number; dx?: number } = {}): [Vec3, Vec3, number, number] => {
+    const fv = fv0 * (1 - (o.punch ?? c.punch ?? 0));
+    let e = add(l0, rotY(o.az ?? c.punch_az ?? 9, sub(e0, l0)));
     let l = l0;
     let sd = side ?? 0;
-    if (c.punch_dx && c.punch_dx !== 0) {
+    const pdx = o.dx ?? c.punch_dx;
+    if (pdx && pdx !== 0) {
       const b3 = sub(e, l);
       const r3 = unit(cross(b3, UP));
       const hw = Math.tan(rad(fv) / 2) * 9 / 16;
@@ -684,7 +685,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
         const xf = 0.5 + (dot(hv, rr) / Math.max(dot(hv, fwd), 0.01)) / (2 * hw);
         sd = xf > 0.46 ? 1 : -1;
       }
-      const sh = scale(r3, -wv * Math.abs(c.punch_dx) * sd);
+      const sh = scale(r3, -wv * Math.abs(pdx) * sd);
       e = add(e, sh); l = add(l, sh);
     }
     return [e, l, fv, sd];
@@ -873,7 +874,12 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
         evaluateRaw(ctx, s.t0 + c.punch_t + 1e-6, 0, got);
         side = got.side;
       }
-      const r = punchCut(eye, look, fov, side);
+      // the second punch cut (punch2_t, the shot's second stressed word): a soft cut back out to the other side, half the
+      // zoom (the hook of Gneef jumps more than once a shot)
+      const second = c.punch2_t !== undefined && u >= (c.punch2_t as number);
+      const r = second
+        ? punchCut(eye, look, fov, -(side ?? 1), { punch: (c.punch2 as number | undefined) ?? c.punch * 0.5, az: -(c.punch_az ?? 9), dx: c.punch_dx !== undefined ? -c.punch_dx : undefined })
+        : punchCut(eye, look, fov, side);
       [eye, look, fov] = r;
       if (atPunch && sink) sink.side = r[3];
     } else {

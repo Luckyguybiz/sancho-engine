@@ -193,6 +193,9 @@ export interface WorldRules {
   hidden_near: number;
   /** a close-up: the hero's head at least this share of the frame's height (4.5 after an established scale) */
   closeup_head: number;
+  /** or the giant or tiny one covers at least this share of the frame (the giant's mouth from below: its head 12-14% of
+   *  the height, the giant over half the frame) */
+  closeup_fill: number;
   /** 5.6 something right at the lens (closer than near_lens studs, or a third of the way to the hero) covers at most this
    *  share of the frame (A28: a runner passing the lens) */
   near_lens: number; near_max: number;
@@ -203,7 +206,7 @@ export const WORLD_RULES: WorldRules = {
   giant_min: 1.5, tiny_max: 0.6, tiny_big: 4, tiny_share: 0.1,
   // models of the map with a size everyone knows (a part counts when one of the names on its path is one of these)
   fx_max: 0.4, one_actor_max: 0.85, ref_whole: 0.1, fx_on_face_max: 0.25, fx_on_body_max: 0.5,
-  hidden_face_max: 0.4, hidden_figure_max: 0.35, hidden_near: 0.5, near_lens: 2.5, near_max: 0.25, closeup_head: 0.25,
+  hidden_face_max: 0.4, hidden_figure_max: 0.35, hidden_near: 0.5, near_lens: 2.5, near_max: 0.25, closeup_head: 0.25, closeup_fill: 0.35,
   scale_ratio: 1.8, ref_share: 0.03, ref_kinds: '^(bus|school ?bus|car|van|truck|taxi|door|jail ?door|bench|park bench|picnic bench|desk|chair|rolling ?chair|table|coffee ?table|meeting ?table|bed|model sofa house|couch|sofa|fridge|street ?lamp|trash|bus ?stop|filing ?cabinet|hydrant|mailbox|shelf|counter|cash ?register|vending ?machine)$',
 };
 
@@ -564,7 +567,8 @@ export function judgeWorld(m: WorldMeasure, shot: ResolvedShot, R: WorldRules = 
     const who = x.kind === 'giant' ? `великан ${x.who}` : `крошка ${x.who}`;
     // a close-up of a giant or a tiny one whose size a shot of the last seconds showed (rules: shot._scale_known) needs no
     // reference: the scale is established (the director, 15 Nov: the giant's mouth in 3a after 1b)
-    const known = ((shot as { _scale_known?: string[] })._scale_known ?? []).includes(x.who) && (m.heroHead ?? 0) >= R.closeup_head;
+    const closeUp = (m.heroHead ?? 0) >= R.closeup_head || (m.filled?.who === x.who && m.filled.share >= R.closeup_fill);
+    const known = ((shot as { _scale_known?: string[] })._scale_known ?? []).includes(x.who) && closeUp;
     if (!x.ref && known) continue;
     if (!x.ref) add('4.5', `масштаб не читается: ${who} без ориентира обычного размера в кадре (человека или предмета известного размера)`);
     else if (x.ratio < R.scale_ratio) add('4.5', `масштаб не читается: ${who} на экране ${x.kind === 'giant' ? 'больше' : 'меньше'} ориентира ${x.ref} всего в ${String(x.ratio).replace('.', ',')} раза, нужно от ${String(R.scale_ratio).replace('.', ',')}`);

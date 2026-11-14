@@ -62,6 +62,7 @@ export function resolveEpisode(input: Episode, R: Rules): Resolved {
     for (const e of s.fx ?? []) e.t = inner(e, s);
     const c = s.cam;
     if (has(c, 'punch_w')) c.punch_t = inner({ w: c.punch_w }, s);
+    if (has(c, 'punch2_w')) c.punch2_t = inner({ w: c.punch2_w as number }, s);
     if (has(c, 'shake_w')) c.shake_t = inner({ w: c.shake_w, dt: c.shake_dt ?? 0 }, s);
     if (!has(s.actors, c.on)) errors.push(`shot w${s.w}: camera subject ${c.on} is not in the shot`);
     if (!has(c, 'rig') && !has(c, 'eye')) errors.push(`shot w${s.w}: camera needs rig or eye/look`);

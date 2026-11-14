@@ -8,6 +8,9 @@ export const ENGINE_RULES = {
   camera: {
     // B13 (coordinator, 14 Nov): the motion layer over any base camera, the director's explicit cameras too
     over_explicit: true,
+    // the punch cuts: dense in the first 19 s (two a shot longer than a second), on events after them
+    punch_hook: 19,
+    punch_rest: 0.9,
     // the whip on a place change (a short turn of the lens into the new place, as Gneef cuts between places)
     place_whip: { deg: 14, dur: 0.18, dirs: ['left', 'right'] },
     // the strength of the motion by the phrase (coordinator, 14 Nov: the probe of granny-loud 1-12 orbited fast on

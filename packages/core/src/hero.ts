@@ -66,10 +66,11 @@ export function splitShot(s: ResolvedShot, at: number, n: number): [ResolvedShot
     for (const p of x.props ?? []) { if (p.t0 !== undefined) p.t0 = r4(p.t0 - at); if (p.t1 !== undefined) p.t1 = r4(p.t1 - at); }
   }
   for (const e of b.fx ?? []) e.t = r4((e.t ?? 0) - at);
-  for (const k of ['punch_t', 'shake_t'] as const) if (b.cam[k] !== undefined) b.cam[k] = r4((b.cam[k] as number) - at);
+  for (const k of ['punch_t', 'punch2_t', 'shake_t'] as const) if (b.cam[k] !== undefined) b.cam[k] = r4((b.cam[k] as number) - at);
   const drop = (c: ResolvedShot['cam'], keep: (t: number) => boolean) => {
     if (c.punch_t !== undefined && !keep(c.punch_t)) { delete c.punch; delete c.punch_t; delete c.punch_w; delete c.punch_cut; delete c.punch_az; delete c.punch_dx; delete c.punch_side; }
     if (c.shake_t !== undefined && !keep(c.shake_t)) { delete c.shake; delete c.shake_t; delete c.shake_w; }
+    if (c.punch2_t !== undefined && (!keep(c.punch2_t as number) || c.punch_t === undefined)) { delete c.punch2_t; delete c.punch2_w; delete c.punch2; }
   };
   drop(a.cam, (t) => t < at);
   drop(b.cam, (t) => t >= 0);

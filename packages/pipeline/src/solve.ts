@@ -53,6 +53,8 @@ export interface ShotSolution extends Solved { n: number; shots: ResolvedShot[];
 export const LAYER_STEPS = [1, 0.7, 0.5, 0.35, 0.2];
 /** units the fit of the motion layer keeps for itself: a measure (3) at each share and one without the layer */
 export const LAYER_FIT_UNITS = 3 * (LAYER_STEPS.length + 1);
+/** the share of a punch cut the fit keeps at least (a smaller one is no jump on the video: coordinator, 15 Nov) */
+export const PUNCH_FLOOR = 0.7;
 
 /**
  * The motion the rules added over the plan's camera (cam._layer: orbit, sweep, push, punch, its turn and side shift) may
@@ -66,7 +68,8 @@ export function fitLayer(ctx: EvalContext, world: World, F: FrameRules, s: Resol
   if (!keys?.length) return null;
   const cam = s.cam as Record<string, unknown>;
   const base = Object.fromEntries(keys.map((k) => [k, cam[k]]));
-  const set = (m: number) => { for (const k of keys) if (typeof base[k] === 'number') cam[k] = +((base[k] as number) * m).toFixed(4); };
+  // the smooth motion scales down to the share; the punch cut, a jump the eye has to see, keeps PUNCH_FLOOR of itself
+  const set = (m: number) => { for (const k of keys) if (typeof base[k] === 'number') cam[k] = +((base[k] as number) * (/^punch/.test(k) && m > 0 ? Math.max(m, PUNCH_FLOOR) : m)).toFixed(4); };
   // the findings by kind (the requirement and the words without numbers): a share must add no kind the frame of the plan's
   // own camera does not have, not only no more findings (the director, 15 Nov: a share that traded a head at the edge for
   // a face under the captions passed on the count)

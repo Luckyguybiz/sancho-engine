@@ -20,7 +20,13 @@ export interface Rules {
      *  The orbit, sweep and pan take the share, the push half of it, the punch cut the share when it is under strong */
     energy?: { emo: Record<string, number>; quiet: string; quietShare: number; strong: number;
       /** the director's pace of the shot (shot.pace 'event' or 'calm') wins over the emotion and the words */
-      eventShare?: number; calmShare?: number } };
+      eventShare?: number; calmShare?: number };
+    /** the punch cuts as the reference jumps (coordinator, 15 Nov: Gneef 76.6 jumps a minute in its first 18.8 s, about
+     *  12 after them): in the first punch_hook seconds every shot cuts on its key word and a shot longer than a second
+     *  again on its second stressed word; after them only an event shot cuts (the energy of strong and over) */
+    punch_hook?: number;
+    /** after the opening a shot cuts on its key word only at this energy and over (an event: anger, fear, power) */
+    punch_rest?: number };
   emo: Record<string, EmoRule>;
   words: { re: string; emo: string }[];
   scale: Record<string, { re: string; rig: string; dist?: number } | string>;
@@ -187,15 +193,28 @@ export function applyRules(ep: Episode, R: Rules): string[] {
       // the whip on a place change, the punch cut on the key word, over an explicit camera too
       const PW = W ?? R.camera.place_whip;
       if (!still && PW && placeChange && !has(c, 'whip_deg')) { c.whip_deg = PW.deg; c.whip_dur = PW.dur; c.whip_dir = PW.dirs[i % PW.dirs.length]; note.push('whip'); }
-      // the punch cut is the event of the key word: whole on a strong phrase, softer on a quiet one
+      // the punch cut is the event of the key word: whole on a strong phrase, softer on a quiet one; dense in the opening,
+      // on events only after it
       const soft = R.camera.energy && energyShare < R.camera.energy.strong ? energyShare : 1;
-      if (!still && !has(c, 'punch')) { c.punch = pyRound(R.camera.punch * soft, 4); c.punch_w = key; }
-      if (!still && truthy(c.punch) && !has(c, 'punch_cut') && R.camera.punch_cut) {
+      const shotStart = words[s.w].start;
+      const shotEnd = i + 1 < ep.shots.length ? words[starts[i + 1]]?.start ?? shotStart + 1 : ep.end;
+      const inHook = R.camera.punch_hook === undefined || shotStart - (ep.start ?? 0) < R.camera.punch_hook;
+      const cuts = inHook || energyShare >= (R.camera.punch_rest ?? R.camera.energy?.strong ?? 0.8);
+      if (!still && cuts && !has(c, 'punch')) { c.punch = pyRound(R.camera.punch * soft, 4); c.punch_w = key; }
+      if (!still && cuts && truthy(c.punch) && !has(c, 'punch_cut') && R.camera.punch_cut) {
         if (!has(c, 'punch_w')) c.punch_w = key;
         c.punch_cut = true;
         if (!has(c, 'punch_az')) c.punch_az = pyRound((R.camera.punch_az ?? 9) * (i % 2 ? 1 : -1) * soft, 2);
         if (!has(c, 'punch_dx')) c.punch_dx = pyRound((R.camera.punch_dx ?? 0) * (i % 2 ? 1 : -1) * soft, 4);
         note.push('punch cut');
+        // a second cut in the opening: the shot's next stressed word, clear of the key word and of the shot's edges
+        if (R.camera.punch_hook !== undefined && inHook && shotEnd - shotStart > 0.8 && !has(c, 'punch2_w')) {
+          const kt0 = words[key].start;
+          const free = idx.filter((k) => k !== key && Math.abs(words[k].start - kt0) >= 0.35 && words[k].start >= shotStart + 0.2 && words[k].start <= shotEnd - 0.2);
+          const stressed = free.filter((k) => acc?.test(cleanWord(words[k].word)));
+          const pick = (stressed.length ? stressed : free).sort((a, b) => cleanWord(words[b].word).length - cleanWord(words[a].word).length)[0];
+          if (pick !== undefined) { c.punch2_w = pick; note.push('punch cut 2'); }
+        }
       }
       for (const k of ['punch', 'punch_az', 'punch_dx']) if (has(c, k) && !planKeys.has(k)) layerKeys.push(k);
       if (layerKeys.length) c._layer = [...new Set(layerKeys)];
