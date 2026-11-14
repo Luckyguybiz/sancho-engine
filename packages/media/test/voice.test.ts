@@ -2,7 +2,8 @@
 // and words from takes, pauses like the references and gate 3.2, whisper.cpp output to words.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assembleVoice, assertSpeed, ElevenLabs, generateTakes, StubVoice, takeKey, PLAN_DEFAULTS, type VoicePlan, type Take } from '../src/voice.ts';
+import { assembleVoice, assertSpeed, ElevenLabs, generateTakes, StubVoice, takeKey, voicePlan, CHANNEL_VOICE, PLAN_DEFAULTS, type VoicePlan, type Take } from '../src/voice.ts';
+import { VOICE_RULES } from '@sancho/gates';
 import { pace, pauseGates, pauseStats, classify } from '../src/pace.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,6 +19,15 @@ const plan = (over: Partial<VoicePlan> = {}): VoicePlan => ({
 const texts = { 1: 'Mom yelled.', 2: 'Then she shrank, fast.', 3: 'The end.' };
 const script = { phrases: [{ n: 1, text: 'Mom yelled.' }, { n: 2, text: 'Then she shrank, fast.' }, { n: 3, text: 'The end.' }] };
 const rules = { voiceId: 'rmPNNPiTz4z56MDYZdCO', stability: 0.38, similarity: 0.75, speed: 1 };
+
+test('C1: one voice config: the channel voice is the rules gate 3.1 checks, a plan without settings gets it', () => {
+  assert.equal(CHANNEL_VOICE.voiceId, VOICE_RULES.voiceId);
+  assert.equal(CHANNEL_VOICE.stability, VOICE_RULES.stability);
+  assert.equal(CHANNEL_VOICE.similarity, VOICE_RULES.similarity);
+  const p = voicePlan({ blocks: {} });
+  assert.deepEqual(p.settings, { stability: VOICE_RULES.stability, similarity_boost: VOICE_RULES.similarity, speed: 1 });
+  assert.equal(voicePlan({ blocks: {}, settings: { stability: 0.38, similarity_boost: 0.75, speed: 1 } }).settings.stability, 0.38);
+});
 
 test('the take key is the old voice.py block_key (granny-loud block A is raw/en-A-ah6dcfeb63)', () => {
   const p = plan({ blocks: { A: { lines: [1], tag: '' } } });

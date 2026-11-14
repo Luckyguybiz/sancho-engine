@@ -10,8 +10,8 @@ import { SR, type Pcm } from './audio.ts';
 
 export interface VoiceSettings { voiceId: string; model: string; stability: number; similarity: number; speed: 1 }
 
-/** the channel voice (Nikita, 6 November: "roblox истории"; granny-loud settings, 14 November) */
-export const CHANNEL_VOICE: VoiceSettings = { voiceId: 'rmPNNPiTz4z56MDYZdCO', model: 'eleven_v4', stability: 0.38, similarity: 0.75, speed: 1 };
+/** the channel voice (Nikita, 6 November: "roblox истории"): one config, the rules gate 3.1 checks (gates VOICE_RULES) */
+export const CHANNEL_VOICE: VoiceSettings = { voiceId: VOICE_RULES.voiceId, model: 'eleven_v4', stability: VOICE_RULES.stability, similarity: VOICE_RULES.similarity, speed: 1 };
 
 export interface Alignment { characters: string[]; character_start_times_seconds: number[]; character_end_times_seconds: number[] }
 export interface Take { pcm: Float32Array; rate: number; alignment: Alignment }
@@ -88,6 +88,14 @@ export interface VoicePlan {
   speakers: Record<string, string>; pauses: Record<string, number>; tail: number;
 }
 export const PLAN_DEFAULTS = { narrator: 'N', narrator_tag: '[fast-paced, energetic storyteller] ', speakers: {}, pauses: {}, tail: 0.8 };
+
+/** a voice plan from the episode's document; what it leaves out is the channel voice (never another speed) */
+export function voicePlan(p: Partial<VoicePlan> & { blocks: VoicePlan['blocks'] }): VoicePlan {
+  return {
+    ...PLAN_DEFAULTS, voice_id: CHANNEL_VOICE.voiceId, model: CHANNEL_VOICE.model, ...p,
+    settings: { stability: CHANNEL_VOICE.stability, similarity_boost: CHANNEL_VOICE.similarity, speed: 1.0, ...(p.settings ?? {}) },
+  };
+}
 
 export function blockText(plan: VoicePlan, texts: Record<number, string>, name: string): string {
   const b = plan.blocks[name];
