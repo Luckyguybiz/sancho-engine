@@ -12,9 +12,9 @@ import { renderHost } from './host.ts';
 import { ffmpegPath } from './platform.ts';
 import { startServer } from './server.ts';
 
-export interface ShotRow { id: string; frame: number; ssim: number; small: number; studio: string; own: string }
+export interface ShotRow { id: string; frame: number; ssim: number; small: number; studio: string; own: string; label?: string }
 
-function frameAt(video: string, n: number, out: string): void {
+export function frameAt(video: string, n: number, out: string): void {
   execFileSync(ffmpegPath(), ['-v', 'error', '-y', '-i', video, '-vf', `select=eq(n\\,${n})`, '-frames:v', '1', out]);
 }
 
@@ -28,14 +28,21 @@ export async function compareVideos(o: { studio: string; own: string; shots: { i
     const A = toRgb(decodePng(fs.readFileSync(a))), B = toRgb(decodePng(fs.readFileSync(b)));
     rows.push({ id: s.id, frame: n, ssim: ssim(A, B).ssim, small: acceptanceSsim(A, B), studio: path.basename(a), own: path.basename(b) });
   }
+  await comparisonSheet({ rows, out: o.out, title: o.title, note: 'Средний кадр каждого плана.' });
+  return rows;
+}
+
+/** Studio on top, the own render below, every row captioned with its plan, frame and both SSIMs; sheet.jpg and shots.json in out. */
+export async function comparisonSheet(o: { rows: ShotRow[]; out: string; title: string; note: string }): Promise<string> {
+  const rows = o.rows;
   const mean = rows.reduce((x, r) => x + r.ssim, 0) / rows.length;
   const pass = rows.filter((r) => r.small >= ACCEPT_SSIM).length;
   const num = (x: number) => x.toFixed(3).replace('.', ',');
-  const cell = (r: ShotRow) => `<div class="c"><img src="/f/${r.studio}"><img src="/f/${r.own}"><div class="t">план ${Number(r.id) + 1} · кадр ${r.frame}<br><b style="color:${r.small >= ACCEPT_SSIM ? '#1a7f37' : '#b42318'}">135×240 ${num(r.small)}</b> · полный ${num(r.ssim)}</div></div>`;
+  const cell = (r: ShotRow) => `<div class="c"><img src="/f/${r.studio}"><img src="/f/${r.own}"><div class="t">${r.label ?? `план ${Number(r.id) + 1}`} · кадр ${r.frame}<br><b style="color:${r.small >= ACCEPT_SSIM ? '#1a7f37' : '#b42318'}">135×240 ${num(r.small)}</b> · полный ${num(r.ssim)}</div></div>`;
   const html = `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#fff;font:15px -apple-system,Arial,sans-serif;color:#111}
     .w{padding:20px;width:${Math.min(rows.length, 9) * 188}px}h1{font-size:20px;margin:0 0 4px}p{margin:0 0 14px;color:#555}
     .g{display:flex;flex-wrap:wrap;gap:8px}.c{width:180px}img{width:180px;height:320px;display:block;object-fit:cover}img+img{margin-top:2px}.t{font-size:12px;color:#333;margin-top:4px}</style></head>
-    <body><div class="w"><h1>${o.title}</h1><p>Сверху Studio, снизу свой рендер без Studio. Средний кадр каждого плана. Приёмка: SSIM яркости на 135×240 со слабым размытием не ниже ${num(ACCEPT_SSIM)}, прошло ${pass} из ${rows.length}. Полный SSIM для слежения, средний ${num(mean)}.</p><div class="g">${rows.map(cell).join('')}</div></div></body></html>`;
+    <body><div class="w"><h1>${o.title}</h1><p>Сверху Studio, снизу свой рендер без Studio. ${o.note} Приёмка: SSIM яркости на 135×240 со слабым размытием не ниже ${num(ACCEPT_SSIM)}, прошло ${pass} из ${rows.length}. Полный SSIM для слежения, средний ${num(mean)}.</p><div class="g">${rows.map(cell).join('')}</div></div></body></html>`;
   fs.writeFileSync(path.join(o.out, 'sheet.html'), html);
   const server = await startServer({ library: o.out, extra: { '/f/': o.out, '/s/': o.out } });
   const page = await renderHost().open({ width: 1800, height: 900 });
@@ -45,8 +52,8 @@ export async function compareVideos(o: { studio: string; own: string; shots: { i
     const size = await page.evaluate<{ w: number; h: number }>('({ w: document.querySelector(".w").offsetWidth + 40, h: document.querySelector(".w").offsetHeight + 40 })');
     fs.writeFileSync(path.join(o.out, 'sheet.jpg'), await page.capture({ width: size.w, height: size.h, format: 'jpeg', quality: 86 }));
   } finally { await page.close(); await server.close(); }
-  fs.writeFileSync(path.join(o.out, 'shots.json'), JSON.stringify({ mean, rows }, null, 1));
-  return rows;
+  fs.writeFileSync(path.join(o.out, 'shots.json'), JSON.stringify({ mean, pass, rows }, null, 1));
+  return path.join(o.out, 'sheet.jpg');
 }
 
 if (import.meta.main) {
