@@ -1,0 +1,12 @@
+{
+ "os": "win",
+ "arch": "x64",
+ "osVersion": "Windows_NT 10.0.26100",
+ "cpuModel": "образец: процессор ПК Никиты ещё не снят, 16 потоков",
+ "cores": 16,
+ "memGB": 80,
+ "availableGB": 70,
+ "gpus": [{ "name": "NVIDIA GeForce RTX 3060 Ti", "vendor": "NVIDIA", "vramGB": 8, "unified": false, "driver": "566.36", "source": "nvidia-smi" }],
+ "disk": { "path": "D:\\Sancho Engine", "freeGB": 600, "totalGB": 1863 },
+ "kind": "gpu-workstation"
+}

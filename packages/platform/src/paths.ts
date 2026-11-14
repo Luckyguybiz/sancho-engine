@@ -1,0 +1,85 @@
+// Folders of the product on each system. Three kinds:
+//  - the program itself (appRoot): the source tree in development, Resources/app inside the installed program;
+//  - bundled programs and models (vendorDir): .cache/vendor/<target> in development, Resources/vendor when installed;
+//  - the user's places: settings and logs (configDir), the working folder with projects, episodes, library and cache
+//    (chosen at first start, kept in settings).
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { currentOs, target, type Os } from './os.ts';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+/** Folder that holds packages/: the repository in development, Resources/app in the installed program. */
+export function appRoot(): string {
+  return path.resolve(HERE, '../../..');
+}
+
+/** What the installer staging wrote about this build; null in a source tree. */
+export interface BuildStamp { product: string; version: string; commit: string; electron: string; chrome: string; node: string; target: string; builtAt: string }
+
+export function buildStamp(root = appRoot()): BuildStamp | null {
+  const f = path.join(root, 'build.json');
+  if (!fs.existsSync(f)) return null;
+  return JSON.parse(fs.readFileSync(f, 'utf8')) as BuildStamp;
+}
+
+/** Installed program (true) or source tree (false). SANCHO_PACKAGED=1 or 0 overrides it for tests. */
+export function isPackaged(): boolean {
+  const env = process.env.SANCHO_PACKAGED;
+  if (env === '1' || env === '0') return env === '1';
+  return buildStamp() !== null;
+}
+
+/** Bundled programs (bin/), models (models/) and their list with hashes (vendor.json). */
+export function vendorDir(): string {
+  if (process.env.SANCHO_VENDOR) return path.resolve(process.env.SANCHO_VENDOR);
+  if (isPackaged()) return path.resolve(appRoot(), '..', 'vendor');
+  return path.join(appRoot(), '.cache', 'vendor', target());
+}
+
+/** Settings and logs of the user, outside the working folder. SANCHO_CONFIG_DIR overrides it (tests, portable runs). */
+export function configDir(sys: Os = currentOs()): string {
+  if (process.env.SANCHO_CONFIG_DIR) return path.resolve(process.env.SANCHO_CONFIG_DIR);
+  if (sys === 'mac') return path.join(os.homedir(), 'Library', 'Application Support', 'Sancho Engine');
+  if (sys === 'win') return path.join(process.env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming'), 'Sancho Engine');
+  return path.join(process.env.XDG_CONFIG_HOME ?? path.join(os.homedir(), '.config'), 'sancho-engine');
+}
+
+export function logsDir(): string {
+  return path.join(configDir(), 'logs');
+}
+
+/** Where the first start suggests the working folder: Documents/Sancho Engine on both systems. */
+export function suggestedWorkspace(sys: Os = currentOs()): string {
+  const home = os.homedir();
+  const docs = sys === 'win' && process.env.USERPROFILE ? path.join(process.env.USERPROFILE, 'Documents') : path.join(home, 'Documents');
+  return path.join(docs, 'Sancho Engine');
+}
+
+/** Temporary folder for one job, removed by the caller. */
+export function tempDir(prefix: string): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), `sancho-${prefix}-`));
+}
+
+/** Write a file through a temporary neighbour and a rename: a crash never leaves half a file (DEFECTS E2). */
+export function writeFileAtomic(file: string, data: string | Uint8Array): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, data);
+  fs.renameSync(tmp, file);
+}
+
+/** Free and total space of the disk that holds a folder, in GB; null when the folder is not reachable. */
+export function diskSpace(dir: string): { freeGB: number; totalGB: number } | null {
+  let d = path.resolve(dir);
+  while (!fs.existsSync(d) && path.dirname(d) !== d) d = path.dirname(d);
+  try {
+    const s = fs.statfsSync(d);
+    return { freeGB: (s.bavail * s.bsize) / 2 ** 30, totalGB: (s.blocks * s.bsize) / 2 ** 30 };
+  } catch {
+    return null;
+  }
+}

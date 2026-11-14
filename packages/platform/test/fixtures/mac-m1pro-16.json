@@ -1,0 +1,12 @@
+{
+ "os": "mac",
+ "arch": "arm64",
+ "osVersion": "Darwin 25.3.0",
+ "cpuModel": "Apple M1 Pro",
+ "cores": 10,
+ "memGB": 16,
+ "availableGB": 5.2,
+ "gpus": [{ "name": "Apple M1 Pro", "vendor": "Apple", "vramGB": 10.7, "unified": true, "source": "system_profiler" }],
+ "disk": { "path": "/Users/user/Documents/Sancho Engine", "freeGB": 9, "totalGB": 460 },
+ "kind": "mac-16"
+}

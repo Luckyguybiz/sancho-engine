@@ -1,0 +1,8 @@
+{
+  "name": "@sancho/platform",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Everything that differs between macOS and Windows: folders, bundled programs, machine profile, key store, render page host",
+  "exports": { ".": "./src/index.ts", "./*": "./src/*.ts" }
+}

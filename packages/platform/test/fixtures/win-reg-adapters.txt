@@ -1,0 +1,15 @@
+HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}
+    Class    REG_SZ    Display
+
+HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0000
+    DriverDesc    REG_SZ    NVIDIA GeForce RTX 3060 Ti
+    DriverVersion    REG_SZ    32.0.15.6636
+    HardwareInformation.qwMemorySize    REG_QWORD    0x200000000
+
+HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0000\Settings
+    Device Description    REG_SZ    NVIDIA GeForce RTX 3060 Ti
+
+HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0001
+    DriverDesc    REG_SZ    Microsoft Basic Display Adapter
+    DriverVersion    REG_SZ    10.0.19041.1
+
