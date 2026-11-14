@@ -11,11 +11,12 @@ import { SR, type Pcm } from './audio.ts';
 export interface VoiceSettings { voiceId: string; model: string; stability: number; similarity: number; speed: 1 }
 
 /**
- * The voice an episode gets when its document says nothing (coordinator, 14 Nov: stability 0.38, as granny-loud was
- * voiced): the channel voice and similarity of the channel rule (gates VOICE_RULES), speed always 1.0. The channel rule
- * itself stays Nikita's decision in gates; an episode that departs from it waits for his word (gate 3.1, NEEDS_WORD).
+ * The voice an episode gets when its document says nothing: the channel rule, Nikita's decision (gates VOICE_RULES:
+ * Eleven v4, stability 0.50, similarity 0.75), speed always 1.0. One config: nothing here repeats the numbers. An
+ * episode that departs from the rule writes its own settings in its document (granny-loud: 0.38), and gate 3.1 shows
+ * the departure as waiting for Nikita's word (NEEDS_WORD) until the word is written there.
  */
-export const CHANNEL_VOICE: VoiceSettings = { voiceId: VOICE_RULES.voiceId, model: 'eleven_v4', stability: 0.38, similarity: VOICE_RULES.similarity, speed: 1 };
+export const CHANNEL_VOICE: VoiceSettings = { voiceId: VOICE_RULES.voiceId, model: 'eleven_v4', stability: VOICE_RULES.stability, similarity: VOICE_RULES.similarity, speed: 1 };
 
 export interface Alignment { characters: string[]; character_start_times_seconds: number[]; character_end_times_seconds: number[] }
 export interface Take { pcm: Float32Array; rate: number; alignment: Alignment }

@@ -20,11 +20,13 @@ const texts = { 1: 'Mom yelled.', 2: 'Then she shrank, fast.', 3: 'The end.' };
 const script = { phrases: [{ n: 1, text: 'Mom yelled.' }, { n: 2, text: 'Then she shrank, fast.' }, { n: 3, text: 'The end.' }] };
 const rules = { voiceId: 'rmPNNPiTz4z56MDYZdCO', stability: 0.38, similarity: 0.75, speed: 1 };
 
-test('C1: the episode default is 0.38 with the channel voice; the channel rule stays in gates; a departure waits for the word', async () => {
+test('C1: one voice config: an episode without settings gets the channel rule; a departure (granny-loud 0.38) waits for the word', async () => {
   assert.equal(CHANNEL_VOICE.voiceId, VOICE_RULES.voiceId);
   assert.equal(CHANNEL_VOICE.similarity, VOICE_RULES.similarity);
-  assert.equal(CHANNEL_VOICE.stability, 0.38);
-  assert.deepEqual(voicePlan({ blocks: {} }).settings, { stability: 0.38, similarity_boost: VOICE_RULES.similarity, speed: 1 });
+  assert.equal(CHANNEL_VOICE.stability, VOICE_RULES.stability);
+  assert.equal(VOICE_RULES.stability, 0.5); // Nikita's decision (project CLAUDE.md), the coordinator 14 Nov evening
+  assert.deepEqual(voicePlan({ blocks: {} }).settings, { stability: VOICE_RULES.stability, similarity_boost: VOICE_RULES.similarity, speed: 1 });
+  assert.equal(voicePlan({ blocks: {}, settings: { stability: 0.38, similarity_boost: 0.75, speed: 1 } }).settings.stability, 0.38);
   const stub = new StubVoice();
   // granny-loud: 0.38, no word yet: a warning that waits for Nikita's word; a draft may be voiced
   const a = await generateTakes(stub, { plan: plan(), texts, lang: 'en', script, have: () => false, save: () => {} });
