@@ -39,7 +39,7 @@ tests/        юнит, эталонные кадры, детерминизм
 docs/         архитектура, решения (ADR), статус требований, журнал изменений
 ```
 
-Зависимости идут только вниз: `app → server → pipeline → {backends, gates, audio} → {render, assets} → core → schema`. `core` и `schema` не знают о файлах, сети, рендере и Studio.
+Зависимости идут только вниз: `app → server → pipeline → {backends, gates, media, publish} → {render, assets} → core → schema`; `platform` стоит сбоку и доступен слоям от `assets` и выше. `core` и `schema` не знают о файлах, сети, рендере и Studio. `media` и `gates` друг друга не импортируют: общие числа (образец и коридоры) лежат данными. Тест слоёв проверяет все пакеты, включая `media`, `platform` и `publish`. Аудиты: `docs/AUDIT-2026-11-14.md`, `docs/AUDIT-2026-11-15.md`.
 
 ## Контракты
 
@@ -167,10 +167,10 @@ Roblox Studio это инструмент сборки библиотеки, н�
 
 ## Кто что ведёт
 
-- `sancho-engine-app`: `schema`, `core`, `backends/studio`, `pipeline`, `server`, `cli`, `app`.
+- `sancho-engine-app`: `schema`, `core`, `gates`, `backends/studio`, `pipeline`, `server`, `cli`, `app`. Пакет `gates` закреплён за ней 15 ноября по второму аудиту: без владельца три сессии разошлись в его числах.
 - `sancho-engine-render`: `assets`, `render`, `backends/own`, эталонные тесты.
 - `sancho-engine-desktop`: `desktop` (оболочка Electron, скрытые окна рендера, комплектные ffmpeg и whisper.cpp, хранилище ключей, рабочая папка, установщики, самотест), интерфейс `platform`.
-- `sancho-engine-media`: `media` (финиш, титры, сведение, громкость, распознавание речи, замеры) и перенос refkit в ворота.
+- `sancho-engine-media`: `media` (финиш, титры, сведение, громкость, распознавание речи, замеры) и таблица образца с коридорами 1.2: один файл данных с хешем исходников измерителя, его читают и приёмка media, и ворота `gates`.
 - `sancho-engine-desktop` ведёт и `publish` (планировщик выкладки, экран «Выкладка»).
 - `sancho-engine-render` как гость в `core` ведёт действия телом (движение героев), контракт через ADR 0008, владелец `core` остаётся `sancho-engine-app`.
 - `director-granny`: постановка первого ролика (план постановщика поверх автоплана), пишет только в папку эпизода.
