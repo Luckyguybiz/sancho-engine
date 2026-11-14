@@ -58,6 +58,20 @@ function extrasFor(cast: string[], i: number): string[] {
   return [...rot(town), ...rot(rest)];
 }
 
+/** a shout by this role in the phrase: a scripted roar or scream face, or anger on a phrase that ends in "!" */
+export function shoutsIn(ph: ScriptPhrase | undefined, role: string): boolean {
+  if (!ph) return false;
+  return ph.actors.some((x) => x.role === role && (/^(w_)?(roar|scream)/.test(x.face ?? '') || (x.emotion === 'anger' && /!\s*["»”]?\s*$/.test(ph.text))));
+}
+/**
+ * The face of a beat right before the same actor shouts (granny-loud 57-58, director 14 Nov: "she took a deep breath"
+ * with the script's pride gave Granny Chill McCool, dark glasses and a smirk, the instant before STOP): the breath held
+ * in. Only over a confident face of the script's emotion (pride, smirk, joy, calm read as cool before a shout); a face the
+ * script names, and fear or anger, stay.
+ */
+export const BREATH_FACE = 'w_hold_it_in';
+const BEFORE_SHOUT = new Set(['pride', 'smirk', 'joy', 'calm']);
+
 const actorKey = (a: ScriptActor) => (a.name ?? a.role).replace(/[^A-Za-z0-9]/g, '') || a.role;
 
 /** shots between two effects (coordinator, 14 Nov: effects on every key word covered the heroes) */
@@ -131,6 +145,7 @@ export function autoplan(script: ScriptJson, words: Word[], zones: Record<string
       const act: Record<string, unknown> = { w: keyW, dur: 0.2, ease: 'snap' };
       if (a.act) act.pose = a.act;
       if (a.face || a.emotion) act.face = a.face || a.emotion; // a warehouse face named by the script (roar) wins
+      if (!a.face && BEFORE_SHOUT.has(a.emotion ?? 'calm') && !shoutsIn(ph, a.role) && shoutsIn(script.phrases[i + 1], a.role)) act.face = BREATH_FACE;
       if (a.move === 'fall') { act.tip = a.act?.includes('forward') ? -80 : 80; act.dur = 0.35; act.ease = 'out'; }
       else if (a.move === 'step' || a.move === 'walk') { act.move = [0, 2.5]; act.dur = 0.5; act.ease = 'out'; }
       else if (a.move === 'run') { act.cycle = 'run'; act.move = [0, 5]; act.dur = Math.max(0.6, (words[idx[idx.length - 1]]?.end ?? 0) - (words[keyW]?.start ?? 0)); act.ease = 'linear'; }
