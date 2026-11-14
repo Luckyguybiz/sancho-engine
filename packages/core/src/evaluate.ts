@@ -4,7 +4,7 @@
 // part effects (cash, flash, dust, fire, poof, sparkles). Pure: everything it needs comes in as arguments.
 import type { CFrame, Vec3, RGB, Episode, Resolved, ResolvedShot, SceneState, ActorState, PropState, LabelState, FxState, LightState, PartRecord, R6Joint, R6Part } from '@sancho/schema';
 import { add, sub, scale, dot, cross, len, unit, UP, cf, at, mul, chain, inv, point, position, rotation, angles, rad, deg, lookAt, fromAxisAngle, vector } from './cframe.ts';
-import { actionOffsets, beatPulse, bodyActions, cameraGrowth, ease, gaitOffsets, growKeys, growthAt, knockedAt, snoreZs, walkAt, walkKeys } from './motion.ts';
+import { actionOffsets, angleTo, beatPulse, bodyActions, cameraGrowth, ease, gaitOffsets, growKeys, growthAt, knockedAt, snoreZs, walkAt, walkKeys } from './motion.ts';
 
 // ---------------------------------------------------------------- inputs
 
@@ -465,6 +465,11 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       const q = mix(pose, pose, 0);
       for (const [j, v] of Object.entries(kn.joints)) for (let i = 0; i < 3; i++) q[j as keyof FullPose][i] += v![i];
       pose = q;
+    }
+    // a whisper turns to its partner: the angle from this actor's place and facing to the partner's place in the plan
+    for (const a of doing) {
+      const pp = a.to ? (s.actors[a.to] as { place?: number[] } | undefined)?.place : undefined;
+      if (a.do === 'whisper' && pp) a.rel = angleTo([place[0], place[1]], place[2] ?? 0, [pp[0] ?? 0, pp[1] ?? 0]);
     }
     if (doing.length) {
       const off = actionOffsets(u, doing);

@@ -35,6 +35,8 @@ export interface ActSpec {
   /** a body action of the phrase on this word (shout ...) for ddur seconds, to the end of the shot by default; the word
    *  starts inside it are its beats (ADR 0008) */
   do?: string; ddur?: number;
+  /** the partner of a whisper (an actor of the shot) */
+  to?: string;
   dur?: number; ease?: 'out' | 'snap' | 'smooth' | 'linear' | string;
   [k: string]: unknown;
 }

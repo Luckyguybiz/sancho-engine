@@ -99,9 +99,9 @@ export type JointOffsets = Partial<Record<'neck' | 'rshoulder' | 'lshoulder' | '
 
 /** A body action of a phrase: from t (seconds into the shot) for dur seconds, with the starts of the phrase's words inside
  *  it as its beats (each word is a push of the shout, a breath of the snore). */
-export interface BodyAction { do: string; t: number; dur: number; beats: number[] }
+export interface BodyAction { do: string; t: number; dur: number; beats: number[]; to?: string; rel?: number }
 
-export const ACTIONS = ['shout', 'snore', 'knocked'] as const;
+export const ACTIONS = ['shout', 'snore', 'knocked', 'whisper'] as const;
 
 /** A beat: up to its peak in 0.09 s, then down over about 0.3 s (x seconds after the beat). */
 export function beatPulse(x: number, rise = 0.09): number {
@@ -132,7 +132,14 @@ export function actionOffsets(u: number, actions: readonly BodyAction[]): JointO
   for (const a of actions) {
     const env = envelope(u, a);
     if (!env) continue;
-    if (a.do === 'snore') {
+    if (a.do === 'whisper') {
+      // to the partner's ear: the head turns most of the way to it, the torso the rest, leaning in, the hand on the
+      // partner's side cupped at the mouth, a small nod on every word (quietly, no burst)
+      const rel = Math.max(-80, Math.min(80, a.rel ?? 0)), p = actionPulse(u, a);
+      add('neck', [5 * p, rel * 0.7 * env, 0]);
+      add('torso', [12 * env, rel * 0.3 * env, 0]);
+      add(rel >= 0 ? 'lshoulder' : 'rshoulder', [124 * env, 0, 40 * env]);
+    } else if (a.do === 'snore') {
       // the chest heaves and the head goes back on the snore, then down over the exhale
       const b = snoreBreath(u, a) * env;
       add('torso', [-7.5 * b, 0, 0]);
@@ -154,12 +161,20 @@ export function actionOffsets(u: number, actions: readonly BodyAction[]): JointO
 /** The body actions of an actor in a shot: `do` on its word for `ddur` seconds (to the end of the shot by default; `dur`
  *  stays the time of the pose change, as for every action), the word starts inside it as beats (the action's own start
  *  always one). `wordTimes` are word starts in seconds into the shot. */
-export function bodyActions(acts: readonly { t?: number; do?: unknown; ddur?: unknown }[] | undefined, shotDur: number, wordTimes: readonly number[]): BodyAction[] {
+export function bodyActions(acts: readonly { t?: number; do?: unknown; ddur?: unknown; to?: unknown }[] | undefined, shotDur: number, wordTimes: readonly number[]): BodyAction[] {
   return (acts ?? []).filter((a) => typeof a.do === 'string').map((a) => {
     const t = a.t ?? 0, dur = typeof a.ddur === 'number' && a.ddur > 0 ? a.ddur : Math.max(0, shotDur - t);
     const beats = [t, ...wordTimes.filter((w) => w > t + 0.05 && w < t + dur)];
-    return { do: a.do as string, t, dur, beats };
+    return { do: a.do as string, t, dur, beats, ...(typeof a.to === 'string' ? { to: a.to } : {}) };
   });
+}
+
+/** The angle from an actor's facing to a point of the location, degrees, positive to its left (yaw 0 looks to -Z). */
+export function angleTo(from: [number, number], yaw: number, to: [number, number]): number {
+  const d = [to[0] - from[0], to[1] - from[1]];
+  if (Math.hypot(d[0], d[1]) < 1e-6) return 0;
+  const target = (Math.atan2(-d[0], -d[1]) * 180) / Math.PI;
+  return ((((target - yaw) % 360) + 540) % 360) - 180;
 }
 
 // ---------------------------------------------------------------- snore

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { actionOffsets, beatPulse, bodyActions, cameraGrowth, ease, GAIT, gaitOffsets, walkAt, walkKeys, KNOCK_BACK, KNOCK_TIP, knockedAt, snoreBreath, snoreZTimes, snoreZs, SNORE_PERIOD, evaluate, growKeys, growthAt, growthMax, importShots, popEase, resolveEpisode, type PoseLibrary, type RigMetrics, type Rules, type ShotsJson } from '../src/index.ts';
+import { actionOffsets, angleTo, beatPulse, bodyActions, cameraGrowth, ease, GAIT, gaitOffsets, walkAt, walkKeys, KNOCK_BACK, KNOCK_TIP, knockedAt, snoreBreath, snoreZTimes, snoreZs, SNORE_PERIOD, evaluate, growKeys, growthAt, growthMax, importShots, popEase, resolveEpisode, type PoseLibrary, type RigMetrics, type Rules, type ShotsJson } from '../src/index.ts';
 import type { Word } from '@sancho/schema';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -220,4 +220,18 @@ test('entering the frame: waits at its start off the frame, comes in to its plac
   assert.ok(Math.hypot(far[0] - home[0], far[2] - home[2]) > 8, 'в начале далеко от своего места');
   const t1 = 0.1 + 10 / GAIT.walk.speed + 0.5;
   if (t1 < shot.t1 - shot.t0) { const a = torso(ctx, t1), b = torso(plain.ctx, t1); assert.ok(Math.hypot(a[0] - b[0], a[2] - b[2]) < 0.05, 'пришёл на своё место'); }
+});
+
+test('a whisper: the head turns to the partner, the body leans in, the hand on its side at the mouth, a nod on the words', () => {
+  assert.ok(Math.abs(angleTo([0, 0], 0, [-1, 0]) - 90) < 1e-9, 'слева это +90');
+  assert.ok(Math.abs(angleTo([0, 0], 0, [1, 0]) + 90) < 1e-9, 'справа это −90');
+  assert.ok(Math.abs(angleTo([0, 0], 90, [-1, 0])) < 1e-9, 'прямо по взгляду это 0');
+  const left = { do: 'whisper', t: 0, dur: 1.5, beats: [0, 0.6], rel: 60 };
+  assert.deepEqual(actionOffsets(1.6, [left]), {}, 'после шёпота ничего');
+  const mid = actionOffsets(0.4, [left]);
+  assert.ok(mid.neck![1] > 30 && mid.torso![1] > 10 && mid.torso![0] > 10, 'голова и корпус к собеседнику, наклон к уху');
+  assert.ok(mid.lshoulder![0] > 100 && !mid.rshoulder, 'ладонь у рта со стороны собеседника');
+  const right = actionOffsets(0.4, [{ ...left, rel: -60 }]);
+  assert.ok(right.neck![1] < -30 && right.rshoulder![0] > 100 && !right.lshoulder, 'собеседник справа: правая рука');
+  assert.ok(actionOffsets(0.69, [left]).neck![0] > actionOffsets(0.5, [left]).neck![0], 'кивок на слове');
 });
