@@ -59,9 +59,27 @@ function groupInFrame(ctx: EvalContext, s: ResolvedShot): boolean {
   return true;
 }
 
-/** findings of a shot's current camera; an establishing part that loses part of the group counts one more */
-const score = (ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, wholeGroup: boolean) =>
-  shotFindings(ctx, s, world, F).length + (wholeGroup && !groupInFrame(ctx, s) ? 1 : 0);
+/**
+ * Findings of a shot's current camera (the same as shotFindings), and an establishing part that loses part of the group
+ * counts one more. With a cap the count stops once it reaches the cap: a search only needs to know that a camera is no
+ * better than the best so far, and the frame gates (cheap) come before the rays through the map (dear).
+ */
+function score(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, wholeGroup: boolean, cap = Infinity): number {
+  const times = sampleTimes(s);
+  const states = times.map((t) => evaluate(ctx, t));
+  const err = (fs: GateFinding[]) => fs.filter((f) => f.severity === 'error' && f.requirement !== '4.6').length;
+  let n = 0;
+  for (const st of states) { n += err(judge(measure(st, s, ctx.rigs, ctx.episode.cast), s, F)); if (n >= cap) return n; }
+  if (wholeGroup && !groupInFrame(ctx, s)) { n++; if (n >= cap) return n; }
+  const ms: WorldMeasure[] = [];
+  for (const st of states) {
+    const wm = worldMeasure(st, s, world, ctx.rigs, ctx.episode.cast);
+    ms.push(wm);
+    n += err(judgeWorld(wm, s));
+    if (n >= cap) return n;
+  }
+  return n + err(phraseCastFindings(ms, s, ctx.episode.cast));
+}
 
 const dollied = (c: Cam, f: number): Cam => {
   const e = c.eye as number[], l = c.look as number[];
@@ -74,7 +92,7 @@ function dolly(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, w
   let best = { f: 1, n: score(ctx, s, world, F, wholeGroup) };
   if (best.n) for (const f of DOLLY) {
     s.cam = dollied(cam0, f);
-    const n = score(ctx, s, world, F, wholeGroup);
+    const n = score(ctx, s, world, F, wholeGroup, best.n);
     if (n < best.n) best = { f, n };
     if (n === 0) break;
   }
@@ -100,7 +118,7 @@ function search(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, 
     const orbit = cam0.orbit === undefined ? undefined : (cam0.orbit as number) * ok;
     const sweep = cam0.sweep === undefined ? undefined : +((cam0.sweep as number) * sw).toFixed(3);
     s.cam = { ...cam0, rig, az: ((cam0.az as number) ?? 0) + daz, dist: +(((cam0.dist as number) ?? 1) * dist).toFixed(3), up: ((cam0.up as number) ?? 0) + up, orbit, sweep } as Cam;
-    const n = score(ctx, s, world, F, o.wholeGroup);
+    const n = score(ctx, s, world, F, o.wholeGroup, best.n);
     if (n < best.n) best = { cam: s.cam, n };
     if (best.n === 0) break search;
   }

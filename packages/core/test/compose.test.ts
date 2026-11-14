@@ -26,7 +26,7 @@ test('a giant has a person of ordinary size at its feet, an extra when the phras
   assert.ok(extra, 'an extra of ordinary size stands in');
   assert.equal(extra!.role, 'townswoman');
   assert.ok(dist(c, 'MomGiant', extra!.key) < 4, 'at the giant\'s feet');
-  assert.equal(c.cam.rig, 'low');
+  assert.equal(c.cam.rig, 'low', 'the first giant is seen from its feet up');
   // with an ordinary actor in the phrase, that actor is the reference and no extra comes
   const d = compose([A('Lily'), A('MomGiant', 3)], 'Lily', 0, base);
   assert.ok(!d.placed.some((p) => p.extra));
@@ -49,13 +49,12 @@ test('someone lying is seen from above, three and more make a group shot', () =>
   for (const p of g.placed) assert.ok(Math.hypot(p.dx, p.dz) < 5, 'the group stands close to the hero');
 });
 
-test('never three single shots of the same rig in a row', () => {
-  const recent: string[] = [];
-  for (let i = 0; i < 6; i++) {
-    const c = compose([A('Max', 1, { emotion: 'calm' })], 'Max', 0, { ...base, recent, index: i });
-    recent.push(schemeClass(c));
+test('never three shots of the same class in a row: singles, a run of giants, a run of tiny ones', () => {
+  for (const make of [() => [A('Max', 1, { emotion: 'calm' })], () => [A('MomGiant', 3), A('Lily')], () => [A('GrannyTiny', 0.15), A('Max')]]) {
+    const recent: string[] = [];
+    for (let i = 0; i < 8; i++) recent.push(schemeClass(compose(make(), make()[0].key, 0, { ...base, recent, index: i })));
+    for (let i = 2; i < recent.length; i++) assert.ok(!(recent[i] === recent[i - 1] && recent[i] === recent[i - 2]), recent.join(' '));
   }
-  for (let i = 2; i < recent.length; i++) assert.ok(!(recent[i] === recent[i - 1] && recent[i] === recent[i - 2]), recent.join(' '));
 });
 
 test('the autoplan keeps the phrase cast together and names it for the frame gate', () => {

@@ -3,7 +3,7 @@
 // a bounding volume tree so a frame costs a few hundred box tests. Pure: no Studio, no renderer.
 import type { CFrame, Vec3, SceneState, GateFinding, ResolvedShot, ActorState } from '@sancho/schema';
 import { scaleRig, rigMetricsOf, type RigMetrics, type EvalContext, type ScaledRig } from '@sancho/core';
-import { project } from './frame.ts';
+import { project, boxOf } from './frame.ts';
 
 /** kind: only a block fills its box; mesh and union boxes are bounds (a couch, a tree), fine for what the lens sees, too rough for touching */
 export interface WorldPart { name: string; cf: CFrame; size: Vec3; tr: number; collide: boolean; kind: string; lo: Vec3; hi: Vec3 }
@@ -179,12 +179,15 @@ export interface WorldRules {
    *  scale near 1 or a thing of known size), seen at least this share of the frame, and is this many times bigger or
    *  smaller than it on the screen */
   scale_ratio: number; ref_share: number; ref_kinds: string;
+  /** 5.6 an effect covers at most this share of the frame (a puff at the size of a person filled a tiny one's close-up) */
+  fx_max: number;
 }
 export const WORLD_RULES: WorldRules = {
   wall_radius: 0.6, pass_depth: 0.35, floor_gap: 0.35, look_max: 60,
   view: { cols: 9, rows: 16, min_context: 0.1, one_part_max: 0.9, max_t: 600 },
   giant_min: 1.5, tiny_max: 0.6, tiny_big: 4, tiny_share: 0.1,
   // models of the map with a size everyone knows (a part counts when one of the names on its path is one of these)
+  fx_max: 0.4,
   scale_ratio: 1.8, ref_share: 0.03, ref_kinds: '^(bus|school ?bus|car|van|truck|taxi|door|jail ?door|bench|park bench|picnic bench|desk|chair|rolling ?chair|table|coffee ?table|meeting ?table|bed|model sofa house|couch|sofa|fridge|street ?lamp|trash|bus ?stop|filing ?cabinet|hydrant|mailbox|shelf|counter|cash ?register|vending ?machine)$',
 };
 
@@ -204,6 +207,8 @@ export interface WorldMeasure {
   scale: { who: string; kind: 'giant' | 'tiny'; ref: string | null; ratio: number }[];
   /** the actors in the picture: the head inside the frame, or the body on at least ref_share of it */
   seen?: string[];
+  /** 5.6 the share of the frame the effects cover (their parts that are less than 60% transparent) */
+  fx?: { share: number; kind: string | null };
 }
 
 const horizAngle = (look: Vec3, to: Vec3) => {
@@ -377,7 +382,25 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
     scale.push({ who: a.id, kind, ref, ratio: +ratio.toFixed(2) });
   }
   const seen = vis.filter(inPicture).map((a) => a.id);
-  return { t: state.t, shot: Number(state.shot), who, wall, blocked, pass, overlap, look, view, giant, tiny, scale, seen };
+  // 5.6 the effects' cover: their parts projected on a 18 x 32 grid of the frame
+  const GX = 18, GY = 32;
+  const cover = new Uint8Array(GX * GY);
+  let fxKind: string | null = null, fxBest = 0;
+  for (const f of state.fx) {
+    const mine = new Uint8Array(GX * GY);
+    for (const p of f.instances ?? []) {
+      if (p.transparency >= 0.6) continue;
+      const b = boxOf(state, p.cf, p.size);
+      if (!b[4]) { if (depth(pos(p.cf)) > -Math.max(...p.size) / 2) mine.fill(1); continue; } // around the lens: all of it
+      const x0 = Math.max(0, Math.floor(b[0] * GX)), x1 = Math.min(GX - 1, Math.floor(b[2] * GX)), y0 = Math.max(0, Math.floor(b[1] * GY)), y1 = Math.min(GY - 1, Math.floor(b[3] * GY));
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) mine[y * GX + x] = 1;
+    }
+    let n = 0;
+    for (let i = 0; i < mine.length; i++) if (mine[i]) { cover[i] = 1; n++; }
+    if (n > fxBest) { fxBest = n; fxKind = f.kind; }
+  }
+  const fxShare = +(cover.reduce((m, x) => m + x, 0) / (GX * GY)).toFixed(3);
+  return { t: state.t, shot: Number(state.shot), who, wall, blocked, pass, overlap, look, view, giant, tiny, scale, seen, fx: { share: fxShare, kind: fxKind } };
 }
 
 /** findings for one world measure, worded for the app (Russian) */
@@ -398,6 +421,7 @@ export function judgeWorld(m: WorldMeasure, shot: ResolvedShot, R: WorldRules = 
     if (!g.highest) add('4.5', `гигант ${g.who} в кадре не выше остальных`);
   }
   for (const t of m.tiny) if (t.bigShare < R.tiny_share) add('4.5', `крошка ${t.who} без большого предмета рядом (${Math.round(t.bigShare * 100)}% кадра)`);
+  if (m.fx && m.fx.share > R.fx_max) add('5.6', `эффект ${m.fx.kind ?? ''} закрывает ${Math.round(m.fx.share * 100)}% кадра, предел ${Math.round(R.fx_max * 100)}%`);
   for (const x of m.scale ?? []) {
     const who = x.kind === 'giant' ? `великан ${x.who}` : `крошка ${x.who}`;
     if (!x.ref) add('4.5', `масштаб не читается: ${who} без ориентира обычного размера в кадре (человека или предмета известного размера)`);

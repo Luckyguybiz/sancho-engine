@@ -8,7 +8,7 @@ import { importShots, resolveEpisode, wordsFromVoiceMap, type Rules, type ShotsJ
 
 import type { StagingMove } from './staging.ts';
 import type { CameraChoice } from './camera.ts';
-import { solvePlan, type HeroChange } from './solve.ts';
+import { solvePlanCached, type HeroChange } from './solve.ts';
 import type { FrameRules } from '@sancho/gates';
 import { loadWorldFor } from './gates.ts';
 
@@ -69,7 +69,7 @@ export function loadEpisode(id: string, cfg = loadConfig(), o: { solve?: boolean
   // 4.6: the staging solver moves actors out of walls, furniture and each other before anything is baked or gated
   const world = o.solve === false ? null : loadWorldFor();
   // 5.1 to 5.7: the hero rule, the staging and the camera solvers (solve.ts)
-  const solved = world ? solvePlan(ctx, world, rules.frame as unknown as FrameRules) : undefined;
+  const solved = world ? solvePlanCached(ctx, world, rules.frame as unknown as FrameRules) : undefined;
   return { ctx, planPath, plan, words, rules, root, staging: solved?.staging, cameras: solved?.cameras, heroes: solved?.heroes, anchors: solved?.anchors };
 }
 

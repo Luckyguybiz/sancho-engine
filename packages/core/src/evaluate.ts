@@ -158,13 +158,13 @@ const PROP: Record<string, { shape: PartRecord['shape']; size: Vec3; color: RGB;
 export const PROP_KINDS: readonly string[] = Object.keys(PROP);
 export const FX_TYPES: readonly string[] = ['cash', 'fire', 'flash', 'dust', 'poof', 'sparkles'];
 
-function fxCash(center: Vec3, u: number): PartRecord[] {
+function fxCash(center: Vec3, u: number, k = 1): PartRecord[] {
   const out: PartRecord[] = [];
   for (let i = 1; i <= 26; i++) {
     const dir = unit([rnd(i) - 0.5, 0.9 + rnd(i * 2), rnd(i * 3) - 0.5]);
-    const sp = 5 + rnd(i * 4) * 4;
-    const pos = add(add(center, scale(dir, sp * u)), [0, -6 * u * u, 0]);
-    out.push(part('box', mul(at(pos), angles(u * (3 + i), u * (2 + rnd(i) * 4), u * 5)), [0.7, 0.03, 0.34], [104, 178, 96]));
+    const sp = (5 + rnd(i * 4) * 4) * k;
+    const pos = add(add(center, scale(dir, sp * u)), [0, -6 * u * u * k, 0]);
+    out.push(part('box', mul(at(pos), angles(u * (3 + i), u * (2 + rnd(i) * 4), u * 5)), [0.7 * k, 0.03 * k, 0.34 * k], [104, 178, 96]));
   }
   return out;
 }
@@ -206,17 +206,19 @@ function fxFire(center: Vec3, u: number, sc: number): PartRecord[] {
   return out;
 }
 const lerpRGB = (a: RGB, b: RGB, w: number): RGB => [a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w, a[2] + (b[2] - a[2]) * w];
-function fxPoof(center: Vec3, u: number, col: RGB): PartRecord[] {
+/** a puff of smoke; k scales it with the actor it comes from (a tiny one's puff is tiny: at the size of a person it
+ *  filled the close-up of a tiny one with pink) */
+function fxPoof(center: Vec3, u: number, col: RGB, sc = 1): PartRecord[] {
   if (u < 0) return [];
   const out: PartRecord[] = [];
-  const fs = 1 + u * 30;
-  out.push(part('ball', at(add(center, [0, 2.6, 0])), [fs, fs, fs], [255, 235, 255], 'Neon', clamp(0.15 + u / 0.25, 0, 1)));
+  const fs = (1 + u * 30) * sc;
+  out.push(part('ball', at(add(center, [0, 2.6 * sc, 0])), [fs, fs, fs], [255, 235, 255], 'Neon', clamp(0.15 + u / 0.25, 0, 1)));
   for (let i = 1; i <= 60; i++) {
     const dir = unit([rnd(i) - 0.25, rnd(i * 2) * 0.9, (rnd(i * 3) - 0.5) * 0.6]);
-    const speed = 2.5 + rnd(i * 4) * 3.5;
+    const speed = (2.5 + rnd(i * 4) * 3.5) * sc;
     const k = 1 - Math.exp(-u * 3.2);
-    const pos = add(add(add(center, [0, 2.2, 0]), scale(dir, speed * k * 0.9)), [0, u * 0.6, 0]);
-    const s = 0.7 + rnd(i * 5) * 1.1 + u * 1.6;
+    const pos = add(add(add(center, [0, 2.2 * sc, 0]), scale(dir, speed * k * 0.9)), [0, u * 0.6 * sc, 0]);
+    const s = (0.7 + rnd(i * 5) * 1.1 + u * 1.6) * sc;
     out.push(part('ball', at(pos), [s, s, s], lerpRGB(col, [255, 153, 255], rnd(i * 6) * 0.5), 'SmoothPlastic', clamp(0.25 + u * 0.38 + rnd(i * 7) * 0.15, 0, 1)));
   }
   return out.filter((p) => p.transparency < 0.999);
@@ -758,11 +760,13 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     const ek = e.on ? bodies[e.on].headSizeY / 1.2 : 1;
     let inst: PartRecord[] = [];
     let kind: FxState['kind'] = 'sparks';
-    if (e.type === 'cash') { inst = fxCash(atp, eu); kind = 'money'; }
+    // effects grow with the actor they come from (not in ShotRig mode: its effects had one size)
+    const fk = ctx.compat ? 1 : ek;
+    if (e.type === 'cash') { inst = fxCash(atp, eu, fk); kind = 'money'; }
     else if (e.type === 'fire') { inst = fxFire(atp, eu, (e.scale as number) ?? 1); kind = 'fire'; }
     else if (e.type === 'flash') { inst = fxFlash(atp, eu, ek, e.color ? col : [255, 250, 225]); kind = 'flash'; }
     else if (e.type === 'dust') { inst = fxDust(e.on ? position(placed[e.on]) : atp, eu, ek); kind = 'smoke'; }
-    else if (e.type === 'poof') { inst = fxPoof(sub(atp, [0, 2.2, 0]), eu, col); kind = 'smoke'; }
+    else if (e.type === 'poof') { inst = fxPoof(sub(atp, [0, 2.2 * fk, 0]), eu, col, fk); kind = 'smoke'; }
     else if (e.type === 'sparkles') { inst = fxSparkles(sub(atp, [0, 2.6 * ek, 0]), eu, (e.grow as number) ?? 0.5, col, ((e.r as number) ?? 1.4) * ek); kind = 'sparks'; }
     fx.push({ id: `${e.type}${si + 1}_${n + 1}`, kind, cf: at(atp), age: eu, seed: si * 100 + n, params: { u: eu }, instances: inst });
   });

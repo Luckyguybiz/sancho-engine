@@ -57,7 +57,9 @@ export function compose(actors: ComposeActor[], hero: string, yaw0: number, o: {
     put(t.key, 0, 0, 0);
     if (ref) put(ref.key, 0.9 * Math.max(1, ref.scale), 1.3 * Math.max(1, ref.scale), -20, ref.key.endsWith('Extra') && !actors.includes(ref) ? { role: ref.role } : undefined);
     actors.filter((a) => a !== t && a !== ref).forEach((a, i) => put(a.key, (i % 2 ? -1 : 1) * (1.6 + i), 2.5 + i, i % 2 ? 25 : -25));
-    return { scheme: 'macro_tiny', hero: t.key, placed, cam: { rig: 'close', on: t.key } };
+    // a run of tiny phrases changes the view: close by the shoe, then from above over the person's shoulder
+    const rig = pick(['close', 'high'], 'macro_tiny', o.recent);
+    return { scheme: 'macro_tiny', hero: t.key, placed, cam: { rig, on: t.key, ...(rig === 'high' ? { group: true } : {}) } };
   }
   if (giant.length) {
     // a giant from below with an ordinary person at its feet, between the lens and the giant, off to one side
@@ -67,7 +69,9 @@ export function compose(actors: ComposeActor[], hero: string, yaw0: number, o: {
     refs.forEach((r, i) => put(r.key, (i % 2 ? -1 : 1) * (1.4 + 0.25 * g.scale), -(1.5 + 0.45 * g.scale) - i * 0.8, 160, actors.includes(r) ? undefined : { role: r.role }));
     giant.filter((a) => a !== g).forEach((a, i) => put(a.key, (i % 2 ? 1 : -1) * (2.2 * a.scale), 1.5 * a.scale, i % 2 ? 20 : -20));
     if (lying && lying.key === g.key) return { scheme: 'top_down', hero: g.key, placed, cam: { rig: 'high', on: g.key, group: true } };
-    return { scheme: 'giant_low_up', hero: g.key, placed, cam: { rig: 'low', on: g.key, group: true } };
+    // a run of giant phrases changes the view: from the feet up, the giant among the people, over its shoulder down
+    const rig = pick(['low', 'wide', 'high'], 'giant_low_up', o.recent);
+    return { scheme: 'giant_low_up', hero: g.key, placed, cam: { rig, on: g.key, group: true } };
   }
   if (lying) {
     put(lying.key, 0, 0, 0);
@@ -93,11 +97,15 @@ export function compose(actors: ComposeActor[], hero: string, yaw0: number, o: {
   const emo = h.emotion ?? '';
   const order = LOUD.has(emo) ? ['low', 'close', 'medium'] : SHOCK.has(emo) ? ['close', 'face', 'medium'] : ['medium', 'close', 'low'];
   const asked = o.askRig && ['face', 'close', 'medium', 'low', 'high'].includes(o.askRig) ? [o.askRig] : [];
-  const tried = [...asked, ...order];
-  const last2 = o.recent.slice(-2);
-  const rig = tried.find((r) => !(last2.length === 2 && last2.every((x) => x === `single:${r}`))) ?? tried[0];
+  const rig = pick([...new Set([...asked, ...order])], 'single', o.recent);
   return { scheme: 'single', hero: h.key, placed, cam: { rig, on: h.key } };
 }
 
-/** the class of a shot for the variety rule: the scheme, and for a single shot its rig */
-export const schemeClass = (c: Composition): string => (c.scheme === 'single' ? `single:${c.cam.rig}` : c.scheme);
+/** the first rig whose class is not the class of both shots before (never three of a kind in a row) */
+function pick(rigs: string[], scheme: Scheme, recent: string[]): string {
+  const last2 = recent.slice(-2);
+  return rigs.find((r) => !(last2.length === 2 && last2.every((x) => x === `${scheme}:${r}`))) ?? rigs[0];
+}
+
+/** the class of a shot for the variety rule: the scheme and its rig */
+export const schemeClass = (c: Composition): string => `${c.scheme}:${c.cam.rig}`;

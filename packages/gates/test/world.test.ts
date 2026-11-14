@@ -66,3 +66,11 @@ test('judgeWorld words each finding with its requirement', () => {
     'масштаб не читается: крошка MaxTiny на экране меньше ориентира Rick всего в 1,2 раза, нужно от 1,8']);
   assert.equal(judgeWorld(m, s).find((f) => f.text.includes('смотрит мимо'))?.severity, 'warning');
 });
+
+test('an effect that covers more than 40% of the frame is a finding (a puff filled a tiny one\'s close-up)', () => {
+  const s = { ...resolved.shots[0], establish: false } as ResolvedShot;
+  const m = (share: number): WorldMeasure => ({ t: 1, shot: 1, who: 'Max', wall: null, blocked: null, pass: [], overlap: [], look: [],
+    view: { others: ['Rick'], upright: 0.3, floor: 0.3, sky: 0.2, parts: 9, top: null, topShare: 0.2 }, giant: [], tiny: [], scale: [], fx: { share, kind: 'smoke' } });
+  assert.deepEqual(judgeWorld(m(0.62), s).map((f) => `${f.requirement} ${f.text}`), ['5.6 эффект smoke закрывает 62% кадра, предел 40%']);
+  assert.deepEqual(judgeWorld(m(0.3), s), []);
+});
