@@ -7,6 +7,7 @@ import path from 'node:path';
 import type { CFrame, SceneState } from '@sancho/assets/contract';
 import { encodePng, toRgb } from '@sancho/assets/png';
 import { HeadlessRenderer } from './headless.ts';
+import { startRun } from './runs.ts';
 
 interface Cam { pos: number[]; look: number[]; fov: number }
 interface Entry { id: string; chunk: string; ru?: string; cams?: Record<string, Cam> }
@@ -28,7 +29,7 @@ if (import.meta.main) {
   const lib = arg('--lib'), out = arg('--out'), want = arg('--cams', 'main').split(','), [w, h] = arg('--size', '540x960').split('x').map(Number);
   const idx = JSON.parse(fs.readFileSync(path.join(lib, JSON.parse(fs.readFileSync(path.join(lib, 'library.json'), 'utf8')).zoneIndex), 'utf8')) as Entry[];
   const light = JSON.parse(fs.readFileSync(path.join(lib, 'lighting', 'hub-v003.json'), 'utf8'));
-  fs.mkdirSync(out, { recursive: true });
+  startRun('preview-zones', out);
   // a zone overview is a preview: what is missing is drawn yellow, counted on the frame and printed below
   const r = await HeadlessRenderer.start({ library: lib, width: w, height: h, fonts: { SanchoBlack: 'fonts/Montserrat-Black.ttf' }, mode: 'preview' });
   try {

@@ -8,6 +8,7 @@ import path from 'node:path';
 import type { CompareRow } from './compare.ts';
 import './chrome.ts';
 import { renderHost } from './host.ts';
+import { dropFrames } from './runs.ts';
 import { startServer } from './server.ts';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -62,4 +63,8 @@ if (import.meta.main) {
   const rep = JSON.parse(fs.readFileSync(arg('--report'), 'utf8')) as { rows: CompareRow[] };
   const notes = arg('--notes', '') ? fs.readFileSync(arg('--notes'), 'utf8').split('\n').filter(Boolean) : [];
   console.log(await makeSheet({ rows: rep.rows, out: arg('--out'), title: arg('--title', 'Studio и свой рендер'), subtitle: arg('--subtitle', ''), scale: Number(arg('--scale', '0.5')), notes }));
+  // the own frames of compare.ts and their side and SSIM pictures go once the sheet is built; the Studio references and
+  // report.json stay (E3; --keep-frames keeps them)
+  const dir = path.dirname(path.resolve(arg('--report')));
+  dropFrames(dir, [...rep.rows.flatMap((r) => { const b = path.resolve(r.out).replace(/-own\.png$/, ''); return [path.resolve(r.out), `${b}-side.png`, `${b}-ssim.png`]; }), path.join(dir, 'sheet.html')]);
 }

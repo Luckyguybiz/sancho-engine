@@ -8,6 +8,7 @@ import type { ActorState, CFrame, CharacterAsset, SceneState } from '@sancho/ass
 import { encodePng, toRgb } from '@sancho/assets/png';
 import { HeadlessRenderer } from './headless.ts';
 import { lookAt } from './preview-zones.ts';
+import { startRun } from './runs.ts';
 
 const EMOTIONS = ['calm', 'joy', 'smirk', 'anger', 'fear', 'horror', 'cry', 'confusion', 'pride'];
 
@@ -53,7 +54,7 @@ if (import.meta.main) {
   const light = JSON.parse(fs.readFileSync(path.join(lib, 'lighting', 'hub-v003.json'), 'utf8'));
   const chars = fs.readdirSync(path.join(lib, 'characters')).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(fs.readFileSync(path.join(lib, 'characters', f), 'utf8')) as CharacterAsset)
     .filter((c) => !only.length || only.includes(c.id));
-  fs.mkdirSync(out, { recursive: true });
+  startRun('preview-cast', out);
   const r = await HeadlessRenderer.start({ library: lib, width: w, height: h });
   try {
     for (const c of chars) {

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import './chrome.ts';
 import { renderHost } from './host.ts';
+import { dropFrames } from './runs.ts';
 import { startServer } from './server.ts';
 
 const EMOTIONS = ['calm', 'fear', 'horror', 'anger', 'cry', 'joy', 'smirk', 'confusion', 'pride'];
@@ -30,5 +31,8 @@ export async function castSheet(o: { dir: string; out: string; ids: string[]; ti
 
 if (import.meta.main) {
   const arg = (n: string, d?: string) => { const i = process.argv.indexOf(n); return i >= 0 ? process.argv[i + 1] : d ?? (() => { throw new Error('нужен ' + n); })(); };
-  console.log(await castSheet({ dir: arg('--dir'), out: arg('--out'), ids: arg('--ids').split(','), title: arg('--title', 'Каст · свой рендер') }));
+  const ids = arg('--ids').split(',');
+  console.log(await castSheet({ dir: arg('--dir'), out: arg('--out'), ids, title: arg('--title', 'Каст · свой рендер') }));
+  // the frames of preview-cast were drawn for this sheet: they go once it is built (E3; --keep-frames keeps them)
+  dropFrames(arg('--dir'), [...ids.flatMap((id) => [`${id}-outfits.png`, ...EMOTIONS.map((e) => `${id}-face-${e}.png`)]), 'cast.html']);
 }

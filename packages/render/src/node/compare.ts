@@ -9,6 +9,7 @@ import type { SceneState } from '@sancho/assets/contract';
 import { decodePng, encodePng, toRgb, type Image } from '@sancho/assets/png';
 import { downscale, heat, regionMean, sideBySide, ssim } from '../image/ssim.ts';
 import { HeadlessRenderer, type Frame } from './headless.ts';
+import { startRun } from './runs.ts';
 
 export interface ComparePair { state: string; ref: string }
 export interface CompareRow {
@@ -65,6 +66,7 @@ if (import.meta.main) {
   // known gaps accepted by name (a golden file's "accept"), every other missing asset stops the run (4.2)
   const accept = process.argv.includes('--accept') ? (JSON.parse(fs.readFileSync(arg('--accept'), 'utf8')) as { accept?: string[] }).accept ?? [] : [];
   const fonts = { SanchoBlack: 'fonts/Montserrat-Black.ttf', SanchoBold: 'fonts/Montserrat-Bold.ttf' };
+  startRun('compare', out);
   const res = await compare({ lib, pairs, out, tune, fonts, repeat: Number(arg('--repeat', '0')), accept });
   fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify(res, null, 1));
   console.log(JSON.stringify(res.info));

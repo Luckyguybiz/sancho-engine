@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { evaluate } from '@sancho/core';
 import { loadEpisode, solveEpisode } from '@sancho/pipeline';
+import { startRun } from '@sancho/render/node/runs';
 import { renderStills, type StillPick } from '../src/stills.ts';
 
 const a = process.argv.slice(2);
@@ -25,6 +26,7 @@ const moments = at.length
   ? at.map((t) => ({ name: `t${t.toFixed(2).replace('.', '_')}`, label: `${t.toFixed(2)} с`, t }))
   : shots.map((s, i) => ({ i, s })).filter(({ i }) => !want.length || want.includes(i))
     .map(({ i, s }) => ({ name: `shot-${String(i).padStart(3, '0')}`, label: `план ${i} · ${((s.t0 + s.t1) / 2).toFixed(2)} с`, t: (s.t0 + s.t1) / 2 }));
+startRun('render-stills', outDir);
 const picks: StillPick[] = moments.map((m) => ({ name: m.name, label: m.label, state: evaluate(L.ctx, m.t) }));
 if (a.includes('--states')) { fs.mkdirSync(outDir, { recursive: true }); for (const p of picks) fs.writeFileSync(path.join(outDir, `${p.name}.state.json`), JSON.stringify(p.state)); }
 const res = await renderStills(picks, outDir, {

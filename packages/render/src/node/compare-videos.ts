@@ -10,6 +10,7 @@ import { ACCEPT_SSIM, acceptanceSsim, ssim } from '../image/ssim.ts';
 import './chrome.ts';
 import { renderHost } from './host.ts';
 import { ffmpegPath } from './platform.ts';
+import { dropFrames, startRun } from './runs.ts';
 import { startServer } from './server.ts';
 
 export interface ShotRow { id: string; frame: number; ssim: number; small: number; studio: string; own: string; label?: string }
@@ -69,6 +70,9 @@ export async function comparisonSheet(o: { rows: ShotRow[]; out: string; title: 
 if (import.meta.main) {
   const arg = (n: string, d?: string) => { const i = process.argv.indexOf(n); return i >= 0 ? process.argv[i + 1] : d ?? (() => { throw new Error('нужен ' + n); })(); };
   const shots = JSON.parse(fs.readFileSync(arg('--shots'), 'utf8')) as { id: string; start: number; end: number }[];
+  startRun('compare-videos', arg('--out'));
   const rows = await compareVideos({ studio: arg('--studio'), own: arg('--own'), shots, out: arg('--out'), title: arg('--title', 'Studio и свой рендер по планам') });
+  // the sheet and shots.json stay, the frames drawn for it go (E3; --keep-frames keeps them)
+  dropFrames(arg('--out'), [...rows.flatMap((r) => [r.studio, r.own]), 'sheet.html']);
   for (const r of rows) console.log(r.id, r.frame, 'полный', r.ssim.toFixed(4), '135x240', r.small.toFixed(4), r.small >= ACCEPT_SSIM ? 'да' : 'нет');
 }

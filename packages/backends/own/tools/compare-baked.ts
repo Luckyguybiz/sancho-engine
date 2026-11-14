@@ -2,7 +2,10 @@
 // frame n and the own render of baked frame n (exactly the state Studio was given), SSIM full size and at 135 x 240
 // (the acceptance, 0.90), one sheet. Default frames: the middle of every shot of the episode in the build folder.
 //
-//   node packages/backends/own/tools/compare-baked.ts BUILD_DIR OUT_DIR [--frames 120,980] [--shots 1,12,40] [--lib DIR] [--title ...] [--tune JSON]
+//   node packages/backends/own/tools/compare-baked.ts BUILD_DIR OUT_DIR [--frames 120,980] [--shots 1,12,40] [--lib DIR] [--title ...] [--tune JSON] [--keep-frames]
+//
+// The run keeps the sheet and its numbers (sheet.jpg, shots.json, gaps.json); the frames go after the sheet (E3), and in
+// .cache/out it replaces the previous run of this tool.
 //
 // BUILD_DIR holds baked-<key>.json, picture-<key>.mp4 and reference/episode.json (cast and solved shots). Missing assets
 // are drawn as preview stand-ins and listed, so a gap shows on the sheet instead of stopping it.
@@ -13,6 +16,7 @@ import { requireLibrary } from '@sancho/assets/library-dir';
 import { ACCEPT_SSIM, acceptanceSsim, ssim } from '@sancho/render/image/ssim';
 import { comparisonSheet, framesAt, type ShotRow } from '@sancho/render/node/compare-videos';
 import { HeadlessRenderer } from '@sancho/render/node/headless';
+import { dropFrames, startRun } from '@sancho/render/node/runs';
 import { bakedState, type BakedCast, type BakedFrame, type BakedHeader } from '../src/baked.ts';
 
 const a = process.argv.slice(2);
@@ -31,7 +35,7 @@ const frames: { n: number; label: string }[] = opt('--frames')
   : shots.map((s, i) => ({ s, i })).filter(({ i }) => !wantShots.length || wantShots.includes(i + 1))
     .map(({ s, i }) => ({ n: Math.min(baked.frames.length - 1, Math.round(((s.t0 + s.t1) / 2) * fps)), label: `план ${i + 1}` }));
 if (!frames.length) throw new Error('нет кадров для сверки: ни --frames, ни планов в reference/episode.json');
-fs.mkdirSync(out, { recursive: true });
+startRun('compare-baked', out);
 // the Studio frames in one pass over the recording
 framesAt(picture, frames.map((f) => f.n), frames.map((f) => path.join(out, `studio-${f.n}.png`)));
 const r = await HeadlessRenderer.start({ tune: JSON.parse(opt('--tune') ?? '{}'), library: opt('--lib') ? path.resolve(opt('--lib')!) : requireLibrary(), hide: baked.header.hide, mode: 'preview', fonts: { SanchoBlack: 'fonts/Montserrat-Black.ttf', SanchoBold: 'fonts/Montserrat-Bold.ttf' } });
@@ -51,3 +55,4 @@ try {
 } finally { await r.close(); }
 fs.writeFileSync(path.join(out, 'gaps.json'), JSON.stringify(gaps, null, 1));
 console.log(await comparisonSheet({ rows, out, title: opt('--title') ?? `${path.basename(path.dirname(path.dirname(build)))} · Studio сверху, свой рендер снизу`, note: 'Те же запечённые кадры, что проигрывала Studio.' }));
+dropFrames(out, [...frames.flatMap(({ n }) => [`studio-${n}.png`, `own-${n}.png`]), 'sheet.html']);
