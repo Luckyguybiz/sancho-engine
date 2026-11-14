@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluate, shotLabel } from '@sancho/core';
-import { loadEpisode, loadFaces, build, runGates, finishDraft, loadScriptEpisode, scriptStageGates, exportReference, loadConfig, doctor, solveEpisode, type Loaded } from '@sancho/pipeline';
+import { loadEpisode, loadFaces, build, runGates, finishDraft, loadScriptEpisode, scriptStageGates, exportReference, loadConfig, doctor, solveEpisode, parseScriptId, initVariantPlan, type Loaded } from '@sancho/pipeline';
 import type { FrameRules } from '@sancho/gates';
 import type { GateFinding } from '@sancho/schema';
 import { bake, type BakedHeader } from '@sancho/backend-studio';
@@ -38,20 +38,24 @@ function printGroups(findings: GateFinding[]) {
 }
 
 /** the solve stage with its progress (a line a shot on stderr): the solved version of the inputs, read back or made */
-async function solveStage(L: Loaded, o: { force?: boolean; quiet?: boolean } = {}) {
+async function solveStage(L: Loaded, o: { force?: boolean; quiet?: boolean; only?: number[] } = {}) {
   const F = L.rules.frame as unknown as FrameRules;
   const t0 = performance.now();
-  const v = await solveEpisode(L.ctx, F, L.solveDir, { force: o.force, onShot: o.quiet ? undefined : (r) => process.stderr.write(`решение ${String(r.done).padStart(3)}/${r.of} план ${String(r.n).padStart(3)}: ${fmt(r.ms / 1000, 2)} с${r.findings ? `, находок ${r.findings}${r.timedOut ? ', бюджет вышел' : ''}` : ''}\n`) });
+  const v = await solveEpisode(L.ctx, F, L.solveDir, { force: o.force, only: o.only, onShot: o.quiet ? undefined : (r) => process.stderr.write(`решение ${String(r.done).padStart(3)}/${r.of} план ${String(r.n).padStart(3)}: ${fmt(r.ms / 1000, 2)} с${r.findings ? `, находок ${r.findings}${r.timedOut ? ', бюджет вышел' : ''}` : ''}\n`) });
   Object.assign(L, { solved: v, staging: v.staging, cameras: v.cameras, heroes: v.heroes, anchors: v.anchors });
   const un = v.unsolved.length ? `, не решено ${v.unsolved.length}: ${v.unsolved.map((u) => `${u.shot}${u.timedOut ? '*' : ''}`).join(', ')} (* бюджет вышел)` : '';
-  console.log(v.cached ? `решение: из версии ${path.basename(v.file)} (${fmt((performance.now() - t0) / 1000, 1)} с)` : `решение: ${v.shots.length} планов за ${fmt(v.seconds, 1)} с, потоков ${v.workers}${un} -> ${path.basename(v.file)}`);
+  console.log(v.cached ? `решение: из версии ${path.basename(v.file)} (${fmt((performance.now() - t0) / 1000, 1)} с)` : `решение: ${o.only?.length ? `${o.only.length} планов из ${L.ctx.resolved.shots.length}` : `${v.shots.length} планов`} за ${fmt(v.seconds, 1)} с, потоков ${v.workers}${un} -> ${path.basename(v.file)}`);
   return v;
 }
 
 /** an episode by id: a script (production/<scripts>/<slug>/script.json) or a plan */
 function load(id: string): Loaded {
+  return isScriptId(id) ? loadScriptEpisode(id) : loadEpisode(id);
+}
+/** a script id (with or without a plan variant, scripts-2026-11-13/granny-loud:director) */
+function isScriptId(id: string): boolean {
   const cfg = loadConfig();
-  return fs.existsSync(`${cfg.projectRoot}/${cfg.productionDir}/${id}/script.json`) ? loadScriptEpisode(id) : loadEpisode(id);
+  return fs.existsSync(`${cfg.projectRoot}/${cfg.productionDir}/${parseScriptId(id).base}/script.json`);
 }
 
 async function main() {
@@ -74,6 +78,8 @@ async function main() {
       tags: Object.fromEntries(Object.entries(ep.cast).filter(([, c]) => c.tag).map(([n, c]) => [n, c.tag as string])) };
     fs.writeFileSync(a[1], JSON.stringify({ header, frames: b.frames }));
     console.log(`${b.n} кадров за ${fmt((performance.now() - t0) / 1000, 2)} с -> ${a[1]} (${fmt(fs.statSync(a[1]).size / 1e6, 1)} МБ)`);
+  } else if (cmd === 'plan-init') {
+    console.log(`план создан из автоплана: ${initVariantPlan(a[0], { force: a.includes('--force') })}`);
   } else if (cmd === 'solve') {
     const L = load(a[0]);
     const v = await solveStage(L, { force: a.includes('--force') });
@@ -93,9 +99,7 @@ async function main() {
     console.log(bad ? `\nне готово: ${bad}` : '\nготово к сборке');
     process.exitCode = bad ? 1 : 0;
   } else if (cmd === 'reference') {
-    const cfg = loadConfig();
-    const isScript = fs.existsSync(`${cfg.projectRoot}/${cfg.productionDir}/${a[0]}/script.json`);
-    const L = isScript ? loadScriptEpisode(a[0]) : loadEpisode(a[0]);
+    const L = load(a[0]);
     const r = exportReference(L, a[1], a[2]);
     console.log(`${r.states} состояний -> ${r.dir}`);
   } else if (cmd === 'finish') {
@@ -105,8 +109,8 @@ async function main() {
     await solveStage(S, { quiet: a.includes('--json') });
     const sg = scriptStageGates(S);
     const r = runGates(S);
-    fs.writeFileSync(`${S.outDir}/gates.json`, JSON.stringify({ script: sg, plan: r }, null, 1));
-    fs.writeFileSync(`${S.outDir}/solved.json`, JSON.stringify({ staging: S.staging, cameras: S.cameras, shots: S.ctx.resolved.shots }, null, 1));
+    fs.writeFileSync(`${S.outDir}/gates${S.suffix}.json`, JSON.stringify({ script: sg, plan: r }, null, 1));
+    fs.writeFileSync(`${S.outDir}/solved${S.suffix}.json`, JSON.stringify({ staging: S.staging, cameras: S.cameras, shots: S.ctx.resolved.shots }, null, 1));
     if (sg.locked) fs.writeFileSync(`${S.outDir}/voice-text.txt`, sg.voiceText + '\n');
     else if (fs.existsSync(`${S.outDir}/voice-text.txt`)) fs.rmSync(`${S.outDir}/voice-text.txt`); // no approved text, no voice text
     if (a.includes('--json')) { console.log(JSON.stringify({ script: sg, plan: r }, null, 1)); return; }
@@ -120,8 +124,8 @@ async function main() {
     printGroups(r.findings);
     const m = r.motion;
     console.log(`\n${r.samples} проб кадра, ${m.frames} кадров движения: склеек и рывков ${m.jumps.length} (${fmt(m.jumpsPerMin, 1)} в минуту), замерло ${fmt(m.frozenShare * 100, 0)}%`);
-    console.log(`решатели: сдвинуто героев ${S.staging?.length ?? 0}, ракурс подобран в ${S.cameras?.length ?? 0} планах (${S.outDir}/solved.json)`);
-    console.log(`отчёт: ${S.outDir}/gates.json, текст на озвучку: ${S.outDir}/voice-text.txt`);
+    console.log(`решатели: сдвинуто героев ${S.staging?.length ?? 0}, ракурс подобран в ${S.cameras?.length ?? 0} планах (${S.outDir}/solved${S.suffix}.json)`);
+    console.log(`отчёт: ${S.outDir}/gates${S.suffix}.json, текст на озвучку: ${S.outDir}/voice-text.txt`);
     process.exitCode = r.pass && !sg.findings.some((f) => f.severity === 'error') ? 0 : 1;
   } else if (cmd === 'gates') {
     const L = load(a[0]);
@@ -136,7 +140,7 @@ async function main() {
   } else if (cmd === 'stills') {
     await stills();
   } else {
-    console.log('sancho plan ID | state ID T | bake ID OUT.json | solve ID [--force] | build ID [--no-picture] | gates ID [--json] | stills ID [--out DIR] [--shots 2,18] [--preview]');
+    console.log('sancho plan ID | state ID T | bake ID OUT.json | plan-init ID:director [--force] | solve ID [--force] | build ID [--no-picture] | gates ID [--json] | stills ID [--out DIR] [--shots 2,18] [--preview]');
     process.exitCode = 2;
   }
 }
@@ -150,11 +154,14 @@ async function stills() {
   const t0 = performance.now();
   const cfg = loadConfig();
   const id = a[0];
-  const isScript = fs.existsSync(`${cfg.projectRoot}/${cfg.productionDir}/${id}/script.json`);
+  const isScript = isScriptId(id);
   const L = isScript ? loadScriptEpisode(id) : loadEpisode(id);
-  await solveStage(L);
+  // a look at a few shots solves only those (the version of the whole episode is read back when it exists)
+  const wanted = (opt('--shots') ?? '').split(',').filter(Boolean).map((x) => parseInt(x, 10)).filter((x) => Number.isFinite(x));
+  await solveStage(L, { only: L.solved || !wanted.length ? undefined : wanted });
   const [ep, plan] = id.split('/');
-  const out = path.resolve(opt('--out') ?? (isScript ? path.join(cfg.projectRoot, cfg.productionDir, id, 'engine', 'stills') : path.join(cfg.projectRoot, cfg.productionDir, ep, 'engine', plan, 'stills')));
+  const sid = parseScriptId(id);
+  const out = path.resolve(opt('--out') ?? (isScript ? path.join(cfg.projectRoot, cfg.productionDir, sid.base, 'engine', `stills${sid.suffix}`) : path.join(cfg.projectRoot, cfg.productionDir, ep, 'engine', plan, 'stills')));
   const only = (opt('--shots') ?? '').split(',').filter(Boolean);
   const shots = L.ctx.resolved.shots;
   const picks: { name: string; label: string; t: number }[] = [];

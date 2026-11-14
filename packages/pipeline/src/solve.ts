@@ -46,6 +46,11 @@ export function solveShot(ctx: EvalContext, world: World, F: FrameRules, si: num
   const shots = ctx.resolved.shots;
   const s = shots[si];
   const n = (s.n ??= si + 1);
+  // a shot the director placed exactly (solve: false) keeps every actor and its camera; it is only measured
+  if ((s as { solve?: boolean }).solve === false) {
+    const f = shotFindings(ctx, s, world, F, clock).length;
+    return { n, shots: [s], heroes: [], staging: [], cameras: [], anchors: [], findings: f, timedOut: late(clock), ms: Math.round(performance.now() - t0) };
+  }
   const p = { on: s.cam.on, actors: structuredClone(s.actors), cam: structuredClone(s.cam) };
   const heroes: HeroChange[] = [];
   if (isGroupShot(s)) {
@@ -147,7 +152,12 @@ function writeSolved(dir: string, v: SolvedVersion): string {
   return file;
 }
 
-export interface SolveOptions { workers?: number; force?: boolean; place?: string; onShot?: (r: { n: number; ms: number; findings: number; timedOut: boolean; done: number; of: number }) => void }
+export interface SolveOptions {
+  workers?: number; force?: boolean; place?: string;
+  /** only these plan shots (a quick look at a few shots): the others stay as resolved and no version is written */
+  only?: number[];
+  onShot?: (r: { n: number; ms: number; findings: number; timedOut: boolean; done: number; of: number }) => void;
+}
 
 /**
  * The solve stage: the solved version for the episode's inputs, read back when it exists (instant), else solved shot by
@@ -160,9 +170,10 @@ export async function solveEpisode(ctx: EvalContext, F: FrameRules, dir: string,
   const base = ctx.resolved.shots;
   base.forEach((s, i) => { if (s.n === undefined) s.n = i + 1; });
   const n = base.length;
+  const todo = o.only?.length ? base.map((s, i) => (o.only!.includes(s.n as number) ? i : -1)).filter((i) => i >= 0) : base.map((_, i) => i);
   // threads: the cores less one, at most 8, also on a busy machine (each shot keeps its own clock, and with fewer threads
   // a busy machine left shots unreached: load average 145 gave 2 threads and 21 of 81 shots not solved)
-  const W = Math.max(1, Math.min(o.workers ?? os.availableParallelism() - 1, 8, n));
+  const W = Math.max(1, Math.min(o.workers ?? os.availableParallelism() - 1, 8, todo.length));
   // the shots stop being taken at 85% of the episode's time: the threads still finish the ones under way
   const deadline = Date.now() + SOLVE_BUDGET.totalMs * 0.85;
   const payload = { ctx: { episode: ctx.episode, resolved: { ...ctx.resolved, shots: base }, poses: ctx.poses, rigs: ctx.rigs, frame: ctx.frame, light: ctx.light, whProps: ctx.whProps }, F, place: o.place ?? 'hub-v003', shotMs: SOLVE_BUDGET.shotMs, deadline };
@@ -172,12 +183,12 @@ export async function solveEpisode(ctx: EvalContext, F: FrameRules, dir: string,
     let live = W;
     for (let w = 0; w < W; w++) {
       const worker = new Worker(new URL('./solve-worker.ts', import.meta.url), { workerData: payload });
-      const give = () => { if (next < n) worker.postMessage({ si: next++ }); else worker.terminate(); };
+      const give = () => { if (next < todo.length) worker.postMessage({ si: todo[next++] }); else worker.terminate(); };
       worker.on('message', (m: { ready?: boolean; si?: number; r?: ShotSolution; error?: string }) => {
         if (m.error) { reject(new Error(`solve worker: ${m.error}`)); return; }
         if (m.r && m.si !== undefined) {
           results[m.si] = m.r; done++;
-          o.onShot?.({ n: m.r.n, ms: m.r.ms, findings: m.r.findings, timedOut: m.r.timedOut, done, of: n });
+          o.onShot?.({ n: m.r.n, ms: m.r.ms, findings: m.r.findings, timedOut: m.r.timedOut, done, of: todo.length });
         }
         give();
       });
@@ -185,9 +196,10 @@ export async function solveEpisode(ctx: EvalContext, F: FrameRules, dir: string,
       worker.on('exit', () => { if (--live === 0) resolve(); });
     }
   });
-  const all = results.map((r, i) => r ?? { n: base[i].n as number, shots: [base[i]], heroes: [], staging: [], cameras: [], anchors: [], findings: -1, timedOut: true, ms: 0 });
+  const all = results.map((r, i) => r ?? { n: base[i].n as number, shots: [base[i]], heroes: [], staging: [], cameras: [], anchors: [], findings: todo.includes(i) ? -1 : 0, timedOut: todo.includes(i), ms: 0 });
   ctx.resolved.shots = all.flatMap((r) => r.shots);
   const v: SolvedVersion = { key, at: new Date().toISOString(), seconds: +((performance.now() - t0) / 1000).toFixed(2), workers: W, shots: ctx.resolved.shots, ...merge(all),
     unsolved: all.filter((r) => r.findings).map((r) => ({ shot: r.n, findings: r.findings, timedOut: r.timedOut, ms: r.ms })), ms: all.map((r) => ({ shot: r.n, ms: r.ms })) };
-  return { ...v, cached: false, file: writeSolved(dir, v) };
+  // a look at a few shots is not a version of the episode
+  return { ...v, cached: false, file: o.only?.length ? '(не записано: решены только выбранные планы)' : writeSolved(dir, v) };
 }

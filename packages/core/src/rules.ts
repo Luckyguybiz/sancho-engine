@@ -107,7 +107,8 @@ export function applyRules(ep: Episode, R: Rules): string[] {
       if (!has(c, 'dist')) c.dist = cu.dist ?? 1.0;
       note.push('big face');
     }
-    if (!truthy(s.fx) && E.fx) {
+    // fx_auto: false (a director's plan, the autoplan): no effect for the emotion of the key word; effects come from the plan
+    if (!truthy(s.fx) && E.fx && s.fx_auto !== false) {
       const fx: Record<string, unknown> = { type: E.fx, on: subj, w: key };
       if (E.fx === 'cash') fx.hand = 'Right';
       s.fx = [fx as never];

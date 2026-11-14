@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { GateFinding, Word } from '@sancho/schema';
-import { autoplan, estimateWords, importShots, resolveEpisode, wordsFromVoiceMap, evaluate, type Rules, type ScriptJson, type ZoneInfo, type EvalContext, type VoiceMap } from '@sancho/core';
+import { autoplan, estimateWords, importShots, resolveEpisode, wordsFromVoiceMap, evaluate, type Rules, type ScriptJson, type ZoneInfo, type EvalContext, type VoiceMap, type ShotsJson } from '@sancho/core';
 import { scriptGates, voiceGates, similarityGates, rigFor, VOICE_RULES, type Catalogs, type RefTranscript, type FrameRules } from '@sancho/gates';
 import { loadConfig, loadPoses, loadRigs, loadWhProps, type Loaded } from './load.ts';
 import { loadAudioCatalog, loadWorldFor } from './gates.ts';
@@ -16,10 +16,22 @@ import { readSolved } from './solve.ts';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const readJson = <T>(p: string): T => JSON.parse(fs.readFileSync(p, 'utf8')) as T;
 
-export interface ScriptLoaded extends Loaded { script: ScriptJson & { voice?: string; rate?: number }; staged: ScriptJson; scriptPath: string; outDir: string; estimated: boolean }
+export interface ScriptLoaded extends Loaded { script: ScriptJson & { voice?: string; rate?: number }; staged: ScriptJson; scriptPath: string; outDir: string; estimated: boolean; variant: string | null; suffix: string }
 
-/** id: "<scripts folder>/<slug>" under production, or a path to script.json */
+/**
+ * A script's id with its plan variant: "<scripts folder>/<slug>" is the autoplan, "<scripts folder>/<slug>:director"
+ * the director's plan (engine/plan-director.json, made by `sancho plan-init ID:director` from the autoplan and edited
+ * by hand). Every output of a variant carries its name (solved-director/, gates-director.json, stills-director/,
+ * build-director/).
+ */
+export function parseScriptId(id: string): { base: string; variant: string | null; suffix: string } {
+  const m = /^(.*?):([a-z][a-z0-9-]*)$/.exec(id);
+  return m ? { base: m[1], variant: m[2], suffix: `-${m[2]}` } : { base: id, variant: null, suffix: '' };
+}
+
+/** id: "<scripts folder>/<slug>[:variant]" under production, or a path to script.json */
 export function scriptPathOf(id: string, cfg = loadConfig()): string {
+  id = parseScriptId(id).base;
   if (id.endsWith('.json') && fs.existsSync(id)) return path.resolve(id);
   const p = path.join(cfg.projectRoot, cfg.productionDir, id, 'script.json');
   if (!fs.existsSync(p)) throw new Error(`сценария ${id} нет: ${p}`);
@@ -43,11 +55,13 @@ function voiceOf(dir: string): { map: string; wav: string | null } | null {
 
 export function loadScriptEpisode(id: string, cfg = loadConfig()): ScriptLoaded {
   const root = cfg.projectRoot;
+  const { variant, suffix } = parseScriptId(id);
   const scriptPath = scriptPathOf(id, cfg);
   const dir = path.dirname(scriptPath);
   const script = readJson<ScriptLoaded['script']>(scriptPath);
   const outDir = path.join(dir, 'engine');
   fs.mkdirSync(outDir, { recursive: true });
+  if (variant) return loadVariant(id, variant, suffix, cfg, script, scriptPath, outDir);
   // staging actions approved without changing the text (engine/staging-overrides.json): the script file stays as written
   const ovFile = path.join(outDir, 'staging-overrides.json');
   const overrides: StagingOverrides = fs.existsSync(ovFile) ? readJson(ovFile) : {};
@@ -116,7 +130,45 @@ export function loadScriptEpisode(id: string, cfg = loadConfig()): ScriptLoaded 
   // loading solves nothing: the solved version of these inputs is read back if `sancho solve` wrote it
   const solveDir = path.join(outDir, 'solved');
   const solved = readSolved(ctx, rules.frame as unknown as FrameRules, solveDir);
-  return { ctx, planPath, plan, words, rules, root, script, staged, scriptPath, outDir, estimated, solveDir, solved, staging: solved?.staging, cameras: solved?.cameras, heroes: solved?.heroes, anchors: solved?.anchors };
+  return { ctx, planPath, plan, words, rules, root, script, staged, scriptPath, outDir, estimated, variant: null, suffix: '', solveDir, solved, staging: solved?.staging, cameras: solved?.cameras, heroes: solved?.heroes, anchors: solved?.anchors };
+}
+
+const contextOf = (root: string, episode: ReturnType<typeof importShots>, rules: Rules): EvalContext => {
+  const F = rules.frame;
+  return { episode, resolved: resolveEpisode(episode, rules), poses: loadPoses(root), rigs: loadRigs(), whProps: loadWhProps(),
+    frame: { top: F.safe.top, right: F.safe.right, left: F.safe.left, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min, caption_band: (F as { caption_band?: number[] }).caption_band } };
+};
+
+/** a plan variant of a script (engine/plan-<variant>.json): read as written, no autoplan and no staging overrides */
+function loadVariant(id: string, variant: string, suffix: string, cfg: ReturnType<typeof loadConfig>, script: ScriptLoaded['script'], scriptPath: string, outDir: string): ScriptLoaded {
+  const root = cfg.projectRoot;
+  const planPath = path.join(outDir, `plan-${variant}.json`);
+  if (!fs.existsSync(planPath)) throw new Error(`плана ${variant} нет: ${planPath} (создать из автоплана: sancho plan-init ${id})`);
+  const plan = readJson<ShotsJson>(planPath);
+  const estimated = !plan.voice_map;
+  const words: Word[] = estimated ? estimateWords(script, script.rate ?? 2.8) : wordsFromVoiceMap(readJson<VoiceMap>(path.resolve(outDir, plan.voice_map)));
+  const rules = readJson<Rules>(path.join(root, 'orchestration/sancho-engine/tools/shots/rules.json'));
+  const episode = importShots(plan, words, `${path.relative(path.join(root, cfg.productionDir), path.dirname(scriptPath))}:${variant}`, planPath);
+  const ctx = contextOf(root, episode, rules);
+  const solveDir = path.join(outDir, `solved${suffix}`);
+  const solved = readSolved(ctx, rules.frame as unknown as FrameRules, solveDir);
+  return { ctx, planPath, plan, words, rules, root, script, staged: script, scriptPath, outDir, estimated, variant, suffix, solveDir, solved, staging: solved?.staging, cameras: solved?.cameras, heroes: solved?.heroes, anchors: solved?.anchors };
+}
+
+/**
+ * Start a plan variant from the autoplan (with the staging overrides applied): engine/plan-<variant>.json, the shots as the
+ * autoplan wrote them, to be edited by hand. An existing variant is never overwritten unless asked.
+ */
+export function initVariantPlan(id: string, o: { force?: boolean } = {}, cfg = loadConfig()): string {
+  const { base, variant } = parseScriptId(id);
+  if (!variant) throw new Error(`нужно имя варианта: ${id}:director`);
+  const auto = loadScriptEpisode(base, cfg);
+  const out = path.join(auto.outDir, `plan-${variant}.json`);
+  if (fs.existsSync(out) && !o.force) throw new Error(`${out} уже есть (перезаписать: --force)`);
+  const plan = { ...auto.plan, _doc: `plan "${variant}" of ${base}, started from the autoplan on ${new Date().toISOString().slice(0, 10)}; edited by hand (docs/PLAN_FIELDS.md)` };
+  fs.writeFileSync(`${out}.tmp-${process.pid}`, JSON.stringify(plan, null, 1));
+  fs.renameSync(`${out}.tmp-${process.pid}`, out);
+  return out;
 }
 
 /** what the warehouse has, for the script gate 2.7 (library/warehouse/catalog.json, the engine's poses, the audio catalog) */
