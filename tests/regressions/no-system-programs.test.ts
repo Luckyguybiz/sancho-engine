@@ -36,7 +36,9 @@ const RULES: [string, RegExp][] = [
   ['процессы', /from\s+['"](node:)?child_process['"]|require\(\s*['"](node:)?child_process['"]\s*\)|import\(\s*['"](node:)?child_process['"]\s*\)/],
   ['путь одной машины', /['"`]\/Users\/|['"`][A-Za-z]:\\\\Users\\\\/],
   ['домашняя папка', /process\.env\.(HOME|USERPROFILE)\b|\bhomedir\(\)/],
-  ['системная программа по имени', /['"](python3?|ffmpeg|ffprobe|whisper-cli|google-chrome|chrome\.exe)['"]\s*,\s*\[/],
+  // a program named straight in a process call or as the head of a command array (run(['ffmpeg', ...])), not the
+  // program names platform's own runProgram('ffmpeg', ...) takes
+  ['системная программа по имени', /\b(execFileSync|execFile|spawnSync|spawn|execSync|exec)\(\s*['"](python3?|ffmpeg|ffprobe|whisper-cli|google-chrome|chrome\.exe)['"]|\b\w+\(\s*\[\s*['"](python3?|ffmpeg|ffprobe|whisper-cli)['"]\s*,/],
 ];
 
 function sources(): string[] {
@@ -69,8 +71,11 @@ test('shipped code starts programs and finds folders only through @sancho/platfo
   assert.deepEqual(Object.keys(KNOWN).filter((k) => !seen.has(k)), [], 'известное нарушение исправлено: убери его из KNOWN');
 });
 
-test('the check itself catches a direct ffmpeg call and a machine path', () => {
+test('the check itself catches a direct ffmpeg call and a machine path, and lets platform calls through', () => {
   const bad = "import { execFileSync } from 'node:child_process';\nexecFileSync('ffmpeg', ['-i', 'a']);\nconst p = '/Users/lucky/x';\n";
   const hits = RULES.filter(([, re]) => re.test(bad)).map(([w]) => w);
   assert.deepEqual(hits, ['процессы', 'путь одной машины', 'системная программа по имени']);
+  assert.ok(RULES[3][1].test("run(['python3', script, 'rec'])"));
+  const good = "import { runProgram } from '@sancho/platform';\nrunProgram('ffmpeg', ['-hide_banner', '-version']);\ntryProgram('whisper', ['-m', model]);\nfor (const p of ['ffmpeg', 'ffprobe']) locate(p);\n";
+  assert.deepEqual(RULES.filter(([, re]) => re.test(good)).map(([w]) => w), []);
 });
