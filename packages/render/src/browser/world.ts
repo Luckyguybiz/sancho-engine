@@ -337,7 +337,11 @@ export class World {
         case 'mesh': geo = p0.mesh ? await this.lib.mesh(p0.mesh.id) : null; break;
         default: geo = G.box();
       }
-      if (!geo) { gaps.add(`mesh ${p0.mesh?.id ?? '?'}`); stand.push(...list); continue; }
+      if (!geo) {
+        // a mesh Roblox cannot load is drawn by nobody, Studio included: no gap, nothing drawn
+        if (p0.mesh && (await this.lib.unavailable(p0.mesh.id))) continue;
+        gaps.add(`mesh ${p0.mesh?.id ?? '?'}`); stand.push(...list); continue;
+      }
       const map = p0.textureId ? await this.lib.texture(p0.textureId) : null;
       if (p0.textureId && !map) gaps.add(`image ${p0.textureId}`);
       let detail = map ? null : await this.materialDetail(p0.material);

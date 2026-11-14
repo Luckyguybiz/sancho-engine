@@ -448,6 +448,7 @@ local function rgb(c) return { math.floor(c.R * 255 + 0.5), math.floor(c.G * 255
 -- the CSG tree of a union, operands in the frame of the top union u: union and intersect nodes come from Separate,
 -- a negated operand from Negate (it gives back the part or the union it negated)
 local count
+local ucf
 local function tree(u, x)
   count += 1
   if count > 600 then error("too many operands") end
@@ -465,7 +466,7 @@ local function tree(u, x)
   else
     local shape = x.ClassName
     if x:IsA("Part") then shape = x.Shape.Name end
-    local leaf = { kind = "part", cls = x.ClassName, shape = shape, cf = { u.CFrame:ToObjectSpace(x.CFrame):GetComponents() }, size = { x.Size.X, x.Size.Y, x.Size.Z },
+    local leaf = { kind = "part", cls = x.ClassName, shape = shape, cf = { ucf:ToObjectSpace(x.CFrame):GetComponents() }, size = { x.Size.X, x.Size.Y, x.Size.Z },
       color = rgb(x.Color), material = x.Material.Name, transparency = x.Transparency, meshId = x:IsA("MeshPart") and x.MeshId or nil }
     x:Destroy()
     return leaf
@@ -480,7 +481,13 @@ for _, w in want do
     local c = u:Clone()
     c.Parent = workspace
     count = 0
+    ucf = u.CFrame
     local ok, t = pcall(tree, u, c)
+    if not ok then
+      -- some clones fail to separate (CSG error -6); the copy of the place is never saved, so try the union itself
+      count = 0
+      ok, t = pcall(tree, u, u)
+    end
     if ok then rec.tree = t else rec.error = tostring(t) end
     for _, d in workspace:GetChildren() do if d:GetAttribute("SanchoSep") then d:Destroy() end end
     if c.Parent then c:Destroy() end

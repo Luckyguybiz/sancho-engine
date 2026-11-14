@@ -134,7 +134,10 @@ export async function importCacheMeshes(lib: string, sizesFile: string): Promise
     fs.writeFileSync(inside(lib, `meshes/${libraryKey(id)}.json`), JSON.stringify({ id, source: `studio-cache:${best.key}`, version: m.version, min: m.min, max: m.max, positions: r(m.positions), normals: r(m.normals), uvs: r(m.uvs), indices: Array.from(m.indices) }));
     written++;
   }
-  return { written, ambiguous, missing };
+  // meshes Roblox itself fails to load (deleted or blocked assets): Studio draws nothing there, nor does the renderer
+  const unavailable = Object.entries(sizes).filter(([id, s]) => !id.startsWith('union:') && typeof s === 'string' && /Failed to load mesh asset/i.test(s)).map(([id]) => id).sort();
+  fs.writeFileSync(inside(lib, 'meshes/unavailable.json'), JSON.stringify(unavailable));
+  return { written, ambiguous, missing: missing.filter((m) => !unavailable.includes(m)) };
 }
 
 /** Material samples (studio_assets.py materials): colour map divided by the white SmoothPlastic sample, 16 studs a tile. */

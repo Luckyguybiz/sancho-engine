@@ -29,7 +29,7 @@ export function writeManifest(lib: string, extra: Record<string, { source?: stri
   // meshes/index.json: stems of every library mesh, so the renderer knows what exists without a request per mesh
   const md = path.join(lib, 'meshes');
   if (fs.existsSync(md)) {
-    const stems = fs.readdirSync(md).filter((f) => f.endsWith('.json') && f !== 'index.json').map((f) => f.slice(0, -5)).sort();
+    const stems = fs.readdirSync(md).filter((f) => f.endsWith('.json') && f !== 'index.json' && f !== 'unavailable.json').map((f) => f.slice(0, -5)).sort();
     const body = JSON.stringify(stems);
     const idx = path.join(md, 'index.json');
     if (!fs.existsSync(idx) || fs.readFileSync(idx, 'utf8') !== body) {

@@ -72,6 +72,13 @@ export class Library {
     return this.faceTable;
   }
 
+  private unavailableSet: Promise<Set<string>> | null = null;
+  /** Meshes Roblox itself cannot load (meshes/unavailable.json): Studio draws nothing for them, and neither do we. */
+  async unavailable(id: string): Promise<boolean> {
+    this.unavailableSet ??= fetch(`${this.base}/meshes/unavailable.json`).then(async (r) => new Set<string>(r.ok ? ((await r.json()) as string[]).map((x) => assetKey(x)) : [])).catch(() => new Set<string>());
+    return (await this.unavailableSet).has(assetKey(id));
+  }
+
   /** Whether the library has a mesh, without fetching it (meshes/index.json lists the stems). */
   async hasMesh(id: string): Promise<boolean> {
     this.meshIndex ??= fetch(`${this.base}/meshes/index.json`).then(async (r) => new Set<string>(r.ok ? ((await r.json()) as string[]) : [])).catch(() => new Set<string>());

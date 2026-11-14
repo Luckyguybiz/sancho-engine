@@ -39,6 +39,8 @@ export function checkLibrary(lib: string, cat: WarehouseCatalog, o: { poses?: It
     for (const m of z.marks ?? []) if (!e.marks?.[m.id]) miss(`зона ${z.id}: нет метки ${m.id}`);
   }
   const meshes = exists('meshes/index.json') ? new Set(readJson<string[]>(path.join(lib, 'meshes/index.json'))) : new Set<string>();
+  // meshes Roblox cannot load are not drawn in Studio either: not a gap of the library
+  if (exists('meshes/unavailable.json')) for (const id of readJson<string[]>(path.join(lib, 'meshes/unavailable.json'))) meshes.add(libraryKey(id));
   const hasImage = (id: string) => exists(`images/${libraryKey(id)}.png`);
   const table = exists('faces.json') ? readJson<Record<string, string>>(path.join(lib, 'faces.json')) : null;
   if (!table && (cat.faces.length || cat.roles.some((r) => r.faces))) miss('нет faces.json');
