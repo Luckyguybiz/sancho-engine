@@ -132,7 +132,9 @@ export async function parseMesh(b: Buffer): Promise<ParsedMesh> {
       const d = core.data, dsz = d.readUInt32LE(0), dd = d.subarray(4, 4 + dsz);
       m = await draco(dd.length ? dd : d);
     } else throw new Error('mesh: COREMESH v' + core.cv);
-    if (lods && lods.length >= 11) {
+    // Draco reorders faces, so LOD0 is not a prefix of the index list there: keep every face (the coarser LODs sit
+    // inside the fine one) rather than cut the mesh into an arbitrary part
+    if (lods && lods.length >= 11 && core.cv !== 2) {
       const n = lods.readUInt32LE(3);
       if (n > 1) {
         const l1 = lods.readUInt32LE(7 + 4);

@@ -60,6 +60,7 @@ export class CharacterView {
   private faceId = '';
   private headSize: [number, number, number] = [1.25, 1.25, 1.25];
   private headNorm = 1;
+  private headPart: [number, number, number] = [1, 1, 1];
   private accessories: { mesh: THREE.Mesh; attach: R6Part; offset: CFrame; scale: [number, number, number]; meshOffset: [number, number, number] }[] = [];
   readonly asset: CharacterAsset;
   private readonly lib: Library;
@@ -99,8 +100,11 @@ export class CharacterView {
     const bb = hg.boundingBox!;
     // the Head mesh type fits head.mesh (1.2 studs) to the part height (1) and multiplies by Scale: 1.25 studs
     const scale = a.head.kind === 'classic' ? a.head.scale : a.head.mesh.scale;
+    // the Head part size scales the mesh too: kids have a 1.36 x 0.68 x 0.68 Head, 0.68 of the standard 2 x 1 x 1
+    const hp = (a as CharacterAsset & { bodySizes?: Record<R6Part, readonly number[]> }).bodySizes?.Head;
+    this.headPart = hp ? [hp[0] / 2, hp[1], hp[2]] : [1, 1, 1];
     this.headNorm = a.head.kind === 'classic' ? 1 / (bb.max.y - bb.min.y) : 1;
-    this.headSize = [(bb.max.x - bb.min.x) * scale[0] * this.headNorm, (bb.max.y - bb.min.y) * scale[1] * this.headNorm, (bb.max.z - bb.min.z) * scale[2] * this.headNorm];
+    this.headSize = [(bb.max.x - bb.min.x) * scale[0] * this.headNorm * this.headPart[0], (bb.max.y - bb.min.y) * scale[1] * this.headNorm * this.headPart[1], (bb.max.z - bb.min.z) * scale[2] * this.headNorm * this.headPart[2]];
     const headMat = new THREE.MeshStandardNodeMaterial({ roughness: plastic.roughness, metalness: 0 });
     headMat.color.setRGB(a.bodyColors.Head[0] / 255, a.bodyColors.Head[1] / 255, a.bodyColors.Head[2] / 255, SRGB);
     this.headMesh = new THREE.Mesh(hg, headMat);
@@ -168,7 +172,8 @@ export class CharacterView {
     }
     const hs = this.asset.head.kind === 'classic' ? this.asset.head.scale : this.asset.head.mesh.scale;
     const n = this.headNorm * k;
-    const hm = toMatrix(cfs.Head, hs[0] * n, hs[1] * n, hs[2] * n);
+    const hp = this.headPart;
+    const hm = toMatrix(cfs.Head, hs[0] * n * hp[0], hs[1] * n * hp[1], hs[2] * n * hp[2]);
     this.headMesh.matrix.fromArray(hm);
     this.faceMesh.matrix.fromArray(hm);
     this.headMesh.matrixWorldNeedsUpdate = this.faceMesh.matrixWorldNeedsUpdate = true;

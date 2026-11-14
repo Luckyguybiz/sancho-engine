@@ -126,7 +126,9 @@ export async function importCacheMeshes(lib: string, sizesFile: string): Promise
     // the same mesh is often cached twice (versions 4 and 7): prefer the newest format, then the most triangles
     const keys = new Set(hits.map((h) => `${h.verts}|${h.tris}`));
     if (keys.size > 1) ambiguous.push(id);
-    const best = hits.sort((a, b) => (parseFloat(b.version) - parseFloat(a.version)) || (b.tris - a.tris))[0];
+    // plain formats (2.x to 5.x) keep the LOD order; prefer them over Draco (6.x, 7.x) copies of the same mesh
+    const rank = (v: string) => (parseFloat(v) < 6 ? 1 : 0);
+    const best = hits.sort((a, b) => (rank(b.version) - rank(a.version)) || (b.tris - a.tris))[0];
     const m = await readCacheMesh(best.key);
     const r = (a: Float32Array | null) => (a ? Array.from(a, (x) => Math.round(x * 1e5) / 1e5) : null);
     fs.writeFileSync(inside(lib, `meshes/${libraryKey(id)}.json`), JSON.stringify({ id, source: `studio-cache:${best.key}`, version: m.version, min: m.min, max: m.max, positions: r(m.positions), normals: r(m.normals), uvs: r(m.uvs), indices: Array.from(m.indices) }));
