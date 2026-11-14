@@ -50,6 +50,7 @@
 | B7 | Рывки ног и высоты тела, дрожание | переходы поз без сглаживания | ворота 6.2: рывок только на слове, скачок меряется по тазу | core, gates |
 | B8 | Свежая страница рендера иногда давала другой хеш (3 пикселя на 1 уровень) | мип-уровни текстур строила видеокарта | мип-уровни считаются на процессоре; тест детерминизма сверяет три свежие страницы | render |
 | B9 | Свой рендер иногда отдавал прошлый кадр целиком | three перерисовывает проход сцены раз в свой кадр узлов, а его продвигает только цикл requestAnimationFrame: два быстрых кадра в одном тике давали одну картинку | каждый кадр рендера сам продвигает кадр узлов three | render |
+| B10 | Под нагрузкой полного прогона свежая страница давала другой хеш (6 пикселей на 1 уровень по краям) | сглаживание MSAA видеокарты не побайтово повторимо под нагрузкой | MSAA выключено, края сглаживает FXAA шейдером на готовом кадре | render |
 
 ## C. Звук, голос, титры
 
@@ -101,6 +102,7 @@
 | A17 | есть | `assets/roblox-mesh.ts`, ветка текстового формата | `tests/regressions/render-scene-sources.test.ts` |
 | B8 | есть | `render/browser/library.ts` mipChain для каждой текстуры библиотеки и холста (ценники, одежда) | `tests/render-golden.test.ts` (одна страница и три свежие) |
 | B9 | есть | `World.nextNodeFrame` в `render/browser/world.ts`: каждый кадр продвигает кадр узлов three | `tests/regressions/render-frames.test.ts` (шесть чередований кадра с предметом и без) |
+| B10 | есть | `Tune.samples` 1 и `aa: 'fxaa'` в `render/browser/world.ts` (FXAA на кадре после грейда) | `tests/render-golden.test.ts` под полным прогоном (одна страница и три свежие) |
 | A3 (render) | есть | при сборке библиотеки лицо каждой эмоции персонажа сверяется с лицом из таблицы склада (`assets/catalog-check.ts`); лица нет в кадре: 4.2 вместо лица по умолчанию (`render/browser/character.ts`) | `tests/regressions/library-catalog.test.ts`, `tests/regressions/render-missing-assets.test.ts` |
 | A4 (render) | есть | пропуск ассета в кадре это ошибка 4.2 (`render/node/headless.ts` MissingAssetsError): сетки, картинки, объединения коробкой, лица, наряды, персонажи, предметы, зоны, небо, индекс и свет библиотеки; жёлтая болванка только в режиме preview с пометкой внизу кадра; `backends/own/video.ts` останавливает ролик и не кладёт сегмент в кэш; известные пропуски проверок только списком точных ключей (`tests/golden/hook-v18.json` accept) | `tests/regressions/render-missing-assets.test.ts` |
 | A5 | есть | персонаж только из `characters/<id>.json` библиотеки, чужой id это 4.2 `character <id>`; роли и наряды библиотеки сверяются с каталогом склада | `tests/regressions/render-missing-assets.test.ts`, `tests/regressions/library-catalog.test.ts` |

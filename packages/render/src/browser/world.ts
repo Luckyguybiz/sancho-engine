@@ -5,6 +5,7 @@
 import * as THREE from 'three/webgpu';
 import { Fn, asin, cameraPosition, clamp, dot, float, mix, mrt, output, pass, positionWorld, renderOutput, sRGBTransferOETF, texture, uniform, vec2, vec3, vec4 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { mul as mulCF, toMatrix, type CFrame } from '@sancho/assets/cframe';
 import type { CharacterAsset, DecalRecord, FaceName, LabelState, LightState, PartRecord, SceneState, ZoneChunk } from '@sancho/assets/contract';
 import { CharacterView } from './character.ts';
@@ -27,7 +28,9 @@ export interface Tune {
   fog: number;          // exponential fog density per stud at Atmosphere.Density 0.3
   shadowRadius: number; // shadow area half size around the camera focus, studs
   shadowMap: number;
-  samples: number;      // MSAA samples of the scene pass
+  samples: number;      // MSAA samples of the scene pass (1: none; MSAA resolve under GPU load differed by a level at edges, B10)
+  /** antialiasing of the finished frame: fxaa (a pure shader on the graded picture, same bytes every run) or none */
+  aa: 'fxaa' | 'none';
   ccOrder: 'tint-first' | 'tint-last';
   maxLights: number;    // nearest place lights drawn per frame
   materialDetail: number; // strength of the captured material colour maps (0 off, 1 full)
@@ -40,7 +43,7 @@ export interface Tune {
  *  of sancho-engine-app, then coordinate descent on mean SSIM (packages/render/src/node/calibrate.ts). */
 export const DEFAULT_TUNE: Tune = {
   sun: 1.55, hemi: 1.3, ambient: 0.7, env: 0.6, bg: 0.62, exposure: 2, toneMapping: 'neutral', bloomScale: 0.6, fog: 0.0022,
-  shadowRadius: 60, shadowMap: 4096, samples: 4, ccOrder: 'tint-first', maxLights: 16, localLight: 2, materialDetail: 1, materialTile: 1, debug: '',
+  shadowRadius: 60, shadowMap: 4096, samples: 1, aa: 'fxaa', ccOrder: 'tint-first', maxLights: 16, localLight: 2, materialDetail: 1, materialTile: 1, debug: '',
 };
 
 const SRGB = THREE.SRGBColorSpace;
@@ -170,15 +173,17 @@ export class World {
     })();
     // debug view for calibration: white where nothing was drawn (sky), black on geometry
     const skyMask = vec4(vec3(float(1).sub((color as unknown as V4).a)), 1);
-    this.pipeline = new THREE.RenderPipeline(this.renderer, t.debug === 'skymask' ? skyMask : graded);
+    // FXAA on the graded display picture (it expects sRGB): edges smoothed by a shader, deterministic unlike MSAA
+    const finished = t.aa === 'fxaa' ? fxaa(graded) : graded;
+    this.pipeline = new THREE.RenderPipeline(this.renderer, t.debug === 'skymask' ? skyMask : finished);
     this.pipeline.outputColorTransform = false;
-    this.pipelineKey = `${t.samples}|${t.toneMapping}|${t.ccOrder}|${t.debug}`;
+    this.pipelineKey = `${t.samples}|${t.aa}|${t.toneMapping}|${t.ccOrder}|${t.debug}`;
   }
 
   /** Change look constants; the post chain is rebuilt only when its structure changes. */
   setTune(t: Partial<Tune>): void {
     this.tune = { ...this.tune, ...t };
-    if (`${this.tune.samples}|${this.tune.toneMapping}|${this.tune.ccOrder}|${this.tune.debug}` !== this.pipelineKey) this.buildPipeline();
+    if (`${this.tune.samples}|${this.tune.aa}|${this.tune.toneMapping}|${this.tune.ccOrder}|${this.tune.debug}` !== this.pipelineKey) this.buildPipeline();
     if (this.scene.background && 'backgroundIntensity' in this.scene) this.scene.backgroundIntensity = this.tune.bg;
   }
 
@@ -735,6 +740,9 @@ export class World {
       if (this.skyGaps.length) { this.scene.background = new THREE.Color(0x7fb2e5); return; }
       const cube = new THREE.CubeTexture(imgs as unknown as HTMLImageElement[]);
       cube.colorSpace = SRGB;
+      // no GPU mip pass for the sky cube: under load it came out a level off in a few pixels through the bloom (B8)
+      cube.generateMipmaps = false;
+      cube.minFilter = THREE.LinearFilter;
       cube.needsUpdate = true;
       this.scene.background = cube;
       this.scene.backgroundIntensity = this.tune.bg;
