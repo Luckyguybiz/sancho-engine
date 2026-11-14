@@ -11,7 +11,7 @@ import { setDefaultRenderHost, type RenderHost, type RenderPage } from './host.t
 import { chromePath, webgpuFlags } from './platform.ts';
 
 export interface Page {
-  send<T = unknown>(method: string, params?: object): Promise<T>;
+  send<T = unknown>(method: string, params?: object, ms?: number): Promise<T>;
   on(method: string, f: (p: Record<string, unknown>) => void): void;
   evaluate<T = unknown>(expr: string, timeoutMs?: number): Promise<T>;
   close(): Promise<void>;
@@ -31,6 +31,7 @@ export async function launch(opts: { headless?: boolean; args?: string[]; width?
     `--window-size=${opts.width ?? 1080},${opts.height ?? 1920}`, '--force-color-profile=srgb',
     ...webgpuFlags(), ...(opts.args ?? []), 'about:blank',
   ].filter((x): x is string => !!x), { stdio: ['ignore', 'ignore', 'pipe'] });
+  track(proc);
   let err = '';
   proc.stderr!.on('data', (c: Buffer) => { err += c; if (err.length > 20000) err = err.slice(-10000); });
   let port = '';
@@ -53,10 +54,18 @@ export async function launch(opts: { headless?: boolean; args?: string[]; width?
       if (msg.error) p.reject(new Error(msg.error.message)); else p.resolve(msg.result);
     } else if (msg.method) for (const f of handlers.get(msg.method) ?? []) f(msg.params);
   };
-  ws.onclose = () => { for (const p of pending.values()) p.reject(new Error('Chrome закрыл соединение')); pending.clear(); };
-  const send = <T>(method: string, params: object = {}) => new Promise<T>((resolve, reject) => {
+  const fail = (why: string) => { for (const p of pending.values()) p.reject(new Error(why)); pending.clear(); };
+  ws.onclose = () => fail('Chrome закрыл соединение');
+  proc.once('exit', (code, sig) => { fail(`Chrome завершился (${sig ?? code})`); try { ws.close(); } catch { /* closed */ } });
+  const send = <T>(method: string, params: object = {}, ms = COMMAND_MS) => new Promise<T>((resolve, reject) => {
     const i = ++id;
-    pending.set(i, { resolve: resolve as (v: unknown) => void, reject });
+    const timer = setTimeout(() => {
+      if (!pending.has(i)) return;
+      pending.delete(i);
+      reject(new Error(`Chrome не ответил за ${Math.round(ms / 1000)} с на ${method}: браузер остановлен`));
+      proc.kill('SIGKILL');
+    }, ms);
+    pending.set(i, { resolve: (v) => { clearTimeout(timer); resolve(v as T); }, reject: (e) => { clearTimeout(timer); reject(e); } });
     ws.send(JSON.stringify({ id: i, method, params }));
   });
   const on = (method: string, f: (p: Record<string, unknown>) => void) => { handlers.set(method, [...(handlers.get(method) ?? []), f]); };
@@ -68,20 +77,40 @@ export async function launch(opts: { headless?: boolean; args?: string[]; width?
   });
   on('Runtime.exceptionThrown', (p) => consoleLines.push('exception: ' + JSON.stringify(p.exceptionDetails).slice(0, 2000)));
   const evaluate = async <T>(expr: string, timeoutMs = 120000): Promise<T> => {
-    const r = await send<{ result: { value: T }; exceptionDetails?: { exception?: { description?: string }; text: string } }>('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true, timeout: timeoutMs });
+    // Chrome's own timeout stops running script only, not a promise that never settles: the command deadline covers that
+    const r = await send<{ result: { value: T }; exceptionDetails?: { exception?: { description?: string }; text: string } }>('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true, timeout: timeoutMs }, timeoutMs + 30000);
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
     return r.result.value;
   };
   const close = async () => {
     try { ws.close(); } catch { /* closed */ }
-    proc.kill();
-    await new Promise((r) => setTimeout(r, 150));
+    if (proc.exitCode === null && proc.signalCode === null) {
+      // the profile is removed once Chrome is gone (it writes there until it exits)
+      const gone = new Promise<void>((r) => proc.once('exit', () => r()));
+      proc.kill();
+      await Promise.race([gone, new Promise((r) => setTimeout(r, 3000))]);
+      if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL');
+    }
     await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
   };
   await send('Page.enable');
   await send('Runtime.enable');
   return { send, on, evaluate, close, proc, console: consoleLines, browser };
 }
+
+/** Every Chrome this process started and has not seen exit: killed when the process ends, so a test stopped by its
+ *  timeout or a failed run leaves no browser behind (it kept node --test waiting, 14 Nov). */
+const live = new Set<ChildProcess>();
+let exitHook = false;
+function track(p: ChildProcess): void {
+  live.add(p);
+  p.once('exit', () => live.delete(p));
+  if (!exitHook) { exitHook = true; process.once('exit', () => { for (const c of live) c.kill('SIGKILL'); }); }
+}
+
+/** How long one DevTools command may take before Chrome counts as hung: then the call fails and the browser is
+ *  stopped, so every waiting call fails too and the caller's finally runs. */
+const COMMAND_MS = 120000;
 
 let versionOnce: Promise<string> | null = null;
 /** Chrome's product and version, from a short launch (part of the render cache key). */

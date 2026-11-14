@@ -87,7 +87,7 @@ export class HeadlessRenderer {
     const id = `i${++this.seq}`;
     const arrived = new Promise<{ data: Buffer; w: number; h: number }>((r) => this.waiting.set(id, r));
     const t = await this.page.evaluate<{ legend: string[] }>(`window.sancho.ids(${JSON.stringify(state)}, ${JSON.stringify(id)}, '/frame', ${JSON.stringify(this.server.token)})`);
-    const f = await arrived;
+    const f = await this.received(id, arrived);
     if (f.data.length !== f.w * f.h * 4) throw new Error(`ID-кадр ${id}: ${f.data.length} байт вместо ${f.w * f.h * 4}`);
     const ids = new Uint32Array(f.w * f.h);
     for (let i = 0, j = 0; i < ids.length; i++, j += 4) {
@@ -113,7 +113,7 @@ export class HeadlessRenderer {
     const t0 = performance.now();
     const arrived = new Promise<{ data: Buffer; w: number; h: number }>((r) => this.waiting.set(id, r));
     const t = await this.page.evaluate<Omit<FrameTiming, 'totalMs'> & { missing: string[] }>(`window.sancho.frame(${JSON.stringify(state)}, ${JSON.stringify(id)}, '/frame', ${JSON.stringify(this.server.token)})`);
-    const f = await arrived;
+    const f = await this.received(id, arrived);
     if (f.data.length !== f.w * f.h * 4) throw new Error(`кадр ${id}: ${f.data.length} байт вместо ${f.w * f.h * 4}`);
     const { missing, ...timing } = t;
     if (this.mode === 'final') {
@@ -121,6 +121,14 @@ export class HeadlessRenderer {
       if (bad.length) throw new MissingAssetsError(state.shot, bad);
     }
     return { rgba: new Uint8Array(f.data.buffer, f.data.byteOffset, f.data.byteLength), width: f.w, height: f.h, missing, timing: { ...timing, totalMs: performance.now() - t0 } };
+  }
+
+  /** The page sends the pixels before its call returns; a frame that has not come 30 s later is an error, not a wait
+   *  forever. */
+  private async received<T>(id: string, arrived: Promise<T>): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, rej) => { timer = setTimeout(() => { this.waiting.delete(id); rej(new Error(`кадр ${id} не пришёл от страницы рендера за 30 с: ${this.page.console.slice(-3).join(' | ')}`)); }, 30000); });
+    try { return await Promise.race([arrived, late]); } finally { clearTimeout(timer); }
   }
 
   consoleTail(n = 20): string[] { return this.page.console.slice(-n); }

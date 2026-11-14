@@ -30,7 +30,6 @@ const KNOWN: Record<string, string> = {
   'packages/render/src/node/compare-videos.ts: процессы': 'render: ffmpeg (runProgram)',
   'packages/render/src/node/encode.ts: процессы': 'render: ffmpeg и ffprobe (spawnProgram, runProgram)',
   'packages/assets/src/platform.ts: домашняя папка': 'render (assets): сводится в @sancho/platform/studio',
-  'packages/render/src/node/selftest.ts: путь из адреса модуля через pathname': 'render: fileURLToPath (путь с пробелом)',
 };
 
 const RULES: [string, RegExp][] = [

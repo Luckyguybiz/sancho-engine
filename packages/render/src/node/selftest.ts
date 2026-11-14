@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { SceneState, ZoneChunk } from '@sancho/schema';
 import { decodePng, toRgb } from '@sancho/assets/png';
 import { libraryGaps, libraryHash, lockedLibrary, verifyLibrary } from '@sancho/assets/pack';
@@ -23,7 +24,7 @@ import { budget } from './resources.ts';
 
 export interface Check { name: string; ok: boolean; required: boolean; detail: string }
 
-const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../../..');
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 
 /** package.json version and the commit: from Git in a checkout, from the VERSION stamp in a release archive
  *  (git archive fills it through export-subst). */
@@ -112,7 +113,7 @@ export async function selftest(o: { library?: string } = {}): Promise<Check[]> {
       add('Библиотека от этой версии кода', have === want, true, have === want ? `хеш ${have}` : `хеш ${have}, а код сделан с ${want}: поставь архив sancho-assets-${want}.zip`);
       const gaps = libraryGaps(lib);
       add('Библиотека против каталога склада', gaps.length === 0, true, gaps.length ? `${gaps.length}: ${gaps.slice(0, 3).join('; ')}` : 'зоны, метки, роли, наряды, лица и предметы на месте');
-      const golden = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../../../tests/golden/hook-v18.json');
+      const golden = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../tests/golden/hook-v18.json');
       if (fs.existsSync(golden)) {
         const g = JSON.parse(fs.readFileSync(golden, 'utf8')) as { pairs: { state: string; ref: string; min: number }[]; accept?: string[] };
         const p = g.pairs[0];
