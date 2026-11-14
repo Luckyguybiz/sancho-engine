@@ -45,7 +45,7 @@ export interface MaterialOptions {
   /** Roblox material colour map captured from Studio (white part, flat light), normalised to white SmoothPlastic.
    *  part: the geometry carries a per-instance "partSize" (studs) and the map lies on the faces of the part, from its
    *  maximum corner, as Roblox anchors it (measured: studio_assets.py matprobe); otherwise world-aligned triplanar. */
-  detail?: { map: THREE.Texture; studs: number; strength: number; part?: boolean } | null;
+  detail?: { map: THREE.Texture; studs: number; strength: number; part?: boolean; gain?: [number, number, number]; contrast?: number } | null;
   vertexColors?: boolean;
   side?: THREE.Side;
 }
@@ -57,6 +57,21 @@ export interface MaterialOptions {
 export function softCover(opacity: number): ReturnType<typeof float> {
   const c = abs(dot(normalView, positionViewDirection));
   return c.mul(c).mul(2 * opacity).min(1) as unknown as ReturnType<typeof float>;
+}
+
+type V4 = ReturnType<typeof vec4>;
+
+/** A material's own constants from the library (materials/index.json): contrast around the map's average colour (its
+ *  last mip), then a gain per channel, as measured against Studio (the granny-loud lawn was darker, flatter and greener
+ *  than Studio's). No constants: the map as captured. */
+function tuned(col: V4, d: { map: THREE.Texture; gain?: [number, number, number]; contrast?: number }): V4 {
+  let c = col;
+  if (d.contrast && d.contrast !== 1) {
+    const avg = texture(d.map, vec2(0.5, 0.5)).level(float(12)) as unknown as V4;
+    c = avg.add(c.sub(avg).mul(d.contrast)).max(0) as unknown as V4;
+  }
+  if (d.gain) c = c.mul(vec4(d.gain[0], d.gain[1], d.gain[2], 1)) as unknown as V4;
+  return c;
 }
 
 export function makeMaterial(o: MaterialOptions): THREE.MeshStandardNodeMaterial {
@@ -72,12 +87,12 @@ export function makeMaterial(o: MaterialOptions): THREE.MeshStandardNodeMaterial
     const d = positionGeometry.mul(size).sub(size.mul(0.5)).div(o.detail.studs);
     const n = abs(normalGeometry);
     const uv = select(n.y.greaterThan(max(n.x, n.z)), vec2(d.z, d.x), select(n.z.greaterThan(n.x), vec2(d.y, d.x), vec2(d.y, d.z))).add(0.5);
-    m.colorNode = mix(vec4(1, 1, 1, 1), texture(o.detail.map, uv), float(o.detail.strength));
+    m.colorNode = mix(vec4(1, 1, 1, 1), tuned(texture(o.detail.map, uv) as unknown as V4, o.detail), float(o.detail.strength));
   } else if (o.detail) {
     // world-aligned triplanar tiling: the instance colour multiplies it like Part.Color tints a Roblox material
     const tex = triplanarTexture(texture(o.detail.map), null, null, float(1 / o.detail.studs), positionWorld, normalWorld);
     // strength 0 is a plain colour, 1 the full captured colour map
-    m.colorNode = mix(vec4(1, 1, 1, 1), tex, float(o.detail.strength));
+    m.colorNode = mix(vec4(1, 1, 1, 1), tuned(tex as unknown as V4, o.detail), float(o.detail.strength));
   }
   let opacity = 1 - o.transparency;
   if (l.glass) opacity = Math.min(opacity, 0.45 + 0.4 * (1 - o.transparency));

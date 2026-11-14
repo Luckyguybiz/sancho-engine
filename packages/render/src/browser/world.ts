@@ -716,19 +716,20 @@ export class World {
     return p;
   }
 
-  private materialIndex: Promise<Record<string, { studs: number }>> | null = null;
-  private details = new Map<string, Promise<{ map: THREE.Texture; studs: number; strength: number; part?: boolean } | null>>();
+  private materialIndex: Promise<Record<string, { studs: number; gain?: [number, number, number]; contrast?: number }>> | null = null;
+  private details = new Map<string, Promise<{ map: THREE.Texture; studs: number; strength: number; part?: boolean; gain?: [number, number, number]; contrast?: number } | null>>();
 
   /** Captured Roblox material texture for a material name (materials/index.json), or null. */
-  private materialDetail(name: string): Promise<{ map: THREE.Texture; studs: number; strength: number; part?: boolean } | null> {
-    this.materialIndex ??= this.lib.json<Record<string, { studs: number }>>('materials/index.json').catch(() => ({}));
+  private materialDetail(name: string): Promise<{ map: THREE.Texture; studs: number; strength: number; part?: boolean; gain?: [number, number, number]; contrast?: number } | null> {
+    this.materialIndex ??= this.lib.json<Record<string, { studs: number; gain?: [number, number, number]; contrast?: number }>>('materials/index.json').catch(() => ({}));
     let p = this.details.get(name);
     if (!p) {
       p = this.materialIndex.then(async (idx) => {
         const e = idx[name];
         if (!e || this.tune.materialDetail === 0) return null;
         const t = await this.lib.texture(`materials/${name}`, { repeat: true });
-        return t ? { map: t, studs: e.studs * this.tune.materialTile, strength: this.tune.materialDetail } : null;
+        // the material's own constants measured against Studio (gain, contrast), when the library has them
+        return t ? { map: t, studs: e.studs * this.tune.materialTile, strength: this.tune.materialDetail, ...(e.gain ? { gain: e.gain } : {}), ...(e.contrast ? { contrast: e.contrast } : {}) } : null;
       });
       this.details.set(name, p);
     }
