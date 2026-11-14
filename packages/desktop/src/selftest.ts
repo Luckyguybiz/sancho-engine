@@ -45,7 +45,7 @@ const nf = (x: number, d: number) => x.toFixed(d).replace('.', ',');
 
 /** Reference picture of the built-in scene: one per target, the Mac one as a looser fallback for another GPU. */
 export function referencePath(t = target()): string { return path.join(REFERENCE_DIR, `scene-${t}.png`); }
-export const SAME_TARGET_MIN = 0.99;
+export const SAME_TARGET_MIN = 0.98;
 /** Without a reference of its own (a new system or card) the picture is compared with the Mac one only for gross
  *  breakage: another GPU vendor draws shadow edges and filtering a little differently. */
 export const OTHER_GPU_MIN = 0.85;

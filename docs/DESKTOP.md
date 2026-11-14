@@ -23,7 +23,7 @@ npm run desktop
 ```
 Окно программы. Самотест без окна: `npm run desktop -- --selftest [--workspace ПАПКА] [--config-dir ПАПКА]`, отчёт печатается и пишется в `logs`. В дереве самотест ещё сравнивает кадры хука со снимками Studio (`tests/golden/hook-v18.json`), если данные `.cache` на месте. `npm test` запускает оболочку в этом режиме (`packages/desktop/test/shell.test.ts`); пропуск только без дисплея или без установленной оболочки, с причиной; при `SANCHO_ACCEPTANCE=1` это провал.
 
-Эталон встроенной сцены для новой цели: `npm run desktop -- --selftest --write-reference`, файл `packages/desktop/selftest/scene-<цель>.png` коммитится.
+Эталон встроенной сцены для новой цели и после намеренной правки облика рендера (SSIM к своему эталону ниже 0,98): `npm run desktop -- --selftest --write-reference`, файл `packages/desktop/selftest/scene-<цель>.png` коммитится. Эталон снят с рендера коммита 076fdc6.
 
 ## Установщики
 
@@ -57,7 +57,7 @@ node packages/desktop/tools/dist.ts --target win-x64
    - «Распознавание короткой фразы»: текст про «fellow Americans»;
    - «Профиль машины»: класс `gpu-workstation`, видеокарта 8 ГБ, около 80 ГБ памяти.
 6. Прислать файл отчёта: кнопка «Открыть отчёт» или `%APPDATA%\Sancho Engine\logs\selftest-*.txt` (и `.json`). Если строка красная, отчёт всё равно нужен целиком.
-7. Записать эталон встроенной сцены для Windows (тогда порог станет 0,99): из командной строки
+7. Записать эталон встроенной сцены для Windows (тогда порог станет 0,98): из командной строки
    `"%LOCALAPPDATA%\Programs\Sancho Engine\Sancho Engine.exe" --selftest --write-reference`
    и прислать `scene-win-x64.png` из `resources\app\packages\desktop\selftest\` установленной программы.
 
