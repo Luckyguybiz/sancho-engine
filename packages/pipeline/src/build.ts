@@ -1,107 +1,278 @@
-// sancho build: plan -> bake -> picture (Studio backend through the bake player and studio-rec) -> finish (the existing
-// tools/finish: captions by words, voice and our music, catalog sounds, flash on location changes, LUT) -> release file.
-// Every stage writes into production/<episode>/engine/<plan>/ with a content key; a stage whose key did not change is
-// skipped (cache), and a release never overwrites an older version (requirement 7.4).
+// sancho build: the video of an episode on own code, no Studio, no Python, no system program (coordinator, 14 Nov).
+//   solve -> states from core -> picture by the own renderer (renderVideo of @sancho/backend-own, a cached segment per
+//   shot) -> finish() of @sancho/media (captions, mix, LUT, encode) -> gates (plan, script, the finished file, the words a
+//   recogniser hears in it through recognize()) -> release.
+// Every stage writes into the episode's engine/build[-variant]/ folder through a temporary file, with a content key and a
+// manifest; a stage whose key did not change is taken as it is, and a release never overwrites an older version (7.4).
+// A changed shot draws only its own segment again: the others keep their states and come from the segment cache.
+// Some shots (--shots 1-12) make a draft, never a release. The Studio picture is the asset factory's reference
+// (packages/pipeline/tools/studio-picture.ts), not a step of a video.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import { bake, lostFrames, repairRanges, frameMap, repairDriver, type BakedHeader } from '@sancho/backend-studio';
-import { loadConfig, loadEpisode, loadFaces, type Loaded } from './load.ts';
+import { evaluate, shotIndexAt, shotLabel } from '@sancho/core';
+import { captionGates, NEEDS_WORD, type FrameRules } from '@sancho/gates';
+import { finish, finishKey, mediaTools, readCues, recognize, type FinishInput } from '@sancho/media';
+import type { GateFinding } from '@sancho/schema';
+import type { ShotRange } from '@sancho/backend-own/video';
+import { REPO_ROOT, requireLibrary } from '@sancho/assets/library-dir';
+import { loadConfig, loadEpisode, type Loaded } from './load.ts';
 import { loadScriptEpisode, scriptStageGates, parseScriptId, type ScriptLoaded } from './script.ts';
-import { runStage, stageDone, writeManifest, tempPath } from './stage.ts';
+import { runStage, stageDone, writeManifest, tempPath, fileSha256 } from './stage.ts';
 import { probeMedia, loudness, finalFindings, type MediaInfo } from './media.ts';
 import { runGates } from './gates.ts';
-import { captionGates, type FrameRules } from '@sancho/gates';
 import { solveEpisode } from './solve.ts';
-import type { GateFinding } from '@sancho/schema';
 
-const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-const TOOL_VERSION = 'build-1';
 const sha = (x: string | Buffer) => crypto.createHash('sha256').update(x).digest('hex');
-const fileSha = (p: string) => sha(fs.readFileSync(p));
 
-export interface BuildLog { stage: string; key: string; cached: boolean; seconds: number; out: string; error?: string }
-export interface BuildResult { dir: string; release: string | null; log: BuildLog[]; draft?: string; lost?: number[]; gates?: BuildGateReport }
+export interface BuildLog { stage: string; key: string; cached: boolean; seconds: number; out: string; error?: string; note?: string }
+export interface BuildResult { dir: string; release: string | null; log: BuildLog[]; draft?: string; gates?: BuildGateReport; range: FrameRange; picture?: { drawn: string[]; cached: string[] } }
 
-function run(cmd: string[], opts: { env?: Record<string, string>; heavy?: boolean; cwd?: string } = {}) {
-  const full = opts.heavy ? ['python3', '/Users/lucky/Documents/Workspace/bin/workspace.py', 'run-heavy', '--', ...cmd] : cmd;
-  return execFileSync(full[0], full.slice(1), { cwd: opts.cwd, env: { ...process.env, ...(opts.env ?? {}) }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 64 << 20 });
+/** the backends a video is built with: the own renderer only (Studio is the asset factory's reference tool,
+ *  packages/pipeline/tools/studio-picture.ts, never a step of a video) */
+export const BACKENDS = ['own'] as const;
+
+/** a stage's progress for a screen (the desktop shell's build view): start, done or taken from the cache, an error;
+ *  done and total count frames while the picture is drawn */
+export interface StageEvent { stage: string; status: 'start' | 'progress' | 'done' | 'cached' | 'error'; seconds?: number; out?: string; error?: string; note?: string; done?: number; total?: number }
+
+export interface BuildOptions {
+  /** plan shots from..to (numbers as on the sheets, both parts of a split shot): a draft of those shots, never a release */
+  shots?: [number, number];
+  /** never a release, even when every gate passes */
+  draft?: boolean;
+  /** encoder of the segments: final for a full build, draft for some shots or a draft (the segments the render session
+   *  draws for a look are draft too, so a draft build takes them from the cache) */
+  quality?: 'draft' | 'final';
+  /** render pages (default: what the resource budget allows) */
+  workers?: number;
+  /** frames a second of the video (default: the plan's); the motion is a function of time, so any rate samples it */
+  fps?: number;
+  /** each stage as it starts, ends, comes from the cache or fails; the picture also reports its frames */
+  onStage?: (e: StageEvent) => void;
 }
 
-export function countFrames(video: string): number {
-  const out = execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', video], { encoding: 'utf8' });
-  return Number(out.trim()) || 0;
+/** an episode opened for a build: loaded, solved, with its build folder */
+export interface OpenBuild { L: Loaded; isScript: boolean; dir: string; planName: string; root: string; solve: BuildLog }
+
+/** load an episode by id (a script id with its variant, a plan id or a SHOTS file), solve it, make its build folder */
+export async function openBuild(id: string): Promise<OpenBuild> {
+  const cfg = loadConfig();
+  // a script (production/<scripts>/<slug>/script.json) builds from its plan into <slug>/engine/build[-variant]; a SHOTS
+  // plan (production/<episode>/shots/<plan>.json) into <episode>/engine/<plan>
+  const sid = parseScriptId(id);
+  const isScript = !id.endsWith('.json') && fs.existsSync(path.join(cfg.projectRoot, cfg.productionDir, sid.base, 'script.json'));
+  const L: Loaded = isScript ? loadScriptEpisode(id, cfg) : loadEpisode(id, cfg);
+  const t0 = Date.now();
+  const sv = await solveEpisode(L.ctx, L.rules.frame as unknown as FrameRules, L.solveDir);
+  Object.assign(L, { solved: sv, staging: sv.staging, cameras: sv.cameras, heroes: sv.heroes, anchors: sv.anchors });
+  const [epName, planName] = isScript ? [sid.base, path.basename(sid.base)] : id.endsWith('.json') ? [path.basename(path.dirname(path.dirname(L.planPath))), path.basename(L.planPath, '.json')] : id.split('/');
+  const dir = isScript ? path.join(cfg.projectRoot, cfg.productionDir, sid.base, 'engine', `build${sid.suffix}`) : path.join(cfg.projectRoot, cfg.productionDir, epName, 'engine', planName);
+  fs.mkdirSync(path.join(dir, 'release'), { recursive: true });
+  const solve: BuildLog = { stage: 'solve', key: sv.key.slice(0, 12), cached: sv.cached, seconds: (Date.now() - t0) / 1000, out: path.relative(cfg.projectRoot, sv.file), note: sv.unsolved.length ? `не решено планов ${sv.unsolved.length}` : undefined };
+  return { L, isScript, dir, planName: `${planName}${isScript ? sid.suffix : ''}`, root: cfg.projectRoot, solve };
 }
 
-/** one studio-rec run; returns the clip frames it lost. With lost frames the picture is encoded from what the capture has
- * (each lost frame repeats the one before it) and the capture is removed either way. */
-function recordFrames(studioRec: string, driver: string, out: string, n: number, env: Record<string, string>): number[] {
-  const mov = out.replace(/\.mp4$/, '.capture.mov'), meta = out.replace(/\.mp4$/, '.capture.json');
-  let err: unknown = null;
-  try { run(['python3', studioRec, 'rec', driver, out], { env, heavy: true }); } catch (e) { err = e; }
-  try {
-    const cap = fs.existsSync(meta) ? JSON.parse(fs.readFileSync(meta, 'utf8')) : null;
-    const lost = cap?.arrival ? lostFrames(cap.arrival, n) : null;
-    if (lost === null || (err && !fs.existsSync(mov))) throw err ?? new Error(`picture: no capture map ${meta}`);
-    if (lost.length) {
-      if (fs.existsSync(out)) fs.rmSync(out); // studio-rec's own encode repeats frames silently at the gaps
-      run(['python3', path.join(REPO, 'packages/backends/studio/tools/encode_capture.py'), mov, meta, out, '--frames', String(n)], { heavy: true });
-    } else if (err) throw err;
-    const got = countFrames(out);
-    if (got !== n) { fs.renameSync(out, out.replace(/\.mp4$/, `.short-${got}.mp4`)); throw new Error(`picture: ${got} frames of ${n}`); }
-    return lost;
-  } finally {
-    if (fs.existsSync(mov)) fs.rmSync(mov);
+/** frames [from, to) of the clip a build makes, and the plan shots in it */
+export interface FrameRange { from: number; to: number; total: number; fps: number; shots: [number, number] | null }
+
+/** the whole clip in whole frames as the plan counts them, or the frames of plan shots n0..n1 (both parts of a split) */
+export function frameRange(L: Pick<Loaded, 'ctx'>, shots?: [number, number] | null, rate?: number): FrameRange {
+  const ep = L.ctx.episode, fps = rate ?? ep.fps;
+  if (!(fps > 0)) throw new Error(`частота кадров ${fps}`);
+  const total = Math.round((Math.round((ep.end - ep.start) * 1e4) / 1e4) * fps);
+  if (!shots) return { from: 0, to: total, total, fps, shots: null };
+  const [n0, n1] = shots;
+  const all = L.ctx.resolved.shots;
+  const parts = all.filter((s) => (s.n as number) >= n0 && (s.n as number) <= n1);
+  const plan = Math.max(...all.map((s) => s.n as number));
+  if (!parts.length || n0 > n1 || n0 < 1 || n1 > plan) throw new Error(`планов ${n0}-${n1} нет: в плане ${plan}`);
+  const from = Math.max(0, Math.round(Math.min(...parts.map((s) => s.t0)) * fps));
+  const to = Math.min(total, Math.round(Math.max(...parts.map((s) => s.t1)) * fps));
+  return { from, to, total, fps, shots: [n0, n1] };
+}
+
+/** the picture job of a range: one segment per resolved shot, a state per frame (time (from + i) / fps, as the render
+ *  session's render-episode samples it, so segments either draws are the same cache entries) */
+export function pictureJob(L: Pick<Loaded, 'ctx'>, r: FrameRange): { frames: number; fps: number; shots: ShotRange[]; state: (i: number) => ReturnType<typeof evaluate> } {
+  const all = L.ctx.resolved.shots;
+  const shots: ShotRange[] = [];
+  for (let i = r.from; i < r.to; i++) {
+    const si = shotIndexAt(all, i / r.fps);
+    const id = shotLabel(all[si], si);
+    const last = shots[shots.length - 1];
+    if (last && last.id === id) last.end = i + 1 - r.from; else shots.push({ id, start: i - r.from, end: i + 1 - r.from });
   }
+  return { frames: r.to - r.from, fps: r.fps, shots, state: (i) => evaluate(L.ctx, (i + r.from) / r.fps) };
 }
 
-/** record again only the shots with lost frames (one run through a frame map) and splice them in; returns frames still lost */
-export function repairPicture(dir: string, picture: string, lost: number[], L: Loaded, o: { studioRec: string; env: Record<string, string>; attempt: number }): number[] {
+/** a build of some shots, or one asked as a draft, is a draft: never a release (coordinator, 14 Nov) */
+export const draftOf = (o: Pick<BuildOptions, 'draft'>, r: FrameRange): boolean => !!o.draft || !!r.shots;
+
+/** the hash of every segment's states: what decides whether a segment is drawn again (the renderer adds its own key) */
+export function segmentStates(L: Pick<Loaded, 'ctx'>, r: FrameRange): { id: string; frames: number; sha: string }[] {
+  const job = pictureJob(L, r);
+  return job.shots.map((s) => {
+    const h = crypto.createHash('sha256');
+    for (let i = s.start; i < s.end; i++) h.update(JSON.stringify(job.state(i)));
+    return { id: s.id, frames: s.end - s.start, sha: h.digest('hex').slice(0, 20) };
+  });
+}
+
+/** the segment cache shared by every tool that draws with the own renderer (render-episode, the build): SANCHO_SEGMENTS
+ *  (the installed program points it into its working folder), else .cache/segments of the code's tree, as backend-own */
+export const segmentsDir = () => (process.env.SANCHO_SEGMENTS ? path.resolve(process.env.SANCHO_SEGMENTS) : path.join(REPO_ROOT, '.cache', 'segments'));
+
+/** the finish input of a range: the caption words and the voice of its frames, the episode's sound and look */
+export function finishInput(L: Loaded, r: FrameRange, picture: string, root: string, o: { draft: boolean }): FinishInput {
   const ep = L.ctx.episode;
-  const n = countFrames(picture);
-  const map = frameMap(repairRanges(lost, L.ctx.resolved.shots, ep.fps, n));
-  const stem = path.join(dir, `repair-${o.attempt}`);
-  fs.writeFileSync(`${stem}.luau`, repairDriver(map, ep.fps));
-  const missed = recordFrames(o.studioRec, `${stem}.luau`, `${stem}.mp4`, map.length, o.env);
-  const use = map.map((_, i) => i).filter((i) => !missed.includes(i));
-  fs.writeFileSync(`${stem}.map.json`, JSON.stringify({ frames: map, use }));
-  const out = `${stem}.spliced.mp4`;
-  run(['python3', path.join(REPO, 'packages/backends/studio/tools/splice.py'), picture, `${stem}.mp4`, `${stem}.map.json`, out], { heavy: true });
-  if (countFrames(out) !== n) throw new Error(`repair: spliced picture has ${countFrames(out)} frames of ${n}`);
-  fs.renameSync(out, picture);
-  const fixed = new Set(use.map((i) => map[i]));
-  return lost.filter((f) => !fixed.has(f));
+  const base = path.dirname(L.planPath);
+  const rel = (p?: string) => (p ? path.resolve(base, p) : null);
+  const voice = rel(ep.audio.voice);
+  if (!voice || !fs.existsSync(voice)) throw new Error(`3.1: нет озвучки эпизода (${ep.audio.voice ?? 'voice не задан'}): финиш без голоса не собирается`);
+  const t0 = ep.start + r.from / r.fps, t1 = ep.start + r.to / r.fps;
+  const words = ep.words.filter((w) => w.start >= t0 - 1e-6 && w.start < t1).map((w) => ({ word: w.word, start: +(w.start - t0).toFixed(4), end: +(Math.min(w.end, t1) - t0).toFixed(4) }));
+  const cues = rel(ep.audio.sfxCues);
+  return {
+    picture, fps: r.fps, frames: r.to - r.from, words, accent: ep.accent || undefined,
+    voice, voiceStart: +t0.toFixed(6),
+    // one music, ours by default (the media catalog's numbers-temporex-loop18); another only when the plan names it
+    music: rel(ep.audio.music),
+    sfxCues: cues ? readCues(JSON.parse(fs.readFileSync(cues, 'utf8'))) : undefined,
+    catalog: path.join(root, 'library/audio/sources-catalog.json'),
+    font: path.join(root, 'library/fonts/Montserrat-Black.ttf'),
+    // the LUT the episode names (asset library or episode settings), else none: never a path of one machine
+    lut: rel(ep.lut),
+    sharpen: 'engine',
+    flashes: L.ctx.resolved.shots.filter((s) => s._flash && s.t0 * r.fps >= r.from && s.t0 * r.fps < r.to).map((s) => +(s.t0 - r.from / r.fps).toFixed(4)),
+    // slow for every final; a draft of some shots is a look, the faster preset is enough
+    x264Preset: o.draft ? 'medium' : 'slow',
+    out: '', work: '',
+  };
 }
 
-/** frame ranges of whole shots, about `seconds` each (a shot longer than that is a part of its own) */
-export function pictureParts(shots: { t0: number; t1: number }[], fps: number, n: number, seconds = 25): [number, number][] {
-  const parts: [number, number][] = [];
-  let a = 0;
-  for (let i = 0; i < shots.length; i++) {
-    const end = i === shots.length - 1 ? n - 1 : Math.min(n - 1, Math.ceil(shots[i].t1 * fps - 1e-6) - 1);
-    if ((end - a + 1) / fps >= seconds || i === shots.length - 1) { parts.push([a, end]); a = end + 1; }
+export async function build(id: string, o: BuildOptions = {}): Promise<BuildResult> {
+  const emit = (e: StageEvent) => { try { o.onStage?.(e); } catch { /* a screen never stops a build */ } };
+  emit({ stage: 'solve', status: 'start' });
+  const B = await openBuild(id);
+  const { L, dir, root } = B;
+  emit({ stage: 'solve', status: B.solve.cached ? 'cached' : 'done', seconds: B.solve.seconds, out: B.solve.out, note: B.solve.note });
+  const ep = L.ctx.episode;
+  const r = frameRange(L, o.shots, o.fps);
+  const draft = draftOf(o, r);
+  const tag = r.shots ? `shots-${r.shots[0]}-${r.shots[1]}` : 'full';
+  const log: BuildLog[] = [B.solve];
+  const writeLog = (extra: Record<string, unknown>) => fs.writeFileSync(path.join(dir, `build-log${r.shots ? `-${tag}` : ''}.json`), JSON.stringify({ id, at: new Date().toISOString(), range: r, ...extra, log }, null, 1));
+  const fail = (stage: string, t0: number, out: string, e: unknown): never => {
+    // the log of a failed build says which stage stopped it and why
+    const error = String((e as Error).message ?? e).slice(0, 2000);
+    log.push({ stage, key: '', cached: false, seconds: (Date.now() - t0) / 1000, out: path.relative(root, out), error });
+    emit({ stage, status: 'error', seconds: (Date.now() - t0) / 1000, error });
+    writeLog({ release: null, reason: `${stage}: ${error}` });
+    throw e;
+  };
+  const timed = (name: string, key: string, out: string, make: (tmp: string) => Record<string, unknown>) => {
+    const t0 = Date.now();
+    emit({ stage: name, status: 'start' });
+    try {
+      const s = runStage(name, key, out, make);
+      log.push({ stage: name, key: key.slice(0, 12), cached: s.cached, seconds: (Date.now() - t0) / 1000, out: path.relative(root, out) });
+      emit({ stage: name, status: s.cached ? 'cached' : 'done', seconds: (Date.now() - t0) / 1000, out: path.relative(root, out) });
+      return s.manifest;
+    } catch (e) { return fail(name, t0, out, e); }
+  };
+
+  // 1. picture: the own renderer draws the shots whose states changed and takes the rest from the segment cache; the
+  //    joined picture is named by its segments (their names are the content keys of their pixels)
+  const tPic = Date.now();
+  emit({ stage: 'picture', status: 'start', done: 0, total: r.to - r.from });
+  const job = pictureJob(L, r);
+  let picture = '';
+  let drawn: string[] = [], cachedShots: string[] = [];
+  try {
+    const { renderVideo } = await import('@sancho/backend-own/video');
+    const tmp = path.join(dir, `picture-${tag}.tmp-${process.pid}.mp4`);
+    const res = await renderVideo({
+      library: requireLibrary(), hide: ep.hide, frames: job.frames, fps: job.fps, state: job.state, shots: job.shots, out: tmp,
+      cacheDir: segmentsDir(), quality: o.quality ?? (draft ? 'draft' : 'final'), workers: o.workers, mode: 'final',
+      onProgress: (p) => emit({ stage: 'picture', status: 'progress', done: p.done, total: p.total }),
+    });
+    drawn = res.shots.filter((s) => !s.cached).map((s) => s.id);
+    cachedShots = res.shots.filter((s) => s.cached).map((s) => s.id);
+    const key = sha(JSON.stringify({ segments: res.shots.map((s) => path.basename(s.file)), from: r.from, to: r.to, fps: r.fps }));
+    picture = path.join(dir, `picture-${key.slice(0, 12)}.mp4`);
+    const was = stageDone(picture, key);
+    if (was) fs.rmSync(tmp);
+    else { fs.renameSync(tmp, picture); writeManifest('picture', key, picture, { frames: res.frames, from: r.from, to: r.to, drawn, cached: cachedShots.length, codec: res.codec, workers: res.workers, budget: res.reason }); }
+    log.push({ stage: 'picture', key: key.slice(0, 12), cached: !drawn.length, seconds: (Date.now() - tPic) / 1000, out: path.relative(root, picture),
+      note: `нарисовано планов ${drawn.length}${drawn.length ? ` (${drawn.join(', ')})` : ''}, из кэша ${cachedShots.length}, страниц ${res.workers}${res.msPerFrame ? `, ${res.msPerFrame.toFixed(0)} мс на кадр` : ''}` });
+    const last = log[log.length - 1];
+    emit({ stage: 'picture', status: drawn.length ? 'done' : 'cached', seconds: last.seconds, out: last.out, note: last.note });
+  } catch (e) { fail('picture', tPic, picture || dir, e); }
+
+  // 2. finish on own code: captions by words, the voice of the clip, one music, catalog sounds, flashes, LUT, one encode
+  const inp = finishInput(L, r, picture, root, { draft });
+  const kFin = finishKey({ ...inp, out: '', work: '' });
+  const finalOut = path.join(dir, `final-${kFin.slice(0, 12)}.mp4`);
+  timed('finish', kFin, finalOut, (tmp) => {
+    const res = finish({ ...inp, out: tmp, work: path.join(dir, 'finish-work') });
+    return { frames: res.info.frames, videoS: res.info.videoS, audioS: res.info.audioS, music: res.music, lufs: res.mix.master.I };
+  });
+
+  // 3. gates: the plan on SceneState, the script stage, the finished file (frames, sound, loudness) and the captions against
+  //    the speech whisper.cpp hears in it. The report carries the hash of the file it judged (E13)
+  const finalSha = fileSha256(finalOut);
+  const asrOut = path.join(dir, `asr-${finalSha.slice(0, 12)}.json`);
+  const tools = mediaTools();
+  timed('asr', sha(finalSha + (tools.whisperModel ? path.basename(tools.whisperModel) : 'none')), asrOut, (tmp) => {
+    const heard = recognize(tools, finalOut, { work: dir });
+    fs.writeFileSync(tmp, JSON.stringify(heard));
+    return { words: heard.words.length, model: heard.model };
+  });
+  emit({ stage: 'gates', status: 'start' });
+  const report = gateReport(L, B.isScript, finalOut, asrOut, r);
+  const reportOut = path.join(dir, `gates-${finalSha.slice(0, 12)}.json`);
+  const rtmp = `${reportOut}.tmp-${process.pid}`;
+  fs.writeFileSync(rtmp, JSON.stringify({ final: path.basename(finalOut), sha256: finalSha, range: r, ...report }, null, 1));
+  fs.renameSync(rtmp, reportOut);
+  log.push({ stage: 'gates', key: finalSha.slice(0, 12), cached: false, seconds: report.seconds, out: path.relative(root, reportOut) });
+  emit({ stage: 'gates', status: 'done', seconds: report.seconds, out: path.relative(root, reportOut), note: report.pass ? 'пройдены' : `не пройдены: ${Object.entries(report.counts).map(([k, v]) => `${k} ${v}`).join(', ')}` });
+
+  // 4. a release only for the whole clip that passed every gate, never for a draft; versions are never overwritten. A
+  //    draft is kept as its own version (drafts/<plan>-<range>-vN.mp4) so a look is never overwritten either
+  const freed = pruneBuild(dir, [picture, finalOut, asrOut, reportOut]);
+  if (freed) log.push({ stage: 'prune', key: `${(freed / 1e6).toFixed(0)} MB`, cached: false, seconds: 0, out: path.relative(root, dir) });
+  const why = releaseBlocked({ draft, lost: [], pass: report.pass, counts: report.counts, needsWord: report.findings.filter((f) => f.gate === NEEDS_WORD).map((f) => f.text) });
+  const pic = { drawn, cached: cachedShots };
+  if (why) {
+    const kept = keepVersion(path.join(dir, 'drafts'), `${B.planName}-${tag}`, finalOut, finalSha);
+    writeLog({ release: null, draft: path.relative(root, kept), reason: why, gates: path.relative(root, reportOut) });
+    return { dir, release: null, log, draft: kept, gates: report, range: r, picture: pic };
   }
-  if (a <= n - 1 && parts.length && parts[parts.length - 1][1] < n - 1) parts.push([a, n - 1]);
-  return parts.filter(([x, y]) => y >= x);
+  const release = keepVersion(path.join(dir, 'release'), B.planName, finalOut, finalSha);
+  writeLog({ release: path.relative(root, release), sha256: finalSha, gates: path.relative(root, reportOut) });
+  return { dir, release, log, gates: report, range: r, picture: pic };
 }
 
-/** the disk must keep 8 GB free after a capture of this many seconds (36 MB a second, a margin of a third) */
-export function diskReserve(seconds: number, freeBytes = freeDisk(), minFreeGB = 8): void {
-  const need = minFreeGB * 1e9 + seconds * 36e6 * 1.33;
-  if (freeBytes < need) throw new Error(`диск: свободно ${(freeBytes / 1e9).toFixed(1)} ГБ, для записи ${seconds.toFixed(0)} с нужно ${(need / 1e9).toFixed(1)} ГБ (8 ГБ остаются свободными)`);
-}
-function freeDisk(): number {
-  const out = execFileSync('df', ['-k', REPO], { encoding: 'utf8' }).trim().split('\n').pop() as string;
-  return Number(out.split(/\s+/)[3]) * 1024;
+/** a copy of the final as the next version in a folder (the same bytes already there: that version); checked by sha256 */
+function keepVersion(dir: string, stem: string, file: string, fileHash: string): string {
+  fs.mkdirSync(dir, { recursive: true });
+  const same = fs.readdirSync(dir).find((f) => f.endsWith('.mp4') && f.startsWith(`${stem}-v`) && fileSha256(path.join(dir, f)) === fileHash);
+  if (same) return path.join(dir, same);
+  let n = 0;
+  for (const f of fs.readdirSync(dir)) { const m = new RegExp(`^${stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-v(\\d+)\\.mp4$`).exec(f); if (m) n = Math.max(n, Number(m[1])); }
+  const out = path.join(dir, `${stem}-v${n + 1}.mp4`);
+  const tmp = tempPath(out);
+  fs.copyFileSync(file, tmp);
+  if (fileSha256(tmp) !== fileHash) { fs.rmSync(tmp); throw new Error('выпуск: копия отличается от финала'); }
+  fs.renameSync(tmp, out);
+  return out;
 }
 
 /**
- * E3: after a build only what the current build stands on stays in its folder: the current baked frames, picture, final,
- * recognised speech and their manifests, the lost-frame list, every gate report (small, one per judged final), the log,
- * the reference and the releases. Older stage outputs, temporary and failed files, capture leftovers and the finish work
- * folder go. Returns the bytes freed.
+ * E3: after a build only what the current build stands on stays in its folder: the current picture, final, recognised
+ * speech and their manifests, every gate report (small, one per judged final), the logs, the reference, the drafts and the
+ * releases. Older stage outputs, temporary and failed files and the finish work folder go. Returns the bytes freed.
  */
 export function pruneBuild(dir: string, keep: string[]): number {
   const keepSet = new Set(keep.flatMap((f) => [path.basename(f), `${path.basename(f)}.manifest.json`]));
@@ -112,7 +283,7 @@ export function pruneBuild(dir: string, keep: string[]): number {
       if (e.name === 'finish-work') { freed += dirSize(p); fs.rmSync(p, { recursive: true }); }
       continue;
     }
-    if (keepSet.has(e.name) || /^gates-.*\.json$/.test(e.name) || e.name === 'build-log.json' || e.name.endsWith('.log')) continue;
+    if (keepSet.has(e.name) || /^gates-.*\.json$/.test(e.name) || /^build-log.*\.json$/.test(e.name) || e.name.endsWith('.log')) continue;
     if (/^(baked|picture|final|asr|driver|repair)-/.test(e.name) || /\.(tmp|failed)-\d+/.test(e.name) || /\.(short|bad)-\d+\.mp4$/.test(e.name)) {
       freed += fs.statSync(p).size; fs.rmSync(p);
     }
@@ -121,213 +292,31 @@ export function pruneBuild(dir: string, keep: string[]): number {
 }
 const dirSize = (d: string): number => fs.readdirSync(d, { withFileTypes: true }).reduce((n, e) => n + (e.isDirectory() ? dirSize(path.join(d, e.name)) : fs.statSync(path.join(d, e.name)).size), 0);
 
-function nextVersion(dir: string, stem: string): number {
-  if (!fs.existsSync(dir)) return 1;
-  let n = 0;
-  for (const f of fs.readdirSync(dir)) { const m = new RegExp(`^${stem}-v(\\d+)\\.mp4$`).exec(f); if (m) n = Math.max(n, Number(m[1])); }
-  return n + 1;
-}
-
-/** the hash of every file under the given folders (sources and data the stage depends on) */
-function treeSha(dirs: string[]): string {
-  const files: string[] = [];
-  const walk = (d: string) => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, f.name); if (f.isDirectory()) { if (f.name !== 'node_modules' && f.name !== '__pycache__') walk(p); } else files.push(p); } };
-  for (const d of dirs) if (fs.existsSync(d)) walk(d);
-  return sha(files.sort().map((f) => `${path.relative(REPO, f)}:${fileSha(f)}`).join('\n'));
-}
-const shaIf = (p?: string | null) => (p && fs.existsSync(p) ? fileSha(p) : 'none');
-
-export interface BuildOptions { backend?: 'studio'; studioState?: string; skipPicture?: boolean; draft?: boolean }
-
-export async function build(id: string, o: BuildOptions = {}): Promise<BuildResult> {
-  const cfg = loadConfig();
-  // a script (production/<scripts>/<slug>/script.json) builds from its autoplan into <slug>/engine/build; a SHOTS plan
-  // (production/<episode>/shots/<plan>.json) into <episode>/engine/<plan>
-  const sid = parseScriptId(id);
-  const isScript = !id.endsWith('.json') && fs.existsSync(path.join(cfg.projectRoot, cfg.productionDir, sid.base, 'script.json'));
-  const L: Loaded = isScript ? loadScriptEpisode(id, cfg) : loadEpisode(id, cfg);
-  // 0. the solve stage: the solved version of the inputs, read back or made within the budget
-  const tSolve = Date.now();
-  const sv = await solveEpisode(L.ctx, L.rules.frame as unknown as FrameRules, L.solveDir);
-  Object.assign(L, { solved: sv, staging: sv.staging, cameras: sv.cameras, heroes: sv.heroes, anchors: sv.anchors });
-  const ep = L.ctx.episode;
-  const [epName, planName] = isScript ? [sid.base, path.basename(sid.base)] : id.endsWith('.json') ? [path.basename(path.dirname(path.dirname(L.planPath))), path.basename(L.planPath, '.json')] : id.split('/');
-  const dir = isScript ? path.join(cfg.projectRoot, cfg.productionDir, sid.base, 'engine', `build${sid.suffix}`) : path.join(cfg.projectRoot, cfg.productionDir, epName, 'engine', planName);
-  fs.mkdirSync(path.join(dir, 'release'), { recursive: true });
-  const log: BuildLog[] = [{ stage: 'solve', key: sv.key.slice(0, 12), cached: sv.cached, seconds: (Date.now() - tSolve) / 1000, out: path.relative(cfg.projectRoot, sv.file) }];
-  const writeLog = (extra: Record<string, unknown>) => fs.writeFileSync(path.join(dir, 'build-log.json'), JSON.stringify({ id, at: new Date().toISOString(), ...extra, log }, null, 1));
-  const timed = (name: string, key: string, out: string, make: (tmp: string) => Record<string, unknown>) => {
-    const t0 = Date.now();
-    let r: ReturnType<typeof runStage>;
-    try { r = runStage(name, key, out, make); } catch (e) {
-      // the log of a failed build says which stage stopped it and why (a crash left the log of the build before)
-      const error = String((e as Error).message ?? e).slice(0, 2000);
-      log.push({ stage: name, key: key.slice(0, 12), cached: false, seconds: (Date.now() - t0) / 1000, out: path.relative(cfg.projectRoot, out), error });
-      writeLog({ release: null, reason: `${name}: ${error}` });
-      throw e;
-    }
-    log.push({ stage: name, key: key.slice(0, 12), cached: r.cached, seconds: (Date.now() - t0) / 1000, out: path.relative(cfg.projectRoot, out) });
-    return r.manifest;
-  };
-  const root = cfg.projectRoot;
-  // 1. baked frames. The key (audit K2) covers the episode and its solved shots, the rules, poses, rigs, warehouse props,
-  //    the world the solvers read, the face tables, and the source of every package the frames come from
-  const libSha = sha(['library/cast/emotions.json', 'library/cast/characters.json', 'orchestration/sancho-engine/tools/warehouse/faces-extra.json', 'library/warehouse/catalog.json']
-    .map((f) => shaIf(path.join(root, f))).join(''));
-  const engineSha = treeSha(['packages/schema/src', 'packages/core/src', 'packages/gates/src', 'packages/pipeline/src', 'packages/backends/studio/src', 'packages/backends/studio/data'].map((d) => path.join(REPO, d)));
-  const kBake = sha(JSON.stringify({ ep, shots: L.ctx.resolved.shots, rules: L.rules, poses: L.ctx.poses, rigs: L.ctx.rigs, whProps: L.ctx.whProps, frame: L.ctx.frame, v: TOOL_VERSION }) + libSha + engineSha);
-  const baked = path.join(dir, `baked-${kBake.slice(0, 12)}.json`);
-  const bakedM = timed('bake', kBake, baked, (tmp) => {
-    const b = bake(L.ctx);
-    const grade = ep.grade !== undefined ? ep.grade : (ep.light && !ep.warehouse ? { tint: [255, 244, 228], saturation: 0.08, contrast: -0.06, brightness: 0.03, bloom: [0.3, 24, 0.95], fill: [150, 146, 150] } : null);
-    const header: BakedHeader = { fps: ep.fps, frames: b.n, duration: b.n / ep.fps, actors: Object.keys(ep.cast), faces: loadFaces(L.root, ep.cast, b.usedFaces),
-      warehouse: !!ep.warehouse, whLight: ep.whLight ?? 'warm-gneef', light: ep.light ?? null, hide: ep.hide, grade: grade ?? null,
-      tags: Object.fromEntries(Object.entries(ep.cast).filter(([, c]) => c.tag).map(([n, c]) => [n, c.tag as string])) };
-    fs.writeFileSync(tmp, JSON.stringify({ header, frames: b.frames }));
-    if (b.frames.length !== b.n) throw new Error(`bake: ${b.frames.length} frames of ${b.n}`);
-    return { frames: b.n };
-  });
-  const want = bakedM.checks.frames as number;
-  // 2. picture in Studio, recorded by studio-rec through the heavy queue. The key is the content of the baked frames (not
-  //    the key of the bake: an engine change that leaves every frame the same keeps the recording) with the player, the
-  //    push and record tools and the place the Studio instance has open
-  const state = o.studioState ?? path.join(process.env.HOME ?? '', '.cache/studio-app/state.json');
-  const env = { STUDIO_REC_STATE: state };
-  const push = path.join(REPO, 'packages/backends/studio/tools/push_bake.py');
-  const studioRec = path.join(root, 'orchestration/sancho-engine/tools/studio-rec/studio_rec.py');
-  const place = fs.existsSync(state) ? (JSON.parse(fs.readFileSync(state, 'utf8')).place as string | undefined) : undefined;
-  const kPic = sha(bakedM.sha256 + fileSha(path.join(REPO, 'packages/backends/studio/src/player.luau')) + fileSha(push) + treeSha([path.dirname(studioRec)]) + shaIf(place));
-  const picture = path.join(dir, `picture-${kPic.slice(0, 12)}.mp4`);
-  const gapsFile = picture.replace(/\.mp4$/, '.gaps.json');
-  if (!o.skipPicture) {
-    let pushed = false;
-    const ensurePushed = () => {
-      if (pushed) return;
-      run(['python3', push, 'setup', L.planPath], { env });
-      run(['python3', push, 'push', baked, path.join(dir, `driver-${kPic.slice(0, 12)}.luau`)], { env });
-      pushed = true;
-    };
-    timed('picture', kPic, picture, (tmp) => {
-      // recorded in parts of whole shots (about 25 s): a capture takes 36 MB a second and a long one was stopped by the
-      // system (B2), each part is its own stage (a restart goes on from the first part not recorded, E2), the disk is
-      // checked before each part and its capture is removed once encoded (E3); the parts are joined without re-encoding
-      const parts = pictureParts(L.ctx.resolved.shots, ep.fps, want);
-      const files: string[] = [];
-      const lost: number[] = [];
-      parts.forEach(([a, b], i) => {
-        const part = picture.replace(/\.mp4$/, `.part${String(i + 1).padStart(2, '0')}.mp4`);
-        const m = timed(`part ${i + 1}/${parts.length}`, sha(`${kPic}:${a}:${b}`), part, (ptmp) => {
-          diskReserve((b - a + 1) / ep.fps);
-          ensurePushed();
-          const map = Array.from({ length: b - a + 1 }, (_, k) => a + k);
-          const drv = part.replace(/\.mp4$/, '.luau');
-          fs.writeFileSync(drv, repairDriver(map, ep.fps));
-          let missed = recordFrames(studioRec, drv, ptmp, map.length, env);
-          if (missed.length) { // one more take of the whole part before the shots are repaired one by one
-            fs.rmSync(ptmp);
-            missed = recordFrames(studioRec, drv, ptmp, map.length, env);
-          }
-          return { frames: countFrames(ptmp), from: a, to: b, lost: missed.map((k) => a + k) };
-        });
-        files.push(part);
-        lost.push(...((m.checks.lost as number[]) ?? []));
-      });
-      const list = `${tmp}.parts.txt`;
-      fs.writeFileSync(list, files.map((f) => `file '${f.replace(/'/g, "'\\''")}'`).join('\n') + '\n');
-      run(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', tmp]);
-      fs.rmSync(list);
-      const got = countFrames(tmp);
-      if (got !== want) throw new Error(`picture: the joined parts have ${got} frames of ${want}`);
-      if (lost.length) fs.writeFileSync(gapsFile, JSON.stringify({ lost }));
-      else if (fs.existsSync(gapsFile)) fs.rmSync(gapsFile);
-      return { frames: got, lost, parts: parts.length };
-    });
-    // the parts are not needed once the whole picture is checked and in place
-    for (const f of fs.readdirSync(dir)) if (/^picture-.*\.part\d+\.(mp4|luau|mp4\.manifest\.json)$/.test(f) && f.startsWith(path.basename(picture, '.mp4'))) fs.rmSync(path.join(dir, f));
-    // 6.1: frames the capture lost are recorded again, only their shots, and spliced in; a picture with lost frames never
-    // reaches a release (each lost frame repeats the one before it until then)
-    for (let attempt = 1; attempt <= 2 && fs.existsSync(gapsFile); attempt++) {
-      const lost = JSON.parse(fs.readFileSync(gapsFile, 'utf8')).lost as number[];
-      const t0 = Date.now();
-      ensurePushed(); // the picture may come from an earlier run: Studio needs the actors and the baked frames again
-      const left = repairPicture(dir, picture, lost, L, { studioRec, env, attempt });
-      if (left.length) fs.writeFileSync(gapsFile, JSON.stringify({ lost: left }));
-      else fs.rmSync(gapsFile);
-      writeManifest('picture', kPic, picture, { frames: countFrames(picture), lost: left, repaired: attempt });
-      log.push({ stage: `repair ${attempt}`, key: `${lost.length} -> ${left.length}`, cached: false, seconds: (Date.now() - t0) / 1000, out: path.relative(root, picture) });
-    }
-  }
-  if (!stageDone(picture, kPic)) { writeLog({ release: null, reason: 'нет записи' }); return { dir, release: null, log }; }
-  // 3. finish with the existing tools: captions, mix, flash on location changes, LUT. The key adds the content of every
-  //    sound and look input and the finish tools themselves
-  const base = path.dirname(L.planPath);
-  const relp = (p?: string) => (p ? path.resolve(base, p) : null);
-  const FIN = path.join(root, 'orchestration/sancho-engine/tools/finish');
-  const music = relp(ep.audio.music) ?? path.join(root, 'library/audio/sources/music/numbers-temporex-loop18.wav'); // master.py's default
-  const kFin = sha(kPic + fileSha(picture) + JSON.stringify({ audio: ep.audio, start: ep.start, end: ep.end, accent: ep.accent, lut: ep.lut, flashes: L.ctx.resolved.shots.filter((x) => x._flash).map((x) => x.t0) })
-    + [relp(ep.audio.voice), relp(ep.audio.voiceMap), relp(ep.audio.sfxCues), music, relp(ep.lut)].map(shaIf).join('') + treeSha([path.join(FIN, 'captions'), path.join(FIN, 'audio'), path.join(FIN, 'color')]) + shaIf(path.join(FIN, 'finish.py')) + shaIf(path.join(FIN, 'lib.py')));
-  const finalOut = path.join(dir, `final-${kFin.slice(0, 12)}.mp4`);
-  timed('finish', kFin, finalOut, (tmp) => {
-    finish(L, picture, tmp, dir);
-    const info = probeMedia(tmp);
-    const bad = finalFindings(info, { frames: want, fps: ep.fps }, null);
-    if (bad.length) throw new Error(`finish: ${bad.map((f) => `${f.requirement} ${f.text}`).join('; ')}`);
-    return { frames: info.frames, videoS: info.videoS, audioS: info.audioS };
-  });
-  // 4. gates (audit K1): the plan on SceneState, the script stage, the finished file (frames, sound, loudness) and the
-  //    captions against the speech a recogniser hears in it. The report carries the hash of the file it judged (E13)
-  const finalSha = fileSha(finalOut);
-  const asrOut = path.join(dir, `asr-${finalSha.slice(0, 12)}.json`);
-  timed('asr', sha(finalSha + 'small'), asrOut, (tmp) => {
-    run([path.join(root, 'work/pause-asr-venv/bin/python'), path.join(REPO, 'packages/gates/tools/asr_words.py'), finalOut, tmp], { heavy: true });
-    return { words: (JSON.parse(fs.readFileSync(tmp, 'utf8')).words as unknown[]).length };
-  });
-  const report = gateReport(L, isScript, finalOut, asrOut, want);
-  const reportOut = path.join(dir, `gates-${finalSha.slice(0, 12)}.json`);
-  const rtmp = `${reportOut}.tmp-${process.pid}`;
-  fs.writeFileSync(rtmp, JSON.stringify({ final: path.basename(finalOut), sha256: finalSha, ...report }, null, 1));
-  fs.renameSync(rtmp, reportOut);
-  log.push({ stage: 'gates', key: finalSha.slice(0, 12), cached: false, seconds: report.seconds, out: path.relative(root, reportOut) });
-  const lost = fs.existsSync(gapsFile) ? (JSON.parse(fs.readFileSync(gapsFile, 'utf8')).lost as number[]) : [];
-  // 5. a release only for a full set of frames that passed every gate, never for a draft; versions are never overwritten
-  const freed = pruneBuild(dir, [baked, picture, finalOut, asrOut, reportOut, gapsFile, path.join(dir, `driver-${kPic.slice(0, 12)}.luau`)]);
-  if (freed) log.push({ stage: 'prune', key: `${(freed / 1e6).toFixed(0)} MB`, cached: false, seconds: 0, out: path.relative(root, dir) });
-  const why = releaseBlocked({ draft: !!o.draft, lost, pass: report.pass, counts: report.counts });
-  if (why) { writeLog({ release: null, draft: path.relative(root, finalOut), reason: why, gates: path.relative(root, reportOut), lost }); return { dir, release: null, log, draft: finalOut, lost, gates: report }; }
-  const rel = path.join(dir, 'release');
-  const same = fs.readdirSync(rel).find((f) => f.endsWith('.mp4') && fileSha(path.join(rel, f)) === finalSha);
-  const release = same ? path.join(rel, same) : path.join(rel, `${planName}-v${nextVersion(rel, planName)}.mp4`);
-  if (!same) {
-    const tmp = tempPath(release);
-    fs.copyFileSync(finalOut, tmp);
-    if (fileSha(tmp) !== finalSha) throw new Error('release: the copy differs from the final');
-    fs.renameSync(tmp, release);
-  }
-  writeLog({ release: path.relative(root, release), sha256: finalSha, gates: path.relative(root, reportOut) });
-  return { dir, release, log, gates: report };
-}
-
 /** why a finished build may not become a release (null: it may): a draft, lost frames, a failed gate (audit K1, 6.1) */
-export function releaseBlocked(r: { draft: boolean; lost: number[]; pass: boolean; counts: Record<string, number> }): string | null {
+export function releaseBlocked(r: { draft: boolean; lost: number[]; pass: boolean; counts: Record<string, number>; needsWord?: string[] }): string | null {
   if (r.draft) return 'черновик';
   if (r.lost.length) return `потеряно кадров ${r.lost.length}`;
   if (!r.pass) return `ворота не пройдены: ${Object.entries(r.counts).map(([k, v]) => `${k} ${v}`).join(', ')}`;
+  // a departure from the channel rule waits for Nikita's word written in the episode document (voice: 0.38 of granny-loud)
+  if (r.needsWord?.length) return `нужно слово Никиты: ${r.needsWord.join('; ')}`;
   return null;
 }
 
 export interface BuildGateReport { pass: boolean; counts: Record<string, number>; findings: GateFinding[]; wer: number; loudness: { lufs: number; tp: number }; media: MediaInfo; seconds: number }
 
-/** every gate of a finished build, with requirement numbers */
-export function gateReport(L: Loaded, isScript: boolean, finalOut: string, asrFile: string, frames: number): BuildGateReport {
+/** every gate of a finished build, with requirement numbers; a range is judged on its own shots and words */
+export function gateReport(L: Loaded, isScript: boolean, finalOut: string, asrFile: string, r: FrameRange): BuildGateReport {
   const t0 = Date.now();
-  const ep = L.ctx.episode;
+  const ep = L.ctx.episode, shots = L.ctx.resolved.shots;
   const plan = runGates(L);
-  const findings: GateFinding[] = [...plan.findings];
+  const inRange = (f: GateFinding) => !r.shots || !f.shot || !shots[f.shot - 1] || ((shots[f.shot - 1].n as number) >= r.shots[0] && (shots[f.shot - 1].n as number) <= r.shots[1]);
+  const findings: GateFinding[] = plan.findings.filter(inRange);
   if (isScript) findings.push(...scriptStageGates(L as ScriptLoaded).findings);
   const media = probeMedia(finalOut);
   const loud = loudness(finalOut);
-  findings.push(...finalFindings(media, { frames, fps: ep.fps }, loud));
-  const captions = ep.words.filter((w) => w.start >= ep.start - 1e-6 && w.start < ep.end).map((w) => ({ ...w, start: w.start - ep.start, end: w.end - ep.start }));
+  findings.push(...finalFindings(media, { frames: r.to - r.from, fps: r.fps }, loud));
+  const c0 = ep.start + r.from / r.fps, c1 = ep.start + r.to / r.fps;
+  const captions = ep.words.filter((w) => w.start >= c0 - 1e-6 && w.start < c1).map((w) => ({ ...w, start: w.start - c0, end: Math.min(w.end, c1) - c0 }));
   const cg = captionGates(captions, JSON.parse(fs.readFileSync(asrFile, 'utf8')).words);
   findings.push(...cg.findings);
   const counts: Record<string, number> = {};
@@ -335,48 +324,16 @@ export function gateReport(L: Loaded, isScript: boolean, finalOut: string, asrFi
   return { pass: !findings.some((f) => f.severity === 'error'), counts, findings, wer: +cg.wer.toFixed(4), loudness: loud, media, seconds: (Date.now() - t0) / 1000 };
 }
 
-/** finish a picture that exists (a re-encoded capture, a picture from another backend) into a draft final, never a release */
-export function finishDraft(id: string, picture: string, name: string): string {
-  const cfg = loadConfig();
-  const L = loadEpisode(id, cfg);
-  const [epName, planName] = id.split('/');
-  const dir = path.join(cfg.projectRoot, cfg.productionDir, epName, 'engine', planName);
-  const out = path.join(dir, `${name}.mp4`);
+/** finish a picture that exists (another backend's, a reference) into a draft of the whole clip: never a release */
+export async function finishPicture(id: string, picture: string, name: string): Promise<string> {
+  const B = await openBuild(id);
+  const r = frameRange(B.L);
+  const out = path.join(B.dir, 'drafts', `${name}.mp4`);
   if (fs.existsSync(out)) throw new Error(`${out} уже есть: версии не затираются`);
-  finish(L, path.resolve(picture), out, dir);
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  const inp = finishInput(B.L, r, path.resolve(picture), B.root, { draft: true });
+  const tmp = tempPath(out);
+  finish({ ...inp, out: tmp, work: path.join(B.dir, 'finish-work') });
+  fs.renameSync(tmp, out);
   return out;
-}
-
-function finish(L: Loaded, picture: string, out: string, dir: string) {
-  const root = L.root;
-  const ep = L.ctx.episode;
-  const PY = path.join(root, 'orchestration/sancho-engine/tools/refkit/.venv/bin/python');
-  const FIN = path.join(root, 'orchestration/sancho-engine/tools/finish');
-  const base = path.dirname(L.planPath);
-  const rel = (p?: string) => (p ? path.resolve(base, p) : undefined);
-  // the length in whole frames, as the bake counts them: the voice's own length (116.725 s) cut the picture one frame
-  // short of the 3502 the plan has (6.1)
-  const frames = Math.round((Math.round((ep.end - ep.start) * 1e4) / 1e4) * ep.fps);
-  const start = ep.start, end = ep.end, dur = +(frames / ep.fps).toFixed(6);
-  const work = path.join(dir, 'finish-work');
-  fs.mkdirSync(work, { recursive: true });
-  const cap = [PY, path.join(FIN, 'captions/make_captions.py'), '--words', rel(ep.audio.voiceMap) as string, '--out', path.join(work, 'captions'), '--start', String(start), '--end', String(end)];
-  if (ep.accent) cap.push('--accent', ep.accent);
-  run(cap);
-  const mix = path.join(work, 'mix.wav');
-  const au = [PY, path.join(FIN, 'audio/master.py'), '--voice', rel(ep.audio.voice) as string, '--out', mix, '--start', String(start), '--dur', String(dur), '--report', path.join(work, 'mix.json')];
-  if (ep.audio.sfxCues) au.push('--sfx-cues', rel(ep.audio.sfxCues) as string);
-  if (ep.audio.music) au.push('--music', rel(ep.audio.music) as string);
-  run(au);
-  // one white frame on a location change, like the old engine
-  const flashes = L.ctx.resolved.shots.filter((s) => s._flash).map((s) => s.t0);
-  let src = picture;
-  if (flashes.length) {
-    const boxes = flashes.map((t0) => `drawbox=x=0:y=0:w=iw:h=ih:color=white@0.85:t=fill:enable='between(t,${t0.toFixed(3)},${(t0 + 1 / ep.fps - 0.001).toFixed(3)})'`);
-    src = path.join(work, 'picture-flash.mp4');
-    run(['ffmpeg', '-loglevel', 'error', '-y', '-i', picture, '-vf', boxes.join(','), '-c:v', 'libx264', '-crf', '12', '-preset', 'fast', '-pix_fmt', 'yuv420p', '-an', src], { heavy: true });
-  }
-  const fin = [PY, path.join(FIN, 'finish.py'), src, '--out', out, '--captions', path.join(work, 'captions'), '--audio', mix, '--dur', String(dur)];
-  if (ep.lut) fin.push('--lut', rel(ep.lut) as string);
-  run(fin, { heavy: true });
 }

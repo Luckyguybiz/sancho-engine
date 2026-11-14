@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Word } from '@sancho/schema';
+import { isPackaged, workspaceDir } from '@sancho/platform';
 import { importShots, resolveEpisode, wordsFromVoiceMap, type Rules, type ShotsJson, type PoseLibrary, type RigMetrics, type EvalContext, type VoiceMap, type WarehouseProp } from '@sancho/core';
 
 import type { StagingMove } from './staging.ts';
@@ -17,6 +18,9 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
 export interface Config { projectRoot: string; productionDir: string; libraryDir: string; referenceVideo: string; appPort: number; studio?: { url: string; tokenFile: string } }
 
 export function loadConfig(): Config {
+  // the installed program has no config file: its episodes live in the working folder the user chose (<workspace>/episodes,
+  // the same layout as production/), the library comes through SANCHO_LIBRARY
+  if (isPackaged()) return { projectRoot: workspaceDir(), productionDir: 'episodes', libraryDir: process.env.SANCHO_LIBRARY ?? '', referenceVideo: '', appPort: 0 };
   for (const f of ['config.local.json', 'config.json', 'config.example.json']) {
     const p = path.join(REPO, f);
     if (fs.existsSync(p)) return JSON.parse(fs.readFileSync(p, 'utf8'));

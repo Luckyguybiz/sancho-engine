@@ -4,6 +4,18 @@
   "private": true,
   "type": "module",
   "description": "Stages, content-hash cache, job queue, machine resources; loads episodes from the production folder",
-  "exports": { ".": "./src/index.ts", "./*": "./src/*.ts" },
-  "dependencies": { "@sancho/schema": "0.1.0", "@sancho/core": "0.1.0", "@sancho/backend-studio": "0.1.0", "@sancho/gates": "0.1.0" }
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@sancho/schema": "0.1.0",
+    "@sancho/core": "0.1.0",
+    "@sancho/backend-studio": "0.1.0",
+    "@sancho/gates": "0.1.0",
+    "@sancho/media": "0.1.0",
+    "@sancho/platform": "0.1.0",
+    "@sancho/assets": "0.1.0",
+    "@sancho/backend-own": "0.1.0"
+  }
 }

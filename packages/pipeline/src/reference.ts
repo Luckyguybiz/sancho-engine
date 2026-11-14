@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { codeVersion, systemTool } from '@sancho/platform';
 import { fileURLToPath } from 'node:url';
 import { evaluate } from '@sancho/core';
 import type { Loaded } from './load.ts';
@@ -15,8 +15,9 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
 export function exportReference(L: Loaded, outDir: string, picture?: string): { states: number; dir: string } {
   fs.mkdirSync(outDir, { recursive: true });
   const ctx = L.ctx;
-  const commit = execFileSync('git', ['-C', REPO, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-  const dirty = execFileSync('git', ['-C', REPO, 'status', '--porcelain', 'packages/core', 'packages/pipeline', 'packages/gates'], { encoding: 'utf8' }).trim() !== '';
+  // the code version through platform (the build stamp of the installed program, Git in a source tree)
+  const commit = codeVersion(REPO).commit ?? 'неизвестен';
+  const dirty = (systemTool('git', ['-C', REPO, 'status', '--porcelain', 'packages/core', 'packages/pipeline', 'packages/gates']) ?? '').trim() !== '';
   const data = Object.fromEntries(['rigs-hub-v003.json', 'props-hub-v003.json', 'zones-hub-v003.json', 'world-hub-v003.json.gz']
     .map((f) => [f, crypto.createHash('sha256').update(fs.readFileSync(path.join(REPO, 'packages/backends/studio/data', f))).digest('hex')]));
   const states = ctx.resolved.shots.flatMap((s, i) => [s.t0 + 1 / ctx.episode.fps, (s.t0 + s.t1) / 2, s.t1 - 1 / ctx.episode.fps]

@@ -1,11 +1,12 @@
-// DEFECTS E3, B2: a recording goes in parts of whole shots and refuses to start when the disk would fall under 8 GB;
-// a build folder keeps only what the current build stands on.
+// DEFECTS E3, B2: a Studio recording (the reference picture) goes in parts of whole shots and refuses to start when the
+// disk would fall under 8 GB; a build folder keeps only what the current build stands on.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pictureParts, diskReserve, pruneBuild } from '../../packages/pipeline/src/build.ts';
+import { pruneBuild } from '../../packages/pipeline/src/build.ts';
+import { pictureParts, diskReserve } from '../../packages/pipeline/tools/studio-picture.ts';
 
 test('parts are whole shots of about 25 s and cover every frame once', () => {
   const shots = Array.from({ length: 60 }, (_, i) => ({ t0: i * 2, t1: (i + 1) * 2 })); // 120 s

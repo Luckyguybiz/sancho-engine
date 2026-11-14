@@ -4,18 +4,19 @@
 //   sancho plan ID                       resolved shots of a plan (rules and times by the TypeScript core)
 //   sancho state ID T                    SceneState of one frame as JSON
 //   sancho bake ID OUT.json              every frame baked for the Studio backend (player.luau)
-//   sancho build ID [--no-picture] [--draft]  plan, bake, picture in Studio, finish; a new release version only when it
-//                                        changed and every frame is there (--draft: never a release)
-//   sancho finish ID PICTURE NAME        finish a picture that exists into engine/<plan>/NAME.mp4 (a draft, not a release)
+//   sancho build ID [--shots 1-12] [--draft] [--quality draft|final] [--workers N] [--fps 60]
+//                                        the video on own code: solve, own render (a cached segment per shot), finish,
+//                                        gates, release; some shots or --draft make a draft (drafts/), never a release
+//   sancho finish ID PICTURE NAME        finish a picture that exists (a reference) into drafts/NAME.mp4, never a release
 //   sancho script ID [--json]            script.json -> Episode (autoplan), script and voice-text gates, then the plan gates
 //   sancho reference ID OUT_DIR          the episode with its solved shots and SceneStates per shot, for another backend
-//   sancho doctor [--no-cache]           environment, versions, library, free resources, Studio, cache against manifests
+//   sancho doctor [--no-cache]           environment, bundled programs, library, free resources, keys, cache against manifests
 //   sancho gates ID [--json]             every gate computed from the plan and SceneState, with requirement numbers
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluate, shotLabel } from '@sancho/core';
-import { loadEpisode, loadFaces, build, runGates, finishDraft, loadScriptEpisode, scriptStageGates, exportReference, loadConfig, doctor, solveEpisode, unitsPerShot, SOLVE_BUDGET, parseScriptId, initVariantPlan, type Loaded } from '@sancho/pipeline';
+import { loadEpisode, loadFaces, build, runGates, finishPicture, loadScriptEpisode, scriptStageGates, exportReference, loadConfig, doctor, solveEpisode, unitsPerShot, SOLVE_BUDGET, parseScriptId, initVariantPlan, type Loaded } from '@sancho/pipeline';
 import type { FrameRules } from '@sancho/gates';
 import type { GateFinding } from '@sancho/schema';
 import { bake, type BakedHeader } from '@sancho/backend-studio';
@@ -91,10 +92,29 @@ async function main() {
     for (const u of v.unsolved) console.log(u.findings < 0 ? `  план ${u.shot}: время ролика вышло, план не решался` : `  план ${u.shot}: находок ${u.findings}, проб ${u.units ?? '?'}, ${fmt(u.ms / 1000, 2)} с${u.timedOut ? ', бюджет вышел' : ''}`);
     process.exitCode = 0;
   } else if (cmd === 'build') {
-    const r = await build(a[0], { skipPicture: a.includes('--no-picture'), draft: a.includes('--draft') });
-    for (const l of r.log) console.log(`${l.stage.padEnd(8)} ${l.cached ? 'из кэша' : fmt(l.seconds, 1) + ' с'}  ${l.out}`);
+    if (a.includes('--backend') && a[a.indexOf('--backend') + 1] !== 'own') {
+      console.log('выпуск ролика только своим рендером; картинка Studio как эталон: node packages/pipeline/tools/studio-picture.ts ID');
+      process.exit(2);
+    }
+    const opt = (n: string) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : undefined; };
+    const range = opt('--shots');
+    const m = range ? /^(\d+)(?:-(\d+))?$/.exec(range) : null;
+    if (range && !m) { console.log(`--shots ${range}: нужно «1-12» или «7»`); process.exit(2); }
+    const q = opt('--quality');
+    if (q && q !== 'draft' && q !== 'final') { console.log(`--quality ${q}: draft или final`); process.exit(2); }
+    let last = 0;
+    const r = await build(a[0], {
+      shots: m ? [Number(m[1]), Number(m[2] ?? m[1])] : undefined, draft: a.includes('--draft'), quality: q as 'draft' | 'final' | undefined,
+      workers: opt('--workers') ? Number(opt('--workers')) : undefined, fps: opt('--fps') ? Number(opt('--fps')) : undefined,
+      onStage: (e) => {
+        if (e.status === 'progress' && e.done !== undefined && e.total) { if (e.done - last >= 120 || e.done === e.total) { last = e.done; process.stderr.write(`\rкартинка ${e.done}/${e.total} кадров${e.done === e.total ? '\n' : ''}`); } }
+        else if (e.status === 'start') process.stderr.write(`${e.stage}...\n`);
+        else if (e.status === 'error') process.stderr.write(`${e.stage}: ${e.error}\n`);
+      },
+    });
+    for (const l of r.log) console.log(`${l.stage.padEnd(8)} ${l.cached ? 'из кэша' : fmt(l.seconds, 1) + ' с'}  ${l.out}${l.note ? `  (${l.note})` : ''}`);
     if (r.gates) console.log(r.gates.pass ? 'ворота пройдены' : `ворота не пройдены: ${Object.entries(r.gates.counts).map(([k, v]) => `${k}: ${v}`).join(', ')}`, `· титры против речи ${fmt(r.gates.wer * 100, 1)}% · ${r.gates.loudness.lufs} LUFS, пик ${r.gates.loudness.tp} dBTP`);
-    console.log(r.release ? `версия: ${r.release}` : r.draft ? `черновик: ${r.draft}; в выпуск не идёт${r.lost?.length ? `, потеряно кадров ${r.lost.length} (${r.lost.join(', ')}), они закрыты повтором` : ''}` : 'финала нет: нет записи');
+    console.log(r.release ? `версия: ${r.release}` : `черновик: ${r.draft}; в выпуск не идёт${r.range.shots ? ` (планы ${r.range.shots[0]}-${r.range.shots[1]})` : ''}`);
   } else if (cmd === 'doctor') {
     const rows = doctor({ cache: !a.includes('--no-cache') });
     const mark = { ok: '✓', warn: '·', fail: '×' } as const;
@@ -108,7 +128,7 @@ async function main() {
     const r = exportReference(L, a[1], a[2]);
     console.log(`${r.states} состояний -> ${r.dir}`);
   } else if (cmd === 'finish') {
-    console.log(finishDraft(a[0], a[1], a[2]));
+    console.log(await finishPicture(a[0], a[1], a[2]));
   } else if (cmd === 'script') {
     const S = loadScriptEpisode(a[0]);
     await solveStage(S, { quiet: a.includes('--json') });
@@ -145,7 +165,7 @@ async function main() {
   } else if (cmd === 'stills') {
     await stills();
   } else {
-    console.log('sancho plan ID | state ID T | bake ID OUT.json | plan-init ID:director [--force] | solve ID [--force] | build ID [--no-picture] | gates ID [--json] | stills ID [--out DIR] [--shots 2,18] [--preview]');
+    console.log('sancho plan ID | state ID T | bake ID OUT.json | plan-init ID:director [--force] | solve ID [--force] | build ID [--shots 1-12] [--draft] | gates ID [--json] | stills ID [--out DIR] [--shots 2,18] [--preview]');
     process.exitCode = 2;
   }
 }

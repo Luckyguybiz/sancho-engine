@@ -11,17 +11,8 @@ const ROOT = path.resolve(import.meta.dirname, '../..');
 
 // file -> what it still does, and who moves it to platform
 const KNOWN: Record<string, string> = {
-  'packages/pipeline/src/build.ts: процессы': 'app (pipeline): python3 и run-heavy, ffmpeg и ffprobe, df',
-  'packages/pipeline/src/build.ts: путь одной машины': 'app (pipeline): /Users/lucky/Documents/Workspace/bin/workspace.py',
-  'packages/pipeline/src/build.ts: домашняя папка': 'app (pipeline): HOME для состояния Studio',
-  'packages/pipeline/src/doctor.ts: процессы': 'app (pipeline): ffmpeg, python3, security, kill',
-  'packages/pipeline/src/doctor.ts: путь одной машины': 'app (pipeline): workspace.py',
-  'packages/pipeline/src/doctor.ts: домашняя папка': 'app (pipeline): HOME для состояния Studio',
-  'packages/pipeline/src/media.ts: процессы': 'app (pipeline): ffprobe, ffmpeg loudnorm',
-  'packages/pipeline/src/build.ts: системная программа по имени': 'app (pipeline): runProgram из platform',
-  'packages/pipeline/src/doctor.ts: системная программа по имени': 'app (pipeline): locate из platform',
-  'packages/pipeline/src/media.ts: системная программа по имени': 'app (pipeline): runProgram из platform',
-  'packages/pipeline/src/reference.ts: процессы': 'app (pipeline): git',
+  // empty since `sancho build` makes the video on own code (14 Nov): the Studio picture is a factory tool
+  // (packages/pipeline/tools/studio-picture.ts), outside the shipped code
 };
 
 const RULES: [string, RegExp][] = [

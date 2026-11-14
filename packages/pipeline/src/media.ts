@@ -1,31 +1,22 @@
 // Checks of a finished file that need no Studio (the second contour inside the build): frames and size (6.1, 8.1), sound
 // as long as the picture (3.7), loudness and true peak (3.5). Each failure is a finding with its requirement number.
-import { execFileSync, spawnSync } from 'node:child_process';
+// The file is read by @sancho/media (the bundled ffprobe and ffmpeg through @sancho/platform), the loudness measured by
+// its own EBU R128 meter: no system program.
+import { mediaTools, probe, decodeAudio, measureLoudness, type MediaTools } from '@sancho/media';
 import type { GateFinding } from '@sancho/schema';
 
 export interface MediaInfo { frames: number; width: number; height: number; fps: number; videoS: number; audioS: number | null }
 
-export function probeMedia(file: string): MediaInfo {
-  const j = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-show_entries', 'stream=codec_type,width,height,r_frame_rate,nb_read_frames,duration', '-of', 'json', file], { encoding: 'utf8' }));
-  const v = j.streams.find((s: { codec_type: string }) => s.codec_type === 'video');
-  const a = j.streams.find((s: { codec_type: string }) => s.codec_type === 'audio');
-  if (!v) throw new Error(`${file}: no video stream`);
-  const [n, d] = String(v.r_frame_rate).split('/').map(Number);
-  return { frames: Number(v.nb_read_frames) || 0, width: v.width, height: v.height, fps: d ? n / d : n, videoS: Number(v.duration) || 0, audioS: a ? Number(a.duration) : null };
+export function probeMedia(file: string, tools: MediaTools = mediaTools()): MediaInfo {
+  const i = probe(tools, file);
+  if (!i.width) throw new Error(`${file}: нет видеопотока`);
+  return { frames: i.frames, width: i.width, height: i.height, fps: i.fps, videoS: i.videoS, audioS: i.audioS };
 }
 
-/** integrated loudness (LUFS) and true peak (dBTP) of the file's sound */
-export function loudness(file: string): { lufs: number; tp: number } {
-  // loudnorm prints its measurement on stderr
-  const r = spawnSync('ffmpeg', ['-hide_banner', '-nostats', '-i', file, '-af', 'loudnorm=print_format=json', '-f', 'null', '-'], { encoding: 'utf8' });
-  if (r.status !== 0) throw new Error(`loudnorm failed on ${file}`);
-  return parseLoudnorm(`${r.stdout}\n${r.stderr}`);
-}
-export function parseLoudnorm(text: string): { lufs: number; tp: number } {
-  const m = /\{[^{}]*"input_i"[^{}]*\}/s.exec(text);
-  if (!m) throw new Error('loudnorm: no measurement');
-  const j = JSON.parse(m[0]);
-  return { lufs: Number(j.input_i), tp: Number(j.input_tp) };
+/** integrated loudness (LUFS) and true peak (dBTP) of the file's sound, by the media meter (the finish masters by it) */
+export function loudness(file: string, tools: MediaTools = mediaTools()): { lufs: number; tp: number } {
+  const m = measureLoudness(decodeAudio(tools, file, { rate: 48000, channels: 2 }));
+  return { lufs: +m.I.toFixed(2), tp: +m.TP.toFixed(2) };
 }
 
 export interface FinalRules { width: number; height: number; lufs: number; lufsTol: number; tpMax: number }
