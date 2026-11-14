@@ -13,6 +13,7 @@ export * from './font.ts';
 export * from './raster.ts';
 export * from './captions.ts';
 export * from './lut.ts';
+export * from './grade.ts';
 export * from './probe.ts';
 export * from './finish.ts';
 export * from './voice.ts';

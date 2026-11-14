@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { MotionTrack, summarize, camJumps, detailContrast, saturation, lookOf, MW, MH, analyzeVideo, SceneTrack, summarizeScene, unzoom } from '../src/refkit.ts';
+import { MotionTrack, summarize, camJumps, detailContrast, saturation, lookOf, MW, MH, analyzeVideo, SceneTrack, summarizeScene, unzoom, acceptChecks } from '../src/refkit.ts';
 import { parseCube, gradeRgb } from '../src/lut.ts';
 import { systemTools } from '../src/tools.ts';
 
@@ -156,4 +156,17 @@ test('the longest still stretch per shot in seconds, the hook pace in the first 
   for (let i = 0; i < 360; i += 15) cuts.push(i);
   assert.equal(summarizeScene(pace, 30, { cuts }).summary.hook_shots_10s, 20);
   assert.deepEqual(Array.from(unzoom(new Uint8Array(MW * MH).fill(7), 1.05)).every((v) => v === 7), true);
+});
+
+test('B5: the corridors of 1.2 on numbers: the probe v19 against Gneef as accept-v8 judged it; a plan before its render is judged on what it has', () => {
+  const gneef = { camera_smooth: 37.09, jumps_per_min: 89.8, motion_mean: 2.14, frozen_share: 0.05, cuts_per_min: 73.4, saturation: 53.7, contrast: 18.5 };
+  const v8 = { camera_smooth: 34.5, jumps_per_min: 65.3, motion_mean: 3.5, frozen_share: 0, cuts_per_min: 73.5, saturation: 53.9, contrast: 20.2 };
+  const r = acceptChecks(gneef, v8, { loudness: -15.1 });
+  assert.equal(r.pass, true);
+  assert.equal(r.checks.length, 8);
+  const v7 = { ...v8, camera_smooth: 20.34, jumps_per_min: 40.8 };
+  assert.deepEqual(acceptChecks(gneef, v7).checks.filter((c) => !c.pass).map((c) => c.key), ['camera_smooth', 'jumps_per_min']);
+  // before a render: camera, jumps and cuts only
+  const plan = acceptChecks(gneef, { camera_smooth: 3.2, jumps_per_min: 3.2, cuts_per_min: 35.1 });
+  assert.deepEqual(plan.checks.map((c) => [c.key, c.pass]), [['camera_smooth', false], ['jumps_per_min', false], ['cuts_per_min', false]]);
 });

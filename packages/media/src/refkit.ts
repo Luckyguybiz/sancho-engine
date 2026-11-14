@@ -232,6 +232,36 @@ export const ACCEPT = { cameraMin: 0.8, cameraMax: 1.3, motionMin: 0.8, frozenPl
 export interface AcceptCheck { key: string; name: string; ref: number; ours: number; rule: string; pass: boolean }
 export interface AcceptResult { pass: boolean; checks: AcceptCheck[]; ref: Summary & Record<string, number>; ours: Summary & Record<string, number>; empty: [number, number][] }
 
+/** the numbers the corridors of 1.2 judge, from a finished video (accept) or from the camera path before a render */
+export interface AcceptNumbers {
+  camera_smooth: number; jumps_per_min: number; motion_mean: number; frozen_share: number; cuts_per_min: number;
+  saturation: number; contrast: number; empty_s?: number; av_diff_s?: number;
+}
+
+/**
+ * The corridors of requirement 1.2 on numbers (pure): ours against the reference, each check with its rule in Russian.
+ * Only the numbers given are judged: a plan before its render has camera, jumps and cuts but no colour, so pass only
+ * those (omit or set NaN the rest and they are left out).
+ */
+export function acceptChecks(a: Partial<AcceptNumbers>, b: Partial<AcceptNumbers>, o: { empty?: boolean; avDiff?: boolean; loudness?: number | null } = {}): { pass: boolean; checks: AcceptCheck[] } {
+  const G = ACCEPT;
+  const pct = (x: number) => `${Math.round(x * 100)}%`;
+  const has = (k: keyof AcceptNumbers) => Number.isFinite(a[k]) && Number.isFinite(b[k]);
+  const checks: AcceptCheck[] = [];
+  const add = (key: keyof AcceptNumbers, name: string, rule: string, pass: (x: number, y: number) => boolean) => { if (has(key)) checks.push({ key, name, ref: a[key]!, ours: b[key]!, rule, pass: pass(a[key]!, b[key]!) }); };
+  add('camera_smooth', 'плавная камера, %/с (титры закрыты, без рывков)', `от ${pct(G.cameraMin)} до ${pct(G.cameraMax)}`, (x, y) => G.cameraMin * x <= y && y <= G.cameraMax * x);
+  add('jumps_per_min', 'рывки и мягкие склейки в минуту', `от ${G.jumpsMin} до ${G.jumpsMax}`, (_, y) => G.jumpsMin <= y && y <= G.jumpsMax);
+  add('motion_mean', 'движение в кадре (титры закрыты)', `не ниже ${pct(G.motionMin)}`, (x, y) => y >= G.motionMin * x);
+  add('frozen_share', 'замерло, доля (титры закрыты)', 'не выше реф. + 5 п.', (x, y) => y <= x + G.frozenPlus);
+  add('cuts_per_min', 'склеек в минуту', `в пределах ${pct(G.cutsTol)}`, (x, y) => Math.abs(y - x) <= G.cutsTol * x);
+  add('saturation', 'насыщенность', `в пределах ${pct(G.colorTol)}`, (x, y) => Math.abs(y - x) <= G.colorTol * x);
+  add('contrast', 'контраст', `в пределах ${pct(G.colorTol)}`, (x, y) => Math.abs(y - x) <= G.colorTol * x);
+  if (o.empty && Number.isFinite(b.empty_s)) checks.push({ key: 'empty_s', name: 'пустой кадр (почти один цвет) от 0,5 с, с', ref: a.empty_s ?? 0, ours: b.empty_s!, rule: 'нет', pass: b.empty_s! === 0 });
+  if (o.avDiff && Number.isFinite(b.av_diff_s)) checks.push({ key: 'av_diff_s', name: 'звук и картинка разной длины, с', ref: 0, ours: b.av_diff_s!, rule: 'не больше кадра', pass: b.av_diff_s! <= 1 / 30 + 0.001 });
+  if (o.loudness !== undefined && o.loudness !== null) checks.push({ key: 'lufs', name: 'громкость, LUFS', ref: G.lufs, ours: o.loudness, rule: `около ${G.lufs} (±${G.lufsTol})`, pass: Math.abs(o.loudness - G.lufs) <= G.lufsTol });
+  return { pass: checks.every((c) => c.pass), checks };
+}
+
 /** grey std of the frame above the caption band, 4 a second (an empty, almost one-colour frame) */
 async function flatness(tools: MediaTools, file: string, start: number, dur: number): Promise<number[]> {
   const st: number[] = [];
@@ -256,29 +286,17 @@ export async function accept(tools: MediaTools, video: string, ref: string, o: {
   for (const k of ['camera_speed', 'motion_mean', 'frozen_share'] as const) { a[k] = Am.summary[k]; b[k] = Bm.summary[k]; }
   const ja = camJumps(Aj.motion, 30, dur), jb = camJumps(Bj.motion, 30, dur);
   a.camera_smooth = ja.smooth; b.camera_smooth = jb.smooth; a.jumps_per_min = ja.jumps_per_min; b.jumps_per_min = jb.jumps_per_min;
-  const G = ACCEPT;
-  const pct = (x: number) => `${Math.round(x * 100)}%`;
-  const checks: AcceptCheck[] = [
-    { key: 'camera_smooth', name: 'плавная камера, %/с (титры закрыты, без рывков)', ref: a.camera_smooth, ours: b.camera_smooth, rule: `от ${pct(G.cameraMin)} до ${pct(G.cameraMax)}`, pass: G.cameraMin * a.camera_smooth <= b.camera_smooth && b.camera_smooth <= G.cameraMax * a.camera_smooth },
-    { key: 'jumps_per_min', name: 'рывки и мягкие склейки в минуту', ref: a.jumps_per_min, ours: b.jumps_per_min, rule: `от ${G.jumpsMin} до ${G.jumpsMax}`, pass: G.jumpsMin <= b.jumps_per_min && b.jumps_per_min <= G.jumpsMax },
-    { key: 'motion_mean', name: 'движение в кадре (титры закрыты)', ref: a.motion_mean, ours: b.motion_mean, rule: `не ниже ${pct(G.motionMin)}`, pass: b.motion_mean >= G.motionMin * a.motion_mean },
-    { key: 'frozen_share', name: 'замерло, доля (титры закрыты)', ref: a.frozen_share, ours: b.frozen_share, rule: 'не выше реф. + 5 п.', pass: b.frozen_share <= a.frozen_share + G.frozenPlus },
-    { key: 'cuts_per_min', name: 'склеек в минуту', ref: a.cuts_per_min, ours: b.cuts_per_min, rule: `в пределах ${pct(G.cutsTol)}`, pass: Math.abs(b.cuts_per_min - a.cuts_per_min) <= G.cutsTol * a.cuts_per_min },
-    { key: 'saturation', name: 'насыщенность', ref: a.saturation, ours: b.saturation, rule: `в пределах ${pct(G.colorTol)}`, pass: Math.abs(b.saturation - a.saturation) <= G.colorTol * a.saturation },
-    { key: 'contrast', name: 'контраст', ref: a.contrast, ours: b.contrast, rule: `в пределах ${pct(G.colorTol)}`, pass: Math.abs(b.contrast - a.contrast) <= G.colorTol * a.contrast },
-  ];
+  const checks = acceptChecks(a, b).checks;
   const fo = await flatness(tools, video, 0, dur), fr = await flatness(tools, ref, rs, dur);
   const empty: [number, number][] = [];
   let run: number[] = [];
   const flush = () => { if (run.length >= 2) empty.push([run[0] / 4, (run[run.length - 1] + 1) / 4]); run = []; };
-  fo.forEach((v, i) => { if (v < G.emptyStd) run.push(i); else flush(); });
+  fo.forEach((v, i) => { if (v < ACCEPT.emptyStd) run.push(i); else flush(); });
   flush();
-  a.empty_s = fr.filter((v) => v < G.emptyStd).length / 4;
+  a.empty_s = fr.filter((v) => v < ACCEPT.emptyStd).length / 4;
   b.empty_s = Number(empty.reduce((s, [x, y]) => s + y - x, 0).toFixed(2));
   a.av_diff_s = 0; b.av_diff_s = info.audioS === null ? 0 : Number(Math.abs(info.videoS - info.audioS).toFixed(3));
-  checks.push({ key: 'empty_s', name: 'пустой кадр (почти один цвет) от 0,5 с, с', ref: a.empty_s, ours: b.empty_s, rule: 'нет', pass: !empty.length });
-  checks.push({ key: 'av_diff_s', name: 'звук и картинка разной длины, с', ref: 0, ours: b.av_diff_s, rule: 'не больше кадра', pass: b.av_diff_s <= 1 / 30 + 0.001 });
-  if (o.loudness !== undefined && o.loudness !== null) checks.push({ key: 'lufs', name: 'громкость, LUFS', ref: G.lufs, ours: o.loudness, rule: `около ${G.lufs} (±${G.lufsTol})`, pass: Math.abs(o.loudness - G.lufs) <= G.lufsTol });
+  checks.push(...acceptChecks(a, b, { empty: true, avDiff: true, loudness: o.loudness ?? null }).checks.slice(checks.length));
   return { pass: checks.every((c) => c.pass), checks, ref: a, ours: b, empty };
 }
 
