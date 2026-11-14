@@ -14,6 +14,16 @@ import { startServer } from './server.ts';
 
 export interface ShotRow { id: string; frame: number; ssim: number; small: number; studio: string; own: string; label?: string }
 
+/** Several frames of a video in one decoding pass (frames by number, files in the same order). */
+export function framesAt(video: string, ns: number[], outs: string[]): void {
+  if (!ns.length) return;
+  const order = ns.map((n, i) => ({ n, out: outs[i] })).sort((a, b) => a.n - b.n);
+  const dir = path.dirname(outs[0]), tmp = path.join(dir, `.frames-${process.pid}-%05d.png`);
+  const sel = order.map((x) => `eq(n\\,${x.n})`).join('+');
+  execFileSync(ffmpegPath(), ['-v', 'error', '-y', '-i', video, '-vf', `select='${sel}'`, '-fps_mode', 'passthrough', tmp]);
+  order.forEach((x, i) => fs.renameSync(path.join(dir, `.frames-${process.pid}-${String(i + 1).padStart(5, '0')}.png`), x.out));
+}
+
 export function frameAt(video: string, n: number, out: string): void {
   execFileSync(ffmpegPath(), ['-v', 'error', '-y', '-i', video, '-vf', `select=eq(n\\,${n})`, '-frames:v', '1', out]);
 }

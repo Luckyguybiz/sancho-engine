@@ -11,7 +11,7 @@ import path from 'node:path';
 import { decodePng, encodePng, toRgb } from '@sancho/assets/png';
 import { requireLibrary } from '@sancho/assets/library-dir';
 import { ACCEPT_SSIM, acceptanceSsim, ssim } from '@sancho/render/image/ssim';
-import { comparisonSheet, frameAt, type ShotRow } from '@sancho/render/node/compare-videos';
+import { comparisonSheet, framesAt, type ShotRow } from '@sancho/render/node/compare-videos';
 import { HeadlessRenderer } from '@sancho/render/node/headless';
 import { bakedState, type BakedCast, type BakedFrame, type BakedHeader } from '../src/baked.ts';
 
@@ -32,6 +32,8 @@ const frames: { n: number; label: string }[] = opt('--frames')
     .map(({ s, i }) => ({ n: Math.min(baked.frames.length - 1, Math.round(((s.t0 + s.t1) / 2) * fps)), label: `план ${i + 1}` }));
 if (!frames.length) throw new Error('нет кадров для сверки: ни --frames, ни планов в reference/episode.json');
 fs.mkdirSync(out, { recursive: true });
+// the Studio frames in one pass over the recording
+framesAt(picture, frames.map((f) => f.n), frames.map((f) => path.join(out, `studio-${f.n}.png`)));
 const r = await HeadlessRenderer.start({ library: opt('--lib') ? path.resolve(opt('--lib')!) : requireLibrary(), hide: baked.header.hide, mode: 'preview', fonts: { SanchoBlack: 'fonts/Montserrat-Black.ttf', SanchoBold: 'fonts/Montserrat-Bold.ttf' } });
 const rows: ShotRow[] = [];
 const gaps: Record<string, string[]> = {};
@@ -42,7 +44,6 @@ try {
     if (f.missing.length) gaps[n] = f.missing;
     const own = toRgb({ width: f.width, height: f.height, channels: 4, data: f.rgba });
     fs.writeFileSync(path.join(out, `own-${n}.png`), encodePng(own));
-    frameAt(picture, n, path.join(out, `studio-${n}.png`));
     const studio = toRgb(decodePng(fs.readFileSync(path.join(out, `studio-${n}.png`))));
     rows.push({ id: String(n), frame: n, label, ssim: ssim(studio, own).ssim, small: acceptanceSsim(studio, own), studio: `studio-${n}.png`, own: `own-${n}.png` });
     console.log(label, n, 'полный', rows.at(-1)!.ssim.toFixed(3), '135x240', rows.at(-1)!.small.toFixed(3), rows.at(-1)!.small >= ACCEPT_SSIM ? 'да' : 'нет', f.missing.length ? `пропусков ${f.missing.length}` : '');
