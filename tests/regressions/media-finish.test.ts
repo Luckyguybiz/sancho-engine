@@ -10,7 +10,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { programPath } from '@sancho/platform';
-import { finish, resolveMusic, catalogFile, loadCatalog, readWav, writeWav, systemTools, CAPTION_FONT, integratedLoudness, type FinishInput } from '@sancho/media';
+import { finish, fileLoudness, resolveMusic, catalogFile, loadCatalog, readWav, writeWav, systemTools, CAPTION_FONT, integratedLoudness, type FinishInput } from '@sancho/media';
 
 const tools = systemTools();
 const skip = tools.has('ffmpeg') && tools.has('ffprobe') ? false : 'нет ffmpeg';
@@ -73,6 +73,10 @@ test('C6, C7, 3.6: the final has the plan frames, sound as long as the picture, 
     assert.ok(r.info.audioS !== null && Math.abs(r.info.audioS - r.info.videoS) <= 1 / 30 + 1e-3, `audio ${r.info.audioS} video ${r.info.videoS}`);
     assert.ok(Math.abs(r.mix.master.I - -15.1) <= 0.5 && r.mix.master.TP <= -1.1, JSON.stringify(r.mix.master));
     assert.deepEqual(r.mix.sfx, [{ id: 'hit', t: 1.0, frame: 30 }]);
+    // 3.5 on the file itself (after AAC): the gates read the same meter
+    const loud = fileLoudness(tools, inp.out)!;
+    assert.ok(Math.abs(loud.I - r.mix.master.I) < 0.3 && loud.TP <= -1, JSON.stringify(loud));
+    assert.equal(fileLoudness(tools, inp.picture), null);
     const mix = readWav(path.join(inp.work, 'mix.wav'));
     assert.equal(mix.ch[0].length, 2 * SR); // exactly frames / fps
     const tail = { rate: SR, ch: mix.ch.map((c) => c.slice(-SR / 2)) };
