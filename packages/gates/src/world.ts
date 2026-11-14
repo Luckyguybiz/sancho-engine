@@ -172,6 +172,7 @@ export function seatLevel(a: ActorState, k: number): number | null {
 export interface WorldRules {
   wall_radius: number;    // 5.7: anything solid this close to the lens (ShotRig R.check: 0.6)
   pass_depth: number;     // 4.6: a body part this deep inside a solid part or another actor (studs, times the rig scale)
+  contact_depth: number;  // 4.6: a pair the plan marks as carrying or holding (actor.holds) may touch this deep (studs, times the larger scale)
   floor_gap: number;      // parts whose top is below the feet plus this are the floor or a curb under them
   look_max: number;       // 4.6: in a two-shot every actor faces a partner, a thing, an effect or the lens within this angle
   view: { cols: number; rows: number; min_context: number; one_part_max: number; max_t: number }; // 5.6
@@ -201,7 +202,7 @@ export interface WorldRules {
   near_lens: number; near_max: number;
 }
 export const WORLD_RULES: WorldRules = {
-  wall_radius: 0.6, pass_depth: 0.35, floor_gap: 0.35, look_max: 60,
+  wall_radius: 0.6, pass_depth: 0.35, contact_depth: 0.6, floor_gap: 0.35, look_max: 60,
   view: { cols: 9, rows: 16, min_context: 0.1, one_part_max: 0.9, max_t: 600 },
   giant_min: 1.5, tiny_max: 0.6, tiny_big: 4, tiny_share: 0.1,
   // models of the map with a size everyone knows (a part counts when one of the names on its path is one of these)
@@ -215,7 +216,7 @@ export interface WorldMeasure {
   wall: string | null;                                   // 5.7
   blocked: string | null;                                // 5.4 a ray from the lens to the face hits something first
   pass: { who: string; part: string; into: string; depth: number }[]; // 4.6 through walls and furniture
-  overlap: { a: string; b: string; depth: number }[];    // 4.6 through each other
+  overlap: { a: string; b: string; depth: number; held?: boolean }[];    // 4.6 through each other (held: deeper than the staged touch)
   look: { who: string; angle: number }[];                // 4.6 the smallest angle to anything worth looking at
   // 5.6 shares of the frame: walls, things and buildings (upright), the ground under them (floor), sky; the biggest single part
   view: { others: string[]; upright: number; floor: number; sky: number; parts: number; top: string | null; topShare: number };
@@ -339,7 +340,11 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
   for (let i = 0; i < vis.length; i++) for (let j = i + 1; j < vis.length; j++) {
     let deep = 0;
     for (const x of boxes[vis[i].id]) for (const y of boxes[vis[j].id]) deep = Math.max(deep, boxPenetration(x.cf, x.size, y.cf, y.size));
-    if (deep > R.pass_depth * Math.min(rig[vis[i].id].k, rig[vis[j].id].k)) overlap.push({ a: vis[i].id, b: vis[j].id, depth: +deep.toFixed(2) });
+    // a pair the plan marks (one carries or holds the other) touches as staged, up to the contact depth of the larger
+    const A = vis[i].id, B = vis[j].id;
+    const held = !!(shot.actors[A]?.holds as string[] | undefined)?.includes(B) || !!(shot.actors[B]?.holds as string[] | undefined)?.includes(A);
+    const lim = held ? R.contact_depth * Math.max(rig[A].k, rig[B].k) : R.pass_depth * Math.min(rig[A].k, rig[B].k);
+    if (deep > lim) overlap.push({ a: A, b: B, depth: +deep.toFixed(2), ...(held ? { held } : {}) });
   }
 
   // in frame: the head box projects inside the picture
@@ -552,7 +557,7 @@ export function judgeWorld(m: WorldMeasure, shot: ResolvedShot, R: WorldRules = 
   if (m.hidden && m.hidden.by && m.hidden.figure > R.hidden_figure_max) add('5.4', `фигуру ${m.who} закрывает ${short(m.hidden.by)} (${Math.round(m.hidden.figure * 100)}%)`);
   if (m.nearLens && m.nearLens.share > R.near_max) add('5.6', `у объектива ${short(m.nearLens.by)} закрывает ${Math.round(m.nearLens.share * 100)}% кадра`);
   for (const p of m.pass) add('4.6', `${p.who} проходит сквозь ${short(p.into)} (${p.part}, на ${String(p.depth).replace('.', ',')} ст.)`);
-  for (const o of m.overlap) add('4.6', `${o.a} и ${o.b} проходят друг сквозь друга (на ${String(o.depth).replace('.', ',')} ст.)`);
+  for (const o of m.overlap) add('4.6', `${o.a} и ${o.b} проходят друг сквозь друга${o.held ? ' глубже касания' : ''} (на ${String(o.depth).replace('.', ',')} ст.)`);
   for (const l of m.look) if (l.angle > R.look_max) add('4.6', `${l.who} смотрит мимо: ни на собеседника, ни на предмет, ни в камеру (${l.angle}°)`, 'warning');
   const v = m.view;
   if (v.others.length === 0 && v.upright + v.sky < R.view.min_context) add('5.6', `пустой план: кроме героя только пол (стены, предметы и небо ${Math.round((v.upright + v.sky) * 100)}% кадра), нет второго героя`);

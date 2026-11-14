@@ -51,6 +51,9 @@ export interface ActorInShot {
   face?: string;
   act?: ActSpec[];
   props?: PropSpec[];
+  /** the actors this one carries or holds in the shot (on its hands, its shoulder, in its backpack): their touch is
+   *  staged, gate 4.6 lets the pair touch up to a contact depth (coordinator, 15 Nov) */
+  holds?: string[];
   [k: string]: unknown;
 }
 
