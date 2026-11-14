@@ -16,6 +16,7 @@ import { finish, finishKey, mediaTools, readCues, recognize, type FinishInput } 
 import type { GateFinding } from '@sancho/schema';
 import type { ShotRange } from '@sancho/backend-own/video';
 import { REPO_ROOT, requireLibrary } from '@sancho/assets/library-dir';
+import { heavySlot } from '@sancho/platform';
 import { loadConfig, loadEpisode, type Loaded } from './load.ts';
 import { loadScriptEpisode, scriptStageGates, parseScriptId, type ScriptLoaded } from './script.ts';
 import { runStage, stageDone, writeManifest, tempPath, fileSha256 } from './stage.ts';
@@ -212,25 +213,34 @@ export async function build(id: string, o: BuildOptions = {}): Promise<BuildResu
     emit({ stage: 'picture', status: drawn.length ? 'done' : 'cached', seconds: last.seconds, out: last.out, note: last.note });
   } catch (e) { fail('picture', tPic, picture || dir, e); }
 
+  // the encode and the recogniser are heavy: one heavy job on the machine at a time (platform heavySlot, across processes,
+  // worktrees and the installed program); a stage taken from the cache does not wait for it
+  const inSlot = async <T>(stage: string, needed: boolean, run: () => T): Promise<T> => {
+    if (!needed) return run();
+    const slot = await heavySlot(`sancho build ${stage}`, { gb: 2, onWait: (why) => emit({ stage, status: 'progress', note: `ждёт очереди тяжёлых задач: ${why}` }) });
+    try { return run(); } finally { slot.release(); }
+  };
+
   // 2. finish on own code: captions by words, the voice of the clip, one music, catalog sounds, flashes, LUT, one encode
   const inp = finishInput(L, r, picture, root, { draft });
   const kFin = finishKey({ ...inp, out: '', work: '' });
   const finalOut = path.join(dir, `final-${kFin.slice(0, 12)}.mp4`);
-  timed('finish', kFin, finalOut, (tmp) => {
+  await inSlot('finish', !stageDone(finalOut, kFin), () => timed('finish', kFin, finalOut, (tmp) => {
     const res = finish({ ...inp, out: tmp, work: path.join(dir, 'finish-work') });
     return { frames: res.info.frames, videoS: res.info.videoS, audioS: res.info.audioS, music: res.music, lufs: res.mix.master.I };
-  });
+  }));
 
   // 3. gates: the plan on SceneState, the script stage, the finished file (frames, sound, loudness) and the captions against
   //    the speech whisper.cpp hears in it. The report carries the hash of the file it judged (E13)
   const finalSha = fileSha256(finalOut);
   const asrOut = path.join(dir, `asr-${finalSha.slice(0, 12)}.json`);
   const tools = mediaTools();
-  timed('asr', sha(finalSha + (tools.whisperModel ? path.basename(tools.whisperModel) : 'none')), asrOut, (tmp) => {
+  const kAsr = sha(finalSha + (tools.whisperModel ? path.basename(tools.whisperModel) : 'none'));
+  await inSlot('asr', !stageDone(asrOut, kAsr), () => timed('asr', kAsr, asrOut, (tmp) => {
     const heard = recognize(tools, finalOut, { work: dir });
     fs.writeFileSync(tmp, JSON.stringify(heard));
     return { words: heard.words.length, model: heard.model };
-  });
+  }));
   emit({ stage: 'gates', status: 'start' });
   const report = gateReport(L, B.isScript, finalOut, asrOut, r);
   const reportOut = path.join(dir, `gates-${finalSha.slice(0, 12)}.json`);
