@@ -140,7 +140,23 @@ export async function importCacheMeshes(lib: string, sizesFile: string): Promise
   return { written, ambiguous, missing: missing.filter((m) => !unavailable.includes(m)) };
 }
 
-/** Material samples (studio_assets.py materials): colour map divided by the white SmoothPlastic sample, 16 studs a tile. */
+/** A tile that repeats without a seam: the sample blended with itself shifted by half a tile, the shifted copy taking
+ *  over towards the edges (it is continuous across the wrap there) and the sample itself in the middle. A capture of
+ *  a fixed number of studs is not one period of every Roblox material (grass: the edges of an 8-stud capture differed
+ *  as much as two far columns), so without this a tiled floor shows lines. */
+export function makeSeamless(data: Uint8Array, W: number, H: number): Uint8Array {
+  const out = new Uint8Array(data.length);
+  const f = (t: number) => Math.sin(Math.PI * t);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const w = f((x + 0.5) / W) * f((y + 0.5) / H);
+    const si = (((y + H / 2) % H) * W + ((x + W / 2) % W)) * 3, di = (y * W + x) * 3;
+    for (let c = 0; c < 3; c++) out[di + c] = Math.round(w * data[di + c] + (1 - w) * data[si + c]);
+  }
+  return out;
+}
+
+/** Material samples (studio_assets.py materials): colour map divided by the white SmoothPlastic sample, `studs` studs a
+ *  tile (materials.json); a capture under 16 studs is made seamless. The index keeps the materials not in this capture. */
 export function importMaterials(lib: string, dir: string): string[] {
   const refFile = path.join(dir, 'SmoothPlastic.png');
   if (!fs.existsSync(refFile)) throw new Error('нет образца SmoothPlastic для нормировки');
@@ -149,7 +165,9 @@ export function importMaterials(lib: string, dir: string): string[] {
   for (let i = 0; i < ref.data.length; i += 3) for (let c = 0; c < 3; c++) mean[c] += ref.data[i + c];
   for (let c = 0; c < 3; c++) mean[c] /= ref.data.length / 3;
   const meta = JSON.parse(fs.readFileSync(path.join(dir, 'materials.json'), 'utf8')) as { studs: number };
-  const index: Record<string, { studs: number }> = {};
+  const indexFile = path.join(lib, 'materials', 'index.json');
+  const index: Record<string, { studs: number }> = fs.existsSync(indexFile) ? JSON.parse(fs.readFileSync(indexFile, 'utf8')) as Record<string, { studs: number }> : {};
+  const taken: string[] = [];
   fs.mkdirSync(path.join(lib, 'materials'), { recursive: true });
   for (const f of fs.readdirSync(dir)) {
     const m = /^([A-Za-z]+)\.png$/.exec(f);
@@ -162,11 +180,13 @@ export function importMaterials(lib: string, dir: string): string[] {
       const si = (x * W + (W - 1 - y)) * 3, di = (y * W + x) * 3;
       for (let c = 0; c < 3; c++) out[di + c] = Math.min(255, Math.round((img.data[si + c] / Math.max(1, mean[c])) * 255));
     }
-    fs.writeFileSync(inside(lib, `materials/${m[1]}.png`), encodePng({ width: img.width, height: img.height, channels: 3, data: out }));
+    const data = meta.studs < 16 ? makeSeamless(out, W, H) : out;
+    fs.writeFileSync(inside(lib, `materials/${m[1]}.png`), encodePng({ width: img.width, height: img.height, channels: 3, data }));
     index[m[1]] = { studs: meta.studs };
+    taken.push(m[1]);
   }
-  fs.writeFileSync(inside(lib, 'materials/index.json'), JSON.stringify(index, null, 1) + '\n');
-  return Object.keys(index);
+  fs.writeFileSync(inside(lib, 'materials/index.json'), JSON.stringify(Object.fromEntries(Object.entries(index).sort(([a], [b]) => a.localeCompare(b))), null, 1) + '\n');
+  return taken;
 }
 
 if (import.meta.main) {

@@ -262,20 +262,24 @@ shared.SanchoSaved = shared.SanchoSaved or {Ambient = L.Ambient, OutdoorAmbient 
 for _, e in L:GetChildren() do if e:IsA("PostEffect") or e:IsA("Atmosphere") then shared.SanchoSaved.effects[e] = e:IsA("PostEffect") and e.Enabled or e.Parent; if e:IsA("PostEffect") then e.Enabled = false else e.Parent = nil end end end
 L.Ambient = Color3.new(1, 1, 1) L.OutdoorAmbient = Color3.new(1, 1, 1) L.Brightness = 0 L.EnvironmentDiffuseScale = 0 L.EnvironmentSpecularScale = 0
 L.ExposureCompensation = 0 L.GlobalShadows = false
+-- the best edit quality while sampling (a background window drew the material's textures at a low resolution)
+pcall(function() if shared.SanchoSaved.quality == nil then shared.SanchoSaved.quality = settings().Rendering.EditQualityLevel end settings().Rendering.EditQualityLevel = Enum.QualityLevel.Level21 end)
 local f = workspace:FindFirstChild("SanchoMat") or Instance.new("Folder") f.Name = "SanchoMat" f.Parent = workspace f:ClearAllChildren()
 local p = Instance.new("Part") p.Anchored = true p.Size = Vector3.new(64, 1, 64) p.CFrame = CFrame.new(0, 5000, 0) p.Color = Color3.new(1, 1, 1)
 p.Material = Enum.Material[__MAT__] p.TopSurface = Enum.SurfaceType.Smooth p.Parent = f
-local cam = workspace.CurrentCamera cam.FieldOfView = 20
--- __STUDS__ studs across the viewport height: distance = half of it / tan(10 deg)
-cam.CFrame = CFrame.new(Vector3.new(0, 5000.5 + (__STUDS__ / 2) / math.tan(math.rad(10)), 0), Vector3.new(0, 5000.5, 0)) * CFrame.Angles(0, 0, 0)
+local cam = workspace.CurrentCamera cam.FieldOfView = __FOV__
+-- __STUDS__ studs across the viewport height: distance = half of it / tan(fov / 2); a close camera gets the material's
+-- finest textures (a flat part seen straight down keeps one scale at any field of view)
+cam.CFrame = CFrame.new(Vector3.new(0, 5000.5 + (__STUDS__ / 2) / math.tan(math.rad(__FOV__ / 2)), 0), Vector3.new(0, 5000.5, 0)) * CFrame.Angles(0, 0, 0)
 game:GetService("ContentProvider"):PreloadAsync({p})
-local R = game:GetService("RunService") for _ = 1, 20 do R.Heartbeat:Wait() end
+local R = game:GetService("RunService") for _ = 1, __WAIT__ do R.Heartbeat:Wait() end
 out("ok " .. cam.ViewportSize.X .. " " .. cam.ViewportSize.Y)
 '''
 RESTORE = r'''
 local L = game:GetService("Lighting") local s = shared.SanchoSaved
 if s then
-  for k, v in s do if k ~= "effects" then L[k] = v end end
+  for k, v in s do if k ~= "effects" and k ~= "quality" then L[k] = v end end
+  if s.quality ~= nil then pcall(function() settings().Rendering.EditQualityLevel = s.quality end) end
   for e, v in s.effects do if e:IsA("PostEffect") then e.Enabled = v else e.Parent = v end end
   shared.SanchoSaved = nil
 end
@@ -315,7 +319,7 @@ def cmd_matprobe(outdir, mat='Brick'):
         raise SystemExit(f'недопустимое имя материала {mat!r}')
     outdir = Path(outdir); outdir.mkdir(parents=True, exist_ok=True)
     try:
-        wh.call(STAGE.replace('__MAT__', lua_str(mat)).replace('__STUDS__', '16'), 120)
+        wh.call(STAGE.replace('__MAT__', lua_str(mat)).replace('__STUDS__', '16').replace('__FOV__', '20').replace('__WAIT__', '20'), 120)
         for name, size, dx, rot, face in PROBE_CASES:
             code = (PROBE.replace('__MAT__', lua_str(mat)).replace('__SIZE__', '{' + ','.join(map(str, size)) + '}')
                     .replace('__DX__', str(dx)).replace('__ROT__', str(rot)).replace('__FACE__', lua_str(face)))
@@ -344,7 +348,9 @@ def cmd_materials(outdir, names, studs=16, px=512):
         for m in names or HUB_MATERIALS:
             if not re.fullmatch(r'[A-Za-z]+', m):
                 raise SystemExit(f'недопустимое имя материала {m!r}')
-            r = wh.call(STAGE.replace('__MAT__', lua_str(m)).replace('__STUDS__', str(int(studs))), 120)
+            # a fine capture: a close, wide camera and four seconds for the material's textures to load
+            fov, wait = ('20', '20') if studs >= 16 else ('70', '240')
+            r = wh.call(STAGE.replace('__MAT__', lua_str(m)).replace('__STUDS__', str(int(studs))).replace('__FOV__', fov).replace('__WAIT__', wait), 120)
             img = grab()
             h, w = img.shape[:2]
             c = img[:, (w - h) // 2:(w - h) // 2 + h]  # square: studs x studs
@@ -384,7 +390,7 @@ def cmd_ccprobe(outdir):
     outdir = Path(outdir); outdir.mkdir(parents=True, exist_ok=True)
     try:
         # flat light and no post or atmosphere first (STAGE), then only the place grade is switched on and off
-        wh.call(STAGE.replace('__MAT__', lua_str('SmoothPlastic')).replace('__STUDS__', '16'), 120)
+        wh.call(STAGE.replace('__MAT__', lua_str('SmoothPlastic')).replace('__STUDS__', '16').replace('__FOV__', '20').replace('__WAIT__', '20'), 120)
         for on in ('false', 'true'):
             wh.call(CC.replace('__ON__', on), 120)
             img = grab()
