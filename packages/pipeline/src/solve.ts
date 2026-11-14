@@ -158,9 +158,9 @@ export async function solveEpisode(ctx: EvalContext, F: FrameRules, dir: string,
   const base = ctx.resolved.shots;
   base.forEach((s, i) => { if (s.n === undefined) s.n = i + 1; });
   const n = base.length;
-  // threads: the cores the machine has free now (a busy machine slowed every thread past its budget), at most 8
-  const free = Math.max(2, Math.round(os.availableParallelism() - 1 - os.loadavg()[0] / 2));
-  const W = Math.max(1, Math.min(o.workers ?? free, 8, n));
+  // threads: the cores less one, at most 8, also on a busy machine (each shot keeps its own clock, and with fewer threads
+  // a busy machine left shots unreached: load average 145 gave 2 threads and 21 of 81 shots not solved)
+  const W = Math.max(1, Math.min(o.workers ?? os.availableParallelism() - 1, 8, n));
   // the shots stop being taken at 85% of the episode's time: the threads still finish the ones under way
   const deadline = Date.now() + SOLVE_BUDGET.totalMs * 0.85;
   const payload = { ctx: { episode: ctx.episode, resolved: { ...ctx.resolved, shots: base }, poses: ctx.poses, rigs: ctx.rigs, frame: ctx.frame, light: ctx.light, whProps: ctx.whProps }, F, place: o.place ?? 'hub-v003', shotMs: SOLVE_BUDGET.shotMs, deadline };
