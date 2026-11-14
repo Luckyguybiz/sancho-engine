@@ -209,3 +209,42 @@ test('a folder tree is cloned whole into a new place (APFS clone on a Mac), neve
     assert.deepEqual(fs.readdirSync(path.join(dir, 'snap')), ['abc'], 'временных папок не осталось');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('heavy slot: one at a time across processes, released on exit, a dead holder does not block, nesting is free', async () => {
+  const { heavySlot, slotHolder, lockDir } = await import('@sancho/platform');
+  const { spawn, spawnSync } = await import('node:child_process');
+  const dir = tmp();
+  const old = process.env.SANCHO_LOCK_DIR;
+  process.env.SANCHO_LOCK_DIR = dir;
+  try {
+    assert.equal(lockDir(), dir);
+    const a = await heavySlot('сборка', { gb: 0 });
+    assert.equal(slotHolder()?.name, 'сборка');
+    const inner = await heavySlot('рендер плана', { waitMs: 100 });
+    inner.release();
+    assert.equal(slotHolder()?.pid, process.pid, 'вложенное освобождение не снимает внешний слот');
+    // another process waits while this one holds the slot
+    const script = "import('@sancho/platform').then(async (p) => { const s = await p.heavySlot('другой', { waitMs: 200, pollMs: 20 }).catch((e) => { console.log('WAIT ' + e.message); process.exit(3); }); console.log('GOT'); s.release(); })";
+    const blocked = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8', env: { ...process.env, SANCHO_LOCK_DIR: dir } });
+    assert.equal(blocked.status, 3, blocked.stdout + blocked.stderr);
+    assert.match(blocked.stdout, /не дождалась.*«сборка»/);
+    a.release();
+    assert.equal(slotHolder(), null);
+    // a process that takes the slot and exits without releasing leaves nothing behind
+    const quit = spawnSync(process.execPath, ['-e', "import('@sancho/platform').then(async (p) => { await p.heavySlot('уходит'); process.exit(0); })"], { encoding: 'utf8', env: { ...process.env, SANCHO_LOCK_DIR: dir } });
+    assert.equal(quit.status, 0, quit.stderr);
+    assert.equal(slotHolder(), null, 'выход процесса снял слот');
+    // a process killed while holding it: its slot file stays, the next taker sees the pid dead and goes on
+    const child = spawn(process.execPath, ['-e', "import('@sancho/platform').then(async (p) => { await p.heavySlot('упал'); console.log('HELD'); setInterval(() => {}, 1000); })"], { env: { ...process.env, SANCHO_LOCK_DIR: dir }, stdio: ['ignore', 'pipe', 'inherit'] });
+    await new Promise<void>((r) => child.stdout!.on('data', (c: Buffer) => { if (String(c).includes('HELD')) r(); }));
+    child.kill('SIGKILL');
+    await new Promise((r) => child.on('exit', r));
+    assert.ok(fs.existsSync(path.join(dir, 'heavy.lock')), 'файл остался после падения');
+    const b = await heavySlot('после падения', { waitMs: 2000, pollMs: 20 });
+    assert.equal(slotHolder()?.name, 'после падения');
+    b.release();
+  } finally {
+    if (old === undefined) delete process.env.SANCHO_LOCK_DIR; else process.env.SANCHO_LOCK_DIR = old;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

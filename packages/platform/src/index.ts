@@ -10,3 +10,4 @@ export * from './secrets.ts';
 export * from './settings.ts';
 export * from './studio.ts';
 export * from './version.ts';
+export * from './slot.ts';
