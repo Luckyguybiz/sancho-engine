@@ -50,7 +50,7 @@ test('someone lying is seen from above, three and more make a group shot', () =>
 });
 
 test('never three shots of the same class in a row: singles, a run of giants, a run of tiny ones', () => {
-  for (const make of [() => [A('Max', 1, { emotion: 'calm' })], () => [A('MomGiant', 3), A('Lily')], () => [A('GrannyTiny', 0.15), A('Max')]]) {
+  for (const make of [() => [A('Max', 1, { emotion: 'calm' })], () => [A('MomGiant', 3), A('Lily')], () => [A('MomGiant', 3)], () => [A('GrannyTiny', 0.15), A('Max')]]) {
     const recent: string[] = [];
     for (let i = 0; i < 8; i++) recent.push(schemeClass(compose(make(), make()[0].key, 0, { ...base, recent, index: i })));
     for (let i = 2; i < recent.length; i++) assert.ok(!(recent[i] === recent[i - 1] && recent[i] === recent[i - 2]), recent.join(' '));

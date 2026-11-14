@@ -1,0 +1,4162 @@
+{
+ "slug": "granny-loud",
+ "locked": {
+  "file": "script-locked-v1.md",
+  "sha256": "b4887fdecebb72f5d96c28f8e7b8f63a257df613e936b4f2aad89ad6a7cf8dbd",
+  "date": "2026-11-14",
+  "by": "координатор"
+ },
+ "premise_keywords": [
+  "loud",
+  "quiet",
+  "scream",
+  "whisper",
+  "shout",
+  "bigger"
+ ],
+ "premise_note": "По теме рядом GreenBroRants «You Must Be Quiet» (9 млн) и Gelo «NOBODY CAN SCREAM HERE» (2 млн): там тишина это запрет и угроза. У нас громкость меняет рост, конкурс криков и бабушка в рюкзаке, которая первой слышит потерявшуюся девочку, свои; финал с конкурсом шёпота тоже.",
+ "title": "In This World, the Louder You Are, the Bigger You Get",
+ "why": "Самая тихая бабушка ростом с ладонь живёт в рюкзаке внука, а когда сестра теряется среди ног орущих великанов, один её первый в жизни крик делает её выше всех.",
+ "logline": "В мире, где чем громче ты, тем ты больше, полицейский Дюк ростом с дом сдувает прохожих криком, а шепчущая учительница ведёт урок, стоя на столе. Бабушка Роуз никогда не повышала голос, она размером с ладошку и ездит в школу у Макса в рюкзаке, зато слышит всё. На летнем конкурсе криков горожане вырастают выше автобуса, и маленькая Лили теряется среди их ног: от страха она не может даже крикнуть, а сверху её никто не видит. Макс кричит, но вырастает недостаточно. Бабушка первой слышит Лили, впервые в жизни кричит «стоп» и становится выше всех великанов. Теперь в городе конкурс шёпота, и бабушка выигрывает его каждый год.",
+ "rule_en": "The louder you are, the bigger you get.",
+ "rule_ru": "чем громче ты, тем ты больше",
+ "hero": "Макс рассказывает от первого лица. Близкий: бабушка Роуз. Связь одним действием: она ростом с ладонь и каждый день ездит в школу у Макса в рюкзаке.",
+ "callbacks": "«she hears everything» (заготовка) решает поворот: бабушка первой слышит Лили; рюкзак из завязки возвращается, когда бабушка из него вылезает и снова в него помещается; громкий Дюк из хука в конце закрывает уши, а потом сам становится крошечным на конкурсе шёпота; Лили слишком напугана, чтобы кричать, и потому остаётся маленькой (правило работает и против героя).",
+ "risks": [
+  "Масштабы 0,3, 1,5, 2, 2,5, 3, 4 и 5 это шаги ScaleTo движка, пресеты каталога только 6 и 0,15. Иерархия роста обязательна: Макс x1,5, потом x2, папа x2,5, участники x3 (выше автобуса, он около 2,5 роста), Дюк x4, мама x5, единственная x6 бабушка; крошечная Лили x0,3 снимается на уровне своих глаз. Проверить пробным кадром у автобуса.",
+  "Крошечная учительница на столе и бабушка на столешнице ставятся поправкой высоты place (dy); бабушку в рюкзаке снимать в планах, где Макс стоит, с проездом камеры.",
+  "Бабушка и рюкзак: только неподвижные планы (выглядывает из рюкзака, стоит на асфальте у ботинка), переходы на склейках; без привязки к пропсу.",
+  "В плане не больше двух великанов (проверено скриптом); толпу участников конкурса за кадром показывать ботинками снизу, без новых актёров.",
+  "Автобус в зоне city стоит сценой и служит мерой роста в планах конкурса и развязки.",
+  "Места в конкурсе шёпота показаны табличками 1ST, 2ND, 3RD над героями (тег ShotRig), пропса кубка в каталоге нет."
+ ],
+ "beats": [
+  [
+   "хук и правило",
+   "1-2",
+   "великан Дюк орёт, прохожий убегает; мальчик кричит и с хлопком вырастает"
+  ],
+  [
+   "примеры мира",
+   "3-9",
+   "Дюк орёт так, что сдувает прохожих; храп растит деда; шепчущая учительница ростом с ладонь ведёт урок со стола"
+  ],
+  [
+   "близкий и заготовка",
+   "10-18",
+   "бабушка Роуз самая тихая, ездит в рюкзаке Макса, никогда не повышала голос, зато слышит всё"
+  ],
+  [
+   "событие",
+   "19-27",
+   "летний конкурс криков: горожане выше автобуса, Дюк судья"
+  ],
+  [
+   "беда",
+   "28-37",
+   "Лили теряется среди ног великанов, от страха не может крикнуть, сверху её не видно"
+  ],
+  [
+   "все не справились",
+   "38-58",
+   "великаны пляшут и орут, Макс кричит, вырастает вдвое, но этого мало"
+  ],
+  [
+   "развязка масштабом",
+   "59-69",
+   "выше автобуса, выше всех великанов; город замирает, Дюк закрывает уши, бабушка находит Лили"
+  ],
+  [
+   "финал действием",
+   "70-81",
+   "шёпотом «прости» сжимается обратно; теперь конкурс шёпота, бабушка первая, Дюк второй; дети дерутся за рюкзак, бабушка прокашливается, и город зажимает уши"
+  ]
+ ],
+ "voice": "In this world, the louder you are, the bigger you get. Officer Duke never stops yelling. His yell knocks people over. Grandpa Joe snores on the grass. Every snore, a little taller. Mrs. Bloom only whispers. She stands on her desk. Kids lean in to hear. My Granny Rose is the quietest. She fits in my backpack. She rides to school with me. She never raised her voice. Grandpa says never make her yell. But she hears everything. Every night she whispers me secrets. Kids call her Pocket Granny. Every summer, the city holds a shouting contest. Everyone grows taller than the bus. Officer Duke is the judge. The baker yelled about bread. The mayor yelled about taxes. Mom yelled about the dishes. Twice as tall as the bus. Lily was holding my hand. Then the crowd roared. And her hand was gone. Lily got lost in the crowd. Giant feet everywhere. Lily could only whisper, help. She shrank to shoe size. Nobody up there could see her. Then the giants started dancing. Their cheering drowned out everything. Lily covered her ears. I looked under every foot. Every foot looked the same. I yelled her name. Not big enough. I yelled again. My throat burned. Dad yelled her name. Mom cheered right over him. Then Granny climbed out of my backpack. A boot came down beside Lily. Under all that noise, a tiny help. She heard Lily before anyone. Another boot. Closer. For the first time ever, she took a deep breath. And yelled, STOP! She grew past the bus. Past every single giant. Grandpa dove for cover. The whole city froze. Officer Duke covered his ears. Granny reached down. Lily hugged her thumb. Lily yelled, Mom! Mom looked down. And finally saw her. The crowd went silent. Then Granny whispered, sorry, and shrank back to backpack size. She still hears everything. And Lily holds my hand tight. Now the contest is for whispering. Granny wins every year. Officer Duke came second. Now kids fight to carry her backpack. Granny cleared her throat. Poof. The whole town covers its ears.",
+ "words": 350,
+ "est_s": 135.6,
+ "est_range_s": [
+  120.7,
+  134.6
+ ],
+ "rate": 2.8,
+ "zones": [
+  "bedroom",
+  "city",
+  "classroom",
+  "kitchen",
+  "yard"
+ ],
+ "cast": [
+  "baker",
+  "cop",
+  "dad",
+  "grandma",
+  "grandpa",
+  "homework_kid",
+  "jogger",
+  "kid_cap",
+  "lily",
+  "max",
+  "mayor",
+  "mom",
+  "schoolgirl",
+  "teacher",
+  "townswoman"
+ ],
+ "phrases": [
+  {
+   "n": 1,
+   "text": "In this world, the louder",
+   "key": "louder",
+   "words": 5,
+   "t0": 0.0,
+   "t1": 1.79,
+   "dur": 1.79,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "orbit"
+   },
+   "actors": [
+    {
+     "role": "cop",
+     "pose": "stand_neutral",
+     "act": "angry_shout_point",
+     "emotion": "anger",
+     "mark": "back",
+     "scale": 4,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "face": "roar",
+     "name": "Officer Duke"
+    },
+    {
+     "role": "jogger",
+     "pose": "stand_neutral",
+     "act": "run_scared",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 1,
+     "move": "run",
+     "outfit": 1,
+     "prop": null,
+     "name": "Jogger"
+    }
+   ],
+   "action": "Officer Duke: stand_neutral -> angry_shout_point; Jogger: stand_neutral -> run_scared (run) on 'louder'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [
+    "smoke"
+   ],
+   "scale": [
+    {
+     "role": "cop",
+     "value": 4
+    }
+   ],
+   "note": "великан Дюк орёт над улицей, ветер с пылью, бегун удирает"
+  },
+  {
+   "n": 2,
+   "text": "you are, the bigger you get.",
+   "key": "bigger",
+   "words": 6,
+   "t0": 1.79,
+   "t1": 4.08,
+   "dur": 2.29,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "kid_cap",
+     "pose": "stand_neutral",
+     "act": "scream_arms_up",
+     "emotion": "anger",
+     "mark": "center",
+     "scale": 3,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Kid in a cap"
+    },
+    {
+     "role": "schoolgirl",
+     "pose": "stand_neutral",
+     "act": "run_scared",
+     "emotion": "fear",
+     "mark": "left",
+     "scale": 1,
+     "move": "run",
+     "outfit": 1,
+     "prop": null,
+     "name": "Schoolgirl"
+    }
+   ],
+   "action": "Kid in a cap: stand_neutral -> scream_arms_up; Schoolgirl: stand_neutral -> run_scared (run) on 'bigger'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [
+    "poof"
+   ],
+   "scale": [
+    {
+     "role": "kid_cap",
+     "value": 3
+    }
+   ],
+   "note": "на слове «bigger» мальчик кричит и с хлопком вырастает втрое, школьница удирает"
+  },
+  {
+   "n": 3,
+   "text": "Officer Duke never stops yelling.",
+   "key": "yelling",
+   "words": 5,
+   "t0": 4.08,
+   "t1": 6.02,
+   "dur": 1.94,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "tilt_up"
+   },
+   "actors": [
+    {
+     "role": "cop",
+     "pose": "angry_shout_point",
+     "act": "cop_stop",
+     "emotion": "anger",
+     "mark": "back",
+     "scale": 4,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "face": "roar",
+     "name": "Officer Duke"
+    },
+    {
+     "role": "jogger",
+     "pose": "run_scared",
+     "act": "flinch_cover",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Jogger"
+    }
+   ],
+   "action": "Officer Duke: angry_shout_point -> cop_stop; Jogger: run_scared -> flinch_cover on 'yelling'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [
+    "flash"
+   ],
+   "scale": [
+    {
+     "role": "cop",
+     "value": 4
+    }
+   ],
+   "note": "камера поднимается по великану Дюку до орущего лица, внизу бегун пригибается"
+  },
+  {
+   "n": 4,
+   "text": "His yell knocks people over.",
+   "key": "over",
+   "words": 5,
+   "t0": 6.02,
+   "t1": 7.96,
+   "dur": 1.94,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "cop",
+     "pose": "cop_stop",
+     "act": "angry_shout_point",
+     "emotion": "anger",
+     "mark": "back",
+     "scale": 4,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "face": "roar",
+     "name": "Officer Duke"
+    },
+    {
+     "role": "townswoman",
+     "pose": "stand_neutral",
+     "act": "fall_back",
+     "emotion": "fear",
+     "mark": "left",
+     "scale": 1,
+     "move": "fall",
+     "outfit": 1,
+     "prop": null,
+     "name": "Townswoman"
+    },
+    {
+     "role": "jogger",
+     "pose": "flinch_cover",
+     "act": "fall_forward",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 1,
+     "move": "fall",
+     "outfit": 1,
+     "prop": null,
+     "name": "Jogger"
+    }
+   ],
+   "action": "Officer Duke: cop_stop -> angry_shout_point; Townswoman: stand_neutral -> fall_back (fall); Jogger: flinch_cover -> fall_forward (fall) on 'over'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [
+    "smoke"
+   ],
+   "scale": [
+    {
+     "role": "cop",
+     "value": 4
+    }
+   ],
+   "note": "Дюк гаркает, горожанку и бегуна сдувает с ног, пыль"
+  },
+  {
+   "n": 5,
+   "text": "Grandpa Joe snores on the grass.",
+   "key": "grass",
+   "words": 6,
+   "t0": 7.96,
+   "t1": 10.25,
+   "dur": 2.29,
+   "zone": "yard",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "stand_neutral",
+     "act": "lying_back",
+     "emotion": "calm",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "face": "tired",
+     "name": "Grandpa Joe"
+    }
+   ],
+   "action": "Grandpa Joe: stand_neutral -> lying_back on 'grass'",
+   "emotion": "calm",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "дед Джо дремлет на траве у площадки"
+  },
+  {
+   "n": 6,
+   "text": "Every snore, a little taller.",
+   "key": "taller",
+   "words": 5,
+   "t0": 10.25,
+   "t1": 12.19,
+   "dur": 1.94,
+   "zone": "yard",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "tilt_up"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "lying_back",
+     "act": null,
+     "emotion": "calm",
+     "mark": "center",
+     "scale": 2,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "face": "tired",
+     "name": "Grandpa Joe"
+    },
+    {
+     "role": "schoolgirl",
+     "pose": "stand_neutral",
+     "act": "hand_to_mouth_gasp",
+     "emotion": "confusion",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Schoolgirl"
+    }
+   ],
+   "action": "Schoolgirl: stand_neutral -> hand_to_mouth_gasp on 'taller'",
+   "emotion": "confusion",
+   "prop": [],
+   "effect": [
+    "poof"
+   ],
+   "scale": [
+    {
+     "role": "grandpa",
+     "value": 2
+    }
+   ],
+   "note": "хлопок на храпе: спящий дед уже вдвое длиннее и лежит рядом с горкой, школьница ахает"
+  },
+  {
+   "n": 7,
+   "text": "Mrs. Bloom only whispers.",
+   "key": "whispers",
+   "words": 4,
+   "t0": 12.19,
+   "t1": 13.77,
+   "dur": 1.58,
+   "zone": "classroom",
+   "cam": {
+    "point": "main",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "teacher",
+     "pose": "stand_neutral",
+     "act": "teacher_board",
+     "emotion": "calm",
+     "mark": "front",
+     "scale": 0.15,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Mrs. Bloom"
+    }
+   ],
+   "action": "Mrs. Bloom: stand_neutral -> teacher_board on 'whispers'",
+   "emotion": "calm",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "teacher",
+     "value": 0.15
+    }
+   ],
+   "note": "учительница ростом с ладонь на своём столе"
+  },
+  {
+   "n": 8,
+   "text": "She stands on her desk.",
+   "key": "desk",
+   "words": 5,
+   "t0": 13.77,
+   "t1": 15.71,
+   "dur": 1.94,
+   "zone": "classroom",
+   "cam": {
+    "point": "low",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "teacher",
+     "pose": "teacher_board",
+     "act": "open_palms_explain",
+     "emotion": "calm",
+     "mark": "front",
+     "scale": 0.15,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Mrs. Bloom"
+    }
+   ],
+   "action": "Mrs. Bloom: teacher_board -> open_palms_explain on 'desk'",
+   "emotion": "calm",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "teacher",
+     "value": 0.15
+    }
+   ],
+   "note": "камера на уровне крошки: она ведёт урок со стола"
+  },
+  {
+   "n": 9,
+   "text": "Kids lean in to hear.",
+   "key": "hear",
+   "words": 5,
+   "t0": 15.71,
+   "t1": 17.65,
+   "dur": 1.94,
+   "zone": "classroom",
+   "cam": {
+    "point": "high",
+    "rig": "high",
+    "move": "sink"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "stand_neutral",
+     "act": "head_tilt_curious",
+     "emotion": "confusion",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    },
+    {
+     "role": "schoolgirl",
+     "pose": "stand_neutral",
+     "act": "head_tilt_curious",
+     "emotion": "confusion",
+     "mark": "right",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Schoolgirl"
+    },
+    {
+     "role": "homework_kid",
+     "pose": "stand_neutral",
+     "act": "thinking_chin",
+     "emotion": "confusion",
+     "mark": "back",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Kid with homework"
+    },
+    {
+     "role": "teacher",
+     "pose": "teacher_board",
+     "act": "open_palms_explain",
+     "emotion": "calm",
+     "mark": "front",
+     "scale": 0.15,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Mrs. Bloom"
+    }
+   ],
+   "action": "Max: stand_neutral -> head_tilt_curious; Schoolgirl: stand_neutral -> head_tilt_curious; Kid with homework: stand_neutral -> thinking_chin; Mrs. Bloom: teacher_board -> open_palms_explain on 'hear'",
+   "emotion": "confusion",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "teacher",
+     "value": 0.15
+    }
+   ],
+   "note": "сверху: дети склонились над столом вокруг крошечной учительницы, она объясняет"
+  },
+  {
+   "n": 10,
+   "text": "My Granny Rose",
+   "key": "Rose",
+   "words": 3,
+   "t0": 17.65,
+   "t1": 18.72,
+   "dur": 1.07,
+   "zone": "kitchen",
+   "cam": {
+    "point": "main",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "grandma",
+     "pose": "stand_smile",
+     "act": "wave_hi",
+     "emotion": "joy",
+     "mark": "center",
+     "scale": 0.15,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Granny Rose"
+    }
+   ],
+   "action": "Granny Rose: stand_smile -> wave_hi on 'Rose'",
+   "emotion": "joy",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "grandma",
+     "value": 0.15
+    }
+   ],
+   "note": "крошечная бабушка Роуз машет со столешницы"
+  },
+  {
+   "n": 11,
+   "text": "is the quietest.",
+   "key": "quietest",
+   "words": 3,
+   "t0": 18.72,
+   "t1": 19.94,
+   "dur": 1.22,
+   "zone": "kitchen",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "grandma",
+     "pose": "wave_hi",
+     "act": "hand_to_mouth_gasp",
+     "emotion": "calm",
+     "mark": "center",
+     "scale": 0.15,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Granny Rose"
+    },
+    {
+     "role": "max",
+     "pose": "stand_neutral",
+     "act": "head_tilt_curious",
+     "emotion": "confusion",
+     "mark": "right",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Granny Rose: wave_hi -> hand_to_mouth_gasp; Max: stand_neutral -> head_tilt_curious on 'quietest'",
+   "emotion": "calm",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "grandma",
+     "value": 0.15
+    }
+   ],
+   "note": "бабушка шепчет, Макс склоняет голову к столешнице, чтобы расслышать"
+  },
+  {
+   "n": 12,
+   "text": "She fits in my backpack.",
+   "key": "backpack",
+   "words": 5,
+   "t0": 19.94,
+   "t1": 21.88,
+   "dur": 1.94,
+   "zone": "yard",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "stand_smile",
+     "act": "hold_item_forward",
+     "emotion": "joy",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": "backpack",
+     "name": "Max"
+    },
+    {
+     "role": "grandma",
+     "pose": "stand_smile",
+     "act": "hide_peek",
+     "emotion": "joy",
+     "mark": "center",
+     "scale": 0.15,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Granny Rose"
+    }
+   ],
+   "action": "Max: stand_smile -> hold_item_forward; Granny Rose: stand_smile -> hide_peek on 'backpack'",
+   "emotion": "joy",
+   "prop": [
+    "backpack"
+   ],
+   "effect": [],
+   "scale": [
+    {
+     "role": "grandma",
+     "value": 0.15
+    }
+   ],
+   "note": "Макс держит рюкзак, из него выглядывает бабушка"
+  },
+  {
+   "n": 13,
+   "text": "She rides to school with me.",
+   "key": "school",
+   "words": 6,
+   "t0": 21.88,
+   "t1": 24.17,
+   "dur": 2.29,
+   "zone": "city",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "drift_r"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "hold_item_forward",
+     "act": "run_happy",
+     "emotion": "joy",
+     "mark": "center",
+     "scale": 1,
+     "move": "run",
+     "outfit": 1,
+     "prop": "backpack",
+     "name": "Max"
+    },
+    {
+     "role": "kid_cap",
+     "pose": "stand_neutral",
+     "act": "wave_hi",
+     "emotion": "joy",
+     "mark": "right",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Kid in a cap"
+    }
+   ],
+   "action": "Max: hold_item_forward -> run_happy (run); Kid in a cap: stand_neutral -> wave_hi on 'school'",
+   "emotion": "joy",
+   "prop": [
+    "backpack"
+   ],
+   "effect": [],
+   "scale": [],
+   "note": "Макс с рюкзаком бежит к автобусу, бабушка внутри, мальчик у остановки машет"
+  },
+  {
+   "n": 14,
+   "text": "She never raised her voice.",
+   "key": "voice",
+   "words": 5,
+   "t0": 24.17,
+   "t1": 26.11,
+   "dur": 1.94,
+   "zone": "city",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "grandma",
+     "pose": "wave_hi",
+     "act": "hand_to_mouth_gasp",
+     "emotion": "calm",
+     "mark": "left",
+     "scale": 0.15,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Granny Rose"
+    }
+   ],
+   "action": "Granny Rose: wave_hi -> hand_to_mouth_gasp on 'voice'",
+   "emotion": "calm",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "grandma",
+     "value": 0.15
+    }
+   ],
+   "note": "бабушка прикрывает рот ладошкой"
+  },
+  {
+   "n": 15,
+   "text": "Grandpa says never make her yell.",
+   "key": "yell",
+   "words": 6,
+   "t0": 26.11,
+   "t1": 28.4,
+   "dur": 2.29,
+   "zone": "city",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "stand_neutral",
+     "act": "hands_to_face_shock",
+     "emotion": "fear",
+     "mark": "right",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Grandpa Joe"
+    }
+   ],
+   "action": "Grandpa Joe: stand_neutral -> hands_to_face_shock on 'yell'",
+   "emotion": "fear",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "дед Джо при слове «yell» зажимает уши"
+  },
+  {
+   "n": 16,
+   "text": "But she hears everything.",
+   "key": "everything",
+   "words": 4,
+   "t0": 28.4,
+   "t1": 29.98,
+   "dur": 1.58,
+   "zone": "city",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "kid_cap",
+     "pose": "stand_neutral",
+     "act": "hand_to_mouth_gasp",
+     "emotion": "smirk",
+     "mark": "right",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Kid in a cap"
+    },
+    {
+     "role": "grandma",
+     "pose": "hand_to_mouth_gasp",
+     "act": "point_forward",
+     "emotion": "smirk",
+     "mark": "left",
+     "scale": 0.15,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Granny Rose"
+    }
+   ],
+   "action": "Kid in a cap: stand_neutral -> hand_to_mouth_gasp; Granny Rose: hand_to_mouth_gasp -> point_forward on 'everything'",
+   "emotion": "smirk",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "grandma",
+     "value": 0.15
+    }
+   ],
+   "note": "мальчик шепчет через улицу, крошечная бабушка тут же показывает на него"
+  },
+  {
+   "n": 17,
+   "text": "Every night she whispers me secrets.",
+   "key": "secrets",
+   "words": 6,
+   "t0": 29.98,
+   "t1": 32.27,
+   "dur": 2.29,
+   "zone": "bedroom",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "sit_relaxed",
+     "act": "laugh_bend",
+     "emotion": "joy",
+     "mark": "Seat_1",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    },
+    {
+     "role": "grandma",
+     "pose": "stand_smile",
+     "act": "head_tilt_curious",
+     "emotion": "smirk",
+     "mark": "front",
+     "scale": 0.15,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Granny Rose"
+    }
+   ],
+   "action": "Max: sit_relaxed -> laugh_bend; Granny Rose: stand_smile -> head_tilt_curious on 'secrets'",
+   "emotion": "joy",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "grandma",
+     "value": 0.15
+    }
+   ],
+   "note": "в спальне крошечная бабушка на полу у кровати шепчет снизу, Макс на кровати смеётся"
+  },
+  {
+   "n": 18,
+   "text": "Kids call her Pocket Granny.",
+   "key": "Granny",
+   "words": 5,
+   "t0": 32.27,
+   "t1": 34.21,
+   "dur": 1.94,
+   "zone": "yard",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "drift_l"
+   },
+   "actors": [
+    {
+     "role": "kid_cap",
+     "pose": "stand_neutral",
+     "act": "point_laugh",
+     "emotion": "smirk",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Kid in a cap"
+    },
+    {
+     "role": "schoolgirl",
+     "pose": "stand_neutral",
+     "act": "laugh_bend",
+     "emotion": "joy",
+     "mark": "right",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Schoolgirl"
+    },
+    {
+     "role": "max",
+     "pose": "hold_item_forward",
+     "act": "arms_crossed_annoyed",
+     "emotion": "anger",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": "backpack",
+     "name": "Max"
+    }
+   ],
+   "action": "Kid in a cap: stand_neutral -> point_laugh; Schoolgirl: stand_neutral -> laugh_bend; Max: hold_item_forward -> arms_crossed_annoyed on 'Granny'",
+   "emotion": "smirk",
+   "prop": [
+    "backpack"
+   ],
+   "effect": [],
+   "scale": [],
+   "note": "школьники показывают на рюкзак и смеются, Макс хмурится"
+  },
+  {
+   "n": 19,
+   "text": "Every summer, the city holds",
+   "key": null,
+   "words": 5,
+   "t0": 34.21,
+   "t1": 36.0,
+   "dur": 1.79,
+   "zone": "city",
+   "cam": {
+    "point": "high",
+    "rig": "high",
+    "move": "pull"
+   },
+   "actors": [
+    {
+     "role": "townswoman",
+     "pose": "stand_neutral",
+     "act": "cheer_arms_up",
+     "emotion": "joy",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Townswoman"
+    },
+    {
+     "role": "baker",
+     "pose": "stand_neutral",
+     "act": "cheer_arms_up",
+     "emotion": "joy",
+     "mark": "right",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Baker"
+    },
+    {
+     "role": "jogger",
+     "pose": "stand_neutral",
+     "act": "fist_pump",
+     "emotion": "pride",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Jogger"
+    }
+   ],
+   "action": "Townswoman: stand_neutral -> cheer_arms_up; Baker: stand_neutral -> cheer_arms_up; Jogger: stand_neutral -> fist_pump",
+   "emotion": "joy",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "сверху: на площади собирается толпа, все разминаются"
+  },
+  {
+   "n": 20,
+   "text": "a shouting contest.",
+   "key": "shouting",
+   "words": 3,
+   "t0": 36.0,
+   "t1": 37.22,
+   "dur": 1.22,
+   "zone": "city",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "townswoman",
+     "pose": "cheer_arms_up",
+     "act": "scream_arms_up",
+     "emotion": "anger",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Townswoman"
+    },
+    {
+     "role": "baker",
+     "pose": "cheer_arms_up",
+     "act": "scream_arms_up",
+     "emotion": "anger",
+     "mark": "right",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Baker"
+    }
+   ],
+   "action": "Townswoman: cheer_arms_up -> scream_arms_up; Baker: cheer_arms_up -> scream_arms_up on 'shouting'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [
+    "poof"
+   ],
+   "scale": [],
+   "note": "горожане разом кричат, хлопок"
+  },
+  {
+   "n": 21,
+   "text": "Everyone grows taller",
+   "key": "taller",
+   "words": 3,
+   "t0": 37.22,
+   "t1": 38.29,
+   "dur": 1.07,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "tilt_up"
+   },
+   "actors": [
+    {
+     "role": "townswoman",
+     "pose": "scream_arms_up",
+     "act": "scream_arms_up",
+     "emotion": "anger",
+     "mark": "left",
+     "scale": 3,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Townswoman"
+    }
+   ],
+   "action": "Townswoman: scream_arms_up -> scream_arms_up on 'taller'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "townswoman",
+     "value": 3
+    }
+   ],
+   "note": "горожанка кричит и вырастает вдвое"
+  },
+  {
+   "n": 22,
+   "text": "than the bus.",
+   "key": "bus",
+   "words": 3,
+   "t0": 38.29,
+   "t1": 39.51,
+   "dur": 1.22,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "tilt_up"
+   },
+   "actors": [
+    {
+     "role": "townswoman",
+     "pose": "scream_arms_up",
+     "act": "scream_arms_up",
+     "emotion": "anger",
+     "mark": "left",
+     "scale": 3,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Townswoman"
+    },
+    {
+     "role": "baker",
+     "pose": "stand_neutral",
+     "act": "look_up_at_giant",
+     "emotion": "confusion",
+     "mark": "right",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Baker"
+    }
+   ],
+   "action": "Townswoman: scream_arms_up -> scream_arms_up; Baker: stand_neutral -> look_up_at_giant on 'bus'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [
+    "smoke"
+   ],
+   "scale": [
+    {
+     "role": "townswoman",
+     "value": 3
+    }
+   ],
+   "note": "снизу: кричащая горожанка выше автобуса, пекарь ещё обычного роста смотрит на неё вверх"
+  },
+  {
+   "n": 23,
+   "text": "Officer Duke is the judge.",
+   "key": "judge",
+   "words": 5,
+   "t0": 39.51,
+   "t1": 41.45,
+   "dur": 1.94,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "cop",
+     "pose": "stand_neutral",
+     "act": "point_forward",
+     "emotion": "pride",
+     "mark": "back",
+     "scale": 4,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Officer Duke"
+    }
+   ],
+   "action": "Officer Duke: stand_neutral -> point_forward on 'judge'",
+   "emotion": "pride",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "cop",
+     "value": 4
+    }
+   ],
+   "note": "великан Дюк тычет пальцем в самого громкого"
+  },
+  {
+   "n": 24,
+   "text": "The baker yelled about bread.",
+   "key": "bread",
+   "words": 5,
+   "t0": 41.45,
+   "t1": 43.39,
+   "dur": 1.94,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "baker",
+     "pose": "look_up_at_giant",
+     "act": "scream_arms_up",
+     "emotion": "anger",
+     "mark": "right",
+     "scale": 3,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Baker"
+    }
+   ],
+   "action": "Baker: look_up_at_giant -> scream_arms_up on 'bread'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [
+    "poof"
+   ],
+   "scale": [
+    {
+     "role": "baker",
+     "value": 3
+    }
+   ],
+   "note": "пекарь орёт про хлеб и с хлопком вырастает до x3"
+  },
+  {
+   "n": 25,
+   "text": "The mayor yelled about taxes.",
+   "key": "taxes",
+   "words": 5,
+   "t0": 43.39,
+   "t1": 45.33,
+   "dur": 1.94,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "tilt_up"
+   },
+   "actors": [
+    {
+     "role": "mayor",
+     "pose": "stand_neutral",
+     "act": "show_money",
+     "emotion": "anger",
+     "mark": "center",
+     "scale": 3,
+     "move": null,
+     "outfit": 1,
+     "prop": "money_stack",
+     "face": "roar",
+     "name": "Mayor"
+    }
+   ],
+   "action": "Mayor: stand_neutral -> show_money on 'taxes'",
+   "emotion": "anger",
+   "prop": [
+    "money_stack"
+   ],
+   "effect": [
+    "poof",
+    "smoke"
+   ],
+   "scale": [
+    {
+     "role": "mayor",
+     "value": 3
+    }
+   ],
+   "note": "мэр трясёт пачкой денег, орёт про налоги и вырастает выше фонарей"
+  },
+  {
+   "n": 26,
+   "text": "Mom yelled about the dishes.",
+   "key": "dishes",
+   "words": 5,
+   "t0": 45.33,
+   "t1": 47.27,
+   "dur": 1.94,
+   "zone": "city",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "mom",
+     "pose": "stand_neutral",
+     "act": "scream_arms_up",
+     "emotion": "anger",
+     "mark": "center",
+     "scale": 3,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Linda"
+    },
+    {
+     "role": "dad",
+     "pose": "stand_neutral",
+     "act": "flinch_cover",
+     "emotion": "fear",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Rick"
+    },
+    {
+     "role": "lily",
+     "pose": "stand_worried",
+     "act": "jolt_startle",
+     "emotion": "fear",
+     "mark": "right",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    }
+   ],
+   "action": "Linda: stand_neutral -> scream_arms_up; Rick: stand_neutral -> flinch_cover; Lily: stand_worried -> jolt_startle on 'dishes'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [
+    "poof"
+   ],
+   "scale": [
+    {
+     "role": "mom",
+     "value": 3
+    }
+   ],
+   "note": "мама орёт про посуду и с хлопком вырастает, папа пригибается, Лили вздрагивает"
+  },
+  {
+   "n": 27,
+   "text": "Twice as tall as the bus.",
+   "key": "bus",
+   "words": 6,
+   "t0": 47.27,
+   "t1": 49.56,
+   "dur": 2.29,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "tilt_up"
+   },
+   "actors": [
+    {
+     "role": "mom",
+     "pose": "scream_arms_up",
+     "act": "cheer_arms_up",
+     "emotion": "pride",
+     "mark": "back",
+     "scale": 5,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Linda"
+    },
+    {
+     "role": "lily",
+     "pose": "jolt_startle",
+     "act": "look_up_at_giant",
+     "emotion": "fear",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    },
+    {
+     "role": "max",
+     "pose": "stand_neutral",
+     "act": "look_up_at_giant",
+     "emotion": "confusion",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": "backpack",
+     "name": "Max"
+    }
+   ],
+   "action": "Linda: scream_arms_up -> cheer_arms_up; Lily: jolt_startle -> look_up_at_giant; Max: stand_neutral -> look_up_at_giant on 'bus'",
+   "emotion": "pride",
+   "prop": [
+    "backpack"
+   ],
+   "effect": [
+    "smoke"
+   ],
+   "scale": [
+    {
+     "role": "mom",
+     "value": 5
+    }
+   ],
+   "note": "мама выше всех участников, вдвое выше автобуса, вскидывает руки; у её ботинок Лили рядом с Максом смотрит вверх"
+  },
+  {
+   "n": 28,
+   "text": "Lily was holding my hand.",
+   "key": "hand",
+   "words": 5,
+   "t0": 49.56,
+   "t1": 51.5,
+   "dur": 1.94,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "lily",
+     "pose": "stand_worried",
+     "act": "hold_item_forward",
+     "emotion": "fear",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    },
+    {
+     "role": "max",
+     "pose": "stand_neutral",
+     "act": "hold_item_forward",
+     "emotion": "calm",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": "backpack",
+     "name": "Max"
+    }
+   ],
+   "action": "Lily: stand_worried -> hold_item_forward; Max: stand_neutral -> hold_item_forward on 'hand'",
+   "emotion": "fear",
+   "prop": [
+    "backpack"
+   ],
+   "effect": [],
+   "scale": [],
+   "note": "Лили держит Макса за руку среди ног великанов"
+  },
+  {
+   "n": 29,
+   "text": "Then the crowd roared.",
+   "key": "roared",
+   "words": 4,
+   "t0": 51.5,
+   "t1": 53.08,
+   "dur": 1.58,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "rise"
+   },
+   "actors": [
+    {
+     "role": "jogger",
+     "pose": "scream_arms_up",
+     "act": "scream_arms_up",
+     "emotion": "anger",
+     "mark": "back",
+     "scale": 3,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "face": "roar",
+     "name": "Jogger"
+    },
+    {
+     "role": "baker",
+     "pose": "scream_arms_up",
+     "act": "cheer_arms_up",
+     "emotion": "anger",
+     "mark": "right",
+     "scale": 3,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Baker"
+    }
+   ],
+   "action": "Jogger: scream_arms_up -> scream_arms_up; Baker: scream_arms_up -> cheer_arms_up on 'roared'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [
+    "flash",
+    "smoke"
+   ],
+   "scale": [
+    {
+     "role": "jogger",
+     "value": 3
+    },
+    {
+     "role": "baker",
+     "value": 3
+    }
+   ],
+   "note": "великаны ревут, ветер с пылью"
+  },
+  {
+   "n": 30,
+   "text": "And her hand was gone.",
+   "key": "gone",
+   "words": 5,
+   "t0": 53.08,
+   "t1": 55.02,
+   "dur": 1.94,
+   "zone": "city",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "hold_item_forward",
+     "act": "look_offscreen_fear",
+     "emotion": "horror",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Max: hold_item_forward -> look_offscreen_fear on 'gone'",
+   "emotion": "horror",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "Макс оборачивается: рядом пусто"
+  },
+  {
+   "n": 31,
+   "text": "Lily got lost",
+   "key": "lost",
+   "words": 3,
+   "t0": 55.02,
+   "t1": 56.09,
+   "dur": 1.07,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "lily",
+     "pose": "stand_worried",
+     "act": "walk_step",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 1,
+     "move": "step",
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    }
+   ],
+   "action": "Lily: stand_worried -> walk_step (step) on 'lost'",
+   "emotion": "fear",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "Лили идёт между огромными ботинками"
+  },
+  {
+   "n": 32,
+   "text": "in the crowd.",
+   "key": "crowd",
+   "words": 3,
+   "t0": 56.09,
+   "t1": 57.31,
+   "dur": 1.22,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "lily",
+     "pose": "walk_step",
+     "act": "scared_hands_up",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    },
+    {
+     "role": "townswoman",
+     "pose": "scream_arms_up",
+     "act": "giant_stomp",
+     "emotion": "anger",
+     "mark": "left",
+     "scale": 3,
+     "move": "step",
+     "outfit": 1,
+     "prop": null,
+     "name": "Townswoman"
+    }
+   ],
+   "action": "Lily: walk_step -> scared_hands_up; Townswoman: scream_arms_up -> giant_stomp (step) on 'crowd'",
+   "emotion": "fear",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "townswoman",
+     "value": 3
+    }
+   ],
+   "note": "на уровне глаз Лили: вокруг неё огромные ботинки"
+  },
+  {
+   "n": 33,
+   "text": "Giant feet everywhere.",
+   "key": "everywhere",
+   "words": 3,
+   "t0": 57.31,
+   "t1": 58.53,
+   "dur": 1.22,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "orbit"
+   },
+   "actors": [
+    {
+     "role": "baker",
+     "pose": "cheer_arms_up",
+     "act": "giant_stomp",
+     "emotion": "anger",
+     "mark": "right",
+     "scale": 3,
+     "move": "step",
+     "outfit": 1,
+     "prop": null,
+     "name": "Baker"
+    },
+    {
+     "role": "jogger",
+     "pose": "scream_arms_up",
+     "act": "giant_stomp",
+     "emotion": "anger",
+     "mark": "back",
+     "scale": 3,
+     "move": "step",
+     "outfit": 1,
+     "prop": null,
+     "name": "Jogger"
+    },
+    {
+     "role": "lily",
+     "pose": "scared_hands_up",
+     "act": "recoil_back",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    }
+   ],
+   "action": "Baker: cheer_arms_up -> giant_stomp (step); Jogger: scream_arms_up -> giant_stomp (step); Lily: scared_hands_up -> recoil_back on 'everywhere'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [
+    "smoke"
+   ],
+   "scale": [
+    {
+     "role": "baker",
+     "value": 3
+    },
+    {
+     "role": "jogger",
+     "value": 3
+    }
+   ],
+   "note": "ботинки опускаются рядом с Лили, пыль"
+  },
+  {
+   "n": 34,
+   "text": "Lily could only whisper, help.",
+   "key": "help",
+   "words": 5,
+   "t0": 58.53,
+   "t1": 60.47,
+   "dur": 1.94,
+   "zone": "city",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "lily",
+     "pose": "recoil_back",
+     "act": "kneel_beg",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    }
+   ],
+   "action": "Lily: recoil_back -> kneel_beg on 'help'",
+   "emotion": "fear",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "Лили от страха только шепчет"
+  },
+  {
+   "n": 35,
+   "text": "She shrank to shoe size.",
+   "key": "shoe",
+   "words": 5,
+   "t0": 60.47,
+   "t1": 62.41,
+   "dur": 1.94,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "lily",
+     "pose": "kneel_beg",
+     "act": "scared_hands_up",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 0.3,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    },
+    {
+     "role": "baker",
+     "pose": "giant_stomp",
+     "act": "giant_stomp",
+     "emotion": "anger",
+     "mark": "right",
+     "scale": 3,
+     "move": "step",
+     "outfit": 1,
+     "prop": null,
+     "name": "Baker"
+    }
+   ],
+   "action": "Lily: kneel_beg -> scared_hands_up; Baker: giant_stomp -> giant_stomp (step) on 'shoe'",
+   "emotion": "fear",
+   "prop": [],
+   "effect": [
+    "poof",
+    "smoke"
+   ],
+   "scale": [
+    {
+     "role": "lily",
+     "value": 0.3
+    },
+    {
+     "role": "baker",
+     "value": 3
+    }
+   ],
+   "note": "хлопок, шёпот уменьшает Лили до размера ботинка, рядом опускается нога великана"
+  },
+  {
+   "n": 36,
+   "text": "Nobody up there",
+   "key": "Nobody",
+   "words": 3,
+   "t0": 62.41,
+   "t1": 63.48,
+   "dur": 1.07,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "tilt_up"
+   },
+   "actors": [
+    {
+     "role": "townswoman",
+     "pose": "giant_stomp",
+     "act": "scream_arms_up",
+     "emotion": "anger",
+     "mark": "left",
+     "scale": 3,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Townswoman"
+    }
+   ],
+   "action": "Townswoman: giant_stomp -> scream_arms_up on 'Nobody'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "townswoman",
+     "value": 3
+    }
+   ],
+   "note": "камера поднимается к орущему лицу великанши, она смотрит в небо"
+  },
+  {
+   "n": 37,
+   "text": "could see her.",
+   "key": "see",
+   "words": 3,
+   "t0": 63.48,
+   "t1": 64.7,
+   "dur": 1.22,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "close",
+    "move": "sink"
+   },
+   "actors": [
+    {
+     "role": "lily",
+     "pose": "scared_hands_up",
+     "act": "crouch_hide",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 0.3,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    }
+   ],
+   "action": "Lily: scared_hands_up -> crouch_hide on 'see'",
+   "emotion": "fear",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "lily",
+     "value": 0.3
+    }
+   ],
+   "note": "на уровне глаз Лили: она пригнулась между ботинками, сверху её не видно"
+  },
+  {
+   "n": 38,
+   "text": "Then the giants started dancing.",
+   "key": "dancing",
+   "words": 5,
+   "t0": 64.7,
+   "t1": 66.64,
+   "dur": 1.94,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "townswoman",
+     "pose": "scream_arms_up",
+     "act": "jump_joy",
+     "emotion": "joy",
+     "mark": "left",
+     "scale": 3,
+     "move": "jump",
+     "outfit": 1,
+     "prop": null,
+     "name": "Townswoman"
+    },
+    {
+     "role": "baker",
+     "pose": "giant_stomp",
+     "act": "jump_joy",
+     "emotion": "joy",
+     "mark": "right",
+     "scale": 3,
+     "move": "jump",
+     "outfit": 1,
+     "prop": null,
+     "name": "Baker"
+    }
+   ],
+   "action": "Townswoman: scream_arms_up -> jump_joy (jump); Baker: giant_stomp -> jump_joy (jump) on 'dancing'",
+   "emotion": "joy",
+   "prop": [],
+   "effect": [
+    "smoke"
+   ],
+   "scale": [
+    {
+     "role": "townswoman",
+     "value": 3
+    },
+    {
+     "role": "baker",
+     "value": 3
+    }
+   ],
+   "note": "великаны прыгают, земля трясётся"
+  },
+  {
+   "n": 39,
+   "text": "Their cheering drowned out everything.",
+   "key": "everything",
+   "words": 5,
+   "t0": 66.64,
+   "t1": 68.58,
+   "dur": 1.94,
+   "zone": "city",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "orbit"
+   },
+   "actors": [
+    {
+     "role": "jogger",
+     "pose": "giant_stomp",
+     "act": "cheer_arms_up",
+     "emotion": "joy",
+     "mark": "back",
+     "scale": 3,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Jogger"
+    },
+    {
+     "role": "max",
+     "pose": "stand_worried",
+     "act": "hands_to_face_shock",
+     "emotion": "fear",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Jogger: giant_stomp -> cheer_arms_up; Max: stand_worried -> hands_to_face_shock on 'everything'",
+   "emotion": "joy",
+   "prop": [],
+   "effect": [
+    "flash"
+   ],
+   "scale": [
+    {
+     "role": "jogger",
+     "value": 3
+    }
+   ],
+   "note": "великаны ликуют, Макс внизу зажимает уши"
+  },
+  {
+   "n": 40,
+   "text": "Lily covered her ears.",
+   "key": "ears",
+   "words": 4,
+   "t0": 68.58,
+   "t1": 70.16,
+   "dur": 1.58,
+   "zone": "city",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "lily",
+     "pose": "crouch_hide",
+     "act": "hands_to_face_shock",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 0.3,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    }
+   ],
+   "action": "Lily: crouch_hide -> hands_to_face_shock on 'ears'",
+   "emotion": "fear",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "lily",
+     "value": 0.3
+    }
+   ],
+   "note": "Лили зажимает уши"
+  },
+  {
+   "n": 41,
+   "text": "I looked under every foot.",
+   "key": "foot",
+   "words": 5,
+   "t0": 70.16,
+   "t1": 72.1,
+   "dur": 1.94,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "stand_worried",
+     "act": "crouch_hide",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Max: stand_worried -> crouch_hide on 'foot'",
+   "emotion": "fear",
+   "prop": [],
+   "effect": [],
+   "scale": [],
+   "note": "Макс пригибается и заглядывает между ботинками"
+  },
+  {
+   "n": 42,
+   "text": "Every foot looked the same.",
+   "key": "same",
+   "words": 5,
+   "t0": 72.1,
+   "t1": 74.04,
+   "dur": 1.94,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "orbit"
+   },
+   "actors": [
+    {
+     "role": "baker",
+     "pose": "cheer_arms_up",
+     "act": "giant_stomp",
+     "emotion": "anger",
+     "mark": "right",
+     "scale": 3,
+     "move": "step",
+     "outfit": 1,
+     "prop": null,
+     "name": "Baker"
+    },
+    {
+     "role": "max",
+     "pose": "crouch_hide",
+     "act": "look_offscreen_fear",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 1,
+     "move": "turn",
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Baker: cheer_arms_up -> giant_stomp (step); Max: crouch_hide -> look_offscreen_fear (turn) on 'same'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [
+    "smoke"
+   ],
+   "scale": [
+    {
+     "role": "baker",
+     "value": 3
+    }
+   ],
+   "note": "Макс крутит головой среди одинаковых огромных ботинок"
+  },
+  {
+   "n": 43,
+   "text": "I yelled her name.",
+   "key": "name",
+   "words": 4,
+   "t0": 74.04,
+   "t1": 75.62,
+   "dur": 1.58,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "stand_worried",
+     "act": "scream_arms_up",
+     "emotion": "anger",
+     "mark": "center",
+     "scale": 1.5,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Max: stand_worried -> scream_arms_up on 'name'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [
+    "poof"
+   ],
+   "scale": [
+    {
+     "role": "max",
+     "value": 1.5
+    }
+   ],
+   "note": "Макс кричит и с хлопком вырастает в полтора раза"
+  },
+  {
+   "n": 44,
+   "text": "Not big enough.",
+   "key": "enough",
+   "words": 3,
+   "t0": 75.62,
+   "t1": 76.84,
+   "dur": 1.22,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "tilt_up"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "scream_arms_up",
+     "act": "look_up_at_giant",
+     "emotion": "horror",
+     "mark": "center",
+     "scale": 1.5,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    },
+    {
+     "role": "baker",
+     "pose": "jump_joy",
+     "act": null,
+     "emotion": "joy",
+     "mark": "right",
+     "scale": 3,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Baker"
+    }
+   ],
+   "action": "Max: scream_arms_up -> look_up_at_giant on 'enough'",
+   "emotion": "horror",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "max",
+     "value": 1.5
+    },
+    {
+     "role": "baker",
+     "value": 3
+    }
+   ],
+   "note": "Макс всё равно по колено великанам"
+  },
+  {
+   "n": 45,
+   "text": "I yelled again.",
+   "key": "again",
+   "words": 3,
+   "t0": 76.84,
+   "t1": 78.06,
+   "dur": 1.22,
+   "zone": "city",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "look_up_at_giant",
+     "act": "scream_arms_up",
+     "emotion": "anger",
+     "mark": "center",
+     "scale": 2,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Max: look_up_at_giant -> scream_arms_up on 'again'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [
+    "poof"
+   ],
+   "scale": [
+    {
+     "role": "max",
+     "value": 2
+    }
+   ],
+   "note": "Макс кричит изо всех сил и с хлопком дорастает до x2"
+  },
+  {
+   "n": 46,
+   "text": "My throat burned.",
+   "key": "burned",
+   "words": 3,
+   "t0": 78.06,
+   "t1": 79.28,
+   "dur": 1.22,
+   "zone": "city",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "pull"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "scream_arms_up",
+     "act": "hand_on_chest",
+     "emotion": "cry",
+     "mark": "center",
+     "scale": 2,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Max: scream_arms_up -> hand_on_chest on 'burned'",
+   "emotion": "cry",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "max",
+     "value": 2
+    }
+   ],
+   "note": "Макс хватается за горло"
+  },
+  {
+   "n": 47,
+   "text": "Dad yelled her name.",
+   "key": "name",
+   "words": 4,
+   "t0": 79.28,
+   "t1": 80.86,
+   "dur": 1.58,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "dad",
+     "pose": "stand_worried",
+     "act": "scream_arms_up",
+     "emotion": "anger",
+     "mark": "center",
+     "scale": 2.5,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Rick"
+    }
+   ],
+   "action": "Rick: stand_worried -> scream_arms_up on 'name'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [
+    "poof"
+   ],
+   "scale": [
+    {
+     "role": "dad",
+     "value": 2.5
+    }
+   ],
+   "note": "папа кричит «Лили» и вырастает в два с половиной раза, выше Макса"
+  },
+  {
+   "n": 48,
+   "text": "Mom cheered right over him.",
+   "key": "him",
+   "words": 5,
+   "t0": 80.86,
+   "t1": 82.8,
+   "dur": 1.94,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "mom",
+     "pose": "cheer_arms_up",
+     "act": "cheer_arms_up",
+     "emotion": "joy",
+     "mark": "back",
+     "scale": 5,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Linda"
+    },
+    {
+     "role": "dad",
+     "pose": "scream_arms_up",
+     "act": "look_up_at_giant",
+     "emotion": "horror",
+     "mark": "center",
+     "scale": 2.5,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Rick"
+    }
+   ],
+   "action": "Linda: cheer_arms_up -> cheer_arms_up; Rick: scream_arms_up -> look_up_at_giant on 'him'",
+   "emotion": "joy",
+   "prop": [],
+   "effect": [
+    "smoke"
+   ],
+   "scale": [
+    {
+     "role": "mom",
+     "value": 5
+    },
+    {
+     "role": "dad",
+     "value": 2.5
+    }
+   ],
+   "note": "великанша мама ликует над папой и его не слышит: он ей по колено"
+  },
+  {
+   "n": 49,
+   "text": "Then Granny climbed out",
+   "key": "Granny",
+   "words": 4,
+   "t0": 82.8,
+   "t1": 84.23,
+   "dur": 1.43,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "grandma",
+     "pose": "hide_peek",
+     "act": "head_tilt_curious",
+     "emotion": "calm",
+     "mark": "left",
+     "scale": 0.15,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Granny Rose"
+    },
+    {
+     "role": "max",
+     "pose": "hand_on_chest",
+     "act": "hold_item_forward",
+     "emotion": "cry",
+     "mark": "center",
+     "scale": 2,
+     "move": null,
+     "outfit": 1,
+     "prop": "backpack",
+     "name": "Max"
+    }
+   ],
+   "action": "Granny Rose: hide_peek -> head_tilt_curious; Max: hand_on_chest -> hold_item_forward on 'Granny'",
+   "emotion": "calm",
+   "prop": [
+    "backpack"
+   ],
+   "effect": [],
+   "scale": [
+    {
+     "role": "grandma",
+     "value": 0.15
+    },
+    {
+     "role": "max",
+     "value": 2
+    }
+   ],
+   "note": "неподвижный план: бабушка выглядывает из рюкзака в руке Макса"
+  },
+  {
+   "n": 50,
+   "text": "of my backpack.",
+   "key": "backpack",
+   "words": 3,
+   "t0": 84.23,
+   "t1": 85.45,
+   "dur": 1.22,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "close",
+    "move": "tilt_up"
+   },
+   "actors": [
+    {
+     "role": "grandma",
+     "pose": "stand_neutral",
+     "act": "jump_joy",
+     "emotion": "calm",
+     "mark": "left",
+     "scale": 0.15,
+     "move": "jump",
+     "outfit": 1,
+     "prop": null,
+     "name": "Granny Rose"
+    },
+    {
+     "role": "max",
+     "pose": "crouch_hide",
+     "act": null,
+     "emotion": "cry",
+     "mark": "center",
+     "scale": 2,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Max"
+    }
+   ],
+   "action": "Granny Rose: stand_neutral -> jump_joy (jump) on 'backpack'",
+   "emotion": "calm",
+   "prop": [],
+   "effect": [
+    "smoke"
+   ],
+   "scale": [
+    {
+     "role": "grandma",
+     "value": 0.15
+    },
+    {
+     "role": "max",
+     "value": 2
+    }
+   ],
+   "note": "бабушка спрыгивает на асфальт у ботинка присевшего Макса, облачко пыли"
+  },
+  {
+   "n": 51,
+   "text": "A boot came down beside Lily.",
+   "key": "Lily",
+   "words": 6,
+   "t0": 85.45,
+   "t1": 87.74,
+   "dur": 2.29,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "lily",
+     "pose": "crouch_hide",
+     "act": "flinch_cover",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 0.3,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    },
+    {
+     "role": "baker",
+     "pose": "giant_stomp",
+     "act": "giant_stomp",
+     "emotion": "anger",
+     "mark": "right",
+     "scale": 3,
+     "move": "step",
+     "outfit": 1,
+     "prop": null,
+     "name": "Baker"
+    }
+   ],
+   "action": "Lily: crouch_hide -> flinch_cover; Baker: giant_stomp -> giant_stomp (step) on 'Lily'",
+   "emotion": "fear",
+   "prop": [],
+   "effect": [
+    "smoke"
+   ],
+   "scale": [
+    {
+     "role": "lily",
+     "value": 0.3
+    },
+    {
+     "role": "baker",
+     "value": 3
+    }
+   ],
+   "note": "на уровне глаз Лили: ботинок опускается совсем рядом, пыль"
+  },
+  {
+   "n": 52,
+   "text": "Under all that noise,",
+   "key": "noise",
+   "words": 4,
+   "t0": 87.74,
+   "t1": 89.22,
+   "dur": 1.48,
+   "zone": "city",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "orbit"
+   },
+   "actors": [
+    {
+     "role": "grandma",
+     "pose": "look_up_at_giant",
+     "act": "head_tilt_curious",
+     "emotion": "calm",
+     "mark": "left",
+     "scale": 0.15,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Granny Rose"
+    }
+   ],
+   "action": "Granny Rose: look_up_at_giant -> head_tilt_curious on 'noise'",
+   "emotion": "calm",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "grandma",
+     "value": 0.15
+    }
+   ],
+   "note": "бабушка там же, на асфальте, прикладывает ладонь к уху и прислушивается"
+  },
+  {
+   "n": 53,
+   "text": "a tiny help.",
+   "key": "help",
+   "words": 3,
+   "t0": 89.22,
+   "t1": 90.44,
+   "dur": 1.22,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "close",
+    "move": "sink"
+   },
+   "actors": [
+    {
+     "role": "lily",
+     "pose": "crouch_hide",
+     "act": "cry_hands_face",
+     "emotion": "cry",
+     "mark": "center",
+     "scale": 0.3,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    }
+   ],
+   "action": "Lily: crouch_hide -> cry_hands_face on 'help'",
+   "emotion": "cry",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "lily",
+     "value": 0.3
+    }
+   ],
+   "note": "на уровне глаз Лили: крошечная, она шепчет «help» между ботинками"
+  },
+  {
+   "n": 54,
+   "text": "She heard Lily before anyone.",
+   "key": "anyone",
+   "words": 5,
+   "t0": 90.44,
+   "t1": 92.38,
+   "dur": 1.94,
+   "zone": "city",
+   "cam": {
+    "point": "main",
+    "rig": "close",
+    "move": "orbit"
+   },
+   "actors": [
+    {
+     "role": "grandma",
+     "pose": "look_up_at_giant",
+     "act": "point_forward",
+     "emotion": "calm",
+     "mark": "left",
+     "scale": 0.15,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Granny Rose"
+    }
+   ],
+   "action": "Granny Rose: look_up_at_giant -> point_forward on 'anyone'",
+   "emotion": "calm",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "grandma",
+     "value": 0.15
+    }
+   ],
+   "note": "бабушка показывает точно туда, где пригнулась Лили"
+  },
+  {
+   "n": 55,
+   "text": "Another boot. Closer.",
+   "key": "Closer",
+   "words": 3,
+   "t0": 92.38,
+   "t1": 93.6,
+   "dur": 1.22,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "lily",
+     "pose": "flinch_cover",
+     "act": "crouch_hide",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 0.3,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    },
+    {
+     "role": "dad",
+     "pose": "giant_stomp",
+     "act": "giant_stomp",
+     "emotion": "fear",
+     "mark": "left",
+     "scale": 2.5,
+     "move": "step",
+     "outfit": 1,
+     "prop": null,
+     "name": "Rick"
+    }
+   ],
+   "action": "Lily: flinch_cover -> crouch_hide; Rick: giant_stomp -> giant_stomp (step) on 'Closer'",
+   "emotion": "fear",
+   "prop": [],
+   "effect": [
+    "smoke"
+   ],
+   "scale": [
+    {
+     "role": "lily",
+     "value": 0.3
+    },
+    {
+     "role": "dad",
+     "value": 2.5
+    }
+   ],
+   "note": "это ботинок папы x2,5: он ищет Лили и чуть не наступает на неё"
+  },
+  {
+   "n": 56,
+   "text": "For the first time ever,",
+   "key": "first",
+   "words": 5,
+   "t0": 93.6,
+   "t1": 95.44,
+   "dur": 1.84,
+   "zone": "city",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "grandma",
+     "pose": "point_forward",
+     "act": "hand_on_chest",
+     "emotion": "fear",
+     "mark": "left",
+     "scale": 0.15,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Granny Rose"
+    }
+   ],
+   "action": "Granny Rose: point_forward -> hand_on_chest on 'first'",
+   "emotion": "fear",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "grandma",
+     "value": 0.15
+    }
+   ],
+   "note": "крупно бабушка: она боится своего голоса, дед предупреждал, и прижимает руку к груди"
+  },
+  {
+   "n": 57,
+   "text": "she took a deep breath.",
+   "key": "breath",
+   "words": 5,
+   "t0": 95.44,
+   "t1": 97.38,
+   "dur": 1.94,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "grandma",
+     "pose": "hand_on_chest",
+     "act": "proud_chest_out",
+     "emotion": "pride",
+     "mark": "left",
+     "scale": 0.15,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Granny Rose"
+    }
+   ],
+   "action": "Granny Rose: hand_on_chest -> proud_chest_out on 'breath'",
+   "emotion": "pride",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "grandma",
+     "value": 0.15
+    }
+   ],
+   "note": "бабушка набирает полную грудь воздуха"
+  },
+  {
+   "n": 58,
+   "text": "And yelled, STOP!",
+   "key": "STOP",
+   "words": 3,
+   "t0": 97.38,
+   "t1": 98.6,
+   "dur": 1.22,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "grandma",
+     "pose": "proud_chest_out",
+     "act": "scream_arms_up",
+     "emotion": "anger",
+     "mark": "left",
+     "scale": 0.15,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "face": "roar",
+     "name": "Granny Rose"
+    }
+   ],
+   "action": "Granny Rose: proud_chest_out -> scream_arms_up on 'STOP'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [
+    "flash"
+   ],
+   "scale": [
+    {
+     "role": "grandma",
+     "value": 0.15
+    }
+   ],
+   "note": "бабушка кричит, вспышка, удар камеры"
+  },
+  {
+   "n": 59,
+   "text": "She grew past the bus.",
+   "key": "bus",
+   "words": 5,
+   "t0": 98.6,
+   "t1": 100.54,
+   "dur": 1.94,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "tilt_up"
+   },
+   "actors": [
+    {
+     "role": "grandma",
+     "pose": "scream_arms_up",
+     "act": "scream_arms_up",
+     "emotion": "anger",
+     "mark": "left",
+     "scale": 3,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Granny Rose"
+    }
+   ],
+   "action": "Granny Rose: scream_arms_up -> scream_arms_up on 'bus'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [
+    "poof",
+    "smoke"
+   ],
+   "scale": [
+    {
+     "role": "grandma",
+     "value": 3
+    }
+   ],
+   "note": "хлопок, бабушка выше автобуса"
+  },
+  {
+   "n": 60,
+   "text": "Past every single giant.",
+   "key": "giant",
+   "words": 4,
+   "t0": 100.54,
+   "t1": 102.12,
+   "dur": 1.58,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "rise"
+   },
+   "actors": [
+    {
+     "role": "grandma",
+     "pose": "scream_arms_up",
+     "act": "proud_hands_hips",
+     "emotion": "anger",
+     "mark": "back",
+     "scale": 6,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Granny Rose"
+    },
+    {
+     "role": "mom",
+     "pose": "cheer_arms_up",
+     "act": "shocked_freeze",
+     "emotion": "fear",
+     "mark": "left",
+     "scale": 5,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Linda"
+    }
+   ],
+   "action": "Granny Rose: scream_arms_up -> proud_hands_hips; Linda: cheer_arms_up -> shocked_freeze on 'giant'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [
+    "poof",
+    "smoke"
+   ],
+   "scale": [
+    {
+     "role": "grandma",
+     "value": 6
+    },
+    {
+     "role": "mom",
+     "value": 5
+    }
+   ],
+   "note": "бабушка выше всех великанов, даже мамы x5, та замирает"
+  },
+  {
+   "n": 61,
+   "text": "Grandpa dove for cover.",
+   "key": "cover",
+   "words": 4,
+   "t0": 102.12,
+   "t1": 103.7,
+   "dur": 1.58,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "grandpa",
+     "pose": "stand_neutral",
+     "act": "fall_forward",
+     "emotion": "fear",
+     "mark": "right",
+     "scale": 1,
+     "move": "fall",
+     "outfit": 1,
+     "prop": null,
+     "name": "Grandpa Joe"
+    },
+    {
+     "role": "grandma",
+     "pose": "proud_hands_hips",
+     "act": null,
+     "emotion": "pride",
+     "mark": "back",
+     "scale": 6,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Granny Rose"
+    }
+   ],
+   "action": "Grandpa Joe: stand_neutral -> fall_forward (fall) on 'cover'",
+   "emotion": "fear",
+   "prop": [],
+   "effect": [
+    "smoke"
+   ],
+   "scale": [
+    {
+     "role": "grandma",
+     "value": 6
+    }
+   ],
+   "note": "дед Джо, который предупреждал, ныряет на асфальт у огромной ступни бабушки"
+  },
+  {
+   "n": 62,
+   "text": "The whole city froze.",
+   "key": "froze",
+   "words": 4,
+   "t0": 103.7,
+   "t1": 105.28,
+   "dur": 1.58,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "lily",
+     "pose": "crouch_hide",
+     "act": "look_up_at_giant",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 0.3,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    },
+    {
+     "role": "dad",
+     "pose": "giant_stomp",
+     "act": null,
+     "emotion": "fear",
+     "mark": "left",
+     "scale": 2.5,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Rick"
+    }
+   ],
+   "action": "Lily: crouch_hide -> look_up_at_giant on 'froze'",
+   "emotion": "fear",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "lily",
+     "value": 0.3
+    },
+    {
+     "role": "dad",
+     "value": 2.5
+    }
+   ],
+   "note": "на уровне глаз Лили: тот же ботинок папы из 55 застыл прямо над ней, «STOP» остановил ногу"
+  },
+  {
+   "n": 63,
+   "text": "Officer Duke covered his ears.",
+   "key": "ears",
+   "words": 5,
+   "t0": 105.28,
+   "t1": 107.22,
+   "dur": 1.94,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "cop",
+     "pose": "shocked_freeze",
+     "act": "hands_to_face_shock",
+     "emotion": "fear",
+     "mark": "right",
+     "scale": 4,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Officer Duke"
+    }
+   ],
+   "action": "Officer Duke: shocked_freeze -> hands_to_face_shock on 'ears'",
+   "emotion": "fear",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "cop",
+     "value": 4
+    }
+   ],
+   "note": "великан Дюк зажимает уши"
+  },
+  {
+   "n": 64,
+   "text": "Granny reached down.",
+   "key": "down",
+   "words": 3,
+   "t0": 107.22,
+   "t1": 108.44,
+   "dur": 1.22,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "low",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "grandma",
+     "pose": "proud_hands_hips",
+     "act": "giant_reach_down",
+     "emotion": "calm",
+     "mark": "back",
+     "scale": 6,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Granny Rose"
+    },
+    {
+     "role": "lily",
+     "pose": "look_up_at_giant",
+     "act": "scared_hands_up",
+     "emotion": "fear",
+     "mark": "center",
+     "scale": 0.3,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    }
+   ],
+   "action": "Granny Rose: proud_hands_hips -> giant_reach_down; Lily: look_up_at_giant -> scared_hands_up on 'down'",
+   "emotion": "calm",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "grandma",
+     "value": 6
+    },
+    {
+     "role": "lily",
+     "value": 0.3
+    }
+   ],
+   "note": "на уровне глаз Лили: огромная ладонь бабушки опускается к ней"
+  },
+  {
+   "n": 65,
+   "text": "Lily hugged her thumb.",
+   "key": "thumb",
+   "words": 4,
+   "t0": 108.44,
+   "t1": 110.02,
+   "dur": 1.58,
+   "zone": "city",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "lily",
+     "pose": "crouch_hide",
+     "act": "hold_item_forward",
+     "emotion": "joy",
+     "mark": "center",
+     "scale": 0.3,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    },
+    {
+     "role": "grandma",
+     "pose": "giant_reach_down",
+     "act": null,
+     "emotion": "calm",
+     "mark": "back",
+     "scale": 6,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Granny Rose"
+    }
+   ],
+   "action": "Lily: crouch_hide -> hold_item_forward on 'thumb'",
+   "emotion": "joy",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "lily",
+     "value": 0.3
+    },
+    {
+     "role": "grandma",
+     "value": 6
+    }
+   ],
+   "note": "Лили обхватывает огромный палец бабушки"
+  },
+  {
+   "n": 66,
+   "text": "Lily yelled, Mom!",
+   "key": "Mom",
+   "words": 3,
+   "t0": 110.02,
+   "t1": 111.24,
+   "dur": 1.22,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "lily",
+     "pose": "hold_item_forward",
+     "act": "scream_arms_up",
+     "emotion": "anger",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    }
+   ],
+   "action": "Lily: hold_item_forward -> scream_arms_up on 'Mom'",
+   "emotion": "anger",
+   "prop": [],
+   "effect": [
+    "poof"
+   ],
+   "scale": [],
+   "note": "Лили кричит «мама» и с хлопком снова обычного роста: правило работает и на неё"
+  },
+  {
+   "n": 67,
+   "text": "Mom looked down.",
+   "key": "down",
+   "words": 3,
+   "t0": 111.24,
+   "t1": 112.46,
+   "dur": 1.22,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "mom",
+     "pose": "shocked_freeze",
+     "act": "look_down_at_tiny",
+     "emotion": "horror",
+     "mark": "back",
+     "scale": 5,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Linda"
+    }
+   ],
+   "action": "Linda: shocked_freeze -> look_down_at_tiny on 'down'",
+   "emotion": "horror",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "mom",
+     "value": 5
+    }
+   ],
+   "note": "великанша мама наконец смотрит вниз"
+  },
+  {
+   "n": 68,
+   "text": "And finally saw her.",
+   "key": "saw",
+   "words": 4,
+   "t0": 112.46,
+   "t1": 114.04,
+   "dur": 1.58,
+   "zone": "city",
+   "cam": {
+    "point": "high",
+    "rig": "high",
+    "move": "sink"
+   },
+   "actors": [
+    {
+     "role": "lily",
+     "pose": "hold_item_forward",
+     "act": "wave_hi",
+     "emotion": "joy",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    },
+    {
+     "role": "mom",
+     "pose": "look_down_at_tiny",
+     "act": "hand_to_mouth_gasp",
+     "emotion": "cry",
+     "mark": "back",
+     "scale": 5,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Linda"
+    }
+   ],
+   "action": "Lily: hold_item_forward -> wave_hi; Linda: look_down_at_tiny -> hand_to_mouth_gasp on 'saw'",
+   "emotion": "joy",
+   "prop": [],
+   "effect": [
+    "poof"
+   ],
+   "scale": [
+    {
+     "role": "mom",
+     "value": 5
+    }
+   ],
+   "note": "Лили машет у огромной ладони бабушки, мама зажимает рот"
+  },
+  {
+   "n": 69,
+   "text": "The crowd went silent.",
+   "key": "silent",
+   "words": 4,
+   "t0": 114.04,
+   "t1": 115.62,
+   "dur": 1.58,
+   "zone": "city",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "townswoman",
+     "pose": "shocked_freeze",
+     "act": "hand_to_mouth_gasp",
+     "emotion": "confusion",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Townswoman"
+    },
+    {
+     "role": "baker",
+     "pose": "shocked_freeze",
+     "act": "hand_to_mouth_gasp",
+     "emotion": "confusion",
+     "mark": "right",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Baker"
+    },
+    {
+     "role": "jogger",
+     "pose": "shocked_freeze",
+     "act": "hand_to_mouth_gasp",
+     "emotion": "confusion",
+     "mark": "back",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Jogger"
+    }
+   ],
+   "action": "Townswoman: shocked_freeze -> hand_to_mouth_gasp; Baker: shocked_freeze -> hand_to_mouth_gasp; Jogger: shocked_freeze -> hand_to_mouth_gasp on 'silent'",
+   "emotion": "confusion",
+   "prop": [],
+   "effect": [
+    "poof"
+   ],
+   "scale": [],
+   "note": "с хлопком все участники сдуваются до обычного роста и зажимают рты"
+  },
+  {
+   "n": 70,
+   "text": "Then Granny whispered, sorry,",
+   "key": "sorry",
+   "words": 4,
+   "t0": 115.62,
+   "t1": 117.1,
+   "dur": 1.48,
+   "zone": "city",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "grandma",
+     "pose": "giant_reach_down",
+     "act": "hand_on_chest",
+     "emotion": "calm",
+     "mark": "back",
+     "scale": 6,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Granny Rose"
+    }
+   ],
+   "action": "Granny Rose: giant_reach_down -> hand_on_chest on 'sorry'",
+   "emotion": "calm",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "grandma",
+     "value": 6
+    }
+   ],
+   "note": "огромная бабушка смущённо прижимает руку к груди"
+  },
+  {
+   "n": 71,
+   "text": "and shrank back",
+   "key": "shrank",
+   "words": 3,
+   "t0": 117.1,
+   "t1": 118.17,
+   "dur": 1.07,
+   "zone": "city",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "pull"
+   },
+   "actors": [
+    {
+     "role": "grandma",
+     "pose": "hand_on_chest",
+     "act": "stand_smile",
+     "emotion": "joy",
+     "mark": "center",
+     "scale": 0.15,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Granny Rose"
+    }
+   ],
+   "action": "Granny Rose: hand_on_chest -> stand_smile on 'shrank'",
+   "emotion": "joy",
+   "prop": [],
+   "effect": [
+    "poof"
+   ],
+   "scale": [
+    {
+     "role": "grandma",
+     "value": 0.15
+    }
+   ],
+   "note": "хлопок, бабушка снова ростом с ладонь"
+  },
+  {
+   "n": 72,
+   "text": "to backpack size.",
+   "key": "backpack",
+   "words": 3,
+   "t0": 118.17,
+   "t1": 119.39,
+   "dur": 1.22,
+   "zone": "city",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "max",
+     "pose": "stand_smile",
+     "act": "hold_item_forward",
+     "emotion": "joy",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": "backpack",
+     "name": "Max"
+    },
+    {
+     "role": "grandma",
+     "pose": "stand_smile",
+     "act": "hide_peek",
+     "emotion": "joy",
+     "mark": "center",
+     "scale": 0.15,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Granny Rose"
+    }
+   ],
+   "action": "Max: stand_smile -> hold_item_forward; Granny Rose: stand_smile -> hide_peek on 'backpack'",
+   "emotion": "joy",
+   "prop": [
+    "backpack"
+   ],
+   "effect": [],
+   "scale": [
+    {
+     "role": "grandma",
+     "value": 0.15
+    }
+   ],
+   "note": "после склейки бабушка снова выглядывает из рюкзака"
+  },
+  {
+   "n": 73,
+   "text": "She still hears everything.",
+   "key": "everything",
+   "words": 4,
+   "t0": 119.39,
+   "t1": 120.97,
+   "dur": 1.58,
+   "zone": "city",
+   "cam": {
+    "point": "close",
+    "rig": "close",
+    "move": "orbit"
+   },
+   "actors": [
+    {
+     "role": "grandma",
+     "pose": "hide_peek",
+     "act": "head_tilt_curious",
+     "emotion": "smirk",
+     "mark": "center",
+     "scale": 0.15,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Granny Rose"
+    }
+   ],
+   "action": "Granny Rose: hide_peek -> head_tilt_curious on 'everything'",
+   "emotion": "smirk",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "grandma",
+     "value": 0.15
+    }
+   ],
+   "note": "бабушка из рюкзака прислушивается и хитро улыбается"
+  },
+  {
+   "n": 74,
+   "text": "And Lily holds my hand tight.",
+   "key": "tight",
+   "words": 6,
+   "t0": 120.97,
+   "t1": 123.26,
+   "dur": 2.29,
+   "zone": "city",
+   "cam": {
+    "point": "close",
+    "rig": "medium",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "lily",
+     "pose": "stand_smile",
+     "act": "hold_item_forward",
+     "emotion": "joy",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Lily"
+    },
+    {
+     "role": "max",
+     "pose": "stand_smile",
+     "act": "hold_item_forward",
+     "emotion": "joy",
+     "mark": "center",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": "backpack",
+     "name": "Max"
+    }
+   ],
+   "action": "Lily: stand_smile -> hold_item_forward; Max: stand_smile -> hold_item_forward on 'tight'",
+   "emotion": "joy",
+   "prop": [
+    "backpack"
+   ],
+   "effect": [],
+   "scale": [],
+   "note": "Лили крепко держит Макса за руку"
+  },
+  {
+   "n": 75,
+   "text": "Now the contest",
+   "key": "contest",
+   "words": 3,
+   "t0": 123.26,
+   "t1": 124.33,
+   "dur": 1.07,
+   "zone": "classroom",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "teacher",
+     "pose": "stand_neutral",
+     "act": "point_forward",
+     "emotion": "pride",
+     "mark": "front",
+     "scale": 0.15,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "tag": "SHH CONTEST",
+     "name": "Mrs. Bloom"
+    }
+   ],
+   "action": "Mrs. Bloom: stand_neutral -> point_forward on 'contest'",
+   "emotion": "pride",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "teacher",
+     "value": 0.15
+    }
+   ],
+   "note": "в классе крошечная миссис Блум на столе, судья нового конкурса"
+  },
+  {
+   "n": 76,
+   "text": "is for whispering.",
+   "key": "whispering",
+   "words": 3,
+   "t0": 124.33,
+   "t1": 125.55,
+   "dur": 1.22,
+   "zone": "classroom",
+   "cam": {
+    "point": "low",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "townswoman",
+     "pose": "stand_neutral",
+     "act": "head_tilt_curious",
+     "emotion": "confusion",
+     "mark": "left",
+     "scale": 0.3,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Townswoman"
+    },
+    {
+     "role": "mayor",
+     "pose": "stand_neutral",
+     "act": "hand_to_mouth_gasp",
+     "emotion": "calm",
+     "mark": "right",
+     "scale": 0.3,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Mayor"
+    },
+    {
+     "role": "max",
+     "pose": "stand_neutral",
+     "act": "look_down_at_tiny",
+     "emotion": "confusion",
+     "mark": "back",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": "backpack",
+     "name": "Max"
+    }
+   ],
+   "action": "Townswoman: stand_neutral -> head_tilt_curious; Mayor: stand_neutral -> hand_to_mouth_gasp; Max: stand_neutral -> look_down_at_tiny on 'whispering'",
+   "emotion": "confusion",
+   "prop": [
+    "backpack"
+   ],
+   "effect": [],
+   "scale": [
+    {
+     "role": "townswoman",
+     "value": 0.3
+    },
+    {
+     "role": "mayor",
+     "value": 0.3
+    }
+   ],
+   "note": "на уровне крошек: участники шепчут и уменьшаются у парт, над ними обычного роста Макс с рюкзаком"
+  },
+  {
+   "n": 77,
+   "text": "Granny wins every year.",
+   "key": "year",
+   "words": 4,
+   "t0": 125.55,
+   "t1": 127.13,
+   "dur": 1.58,
+   "zone": "classroom",
+   "cam": {
+    "point": "low",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "grandma",
+     "pose": "stand_smile",
+     "act": "cheer_arms_up",
+     "emotion": "joy",
+     "mark": "center",
+     "scale": 0.15,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "tag": "1ST",
+     "name": "Granny Rose"
+    },
+    {
+     "role": "cop",
+     "pose": "stand_neutral",
+     "act": "arms_crossed_annoyed",
+     "emotion": "anger",
+     "mark": "right",
+     "scale": 0.3,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "tag": "2ND",
+     "name": "Officer Duke"
+    }
+   ],
+   "action": "Granny Rose: stand_smile -> cheer_arms_up; Officer Duke: stand_neutral -> arms_crossed_annoyed on 'year'",
+   "emotion": "joy",
+   "prop": [],
+   "effect": [
+    "sparkle"
+   ],
+   "scale": [
+    {
+     "role": "grandma",
+     "value": 0.15
+    },
+    {
+     "role": "cop",
+     "value": 0.3
+    }
+   ],
+   "note": "крошечная бабушка ликует, табличка 1ST, искры; рядом Дюк вдвое выше неё, значит громче"
+  },
+  {
+   "n": 78,
+   "text": "Officer Duke came second.",
+   "key": "second",
+   "words": 4,
+   "t0": 127.13,
+   "t1": 128.71,
+   "dur": 1.58,
+   "zone": "classroom",
+   "cam": {
+    "point": "low",
+    "rig": "close",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "cop",
+     "pose": "arms_crossed_annoyed",
+     "act": "fist_pump",
+     "emotion": "pride",
+     "mark": "right",
+     "scale": 0.3,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "tag": "2ND",
+     "name": "Officer Duke"
+    },
+    {
+     "role": "grandma",
+     "pose": "cheer_arms_up",
+     "act": null,
+     "emotion": "joy",
+     "mark": "center",
+     "scale": 0.15,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "tag": "1ST",
+     "name": "Granny Rose"
+    }
+   ],
+   "action": "Officer Duke: arms_crossed_annoyed -> fist_pump on 'second'",
+   "emotion": "pride",
+   "prop": [],
+   "effect": [],
+   "scale": [
+    {
+     "role": "cop",
+     "value": 0.3
+    },
+    {
+     "role": "grandma",
+     "value": 0.15
+    }
+   ],
+   "note": "крошечный Дюк гордо вскидывает кулак за второе место рядом с ещё меньшей бабушкой"
+  },
+  {
+   "n": 79,
+   "text": "Now kids fight to carry her backpack.",
+   "key": "backpack",
+   "words": 7,
+   "t0": 128.71,
+   "t1": 131.36,
+   "dur": 2.65,
+   "zone": "yard",
+   "cam": {
+    "point": "main",
+    "rig": "medium",
+    "move": "push"
+   },
+   "actors": [
+    {
+     "role": "kid_cap",
+     "pose": "stand_neutral",
+     "act": "hold_item_forward",
+     "emotion": "joy",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": "backpack",
+     "name": "Kid in a cap"
+    },
+    {
+     "role": "schoolgirl",
+     "pose": "stand_neutral",
+     "act": "push_hands",
+     "emotion": "anger",
+     "mark": "right",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Schoolgirl"
+    }
+   ],
+   "action": "Kid in a cap: stand_neutral -> hold_item_forward; Schoolgirl: stand_neutral -> push_hands on 'backpack'",
+   "emotion": "joy",
+   "prop": [
+    "backpack"
+   ],
+   "effect": [],
+   "scale": [],
+   "note": "на площадке мальчик и школьница тянут рюкзак с бабушкой каждый к себе"
+  },
+  {
+   "n": 80,
+   "text": "Granny cleared her throat. Poof.",
+   "key": "Poof",
+   "words": 5,
+   "t0": 131.36,
+   "t1": 133.3,
+   "dur": 1.94,
+   "zone": "yard",
+   "cam": {
+    "point": "low",
+    "rig": "worm",
+    "move": "tilt_up"
+   },
+   "actors": [
+    {
+     "role": "grandma",
+     "pose": "hide_peek",
+     "act": "hand_on_chest",
+     "emotion": "smirk",
+     "mark": "center",
+     "scale": 2,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Granny Rose"
+    },
+    {
+     "role": "kid_cap",
+     "pose": "hold_item_forward",
+     "act": "fall_back",
+     "emotion": "fear",
+     "mark": "left",
+     "scale": 1,
+     "move": "fall",
+     "outfit": 1,
+     "prop": "backpack",
+     "name": "Kid in a cap"
+    },
+    {
+     "role": "schoolgirl",
+     "pose": "push_hands",
+     "act": "fall_forward",
+     "emotion": "fear",
+     "mark": "right",
+     "scale": 1,
+     "move": "fall",
+     "outfit": 1,
+     "prop": null,
+     "name": "Schoolgirl"
+    }
+   ],
+   "action": "Granny Rose: hide_peek -> hand_on_chest; Kid in a cap: hold_item_forward -> fall_back (fall); Schoolgirl: push_hands -> fall_forward (fall) on 'Poof'",
+   "emotion": "smirk",
+   "prop": [
+    "backpack"
+   ],
+   "effect": [
+    "poof"
+   ],
+   "scale": [
+    {
+     "role": "grandma",
+     "value": 2
+    }
+   ],
+   "note": "бабушка прокашливается и с хлопком становится вдвое выше, дети с рюкзаком падают"
+  },
+  {
+   "n": 81,
+   "text": "The whole town covers its ears.",
+   "key": "ears",
+   "words": 6,
+   "t0": 133.3,
+   "t1": 135.59,
+   "dur": 2.29,
+   "zone": "yard",
+   "cam": {
+    "point": "high",
+    "rig": "high",
+    "move": "pull"
+   },
+   "actors": [
+    {
+     "role": "grandma",
+     "pose": "hand_on_chest",
+     "act": "proud_hands_hips",
+     "emotion": "smirk",
+     "mark": "center",
+     "scale": 2,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Granny Rose"
+    },
+    {
+     "role": "townswoman",
+     "pose": "stand_neutral",
+     "act": "hands_to_face_shock",
+     "emotion": "fear",
+     "mark": "left",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Townswoman"
+    },
+    {
+     "role": "baker",
+     "pose": "stand_neutral",
+     "act": "hands_to_face_shock",
+     "emotion": "fear",
+     "mark": "right",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Baker"
+    },
+    {
+     "role": "jogger",
+     "pose": "stand_neutral",
+     "act": "flinch_cover",
+     "emotion": "fear",
+     "mark": "front",
+     "scale": 1,
+     "move": null,
+     "outfit": 1,
+     "prop": null,
+     "name": "Jogger"
+    }
+   ],
+   "action": "Granny Rose: hand_on_chest -> proud_hands_hips; Townswoman: stand_neutral -> hands_to_face_shock; Baker: stand_neutral -> hands_to_face_shock; Jogger: stand_neutral -> flinch_cover on 'ears'",
+   "emotion": "smirk",
+   "prop": [],
+   "effect": [
+    "flash"
+   ],
+   "scale": [
+    {
+     "role": "grandma",
+     "value": 2
+    }
+   ],
+   "note": "сверху с отъездом: на площадке все разом зажимают уши, бабушка x2 довольно упирает руки в бока"
+  }
+ ]
+}
