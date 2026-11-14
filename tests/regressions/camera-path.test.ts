@@ -67,3 +67,12 @@ test('every corridor the finished file misses next to the reference is a finding
   assert.deepEqual(f.map((x) => [x.requirement, x.severity]), [['1.2', 'error']]);
   assert.match(f[0].text, /плавная камера, %\/с: 3.2 при 31.2 у референса/);
 });
+
+test('one shot orbiting fast is a flicker of its own even when the span averages inside the corridor', () => {
+  const m = { seconds: 18.8, fps: 30, start: 0, smooth: 34, jumpsPerMin: 70, cutsPerMin: 60, frozen: 0.02, hookShots: 10, shots: 12,
+    perShot: [{ shot: 10, label: '10', t0: 15.1, smooth: 61 }, { shot: 11, label: '11', t0: 16.2, smooth: 30 }] };
+  const f = pathGates(m).filter((x) => /мельтешение/.test(x.text));
+  assert.equal(f.length, 1);
+  assert.match(f[0].text, /^план 10: камера 61 %\/с/);
+  assert.equal(f[0].plan, '10');
+});

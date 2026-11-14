@@ -53,7 +53,7 @@ test('B13: an explicit camera keeps its own push and gets the motion layer, the 
   assert.equal(c.push, 0.08, "the director's own push stays");
   assert.ok(Math.abs((c.orbit as number) ?? 0) > 0, 'an orbit around the aim');
   assert.ok(Math.abs((c.sweep as number) ?? 0) > 0, 'a sweep across the frame');
-  assert.ok((c.punch as number) >= (fx.rules as Rules).camera.punch && c.punch_cut === true, 'the punch cut on the key word, not half a zoom');
+  assert.ok((c.punch as number) > 0 && c.punch_cut === true, 'the punch cut on the key word, not half a zoom');
   assert.ok(c.punch_t !== undefined);
   // the picture moves: the hero's head crosses the frame as fast as on the Price shots (the corridor of Gneef's 31 %/s)
   const v = travel(ctx);
@@ -69,4 +69,19 @@ test('B13: a still shot only when the plan says so, and the old rules keep shots
   const old = directed(fx.rules as Rules, {}).resolved.shots[N].cam;
   assert.ok(!old.orbit && !old.sweep && !old.punch_cut);
   assert.ok(travel(directed(fx.rules as Rules, {})) < travel(directed(R, {})));
+});
+
+test('the strength of the motion follows the phrase: a quiet phrase moves the camera gently, a blow hard', () => {
+  // two shots framed by hand: "She only whispers" (quiet) and "He hit the wall" (anger by the rules' words)
+  const ws: Word[] = ['She', 'only', 'whispers', 'He', 'hit', 'the', 'wall'].map((w, i) => ({ i, word: w, start: i * 0.4, end: i * 0.4 + 0.35 }));
+  const shot = (w: number) => ({ w, at: fx.plan.shots[N].at, actors: { Bought: { place: [0.2, -3.4, -63.4], pose: 'idle_relaxed', face: 'calm' } }, cam: { eye: [3, 4.6, 5], look: [0.2, 3.6, -3.4], fov: 55, on: 'Bought' } });
+  const plan = { ...structuredClone(fx.plan), start: 0, end: 2.8, shots: [shot(0), shot(3)] } as unknown as ShotsJson;
+  const r = resolveEpisode(importShots(plan, ws, 'energy'), withEngineRules(fx.rules as Rules));
+  const [quiet, blow] = r.shots.map((x) => x.cam);
+  const E = ENGINE_RULES.camera.energy;
+  assert.ok(Math.abs(quiet.orbit as number) > 0 && Math.abs(blow.orbit as number) > 0);
+  assert.ok(Math.abs(Math.abs(quiet.orbit as number) / Math.abs(blow.orbit as number) - E.quietShare / E.emo.anger) < 0.02, `orbit ${quiet.orbit} against ${blow.orbit}`);
+  assert.ok(Math.abs(quiet.sweep as number) < Math.abs(blow.sweep as number));
+  assert.ok((quiet.punch as number) < (blow.punch as number), 'the punch of a quiet phrase is softer');
+  assert.equal(blow.punch, (fx.rules as Rules).camera.punch, 'a blow gets the whole punch');
 });

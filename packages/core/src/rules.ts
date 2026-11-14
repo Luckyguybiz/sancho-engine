@@ -14,7 +14,11 @@ export interface Rules {
      *  whole motion, an explicit eye has no whip and half a punch) */
     over_explicit?: boolean;
     /** the whip on a place change when the layer is on and the rules name no whip */
-    place_whip?: { deg: number; dur: number; dirs: string[] } };
+    place_whip?: { deg: number; dur: number; dirs: string[] };
+    /** the strength of the layer by the phrase (coordinator, 14 Nov: sharp on an event and the key word, calm on a quiet
+     *  phrase): a share per emotion of the key word, and a quiet phrase (its words match `quiet`) takes `quiet` at most.
+     *  The orbit, sweep and pan take the share, the push half of it, the punch cut the share when it is under strong */
+    energy?: { emo: Record<string, number>; quiet: string; quietShare: number; strong: number } };
   emo: Record<string, EmoRule>;
   words: { re: string; emo: string }[];
   scale: Record<string, { re: string; rig: string; dist?: number } | string>;
@@ -126,22 +130,30 @@ export function applyRules(ep: Episode, R: Rules): string[] {
     // hero in the safe zone (_layer), never the plan's own values
     const planKeys = new Set(Object.keys(c));
     const layerKeys: string[] = [];
+    let energyShare = 1;
     const still = layer && (truthy(c.still) || c.move === 'still');
     const placeChange = prevAt !== null && (s.at[0] !== prevAt[0] || s.at[1] !== prevAt[1] || s.at[2] !== prevAt[2]);
     if (layer) {
       if (!still) {
-        // the layer over the plan's camera, component by component: what the plan set stays, the rest comes from the rules
+        // the layer over the plan's camera, component by component: what the plan set stays, the rest comes from the rules,
+        // as strong as the phrase is
         nMoves += 1;
         const sign = nMoves % 2 ? 1 : -1;
         const added: string[] = [];
-        if (!has(c, 'push') && c.move === undefined) { c.push = nMoves % R.camera.pull_every === 0 ? -R.camera.push * 0.7 : R.camera.push; added.push(`push ${sgn(c.push as number, 2)}`); }
+        const en = R.camera.energy;
+        let share = en ? (en.emo[emo] ?? 1) : 1;
+        if (en && text.some((t) => re(en.quiet, 'i').test(t))) share = Math.min(share, en.quietShare);
+        energyShare = share;
+        if (share !== 1) note.push(`energy ${share}`);
+        if (!has(c, 'push') && c.move === undefined) { c.push = pyRound((nMoves % R.camera.pull_every === 0 ? -R.camera.push * 0.7 : R.camera.push) * (0.5 + share / 2), 4); added.push(`push ${sgn(c.push as number, 2)}`); }
         if (!has(c, 'orbit')) {
           c.orbit = R.camera.orbit * sign;
           if (words[s.w].start - (ep.start ?? 0) < R.hook.seconds) c.orbit = Math.max(R.hook.min_orbit + 4, R.camera.orbit) * sign;
+          c.orbit = pyRound((c.orbit as number) * share, 1);
           added.push(`orbit ${sgnInt(c.orbit as number)}`);
         }
-        if (!has(c, 'pan') && R.camera.pan) c.pan = R.camera.pan * sign;
-        if (!has(c, 'sweep') && truthy(R.camera.sweep)) { c.sweep = (R.camera.sweep as number) * sign; added.push(`sweep ${sgn(c.sweep as number, 2)}`); }
+        if (!has(c, 'pan') && R.camera.pan) c.pan = pyRound(R.camera.pan * sign * share, 4);
+        if (!has(c, 'sweep') && truthy(R.camera.sweep)) { c.sweep = pyRound((R.camera.sweep as number) * sign * share, 4); added.push(`sweep ${sgn(c.sweep as number, 2)}`); }
         if (added.length) note.push(`cam ${added.join(' ')}`);
         layerKeys.push(...['push', 'orbit', 'pan', 'sweep'].filter((k) => added.some((a) => a.startsWith(k)) || (k === 'pan' && has(c, 'pan') && !planKeys.has('pan'))));
       }
@@ -166,12 +178,14 @@ export function applyRules(ep: Episode, R: Rules): string[] {
       // the whip on a place change, the punch cut on the key word, over an explicit camera too
       const PW = W ?? R.camera.place_whip;
       if (!still && PW && placeChange && !has(c, 'whip_deg')) { c.whip_deg = PW.deg; c.whip_dur = PW.dur; c.whip_dir = PW.dirs[i % PW.dirs.length]; note.push('whip'); }
-      if (!still && !has(c, 'punch')) { c.punch = R.camera.punch; c.punch_w = key; }
+      // the punch cut is the event of the key word: whole on a strong phrase, softer on a quiet one
+      const soft = R.camera.energy && energyShare < R.camera.energy.strong ? energyShare : 1;
+      if (!still && !has(c, 'punch')) { c.punch = pyRound(R.camera.punch * soft, 4); c.punch_w = key; }
       if (!still && truthy(c.punch) && !has(c, 'punch_cut') && R.camera.punch_cut) {
         if (!has(c, 'punch_w')) c.punch_w = key;
         c.punch_cut = true;
-        if (!has(c, 'punch_az')) c.punch_az = (R.camera.punch_az ?? 9) * (i % 2 ? 1 : -1);
-        if (!has(c, 'punch_dx')) c.punch_dx = (R.camera.punch_dx ?? 0) * (i % 2 ? 1 : -1);
+        if (!has(c, 'punch_az')) c.punch_az = pyRound((R.camera.punch_az ?? 9) * (i % 2 ? 1 : -1) * soft, 2);
+        if (!has(c, 'punch_dx')) c.punch_dx = pyRound((R.camera.punch_dx ?? 0) * (i % 2 ? 1 : -1) * soft, 4);
         note.push('punch cut');
       }
       for (const k of ['punch', 'punch_az', 'punch_dx']) if (has(c, k) && !planKeys.has(k)) layerKeys.push(k);

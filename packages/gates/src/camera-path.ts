@@ -11,7 +11,9 @@
 import type { CFrame, SceneState, GateFinding, Vec3 } from '@sancho/schema';
 import { evaluate, shotIndexAt, type EvalContext } from '@sancho/core';
 
-export interface PathMeasure { seconds: number; fps: number; smooth: number; jumpsPerMin: number; cutsPerMin: number; frozen: number; hookShots: number | null; shots: number; start: number }
+export interface PathMeasure { seconds: number; fps: number; smooth: number; jumpsPerMin: number; cutsPerMin: number; frozen: number; hookShots: number | null; shots: number; start: number;
+  /** every shot's own smooth camera (a fast orbit on a quiet phrase averages away over the whole span) */
+  perShot?: { shot: number; label: string; t0: number; smooth: number }[] }
 
 export interface PathRef { name: string; smooth: number; jumpsPerMin: number; cutsPerMin: number; frozen: number; hookShots: number }
 /**
@@ -34,6 +36,9 @@ export const PATH_RULES = {
   frozenPlus: 0.05,
   hook: [0.8, 1.2] as [number, number],
   hookSeconds: 10,
+  /** one shot faster than this many times the reference: a flicker of its own (the probe of granny-loud 1-12 orbited fast
+   *  through a quiet phrase while the span as a whole stayed inside the corridor) */
+  shotMax: 1.8,
   /** far outside the corridors: a dead camera, which never goes to the renderer */
   dead: { smooth: 0.4, frozen: 0.3 },
   /** a one-frame jump: at least this share of the width in one frame, its neighbours under half of it (camjumps.py) */
@@ -109,6 +114,14 @@ export function cameraPath(ctx: EvalContext, t0: number, t1: number, fps = 30, R
     return nb.length > 0 && Math.max(...nb) < d / 2;
   });
   const seconds = n / fps;
+  // per shot: the smooth camera of its own frames
+  const per = new Map<number, { sum: number; k: number }>();
+  for (let i = 1; i < n; i++) {
+    const si = shotIndexAt(shots, t0 + i / fps);
+    const e = per.get(si) ?? { sum: 0, k: 0 };
+    e.sum += jump[i] ? 0 : disp[i]; e.k++; per.set(si, e);
+  }
+  const perShot = [...per].filter(([, e]) => e.k >= fps * 0.3).map(([si, e]) => ({ shot: shots[si].n ?? si + 1, label: `${shots[si].n ?? si + 1}${shots[si].part ?? ''}`, t0: +shots[si].t0.toFixed(2), smooth: +((e.sum / e.k) * fps * 100).toFixed(1) }));
   const smooth = n > 1 ? (disp.slice(1).reduce((s, d, k) => s + (jump[k + 1] ? 0 : d), 0) / (n - 1)) * fps * 100 : 0;
   let frozen = 0, run = 0;
   for (const s of still) { run = s ? run + 1 : 0; if (run >= R.stillRun) frozen += run > R.stillRun ? 1 : R.stillRun; }
@@ -121,6 +134,7 @@ export function cameraPath(ctx: EvalContext, t0: number, t1: number, fps = 30, R
     frozen: +(frozen / Math.max(1, n)).toFixed(3),
     hookShots: t0 <= 1e-6 && t1 >= R.hookSeconds ? starts.filter((x) => x < R.hookSeconds).length : null,
     shots: new Set(starts).size,
+    perShot,
   };
 }
 
@@ -137,6 +151,7 @@ export function pathGates(m: PathMeasure, R = PATH_RULES, ref: PathRef = pathRef
   const [j0, j1] = R.jumps.map((k) => k * ref.jumpsPerMin);
   if (m.jumpsPerMin < j0 || m.jumpsPerMin > j1) add('warning', `рывков ${m.jumpsPerMin} в минуту вне коридора от ${j0.toFixed(1)} до ${j1.toFixed(1)} (${ref.name} ${ref.jumpsPerMin})`);
   if (Math.abs(m.cutsPerMin - ref.cutsPerMin) > R.cuts * ref.cutsPerMin) add('warning', `склеек ${m.cutsPerMin} в минуту, коридор ${ref.cutsPerMin} ±${pct(R.cuts)} (${ref.name})`);
+  for (const p of m.perShot ?? []) if (p.smooth > R.shotMax * ref.smooth) out.push({ gate: 'camera-path', requirement: '1.2', severity: 'warning', shot: undefined, plan: p.label, t: p.t0, text: `план ${p.label}: камера ${p.smooth} %/с, больше ${R.shotMax} раза образца (${(R.shotMax * ref.smooth).toFixed(1)}): мельтешение` });
   if (m.hookShots !== null) {
     const [h0, h1] = R.hook.map((k) => k * ref.hookShots);
     if (m.hookShots < h0 || m.hookShots > h1) add('warning', `хук: ${m.hookShots} планов за первые ${R.hookSeconds} с, коридор от ${Math.ceil(h0)} до ${Math.floor(h1)} (Gneef ${ref.hookShots})`);
