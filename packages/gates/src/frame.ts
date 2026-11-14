@@ -2,7 +2,7 @@
 // of the caption band, head and body size, turn from the camera, neighbours covering the frame, every visible tag with real
 // text. The same measures as ShotRig R.check in Studio, computed from evaluate() without a renderer.
 import type { CFrame, Vec3, SceneState, GateFinding, ResolvedShot } from '@sancho/schema';
-import { inv, point, mul, cf, scaleRig, rigMetricsOf, type RigMetrics, type EvalContext } from '@sancho/core';
+import { inv, point, mul, cf, scaleRig, rigMetricsOf, keyActors, type RigMetrics, type EvalContext } from '@sancho/core';
 
 export type Box = [number, number, number, number, boolean];
 /** the outline of a price tag outside its part, studs on each side at the tag's own size (0.72 studs tall) */
@@ -39,7 +39,8 @@ export interface FrameRules {
 /** head: the bare head box (as ShotRig measured it); zone: the head with the hat and hair that follow it, for its place
  *  in the frame (5.1, 5.5) */
 export interface FrameMeasure { t: number; shot: number; who: string; head: Box; zone?: Box; tag: Box | null; tagPart?: Box | null; body: Box; headH: number; bodyH: number; turn: number; faceAway?: number; above?: number; cover: number; coverBy: string | null;
-  others: { who: string; head: Box; zone?: Box; tag: Box | null }[]; texts: Record<string, string> }
+  /** the other actors in the frame; key: on the shot's key word (a key hero of the frame, as the camera subject) */
+  others: { who: string; head: Box; zone?: Box; tag: Box | null; body?: Box; key?: boolean }[]; texts: Record<string, string> }
 
 /** the measures of R.check for the shot's camera subject at state.t */
 export function measure(state: SceneState, shot: ResolvedShot, rigs: Record<string, RigMetrics>, cast: EvalContext['episode']['cast']): FrameMeasure {
@@ -123,6 +124,7 @@ export function measure(state: SceneState, shot: ResolvedShot, rigs: Record<stri
   const dSubj = Math.hypot(hc[0] - eye[0], hc[1] - eye[1], hc[2] - eye[2]);
   let cover = 0, coverBy: string | null = null;
   const others: FrameMeasure['others'] = [];
+  const onKey = new Set(keyActors(shot));
   for (const n of Object.keys(shot.actors)) {
     if (n === who || !actor(n)) continue;
     const ob = bodyBox(n);
@@ -131,11 +133,14 @@ export function measure(state: SceneState, shot: ResolvedShot, rigs: Record<stri
       const w = Math.max(0, Math.min(1, ob[2]) - Math.max(0, ob[0])), h = Math.max(0, Math.min(1, ob[3]) - Math.max(0, ob[1]));
       if (w * h > cover) { cover = w * h; coverBy = n; }
     }
-    others.push({ who: n, head: bareHead(n), zone: headBox(n), tag: tagBox(n) });
+    others.push({ who: n, head: bareHead(n), zone: headBox(n), tag: tagBox(n), body: ob, key: onKey.has(n) });
   }
   const texts = Object.fromEntries(state.labels.filter((l) => l.visible).map((l) => [l.id.replace(/^Tag_/, ''), l.text]));
   return { t: state.t, shot: Number(state.shot), who, head, zone, tag: tagBox(who), tagPart: tagPart(who), body, headH: head[3] - head[1], bodyH: body[3] - body[1], turn, faceAway, above, cover, coverBy, others, texts };
 }
+
+/** a figure no taller than `small` of the frame is hidden when the caption band covers more than `covered` of it */
+export const CAPTION_FIGURE = { small: 0.3, covered: 0.4 };
 
 /** findings for one measure, worded like shots.py check (Russian, for the app) */
 export function judge(m: FrameMeasure, shot: ResolvedShot, F: FrameRules): GateFinding[] {
@@ -164,6 +169,23 @@ export function judge(m: FrameMeasure, shot: ResolvedShot, F: FrameRules): GateF
   const cb = F.caption_band;
   if (cb) for (const [name, b] of [['голова', m.zone ?? m.head], ['ценник', m.tag]] as [string, Box | null][]) {
     if (b && b[4] && b[3] > cb[0] && b[1] < cb[1] && b[2] > 0 && b[0] < 1) add('5.5', `${name} под титром`);
+  }
+  // a key hero of the frame besides the camera subject (on the key word: the tiny one at the giant's feet, granny-loud
+  // probe 0-2.5 s): the caption band covers neither the face nor, for a small figure, most of the figure
+  if (cb && m.body[4]) {
+    const h = m.body[3] - m.body[1], under = Math.max(0, Math.min(m.body[3], cb[1]) - Math.max(m.body[1], cb[0]));
+    if (h > 0 && h <= CAPTION_FIGURE.small && under / h > CAPTION_FIGURE.covered) add('5.5', `фигура героя под титром (${Math.round((under / h) * 100)}%)`);
+  }
+  if (cb) for (const o of m.others) {
+    if (!o.key) continue;
+    const face = o.zone ?? o.head;
+    if (face && face[4] && face[3] > cb[0] && face[1] < cb[1] && face[2] > 0 && face[0] < 1) { add('5.5', `лицо ${o.who} под титром`); continue; }
+    const b = o.body;
+    if (b && b[4] && b[2] > 0 && b[0] < 1) {
+      const h = b[3] - b[1];
+      const under = Math.max(0, Math.min(b[3], cb[1]) - Math.max(b[1], cb[0]));
+      if (h > 0 && h <= CAPTION_FIGURE.small && under / h > CAPTION_FIGURE.covered) add('5.5', `фигура ${o.who} под титром (${Math.round((under / h) * 100)}%)`);
+    }
   }
   if (m.turn > F.turn_max) add('5.4', `отвернулся на ${Math.round(m.turn)}°`);
   if (m.faceAway !== undefined && m.faceAway > (F.lying_face_max ?? 65)) add('5.4', `лицо лежащего не видно: камера в ${Math.round(m.faceAway)}° от лица`);
