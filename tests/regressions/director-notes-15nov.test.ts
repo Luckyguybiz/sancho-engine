@@ -70,3 +70,16 @@ test('the rules remember a giant shown in the last 8 s', () => {
   assert.equal((r.shots[0] as { _scale_known?: string[] })._scale_known, undefined);
   assert.deepEqual((r.shots[1] as { _scale_known?: string[] })._scale_known, ['BoughtGiant']);
 });
+
+test('the exemptions end where the event ends: grown to size, or landed after the blow, a small hero is judged again', async () => {
+  const { knockedAt, KNOCK_WINDOW } = await import('@sancho/gates');
+  const s = { n: 1, t0: 0, t1: 3, actors: { Cop: { act: [{ t: 0.5, do: 'knocked' }] } }, cam: { on: 'Cop' } } as unknown as ResolvedShot;
+  assert.equal(knockedAt(s, 'Cop', 0.4), false, 'before the blow');
+  assert.equal(knockedAt(s, 'Cop', 0.9), true, 'in the flight');
+  assert.equal(knockedAt(s, 'Cop', 0.5 + KNOCK_WINDOW + 0.05), false, 'lying after the flight: judged');
+  // grown to the shot's size (growing false), the small hero is a finding again
+  assert.ok(req(judge(small({ growing: false }), shot, F)).includes('5.3'));
+  // neither exemption lets a head out of the frame through
+  const out = judge(small({ growing: true, knocked: true, head: box(0.48, 0.9, 0.52, 0.96) }), shot, F).map((f) => f.text);
+  assert.ok(out.some((t) => /голова вне зоны/.test(t)), out.join(' | '));
+});

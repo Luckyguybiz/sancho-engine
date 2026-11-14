@@ -12,7 +12,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { evaluate, shotIndexAt, shotLabel } from '@sancho/core';
 import { dataFile, CAPTION_FONT } from './data.ts';
-import { captionGates, cameraPath, pathGates, pathRefFor, NEEDS_WORD, type FrameRules, type PathMeasure } from '@sancho/gates';
+import { captionGates, cameraPath, pathGates, pathRefFor, pictureMotion, sceneMotion, sceneGates, NEEDS_WORD, type FrameRules, type PathMeasure } from '@sancho/gates';
 import { finish, finishKey, mediaTools, readCues, recognize, accept, probe, type FinishInput, type AcceptResult } from '@sancho/media';
 import type { GateFinding } from '@sancho/schema';
 import type { ShotRange } from '@sancho/backend-own/video';
@@ -22,7 +22,7 @@ import { loadConfig, loadEpisode, type Loaded } from './load.ts';
 import { loadScriptEpisode, scriptStageGates, parseScriptId, type ScriptLoaded } from './script.ts';
 import { runStage, stageDone, writeManifest, tempPath, fileSha256 } from './stage.ts';
 import { probeMedia, loudness, finalFindings, type MediaInfo } from './media.ts';
-import { runGates } from './gates.ts';
+import { runGates, loadWorldFor } from './gates.ts';
 import { solveEpisode } from './solve.ts';
 
 const sha = (x: string | Buffer) => crypto.createHash('sha256').update(x).digest('hex');
@@ -186,8 +186,12 @@ export async function build(id: string, o: BuildOptions = {}): Promise<BuildResu
   emit({ stage: 'path', status: 'start' });
   const tPath = Date.now();
   const path0 = cameraPath(L.ctx, r.from / r.fps, r.to / r.fps, 30);
-  const pathFindings = pathGates(path0);
-  const pathNote = `плавная камера ${path0.smooth} %/с, рывков ${path0.jumpsPerMin} и склеек ${path0.cutsPerMin} в минуту, замерло ${Math.round(path0.frozen * 100)}%${path0.hookShots !== null ? `, планов за первые 10 с ${path0.hookShots}` : ''} (образец: ${pathRefFor(path0).name})`;
+  // the heroes' motion before the render (coordinator, 15 Nov: v3 never held still): the picture's motion with the
+  // camera's shift out, and the heroes alone for their pauses
+  const motion = pictureMotion(L.ctx, loadWorldFor(), r.from / r.fps, r.to / r.fps, 30);
+  const heroes = sceneMotion(L.ctx, r.from / r.fps, r.to / r.fps, 30);
+  const pathFindings: GateFinding[] = [...pathGates(path0), ...sceneGates(motion, heroes)];
+  const pathNote = `движение картинки ${motion.median} (события ${motion.p90}), герои стоят ${Math.round(heroes.standShare * 100)}%, плавная камера ${path0.smooth} %/с, рывков ${path0.jumpsPerMin} и склеек ${path0.cutsPerMin} в минуту, замерло ${Math.round(path0.frozen * 100)}%${path0.hookShots !== null ? `, планов за первые 10 с ${path0.hookShots}` : ''} (образец: ${pathRefFor(path0).name})`;
   log.push({ stage: 'path', key: '', cached: false, seconds: (Date.now() - tPath) / 1000, out: '', note: pathNote });
   const dead = pathFindings.filter((f) => f.severity === 'error');
   if (dead.length) {

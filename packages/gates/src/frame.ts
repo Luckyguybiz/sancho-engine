@@ -143,8 +143,15 @@ export function measure(state: SceneState, shot: ResolvedShot, rigs: Record<stri
   const u = state.t - shot.t0;
   const now = state.actors.find((a) => a.id === who)?.scale ?? cast[who].scale ?? 1;
   const growing = now < maxScale(shot, who, cast[who].scale ?? 1) - 1e-3;
-  const knocked = (shot.actors[who]?.act ?? []).some((a) => (a as { do?: string }).do === 'knocked' && ((a as { t?: number }).t ?? 0) <= u + 1e-6);
+  const knocked = knockedAt(shot, who, u);
   return { t: state.t, shot: Number(state.shot), who, head, zone, tag: tagBox(who), tagPart: tagPart(who), body, headH: head[3] - head[1], bodyH: body[3] - body[1], turn, faceAway, above, cover, coverBy, others, texts, growing, knocked };
+}
+
+/** the flight of a hero knocked back by a blow (do knocked, ADR 0008: on its back in about 0.6 s): its small size is the
+ *  event for KNOCK_WINDOW seconds from the blow, then it lies there and is judged as any hero */
+export const KNOCK_WINDOW = 0.8;
+export function knockedAt(shot: ResolvedShot, who: string, u: number): boolean {
+  return (shot.actors[who]?.act ?? []).some((a) => { const x = a as { do?: string; t?: number }; return x.do === 'knocked' && (x.t ?? 0) <= u + 1e-6 && u <= (x.t ?? 0) + KNOCK_WINDOW; });
 }
 
 /** a figure no taller than `small` of the frame is hidden when the caption band covers more than `covered` of it */
