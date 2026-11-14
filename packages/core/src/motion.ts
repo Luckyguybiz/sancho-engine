@@ -6,6 +6,9 @@
 // bigger). The camera frames the shot on the largest size of the shot, so the hero grows into the frame instead of the
 // framing taking the growth back.
 
+import type { CFrame, PartRecord, Vec3 } from '@sancho/schema';
+import { add, cross, scale, unit } from './cframe.ts';
+
 /** A size key: on time t (seconds from the shot start) the factor goes to `grow` over `dur` seconds. */
 export interface GrowKey { t: number; grow: number; dur?: number; ease?: string }
 
@@ -98,7 +101,7 @@ export type JointOffsets = Partial<Record<'neck' | 'rshoulder' | 'lshoulder' | '
  *  it as its beats (each word is a push of the shout, a breath of the snore). */
 export interface BodyAction { do: string; t: number; dur: number; beats: number[] }
 
-export const ACTIONS = ['shout'] as const;
+export const ACTIONS = ['shout', 'snore'] as const;
 
 /** A beat: up to its peak in 0.09 s, then down over about 0.3 s (x seconds after the beat). */
 export function beatPulse(x: number, rise = 0.09): number {
@@ -129,7 +132,14 @@ export function actionOffsets(u: number, actions: readonly BodyAction[]): JointO
   for (const a of actions) {
     const env = envelope(u, a);
     if (!env) continue;
-    if (a.do === 'shout') {
+    if (a.do === 'snore') {
+      // the chest heaves and the head goes back on the snore, then down over the exhale
+      const b = snoreBreath(u, a) * env;
+      add('torso', [-5 * b, 0, 0]);
+      add('neck', [-10 * b, 0, 0]);
+      add('rshoulder', [4 * b, 0, 0]);
+      add('lshoulder', [4 * b, 0, 0]);
+    } else if (a.do === 'shout') {
       const p = actionPulse(u, a);
       // a burst on the word, not a slow sway (the references peak hard between pauses): measured on the 1b and 3a stills
       add('torso', [5 * env + 14 * p, 0, 0]);
@@ -150,4 +160,49 @@ export function bodyActions(acts: readonly { t?: number; do?: unknown; ddur?: un
     const beats = [t, ...wordTimes.filter((w) => w > t + 0.05 && w < t + dur)];
     return { do: a.do as string, t, dur, beats };
   });
+}
+
+// ---------------------------------------------------------------- snore
+
+/** One snore a cycle (0.9 s); a Z leaves the head on every exhale and lives 1.1 s. */
+export const SNORE_PERIOD = 0.9, Z_LIFE = 1.1;
+
+/** The breath of a snore at u: 0 at the start of a cycle, 1 at the end of the inhale (60% of it), down over the exhale. */
+export function snoreBreath(u: number, a: BodyAction): number {
+  const x = u - a.t;
+  if (x < 0 || x > a.dur) return 0;
+  const f = (x / SNORE_PERIOD) % 1;
+  const s = (v: number) => v * v * (3 - 2 * v);
+  return f < 0.6 ? s(f / 0.6) : 1 - s((f - 0.6) / 0.4);
+}
+
+/** The moments a Z leaves: the start of every exhale inside the snore. */
+export function snoreZTimes(a: BodyAction): number[] {
+  const out: number[] = [];
+  for (let k = 0; a.t + (k + 0.6) * SNORE_PERIOD <= a.t + a.dur; k++) out.push(a.t + (k + 0.6) * SNORE_PERIOD);
+  return out;
+}
+
+/** A box of length `l` along `dir`, facing the camera (its Z axis is the camera's back vector). */
+function bar(center: Vec3, dir: Vec3, back: Vec3, l: number, th: number, color: [number, number, number], transparency: number): PartRecord {
+  const X = unit(dir), Z = back, Y = unit(cross(Z, X));
+  const cf = [center[0], center[1], center[2], X[0], Y[0], Z[0], X[1], Y[1], Z[1], X[2], Y[2], Z[2]] as unknown as CFrame;
+  return { shape: 'box', cf, size: [l, th, th * 0.4], color, material: 'Neon', transparency, reflectance: 0, castShadow: false } as PartRecord;
+}
+
+/** The Zs of a snore at u over the head: each a Z of three thin glowing bars turned to the camera (right, up, back are
+ *  the camera's axes), rising 1.2 head heights to the side over its life, growing and fading. hh is the head height. */
+export function snoreZs(u: number, a: BodyAction, head: Vec3, right: Vec3, up: Vec3, back: Vec3, hh: number): PartRecord[] {
+  const out: PartRecord[] = [];
+  for (const t of snoreZTimes(a)) {
+    const e = (u - t) / Z_LIFE;
+    if (e < 0 || e >= 1) continue;
+    const z = hh * (0.28 + 0.2 * e);
+    const p = add(add(head, scale(up, hh * (0.6 + 1.2 * e))), scale(right, hh * (0.45 + 0.35 * e)));
+    const col: [number, number, number] = [215, 230, 255], tr = 0.15 + 0.85 * e, th = 0.13 * z;
+    out.push(bar(add(p, scale(up, z / 2)), right, back, z, th, col, tr));
+    out.push(bar(add(p, scale(up, -z / 2)), right, back, z, th, col, tr));
+    out.push(bar(p, add(right, up), back, z * Math.SQRT2, th, col, tr));
+  }
+  return out;
 }

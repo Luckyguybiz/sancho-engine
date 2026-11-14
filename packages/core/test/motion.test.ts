@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { actionOffsets, beatPulse, bodyActions, cameraGrowth, ease, evaluate, growKeys, growthAt, growthMax, importShots, popEase, resolveEpisode, type PoseLibrary, type RigMetrics, type Rules, type ShotsJson } from '../src/index.ts';
+import { actionOffsets, beatPulse, bodyActions, cameraGrowth, ease, snoreBreath, snoreZTimes, snoreZs, SNORE_PERIOD, evaluate, growKeys, growthAt, growthMax, importShots, popEase, resolveEpisode, type PoseLibrary, type RigMetrics, type Rules, type ShotsJson } from '../src/index.ts';
 import type { Word } from '@sancho/schema';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -133,4 +133,32 @@ test('cam.grow follow: the camera frames the hero at its size before the word an
   const plain = context();
   assert.deepEqual(evaluate(ctx, shot.t0 + 0.1).camera, evaluate(plain.ctx, shot.t0 + 0.1).camera, 'до слова кадр как без роста');
   void hero;
+});
+
+test('a snore: the chest heaves in a 0.9 s cycle, a Z leaves on every exhale, rises, grows and fades, turned to the camera', () => {
+  const a = { do: 'snore', t: 0.1, dur: 2, beats: [0.1] };
+  assert.equal(snoreBreath(0.05, a), 0);
+  assert.ok(Math.abs(snoreBreath(0.1 + 0.6 * SNORE_PERIOD, a) - 1) < 1e-9, 'вдох до конца');
+  assert.ok(snoreBreath(0.1 + 0.95 * SNORE_PERIOD, a) < 0.1, 'выдох вниз');
+  assert.ok(Math.abs(snoreBreath(0.1 + 1.6 * SNORE_PERIOD, a) - 1) < 1e-9, 'цикл повторяется');
+  assert.deepEqual(actionOffsets(0.05, [a]), {}, 'до храпа ничего');
+  assert.ok(actionOffsets(0.1 + 0.6 * SNORE_PERIOD, [a]).neck![0] < -5, 'голова назад на вдохе');
+  assert.deepEqual(snoreZTimes(a).map((x) => +x.toFixed(2)), [0.64, 1.54]);
+  const right: [number, number, number] = [1, 0, 0], up: [number, number, number] = [0, 1, 0], back: [number, number, number] = [0, 0, 1];
+  assert.equal(snoreZs(0.6, a, [0, 5, 0], right, up, back, 1.2).length, 0, 'до первого выдоха нет Z');
+  const z1 = snoreZs(0.7, a, [0, 5, 0], right, up, back, 1.2), z2 = snoreZs(1.4, a, [0, 5, 0], right, up, back, 1.2);
+  assert.equal(z1.length, 3, 'одна Z из трёх брусков');
+  assert.ok(z2[0].cf[1] > z1[0].cf[1] && z2[0].transparency > z1[0].transparency && z2[0].size[0] > z1[0].size[0], 'поднимается, гаснет, растёт');
+  for (const p of z1) assert.deepEqual([p.cf[5], p.cf[8], p.cf[11]], back, 'брусок повёрнут к камере');
+  assert.ok(z1.every((p) => p.cf[0] > 0.4), 'сбоку от головы, не на лице');
+});
+
+test('a snoring actor: Zs over its head in the frame, none without the snore', () => {
+  const { ctx, shot, hero } = context({ keys: [{ t: 0.05, do: 'snore' } as never] });
+  const plain = context();
+  const u = 0.05 + 0.6 * SNORE_PERIOD + 0.1;
+  if (u >= shot.t1 - shot.t0) return;
+  const st = evaluate(ctx, shot.t0 + u);
+  assert.ok(st.fx.some((f) => f.id === `snore_${hero}` && (f.instances?.length ?? 0) === 3), 'Z над головой');
+  assert.ok(!evaluate(plain.ctx, shot.t0 + u).fx.some((f) => f.id.startsWith('snore_')), 'без храпа нет Z');
 });

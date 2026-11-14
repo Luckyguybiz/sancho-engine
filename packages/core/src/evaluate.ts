@@ -4,7 +4,7 @@
 // part effects (cash, flash, dust, fire, poof, sparkles). Pure: everything it needs comes in as arguments.
 import type { CFrame, Vec3, RGB, Episode, Resolved, ResolvedShot, SceneState, ActorState, PropState, LabelState, FxState, LightState, PartRecord, R6Joint, R6Part } from '@sancho/schema';
 import { add, sub, scale, dot, cross, len, unit, UP, cf, at, mul, chain, inv, point, position, rotation, angles, rad, deg, lookAt, fromAxisAngle, vector } from './cframe.ts';
-import { actionOffsets, beatPulse, bodyActions, cameraGrowth, ease, growKeys, growthAt } from './motion.ts';
+import { actionOffsets, beatPulse, bodyActions, cameraGrowth, ease, growKeys, growthAt, snoreZs } from './motion.ts';
 
 // ---------------------------------------------------------------- inputs
 
@@ -938,6 +938,15 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     else if (e.type === 'sparkles') { inst = fxStars(sub(atp, [0, 2.6 * ek, 0]), eu, hh); kind = 'sparks'; }
     fx.push({ id: `${e.type}${si + 1}_${n + 1}`, kind, cf: at(atp), age: eu, seed: si * 100 + n, params: { u: eu }, instances: inst });
   });
+  // the Zs of a snoring actor rise over its head, turned to the camera (ADR 0008)
+  const camRight: Vec3 = [camCF[3], camCF[6], camCF[9]], camUp: Vec3 = [camCF[4], camCF[7], camCF[10]], camBack: Vec3 = [camCF[5], camCF[8], camCF[11]];
+  for (const [name, spec] of Object.entries(s.actors)) {
+    for (const a of bodyActions(spec.act, dur, shotWords)) {
+      if (a.do !== 'snore') continue;
+      const inst = snoreZs(u, a, headPos(name), camRight, camUp, camBack, bodies[name].headSizeY);
+      if (inst.length) fx.push({ id: `snore_${name}`, kind: 'sparks', cf: at(headPos(name)), age: u - a.t, seed: 0, params: { u: u - a.t }, instances: inst });
+    }
+  }
 
   return {
     version: 1, t, frame: Math.floor(t * ep.fps + 1e-6), fps: ep.fps, shot: String(si + 1), zone: zoneName(sat),
