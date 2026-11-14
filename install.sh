@@ -31,17 +31,21 @@ command -v ffprobe >/dev/null 2>&1 || fail "нет ffprobe (идёт вмест�
 # зависимости npm (three, draco3d, typescript для проверки типов)
 if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi
 
-# библиотека ассетов
-LIB="${SANCHO_LIBRARY:-.cache/library}"
+# библиотека ассетов: .cache/libraries/<хеш> по замку кода (packages/assets/library.lock.json) или SANCHO_LIBRARY
 ARCHIVE="${1:-}"
 if [ -z "$ARCHIVE" ]; then
   ARCHIVE=$(ls -t sancho-assets-*.zip ../sancho-assets-*.zip out/releases/sancho-assets-*.zip 2>/dev/null | head -1 || true)
 fi
-if [ -n "$ARCHIVE" ]; then
+if [ -n "$ARCHIVE" ] && [ -n "${SANCHO_LIBRARY:-}" ]; then
+  LIB="$SANCHO_LIBRARY"
   echo "Библиотека ассетов: $ARCHIVE -> $LIB"
   node --no-warnings packages/assets/src/pack.ts unpack "$ARCHIVE" "$LIB" || fail "архив ассетов не сошёлся с манифестом"
-elif [ ! -f "$LIB/manifest.json" ]; then
-  echo "Архив ассетов не найден: рендер проверится на встроенной сцене, ролики без библиотеки не собрать."
+elif [ -n "$ARCHIVE" ]; then
+  LIB=$(node --no-warnings packages/assets/src/pack.ts install "$ARCHIVE") || fail "архив ассетов не сошёлся с манифестом"
+  echo "Библиотека ассетов: $ARCHIVE -> $LIB"
+else
+  LIB="${SANCHO_LIBRARY:-.cache/libraries/$(node -p "require('./packages/assets/library.lock.json').library")}"
+  [ -f "$LIB/manifest.json" ] || echo "Архив ассетов не найден: рендер проверится на встроенной сцене, ролики без библиотеки не собрать."
 fi
 
 # самотест: WebGPU без окна, тестовая сцена, детерминизм, кодирование, эталонный кадр

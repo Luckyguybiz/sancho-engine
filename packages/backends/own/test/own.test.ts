@@ -5,9 +5,10 @@ import { test } from 'node:test';
 import type { SceneState } from '@sancho/schema';
 import { machineInfo } from '@sancho/render/node/platform';
 import { OwnBackend } from '../src/index.ts';
+import { libraryDir } from '@sancho/assets/library-dir';
 
 const ROOT = path.resolve(import.meta.dirname, '../../../..');
-const lib = path.join(ROOT, '.cache/library');
+const lib = libraryDir();
 const statePath = path.join(lib, 'states/hook-v18/state-2.700.json');
 const skip = !fs.existsSync(statePath) ? 'нет библиотеки хука (.cache): npm run assets:hook' : !machineInfo().chrome ? 'нет Chrome' : false;
 

@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { libraryHash, lockedLibrary } from '@sancho/assets/pack';
+import { libraryHash, lockedLibrary, verifyLibrary } from '@sancho/assets/pack';
+import { libraryDir } from '@sancho/assets/library-dir';
 import { codeVersion } from '@sancho/render/node/selftest';
 
 test('the commit comes from Git in a checkout and from the VERSION stamp in an archive', () => {
@@ -28,10 +29,12 @@ test('the release stamp is filled by git archive', () => {
   assert.match(fs.readFileSync(path.join(root, 'VERSION'), 'utf8'), /^\$Format:%h %cI\$$/m);
 });
 
-const lib = path.resolve(import.meta.dirname, '../../.cache/library');
+const lib = libraryDir();
 const haveLib = fs.existsSync(path.join(lib, 'manifest.json'));
 if (!haveLib && process.env.SANCHO_ACCEPTANCE === '1') test('acceptance: the asset library is installed', () => assert.fail('нет .cache/library'));
 
-test('the library on this machine is the one the code is locked to', { skip: haveLib ? false : 'нет библиотеки (.cache/library)' }, () => {
-  assert.equal(libraryHash(lib), lockedLibrary(), 'библиотека изменилась: node packages/assets/src/pack.ts lock .cache/library и закоммить замок');
+test('the library the code is locked to is on this machine, intact', { skip: haveLib ? false : `нет библиотеки ${lockedLibrary()} (.cache/libraries)` }, () => {
+  // a tree reads only its locked snapshot: another tree rebuilding the build area changes nothing here (E11)
+  assert.equal(libraryHash(lib), lockedLibrary());
+  assert.deepEqual(verifyLibrary(lib), []);
 });

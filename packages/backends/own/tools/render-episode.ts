@@ -1,18 +1,19 @@
 // Render a whole plan with the own renderer, no Studio: states from core evaluate, scene from the library.
 // Integration tool (imports the pipeline loader); the product path will be `sancho build --backend own` in the app.
 //
-//   node packages/backends/own/tools/render-episode.ts PLAN_ID OUT.mp4 [--lib .cache/library] [--workers N] [--final] [--from S --to S]
+//   node packages/backends/own/tools/render-episode.ts PLAN_ID OUT.mp4 [--lib DIR (default: the locked library)] [--workers N] [--final] [--from S --to S]
 import fs from 'node:fs';
 import path from 'node:path';
 import { evaluate, shotIndexAt } from '@sancho/core';
 import { loadEpisode } from '@sancho/pipeline';
 import { renderVideo, type ShotRange } from '../src/video.ts';
+import { requireLibrary } from '@sancho/assets/library-dir';
 
 const a = process.argv.slice(2);
 const opt = (n: string, d?: string) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : d; };
 const [id, out] = a;
 if (!id || !out) { console.log('render-episode.ts PLAN_ID OUT.mp4 [--lib DIR] [--workers N] [--final] [--from S --to S]'); process.exit(2); }
-const lib = path.resolve(opt('--lib', '.cache/library')!);
+const lib = opt('--lib') ? path.resolve(opt('--lib')!) : requireLibrary();
 const L = loadEpisode(id);
 const ep = L.ctx.episode;
 const fps = ep.fps;

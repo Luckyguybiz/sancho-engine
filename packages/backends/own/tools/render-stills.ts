@@ -2,7 +2,7 @@
 // captioned contact sheet. A thin integration wrapper over renderStills (src/stills.ts); the product command is
 // `sancho stills` in cli, which picks the moments with the build's own loader.
 //
-//   node packages/backends/own/tools/render-stills.ts PLAN OUT_DIR [--lib .cache/library] [--shots 1,5,9] [--at 2.5,10] [--sheet] [--states] [--preview]
+//   node packages/backends/own/tools/render-stills.ts PLAN OUT_DIR [--lib DIR (default: the locked library)] [--shots 1,5,9] [--at 2.5,10] [--sheet] [--states] [--preview]
 //
 // Without --preview a frame that lacks an asset stops the run with 4.2; with it the gaps are yellow and marked.
 import fs from 'node:fs';
@@ -26,7 +26,7 @@ const moments = at.length
 const picks: StillPick[] = moments.map((m) => ({ name: m.name, label: m.label, state: evaluate(L.ctx, m.t) }));
 if (a.includes('--states')) { fs.mkdirSync(outDir, { recursive: true }); for (const p of picks) fs.writeFileSync(path.join(outDir, `${p.name}.state.json`), JSON.stringify(p.state)); }
 const res = await renderStills(picks, outDir, {
-  library: opt('--lib', '.cache/library'), hide: L.ctx.episode.hide, preview: a.includes('--preview'),
+  library: opt('--lib'), hide: L.ctx.episode.hide, preview: a.includes('--preview'),
   sheet: a.includes('--sheet') ? { cols: 9, title: `${id} · свой рендер` } : undefined,
 });
 fs.writeFileSync(path.join(outDir, 'stills.json'), JSON.stringify(picks.map((p) => ({ name: p.name, label: p.label, zone: p.state.zone, missing: res.missing[p.name] ?? [] })), null, 1));

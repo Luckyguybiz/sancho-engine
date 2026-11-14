@@ -19,6 +19,10 @@
 4. **Ролик**: `node packages/backends/own/tools/render-episode.ts PLAN_ID OUT.mp4` (через `workspace.py run-heavy`). Один сегмент на план, кэш сегментов по хешу состояний плана, кода рендера и манифеста библиотеки: правка одного плана пересчитывает один план. Рабочих столько, сколько позволяет память (`packages/render/src/node/resources.ts`: запас 2,5 ГБ, 0,9 ГБ на рабочего, диск не меньше 8 ГБ). Кодирование: VideoToolbox на Mac, NVENC на Windows, libx264 для чистовика. Число кадров сверяется после каждого сегмента и после склейки.
 5. **Кадры плана**: `node packages/backends/own/tools/render-stills.ts PLAN OUT_DIR [--shots 1,5] [--at 2.5] [--states] [--sheet]` рисует средний кадр каждого плана (или заданные моменты) и лист. Скрытые модели плана (`hide_models`, имя или путь от Workspace, как у плеера Studio) рисовальщик не показывает ни в ролике, ни в кадрах. Мип-уровни текстур считаются на процессоре (рамка 2x2 в линейном свете): мип-проход видеокарты давал разный хеш в свежих страницах.
 
+## Библиотека по хешу
+
+Каждая собранная библиотека хранится как `.cache/libraries/<хеш>` (12 знаков SHA-256 её манифеста, как в `sancho-assets-<хеш>.zip`) и больше не переписывается; код читает ту, что записана в `packages/assets/library.lock.json` (`libraryDir()`, `requireLibrary()` в `assets/library-dir.ts`, `SANCHO_LIBRARY` подменяет для установленной копии). `.cache/library` только рабочая папка импорта. После сборки: `node packages/assets/src/pack.ts lock .cache/library` кладёт снимок (на Mac клоном `cp -c`, место не тратится) и пишет замок; установка: `pack.ts install sancho-assets-<хеш>.zip`. Деревья с разными замками не мешают друг другу (E11).
+
 ## Хост страницы
 
 Страницу рендера и листов открывает только хост (`packages/render/src/node/host.ts`): `open`, `goto`, `evaluate`, `capture`, `version`. Сейчас это установленный Chrome по протоколу DevTools (`chrome.ts`, `chromeHost`), в собранной программе его заменит скрытое окно Electron через `setRenderHost` (тот же Chromium и та же страница three.js). Напрямую с браузером говорит только `chrome.ts`, это проверяет `packages/render/test/host.test.ts`.

@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { checkLibrary, type WarehouseCatalog } from './catalog-check.ts';
+import { libraryDir, REPO_ROOT, storeLibrary } from './library-dir.ts';
 import type { Manifest } from './contract.ts';
 
 const CRC = (() => {
@@ -138,9 +139,21 @@ if (import.meta.main) {
   else if (cmd === 'verify') { const p = [...verifyLibrary(a), ...libraryGaps(a)]; console.log(p.length ? p.join('\n') : 'библиотека цела и сходится с каталогом'); process.exitCode = p.length ? 1 : 0; }
   else if (cmd === 'unpack') { const p = unpack(a, b); console.log(p.length ? p.join('\n') : 'распаковано и проверено'); process.exitCode = p.length ? 1 : 0; }
   else if (cmd === 'lock') {
-    // after a library change: record its hash with the code, so an install with another library fails its self-test
-    const h = libraryHash(a);
-    fs.writeFileSync(LOCK, JSON.stringify({ _doc: 'Хеш библиотеки ассетов, с которой сделана и проверена эта версия кода (архив sancho-assets-<хеш>.zip). Пишет pack.ts lock LIB после сборки библиотеки.', library: h }, null, 1) + '\n');
-    console.log(h);
-  } else console.log('pack LIB OUTDIR | verify LIB | unpack ZIP LIB | lock LIB');
+    // after a library change: keep it as .cache/libraries/<hash> (never overwritten) and record the hash with the code,
+    // so a tree or an install with another library fails its self-test instead of using it
+    const st = storeLibrary(a);
+    fs.writeFileSync(LOCK, JSON.stringify({ _doc: 'Хеш библиотеки ассетов, с которой сделана и проверена эта версия кода (архив sancho-assets-<хеш>.zip, каталог .cache/libraries/<хеш>). Пишет pack.ts lock LIB после сборки библиотеки.', library: st.hash }, null, 1) + '\n');
+    console.log(st.hash, st.dir, st.reused ? 'снимок уже был' : `снимок сделан, файлов ${st.files}`);
+  } else if (cmd === 'install') {
+    // an archive into .cache/libraries/<hash> of the checkout (or of ROOT), checked; prints the folder
+    const root = b ?? REPO_ROOT;
+    const tmp = path.join(root, '.cache', 'libraries', `install.part-${process.pid}`);
+    fs.rmSync(tmp, { recursive: true, force: true });
+    const p = unpack(a, tmp);
+    if (p.length) { fs.rmSync(tmp, { recursive: true, force: true }); console.error(p.join('\n')); process.exit(1); }
+    const dir = libraryDir({ root, hash: libraryHash(tmp) });
+    if (fs.existsSync(path.join(dir, 'manifest.json'))) { fs.rmSync(tmp, { recursive: true, force: true }); if (verifyLibrary(dir).length) { console.error(`снимок ${dir} испорчен`); process.exit(1); } }
+    else fs.renameSync(tmp, dir);
+    console.log(dir);
+  } else console.log('pack LIB OUTDIR | verify LIB | unpack ZIP LIB | lock LIB | install ZIP [ROOT]');
 }

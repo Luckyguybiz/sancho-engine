@@ -7,6 +7,7 @@ import path from 'node:path';
 import type { SceneState } from '@sancho/schema';
 import { encodePng, toRgb } from '@sancho/assets/png';
 import { safeId } from '@sancho/assets/safe-path';
+import { requireLibrary } from '@sancho/assets/library-dir';
 import '@sancho/render/node/chrome';
 import { renderHost } from '@sancho/render/node/host';
 import type { FrameBoxes } from '@sancho/render/node/boxes';
@@ -41,7 +42,7 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 export async function renderStills(picks: StillPick[], outDir: string, o: StillsOptions = {}): Promise<StillsResult> {
   for (const p of picks) safeId(p.name, 'кадра');
   if (new Set(picks.map((p) => p.name)).size !== picks.length) throw new Error('имена кадров повторяются');
-  const library = path.resolve(o.library ?? '.cache/library');
+  const library = o.library ? path.resolve(o.library) : requireLibrary();
   fs.mkdirSync(outDir, { recursive: true });
   const r = await HeadlessRenderer.start({ library, width: o.width, height: o.height, hide: o.hide, accept: o.accept, mode: o.preview ? 'preview' : 'final', fonts: o.fonts ?? FONTS });
   const files: string[] = [];

@@ -30,18 +30,24 @@ if (-not (Get-Command ffprobe -ErrorAction SilentlyContinue)) { Fail 'нет ffp
 if (Test-Path package-lock.json) { & npm ci --no-audit --no-fund } else { & npm install --no-audit --no-fund }
 if ($LASTEXITCODE -ne 0) { Fail 'npm не поставил зависимости' }
 
-# библиотека ассетов
-if (-not $Library) { $Library = if ($env:SANCHO_LIBRARY) { $env:SANCHO_LIBRARY } else { Join-Path $PSScriptRoot '.cache\library' } }
+# библиотека ассетов: .cache\libraries\<хеш> по замку кода (packages\assets\library.lock.json) или SANCHO_LIBRARY
+if (-not $Library -and $env:SANCHO_LIBRARY) { $Library = $env:SANCHO_LIBRARY }
 if (-not $Archive) {
   $found = Get-ChildItem -Path $PSScriptRoot, (Split-Path $PSScriptRoot -Parent), (Join-Path $PSScriptRoot 'out\releases') -Filter 'sancho-assets-*.zip' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
   if ($found) { $Archive = $found.FullName }
 }
-if ($Archive) {
+if ($Archive -and $Library) {
   Write-Host "Библиотека ассетов: $Archive -> $Library"
   & node --no-warnings packages/assets/src/pack.ts unpack $Archive $Library
   if ($LASTEXITCODE -ne 0) { Fail 'архив ассетов не сошёлся с манифестом' }
-} elseif (-not (Test-Path (Join-Path $Library 'manifest.json'))) {
-  Write-Host 'Архив ассетов не найден: рендер проверится на встроенной сцене, ролики без библиотеки не собрать.'
+} elseif ($Archive) {
+  $Library = (& node --no-warnings packages/assets/src/pack.ts install $Archive | Select-Object -Last 1)
+  if ($LASTEXITCODE -ne 0) { Fail 'архив ассетов не сошёлся с манифестом' }
+  Write-Host "Библиотека ассетов: $Archive -> $Library"
+} else {
+  $lock = (Get-Content (Join-Path $PSScriptRoot 'packages\assets\library.lock.json') -Raw | ConvertFrom-Json).library
+  if (-not $Library) { $Library = Join-Path $PSScriptRoot ".cache\libraries\$lock" }
+  if (-not (Test-Path (Join-Path $Library 'manifest.json'))) { Write-Host 'Архив ассетов не найден: рендер проверится на встроенной сцене, ролики без библиотеки не собрать.' }
 }
 
 # самотест: WebGPU без окна, тестовая сцена, детерминизм, кодирование, эталонный кадр

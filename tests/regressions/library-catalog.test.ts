@@ -10,6 +10,7 @@ import { checkLibrary, type WarehouseCatalog } from '@sancho/assets/catalog-chec
 import { libraryGaps, pack } from '@sancho/assets/pack';
 import { writeManifest } from '@sancho/assets/manifest';
 import { loadConfig, loadPoses } from '@sancho/pipeline';
+import { libraryDir } from '@sancho/assets/library-dir';
 
 const write = (dir: string, rel: string, data: unknown) => { const f = path.join(dir, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, typeof data === 'string' ? data : JSON.stringify(data)); };
 
@@ -69,7 +70,7 @@ test('the asset archive refuses a library with an unlisted gap', () => {
 });
 
 // the real library and the real catalog (production data on this machine; on the acceptance machine they must exist)
-const lib = path.resolve(import.meta.dirname, '../../.cache/library');
+const lib = libraryDir();
 let root = '';
 try { root = loadConfig().projectRoot; } catch { root = ''; }
 const catalogFile = root ? path.join(root, 'library/warehouse/catalog.json') : '';

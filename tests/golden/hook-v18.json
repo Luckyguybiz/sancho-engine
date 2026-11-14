@@ -1,6 +1,6 @@
 {
  "doc": "Хук пробы price-argon-009 (план 4, Рик, город hub-v003): состояния кадров и снимки Studio тех же состояний (export_scene.py frames --capture). Пороги SSIM по яркости на полном кадре 1080x1920; волосы Рика из кэша Studio, свет откалиброван, ценник по измеренной кривой Roblox.",
- "library": ".cache/library",
+ "library": "по замку: .cache/libraries/<хеш из packages/assets/library.lock.json>",
  "zone": "hub-v003-hook",
  "pairs": [
   {
