@@ -4,7 +4,7 @@
 // part effects (cash, flash, dust, fire, poof, sparkles). Pure: everything it needs comes in as arguments.
 import type { CFrame, Vec3, RGB, Episode, Resolved, ResolvedShot, SceneState, ActorState, PropState, LabelState, FxState, LightState, PartRecord, R6Joint, R6Part } from '@sancho/schema';
 import { add, sub, scale, dot, cross, len, unit, UP, cf, at, mul, chain, inv, point, position, rotation, angles, rad, deg, lookAt, fromAxisAngle, vector } from './cframe.ts';
-import { actionOffsets, beatPulse, bodyActions, cameraGrowth, ease, growKeys, growthAt, snoreZs } from './motion.ts';
+import { actionOffsets, beatPulse, bodyActions, cameraGrowth, ease, growKeys, growthAt, knockedAt, snoreZs } from './motion.ts';
 
 // ---------------------------------------------------------------- inputs
 
@@ -443,6 +443,19 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     }
     // body actions of the phrase on their words (shout ...): joint offsets over the pose, nothing outside them
     const doing = bodyActions(acts, dur, shotWords);
+    for (const a of doing) {
+      if (a.do !== 'knocked') continue;
+      // knocked back by a sound: thrown back along its facing (yaw 0 looks to -Z), off the ground, onto its back
+      const kn = knockedAt(u, a);
+      const yw = rad(place[2] ?? 0);
+      place = [place[0] + Math.sin(yw) * kn.back * rig.k, place[1] + Math.cos(yw) * kn.back * rig.k, place[2], place[3]];
+      // the knock replaces the plan's own fall from its word on (a tip on top of it turned the body over)
+      lift += kn.lift * rig.k;
+      if (u >= a.t) tip = kn.tip;
+      const q = mix(pose, pose, 0);
+      for (const [j, v] of Object.entries(kn.joints)) for (let i = 0; i < 3; i++) q[j as keyof FullPose][i] += v![i];
+      pose = q;
+    }
     if (doing.length) {
       const off = actionOffsets(u, doing);
       if (Object.keys(off).length) {

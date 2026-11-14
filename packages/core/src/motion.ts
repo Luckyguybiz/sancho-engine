@@ -101,7 +101,7 @@ export type JointOffsets = Partial<Record<'neck' | 'rshoulder' | 'lshoulder' | '
  *  it as its beats (each word is a push of the shout, a breath of the snore). */
 export interface BodyAction { do: string; t: number; dur: number; beats: number[] }
 
-export const ACTIONS = ['shout', 'snore'] as const;
+export const ACTIONS = ['shout', 'snore', 'knocked'] as const;
 
 /** A beat: up to its peak in 0.09 s, then down over about 0.3 s (x seconds after the beat). */
 export function beatPulse(x: number, rise = 0.09): number {
@@ -205,4 +205,22 @@ export function snoreZs(u: number, a: BodyAction, head: Vec3, right: Vec3, up: V
     out.push(bar(p, add(right, up), back, z * Math.SQRT2, th, col, tr));
   }
   return out;
+}
+
+// ---------------------------------------------------------------- knocked back by a sound
+
+/** Knocked back: on its word the body is thrown back along its facing, slipping, arms flung forward, and falls on its
+ *  back over about 0.6 s, then lies there to the end of the action. back and lift are in torso half sizes (rig k), tip
+ *  in degrees (positive falls backwards), joints are offsets over the pose. */
+export const KNOCK_BACK = 2.4, KNOCK_TIP = 82;
+export function knockedAt(u: number, a: BodyAction): { back: number; lift: number; tip: number; joints: JointOffsets } {
+  const x = u - a.t;
+  if (a.do !== 'knocked' || x < 0) return { back: 0, lift: 0, tip: 0, joints: {} };
+  const c = (v: number) => Math.min(1, Math.max(0, v));
+  const out = (v: number) => 1 - (1 - c(v)) ** 3, smooth = (v: number) => { const w = c(v); return w * w * (3 - 2 * w); };
+  const fling = out(x / 0.12);                       // the blow: arms forward, torso back
+  const back = KNOCK_BACK * out(x / 0.55);           // the slide back
+  const lift = 0.35 * Math.sin(Math.PI * c(x / 0.3)); // off the ground for an instant
+  const tip = KNOCK_TIP * smooth((x - 0.12) / 0.5);  // onto the back
+  return { back, lift, tip, joints: { rshoulder: [80 * fling, 0, 0], lshoulder: [80 * fling, 0, 0], torso: [-15 * fling, 0, 0], neck: [18 * fling, 0, 0] } };
 }

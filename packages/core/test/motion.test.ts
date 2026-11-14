@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { actionOffsets, beatPulse, bodyActions, cameraGrowth, ease, snoreBreath, snoreZTimes, snoreZs, SNORE_PERIOD, evaluate, growKeys, growthAt, growthMax, importShots, popEase, resolveEpisode, type PoseLibrary, type RigMetrics, type Rules, type ShotsJson } from '../src/index.ts';
+import { actionOffsets, beatPulse, bodyActions, cameraGrowth, ease, KNOCK_BACK, KNOCK_TIP, knockedAt, snoreBreath, snoreZTimes, snoreZs, SNORE_PERIOD, evaluate, growKeys, growthAt, growthMax, importShots, popEase, resolveEpisode, type PoseLibrary, type RigMetrics, type Rules, type ShotsJson } from '../src/index.ts';
 import type { Word } from '@sancho/schema';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -161,4 +161,23 @@ test('a snoring actor: Zs over its head in the frame, none without the snore', (
   const st = evaluate(ctx, shot.t0 + u);
   assert.ok(st.fx.some((f) => f.id === `snore_${hero}` && (f.instances?.length ?? 0) === 3), 'Z над головой');
   assert.ok(!evaluate(plain.ctx, shot.t0 + u).fx.some((f) => f.id.startsWith('snore_')), 'без храпа нет Z');
+});
+
+test('knocked back by a sound: thrown back along its facing, off the ground, onto its back, and it stays down', () => {
+  const a = { do: 'knocked', t: 0.2, dur: 2, beats: [0.2] };
+  assert.deepEqual(knockedAt(0.1, a), { back: 0, lift: 0, tip: 0, joints: {} }, 'до слова ничего');
+  const mid = knockedAt(0.35, a), end = knockedAt(1.5, a);
+  assert.ok(mid.lift > 0.1 && mid.joints.rshoulder![0] > 60, 'на ударе подброшен, руки вперёд');
+  assert.ok(Math.abs(end.back - KNOCK_BACK) < 1e-9 && Math.abs(end.tip - KNOCK_TIP) < 1e-9 && Math.abs(end.lift) < 1e-9, 'лежит на спине дальше от места');
+  const { ctx, shot, hero } = context({ keys: [{ t: 0.2, do: 'knocked' } as never] });
+  const plain = context();
+  const torso = (c: typeof ctx, u: number) => evaluate(c, shot.t0 + u).actors.find((x) => x.id === hero)!.parts!.Torso!;
+  const head = (c: typeof ctx, u: number) => evaluate(c, shot.t0 + u).actors.find((x) => x.id === hero)!.parts!.Head!;
+  assert.deepEqual(torso(ctx, 0.1), torso(plain.ctx, 0.1), 'до слова как без удара');
+  const h0 = head(plain.ctx, 1), h1 = head(ctx, 1);
+  assert.ok(h1[1] < h0[1] - 2, `голова внизу: ${h1[1].toFixed(2)} против ${h0[1].toFixed(2)}`);
+  // the body's look vector before the blow: the head lands behind where the actor faced
+  const t0 = torso(plain.ctx, 1), look: [number, number] = [-t0[5], -t0[11]];
+  const moved: [number, number] = [h1[0] - h0[0], h1[2] - h0[2]];
+  assert.ok(moved[0] * look[0] + moved[1] * look[1] < -1, 'отлетел назад от того, куда смотрел');
 });
