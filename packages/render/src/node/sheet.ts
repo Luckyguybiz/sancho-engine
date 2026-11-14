@@ -6,7 +6,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { CompareRow } from './compare.ts';
-import { launch } from './chrome.ts';
+import './chrome.ts';
+import { renderHost } from './host.ts';
 import { startServer } from './server.ts';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -40,18 +41,15 @@ export async function makeSheet(o: { rows: CompareRow[]; out: string; title: str
   fs.writeFileSync(htmlFile, html);
   mounts['/sheet/'] = root;
   const server = await startServer({ library: root, extra: mounts });
-  const page = await launch({ width: 2 * w + 64, height: 800 });
+  const page = await renderHost().open({ width: 2 * w + 64, height: 800 });
   try {
-    const loaded = new Promise<void>((r) => page.on('Page.loadEventFired', () => r()));
-    await page.send('Page.navigate', { url: `${server.url}/sheet/sheet.html` });
-    await loaded;
+    await page.goto(`${server.url}/sheet/sheet.html`);
     await page.evaluate('Promise.all([...document.images].map((i) => i.decode()))');
     const size = await page.evaluate<{ w: number; h: number }>('({ w: document.querySelector(".wrap").offsetWidth, h: document.querySelector(".wrap").offsetHeight })');
-    await page.send('Emulation.setDeviceMetricsOverride', { width: size.w, height: size.h, deviceScaleFactor: 1, mobile: false });
     const jpeg = /\.jpe?g$/i.test(o.out);
-    const shot = await page.send<{ data: string }>('Page.captureScreenshot', { format: jpeg ? 'jpeg' : 'png', ...(jpeg ? { quality: 88 } : {}), captureBeyondViewport: true });
+    const shot = await page.capture({ width: size.w, height: size.h, format: jpeg ? 'jpeg' : 'png', quality: 88 });
     fs.mkdirSync(path.dirname(path.resolve(o.out)), { recursive: true });
-    fs.writeFileSync(o.out, Buffer.from(shot.data, 'base64'));
+    fs.writeFileSync(o.out, shot);
     return o.out;
   } finally {
     await page.close();

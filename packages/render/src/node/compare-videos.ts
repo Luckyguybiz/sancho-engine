@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { decodePng, toRgb } from '@sancho/assets/png';
 import { ACCEPT_SSIM, acceptanceSsim, ssim } from '../image/ssim.ts';
-import { launch } from './chrome.ts';
+import './chrome.ts';
+import { renderHost } from './host.ts';
 import { ffmpegPath } from './platform.ts';
 import { startServer } from './server.ts';
 
@@ -37,16 +38,12 @@ export async function compareVideos(o: { studio: string; own: string; shots: { i
     <body><div class="w"><h1>${o.title}</h1><p>Сверху Studio, снизу свой рендер без Studio. Средний кадр каждого плана. Приёмка: SSIM яркости на 135×240 со слабым размытием не ниже ${num(ACCEPT_SSIM)}, прошло ${pass} из ${rows.length}. Полный SSIM для слежения, средний ${num(mean)}.</p><div class="g">${rows.map(cell).join('')}</div></div></body></html>`;
   fs.writeFileSync(path.join(o.out, 'sheet.html'), html);
   const server = await startServer({ library: o.out, extra: { '/f/': o.out, '/s/': o.out } });
-  const page = await launch({ width: 1800, height: 900 });
+  const page = await renderHost().open({ width: 1800, height: 900 });
   try {
-    const loaded = new Promise<void>((r) => page.on('Page.loadEventFired', () => r()));
-    await page.send('Page.navigate', { url: `${server.url}/s/sheet.html` });
-    await loaded;
+    await page.goto(`${server.url}/s/sheet.html`);
     await page.evaluate('Promise.all([...document.images].map((i) => i.decode()))');
     const size = await page.evaluate<{ w: number; h: number }>('({ w: document.querySelector(".w").offsetWidth + 40, h: document.querySelector(".w").offsetHeight + 40 })');
-    await page.send('Emulation.setDeviceMetricsOverride', { width: size.w, height: size.h, deviceScaleFactor: 1, mobile: false });
-    const shot = await page.send<{ data: string }>('Page.captureScreenshot', { format: 'jpeg', quality: 86, captureBeyondViewport: true });
-    fs.writeFileSync(path.join(o.out, 'sheet.jpg'), Buffer.from(shot.data, 'base64'));
+    fs.writeFileSync(path.join(o.out, 'sheet.jpg'), await page.capture({ width: size.w, height: size.h, format: 'jpeg', quality: 86 }));
   } finally { await page.close(); await server.close(); }
   fs.writeFileSync(path.join(o.out, 'shots.json'), JSON.stringify({ mean, rows }, null, 1));
   return rows;

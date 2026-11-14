@@ -14,7 +14,8 @@ import type { SceneState, ZoneChunk } from '@sancho/schema';
 import { decodePng, toRgb } from '@sancho/assets/png';
 import { libraryGaps, libraryHash, lockedLibrary, verifyLibrary } from '@sancho/assets/pack';
 import { ssim } from '../image/ssim.ts';
-import { browserVersion } from './chrome.ts';
+import './chrome.ts';
+import { renderHost } from './host.ts';
 import { Encoder, ffmpegVersion } from './encode.ts';
 import { HeadlessRenderer } from './headless.ts';
 import { machineInfo } from './platform.ts';
@@ -64,11 +65,12 @@ export async function selftest(o: { library?: string } = {}): Promise<Check[]> {
   const major = Number(process.versions.node.split('.')[0]);
   add('Node 24 и новее', major >= 24, true, `Node ${process.versions.node}`);
   const m = machineInfo();
-  add('Google Chrome', !!m.chrome, true, m.chrome ?? 'не найден; поставь Chrome или укажи путь в SANCHO_CHROME');
+  const host = renderHost(), ha = host.available();
+  add('Страница рендера', ha.ok, true, `${host.name}: ${ha.ok ? ha.detail : `${ha.detail}; поставь Chrome или укажи путь в SANCHO_CHROME`}`);
   add('ffmpeg', m.ffmpeg, true, m.ffmpeg ? `аппаратный кодек: ${m.hwEncoder ?? 'нет, будет libx264'}` : 'не найден; поставь ffmpeg или укажи SANCHO_FFMPEG');
   const b = budget({ dir: os.tmpdir() });
   add('Ресурсы машины', b.workers > 0, false, `рабочих рендера сейчас: ${b.workers} (${b.reason})`);
-  if (!m.chrome) return checks;
+  if (!ha.ok) return checks;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-selftest-'));
   try {
     const { zone, state } = testScene();
@@ -86,7 +88,7 @@ export async function selftest(o: { library?: string } = {}): Promise<Check[]> {
       for (let i = 0; i < f1.rgba.length; i += 4 * 97) { const k = (f1.rgba[i] << 16) | (f1.rgba[i + 1] << 8) | f1.rgba[i + 2]; if (!seen.has(k)) { seen.add(k); distinct++; } }
       add('Тестовая сцена рисуется', distinct > 20, true, `${distinct} разных цветов в выборке, кадр ${f2.timing.totalMs.toFixed(0)} мс`);
       add('Детерминизм', h1 === h2, true, h1 === h2 ? `хеш ${h1.slice(0, 12)}` : 'два рендера дали разные байты');
-      add('Окружение', true, false, `${os.platform()} ${os.arch()}, Node ${process.versions.node}, ${await browserVersion()}, ${m.ffmpeg ? ffmpegVersion() : 'без ffmpeg'}`);
+      add('Окружение', true, false, `${os.platform()} ${os.arch()}, Node ${process.versions.node}, ${renderHost().name} ${await renderHost().version()}, ${m.ffmpeg ? ffmpegVersion() : 'без ffmpeg'}`);
       if (m.ffmpeg) {
         const enc = new Encoder({ out: path.join(tmp, 'test.mp4'), width: 270, height: 480, fps: 30 });
         try {

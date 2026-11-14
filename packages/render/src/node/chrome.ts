@@ -1,11 +1,13 @@
 // Minimal Chrome DevTools Protocol client on Node's global WebSocket, no dependencies. launch() starts Chrome with its
-// own throwaway profile and returns a page session.
+// own throwaway profile and returns a page session. chromeHost() wraps it as the render host (host.ts) the rest of the
+// code uses; the packaged program will register a hidden Electron window instead.
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { setDefaultRenderHost, type RenderHost, type RenderPage } from './host.ts';
 import { chromePath, webgpuFlags } from './platform.ts';
 
 export interface Page {
@@ -83,7 +85,39 @@ export async function launch(opts: { headless?: boolean; args?: string[]; width?
 
 let versionOnce: Promise<string> | null = null;
 /** Chrome's product and version, from a short launch (part of the render cache key). */
-export function browserVersion(): Promise<string> {
+function chromeVersion(): Promise<string> {
   versionOnce ??= (async () => { const p = await launch({ width: 64, height: 64 }); try { return p.browser; } finally { await p.close(); } })();
   return versionOnce;
 }
+
+/** The installed Chrome as the render host: a throwaway profile per page, the DevTools protocol underneath. */
+export function chromeHost(): RenderHost {
+  return {
+    name: 'chrome',
+    async open(o): Promise<RenderPage> {
+      const p = await launch(o);
+      return {
+        async goto(url) {
+          const loaded = new Promise<void>((r) => p.on('Page.loadEventFired', () => r()));
+          await p.send('Page.navigate', { url });
+          await loaded;
+        },
+        evaluate: (expr, timeoutMs) => p.evaluate(expr, timeoutMs),
+        async capture(c) {
+          await p.send('Emulation.setDeviceMetricsOverride', { width: c.width, height: c.height, deviceScaleFactor: 1, mobile: false });
+          const shot = await p.send<{ data: string }>('Page.captureScreenshot', { format: c.format, ...(c.format === 'jpeg' ? { quality: c.quality ?? 86 } : {}), captureBeyondViewport: true });
+          return Buffer.from(shot.data, 'base64');
+        },
+        close: () => p.close(),
+        console: p.console,
+        browser: p.browser,
+      };
+    },
+    version: chromeVersion,
+    available() {
+      try { return { ok: true, detail: chromePath() }; } catch (e) { return { ok: false, detail: (e as Error).message }; }
+    },
+  };
+}
+
+setDefaultRenderHost(chromeHost);

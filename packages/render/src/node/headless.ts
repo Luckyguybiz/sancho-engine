@@ -1,10 +1,11 @@
-// Headless renderer: one Chrome page with one World. render(state) returns the frame's RGBA rows; frames arrive over a
+// Headless renderer: one page of the render host (host.ts: Chrome today, a hidden Electron window later) with one World. render(state) returns the frame's RGBA rows; frames arrive over a
 // local POST (raw bytes, no base64), so a 1080x1920 frame costs one GPU readback and one memory copy.
 
 import type { CharacterAsset, SceneState, ZoneChunk } from '@sancho/assets/contract';
 import type { Tune } from '../browser/world.ts';
 import { boxesFromIds, type FrameBoxes } from './boxes.ts';
-import { launch, type Page } from './chrome.ts';
+import './chrome.ts'; // the default render host when the program registers none
+import { renderHost, type RenderPage } from './host.ts';
 import { startServer, type PageServer } from './server.ts';
 
 export interface HeadlessOptions {
@@ -34,14 +35,14 @@ export interface FrameTiming { setupMs: number; gpuMs: number; renderMs: number;
 export interface Frame { rgba: Uint8Array; width: number; height: number; timing: FrameTiming; missing: string[] }
 
 export class HeadlessRenderer {
-  private page: Page;
+  private page: RenderPage;
   private server: PageServer;
   readonly info: Record<string, string>;
   readonly width: number;
   readonly height: number;
   readonly mode: 'final' | 'preview';
   private readonly accept: Set<string>;
-  private constructor(page: Page, server: PageServer, info: Record<string, string>, width: number, height: number, o: HeadlessOptions) {
+  private constructor(page: RenderPage, server: PageServer, info: Record<string, string>, width: number, height: number, o: HeadlessOptions) {
     this.page = page; this.server = server; this.info = info; this.width = width; this.height = height;
     this.mode = o.mode ?? 'final';
     this.accept = new Set(o.accept ?? []);
@@ -52,12 +53,10 @@ export class HeadlessRenderer {
   static async start(o: HeadlessOptions): Promise<HeadlessRenderer> {
     const width = o.width ?? 1080, height = o.height ?? 1920;
     const server = await startServer({ library: o.library });
-    let page: Page | null = null;
+    let page: RenderPage | null = null;
     try {
-      page = await launch({ width, height });
-      const loaded = new Promise<void>((r) => page!.on('Page.loadEventFired', () => r()));
-      await page.send('Page.navigate', { url: server.url + '/' });
-      await loaded;
+      page = await renderHost().open({ width, height });
+      await page.goto(server.url + '/');
       for (let i = 0; i < 200; i++) {
         if (await page.evaluate<boolean>('!!window.sancho')) break;
         await new Promise((r) => setTimeout(r, 25));

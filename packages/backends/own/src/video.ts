@@ -10,7 +10,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { SceneState } from '@sancho/schema';
 import { HeadlessRenderer } from '@sancho/render/node/headless';
-import { browserVersion } from '@sancho/render/node/chrome';
+import '@sancho/render/node/chrome'; // the default render host when the program registers none
+import { renderHost } from '@sancho/render/node/host';
 import { Encoder, codecArgs, concat, countFrames, ffmpegVersion, type Quality } from '@sancho/render/node/encode';
 import { budget } from '@sancho/render/node/resources';
 
@@ -87,7 +88,7 @@ export async function renderVideo(job: VideoJob): Promise<VideoResult> {
   fs.mkdirSync(job.cacheDir, { recursive: true });
   const mode = job.mode ?? 'final';
   const encoder = codecArgs({ quality, hardware: true }).join(' ');
-  const base = rendererKey(job.library, { browser: await browserVersion(), ffmpeg: ffmpegVersion(), encoder });
+  const base = rendererKey(job.library, { browser: await renderHost().version(), ffmpeg: ffmpegVersion(), encoder });
   const covered = job.shots.reduce((s, x) => s + (x.end - x.start), 0);
   if (covered !== job.frames || job.shots.some((s, i) => i && s.start !== job.shots[i - 1].end)) throw new Error('планы не покрывают ролик подряд');
   const plan = job.shots.map((s) => {

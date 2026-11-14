@@ -4,7 +4,8 @@
 //   node packages/render/src/node/cast-sheet.ts --dir DIR --out FILE.jpg --ids max,lily,... [--title ...]
 import fs from 'node:fs';
 import path from 'node:path';
-import { launch } from './chrome.ts';
+import './chrome.ts';
+import { renderHost } from './host.ts';
 import { startServer } from './server.ts';
 
 const EMOTIONS = ['calm', 'fear', 'horror', 'anger', 'cry', 'joy', 'smirk', 'confusion', 'pride'];
@@ -17,16 +18,12 @@ export async function castSheet(o: { dir: string; out: string; ids: string[]; ti
     <body><div class="w"><h1>${o.title}</h1>${o.ids.filter((id) => fs.existsSync(path.join(o.dir, `${id}-outfits.png`))).map(row).join('')}</div></body></html>`;
   fs.writeFileSync(path.join(o.dir, 'cast.html'), html);
   const server = await startServer({ library: o.dir, extra: { '/f/': o.dir } });
-  const page = await launch({ width: 1760, height: 900 });
+  const page = await renderHost().open({ width: 1760, height: 900 });
   try {
-    const loaded = new Promise<void>((r) => page.on('Page.loadEventFired', () => r()));
-    await page.send('Page.navigate', { url: `${server.url}/f/cast.html` });
-    await loaded;
+    await page.goto(`${server.url}/f/cast.html`);
     await page.evaluate('Promise.all([...document.images].map((i) => i.decode()))');
     const h = await page.evaluate<number>('document.querySelector(".w").offsetHeight + 32');
-    await page.send('Emulation.setDeviceMetricsOverride', { width: 1732, height: h, deviceScaleFactor: 1, mobile: false });
-    const shot = await page.send<{ data: string }>('Page.captureScreenshot', { format: 'jpeg', quality: 86, captureBeyondViewport: true });
-    fs.writeFileSync(o.out, Buffer.from(shot.data, 'base64'));
+    fs.writeFileSync(o.out, await page.capture({ width: 1732, height: h, format: 'jpeg', quality: 86 }));
     return o.out;
   } finally { await page.close(); await server.close(); }
 }

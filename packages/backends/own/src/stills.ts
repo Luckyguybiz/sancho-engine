@@ -7,7 +7,8 @@ import path from 'node:path';
 import type { SceneState } from '@sancho/schema';
 import { encodePng, toRgb } from '@sancho/assets/png';
 import { safeId } from '@sancho/assets/safe-path';
-import { launch } from '@sancho/render/node/chrome';
+import '@sancho/render/node/chrome';
+import { renderHost } from '@sancho/render/node/host';
 import type { FrameBoxes } from '@sancho/render/node/boxes';
 import { HeadlessRenderer, MissingAssetsError } from '@sancho/render/node/headless';
 import { startServer } from '@sancho/render/node/server';
@@ -72,17 +73,14 @@ async function stillsSheet(picks: StillPick[], dir: string, s: { cols: number; t
     <body><div class="w">${s.title ? `<h1>${esc(s.title)}</h1>` : ''}<div class="g">${picks.map((p) => `<figure><img src="/f/${encodeURIComponent(p.name)}.png"><figcaption>${esc(p.label)}</figcaption></figure>`).join('')}</div></div></body></html>`;
   fs.writeFileSync(path.join(dir, 'stills.html'), html);
   const server = await startServer({ library: dir, extra: { '/f/': dir } });
-  const page = await launch({ width: cols * (cell + 6) + 24, height: 900 });
+  const page = await renderHost().open({ width: cols * (cell + 6) + 24, height: 900 });
   try {
-    const loaded = new Promise<void>((res) => page.on('Page.loadEventFired', () => res()));
-    await page.send('Page.navigate', { url: `${server.url}/f/stills.html` });
-    await loaded;
+    await page.goto(`${server.url}/f/stills.html`);
     await page.evaluate('Promise.all([...document.images].map((i) => i.decode()))');
     const h = await page.evaluate<number>('document.querySelector(".w").offsetHeight + 24');
-    await page.send('Emulation.setDeviceMetricsOverride', { width: cols * (cell + 6) + 24, height: h, deviceScaleFactor: 1, mobile: false });
-    const shot = await page.send<{ data: string }>('Page.captureScreenshot', { format: 'jpeg', quality: 85, captureBeyondViewport: true });
+    const shot = await page.capture({ width: cols * (cell + 6) + 24, height: h, format: 'jpeg', quality: 85 });
     const out = path.join(dir, 'stills.jpg');
-    fs.writeFileSync(out, Buffer.from(shot.data, 'base64'));
+    fs.writeFileSync(out, shot);
     return out;
   } finally { await page.close(); await server.close(); }
 }
