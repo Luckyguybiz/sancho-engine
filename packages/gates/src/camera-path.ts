@@ -6,7 +6,11 @@
 //     the next, their mean shift (a dolly or a zoom moves them apart and nets out, an orbit around the target moves the
 //     target plane little, a sweep or a pan moves everything); one-frame jumps left out;
 //   jumps a minute: one-frame jumps inside a shot (a punch cut, a whip); a cut is not a jump (refkit zeroes cuts);
-//   frozen share: runs of 10 frames and more where the camera moves less than 1 %/s and no actor part moves on screen;
+//   frozen share: media's refkit counts a frame frozen when, after the whole-pixel shift of phase correlation at 108 px
+//     wide and 60 fps, less than 0.35% of the brightness changes, in runs of 10 frames (1/6 s) and more; calibrated on
+//     the frames of v9 (15 Nov, frame by frame F1 0.79 at 8.3% and 4.4%, then the share matched to the video's 23%): the
+//     picture under 7% of the width a second (the grid's own motion, a turn, a dolly and a zoom alike) and the actors'
+//     own motion, weighted by the share of the frame they cover, under 2%;
 //   hook: shots that start in the first 10 s (A26).
 import type { CFrame, SceneState, GateFinding, Vec3 } from '@sancho/schema';
 import { evaluate, shotIndexAt, type EvalContext } from '@sancho/core';
@@ -43,8 +47,10 @@ export const PATH_RULES = {
   dead: { smooth: 0.4, frozen: 0.3 },
   /** a one-frame jump: at least this share of the width in one frame, its neighbours under half of it (camjumps.py) */
   jump: 4 / 108,
-  /** frozen: the camera under 1 %/s and every actor part moving less than this share of the width a frame */
-  stillCamera: 0.01, stillChange: 0.03, stillActor: 0.001, stillRun: 10,
+  /** frozen: the picture moving under stillChange of the width a second and the actors' own motion, weighted by the
+   *  share of the frame each covers, under stillActor, for stillRun seconds and more (refkit: 0.35% at 108 px, 10 frames
+   *  at 60 fps; until 15 Nov 1%/s, 3%/s and any part still, which read v9 as 2% frozen where the video had 23%) */
+  stillChange: 0.07, stillActor: 0.02, stillRun: 1 / 6,
 } as const;
 
 const ASPECT = 1080 / 1920;
@@ -101,10 +107,22 @@ export function cameraPath(ctx: EvalContext, t0: number, t1: number, fps = 30, R
       // a dolly or a zoom shifts nothing on the whole but changes every pixel: the picture is not frozen
       const change = k ? spread / k : 0;
       disp.push(d);
-      // actors seen by the same camera: what moves in the picture besides the camera
+      // actors seen by the same camera: their own motion in the picture, each weighted by the share of the frame it covers
+      // (a hand that moves changes a few pixels of the frame, a hero that walks many)
       let act = 0;
-      for (const [k, c] of parts) { const c0 = prev.parts.get(k); if (c0) act = Math.max(act, moved(screen(v, pos(c0)), screen(v, pos(c)))); }
-      still.push(d * fps < R.stillCamera && change * fps < R.stillChange && act < R.stillActor);
+      const by = new Map<string, { m: number; k: number; y0: number; y1: number }>();
+      for (const [k, c] of parts) {
+        const c0 = prev.parts.get(k); if (!c0) continue;
+        const a0 = screen(v, pos(c0)), a1 = screen(v, pos(c)); if (!a0 || !a1) continue;
+        const id = k.slice(0, k.lastIndexOf('/')), e = by.get(id) ?? { m: 0, k: 0, y0: Infinity, y1: -Infinity };
+        e.m += moved(a0, a1); e.k++; e.y0 = Math.min(e.y0, a1[1]); e.y1 = Math.max(e.y1, a1[1]); by.set(id, e);
+      }
+      for (const e of by.values()) {
+        if (e.k < 2) continue;
+        const h = Math.min(2, (e.y1 - e.y0) * 1.6); // head to feet from the parts' centres, in frame widths
+        act += Math.min(1, h * h * 0.3 * ASPECT) * (e.m / e.k);
+      }
+      still.push(change * fps < R.stillChange && act * fps < R.stillActor);
     }
     prev = { st, si, v, parts };
   }
@@ -124,7 +142,8 @@ export function cameraPath(ctx: EvalContext, t0: number, t1: number, fps = 30, R
   const perShot = [...per].filter(([, e]) => e.k >= fps * 0.3).map(([si, e]) => ({ shot: shots[si].n ?? si + 1, label: `${shots[si].n ?? si + 1}${shots[si].part ?? ''}`, t0: +shots[si].t0.toFixed(2), smooth: +((e.sum / e.k) * fps * 100).toFixed(1) }));
   const smooth = n > 1 ? (disp.slice(1).reduce((s, d, k) => s + (jump[k + 1] ? 0 : d), 0) / (n - 1)) * fps * 100 : 0;
   let frozen = 0, run = 0;
-  for (const s of still) { run = s ? run + 1 : 0; if (run >= R.stillRun) frozen += run > R.stillRun ? 1 : R.stillRun; }
+  const runMin = Math.max(1, Math.round(R.stillRun * fps));
+  for (const s of still) { run = s ? run + 1 : 0; if (run >= runMin) frozen += run > runMin ? 1 : runMin; }
   const starts = shots.map((s) => s.t0).filter((x) => x >= t0 - 1e-6 && x < t1);
   const cuts = new Set(starts.filter((x) => x > t0 + 1e-6)).size;
   return {

@@ -27,10 +27,16 @@ export interface Rules {
     punch_hook?: number;
     /** after the opening a shot cuts on its key word only at this energy and over (an event: anger, fear, power) */
     punch_rest?: number;
-    /** the share at the end of a shot the layer's camera holds still (it eases out of its path before) */
+    /** the share at the end of a shot the layer's camera stops travelling (it eases out of its path before); the turn runs
+     *  evenly through the whole shot */
     hold?: number;
+    /** the slowest turn of the layer's sweep, frame widths a second: below it the video reads the picture as frozen */
+    turn_min?: number;
     /** the shortest shot of the opening that cuts twice, seconds */
-    punch2_min?: number };
+    punch2_min?: number;
+    /** the least share of the punch cut's sideways jump (punch_az, punch_dx) a soft phrase keeps: its zoom softens, the
+     *  jump stays big enough for the video to see (1: always whole) */
+    punch_soft_min?: number };
   emo: Record<string, EmoRule>;
   words: { re: string; emo: string }[];
   scale: Record<string, { re: string; rig: string; dist?: number } | string>;
@@ -172,7 +178,11 @@ export function applyRules(ep: Episode, R: Rules): string[] {
           added.push(`orbit ${sgnInt(c.orbit as number)}`);
         }
         if (!has(c, 'pan') && R.camera.pan) c.pan = pyRound(R.camera.pan * sign * share, 4);
-        if (!has(c, 'sweep') && truthy(R.camera.sweep)) { c.sweep = pyRound((R.camera.sweep as number) * sign * share, 4); added.push(`sweep ${sgn(c.sweep as number, 2)}`); }
+        if (!has(c, 'sweep') && truthy(R.camera.sweep)) {
+          c.sweep = pyRound((R.camera.sweep as number) * sign * share, 4); added.push(`sweep ${sgn(c.sweep as number, 2)}`);
+          // a calm shot turns slowly, but not so slowly that the picture freezes (evaluate keeps the floor, fitLayer too)
+          if (R.camera.turn_min && !has(c, 'turn_min')) c.turn_min = R.camera.turn_min;
+        }
         if (added.length) note.push(`cam ${added.join(' ')}`);
         // move, then hold: the layer's path ends before the shot does (the plan's own ease and hold stay)
         if (R.camera.hold && !has(c, 'hold') && !has(c, 'ease')) { c.hold = R.camera.hold; c.ease = 'out'; }
@@ -210,16 +220,23 @@ export function applyRules(ep: Episode, R: Rules): string[] {
       if (!still && cuts && truthy(c.punch) && !has(c, 'punch_cut') && R.camera.punch_cut) {
         if (!has(c, 'punch_w')) c.punch_w = key;
         c.punch_cut = true;
-        if (!has(c, 'punch_az')) c.punch_az = pyRound((R.camera.punch_az ?? 9) * (i % 2 ? 1 : -1) * soft, 2);
-        if (!has(c, 'punch_dx')) c.punch_dx = pyRound((R.camera.punch_dx ?? 0) * (i % 2 ? 1 : -1) * soft, 4);
+        const softJump = Math.max(soft, R.camera.punch_soft_min ?? 0);
+        if (!has(c, 'punch_az')) c.punch_az = pyRound((R.camera.punch_az ?? 9) * (i % 2 ? 1 : -1) * softJump, 2);
+        if (!has(c, 'punch_dx')) c.punch_dx = pyRound((R.camera.punch_dx ?? 0) * (i % 2 ? 1 : -1) * softJump, 4);
         note.push('punch cut');
-        // a second cut in the opening: the shot's next stressed word, clear of the key word and of the shot's edges
+        // a second cut in the opening: another stressed word, clear of the key word and of the shot's edges; the earlier of
+        // the two cuts aside and the later back to the middle, so a word before the key word takes the first cut (unless
+        // the plan named the punch word)
         if (R.camera.punch_hook !== undefined && inHook && shotEnd - shotStart > (R.camera.punch2_min ?? 0.8) && !has(c, 'punch2_w')) {
           const kt0 = words[key].start;
-          const free = idx.filter((k) => k !== key && Math.abs(words[k].start - kt0) >= 0.35 && words[k].start >= shotStart + 0.2 && words[k].start <= shotEnd - 0.2);
+          const swap = !planKeys.has('punch_w');
+          const free = idx.filter((k) => k !== key && (swap ? Math.abs(words[k].start - kt0) : words[k].start - kt0) >= 0.35 && words[k].start >= shotStart + 0.2 && words[k].start <= shotEnd - 0.2);
           const stressed = free.filter((k) => acc?.test(cleanWord(words[k].word)));
           const pick = (stressed.length ? stressed : free).sort((a, b) => cleanWord(words[b].word).length - cleanWord(words[a].word).length)[0];
-          if (pick !== undefined) { c.punch2_w = pick; note.push('punch cut 2'); }
+          if (pick !== undefined) {
+            if (words[pick].start < kt0) { c.punch2_w = c.punch_w; c.punch_w = pick; } else c.punch2_w = pick;
+            note.push('punch cut 2');
+          }
         }
       }
       for (const k of ['punch', 'punch_az', 'punch_dx']) if (has(c, k) && !planKeys.has(k)) layerKeys.push(k);

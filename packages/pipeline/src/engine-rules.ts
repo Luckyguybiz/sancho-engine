@@ -20,8 +20,17 @@ export const ENGINE_RULES = {
     orbit: 12,
     sweep: 0.5,
     push: 0.06,
-    // a punch cut the video's measure sees under a moving camera: a sideways jump of a fifth of the frame
-    punch_dx: 0.2,
+    // the slowest turn of a sweep, frame widths a second (v9: calm shots 7-9 turned 5-10% a second and froze for 0.5-0.7 s
+    // each): refkit reads a picture whose brightness changes under 0.35% a frame at 60 fps as frozen, and a turn of a
+    // quarter of a pixel at 108 px (0.15 of the width a second) changes about 0.4% of it on the frames of v9
+    turn_min: 0.15,
+    // a punch cut the video reads as a jump, not a cut: refkit's jump is a shift of 4 px and more at 108 px, its cut a
+    // change of the brightness distribution over 0.12; v9 jumped 14-32 px (a fifth of the frame aside and 9 degrees round)
+    // and 7 of its punches came out as cuts (79.8 a minute against 51-77, 15 in the opening against 14 at most). About 10
+    // px now (a tenth aside, 5 degrees round), the same for a soft phrase (its zoom softens, the jump stays seen)
+    punch_dx: 0.1,
+    punch_az: 5,
+    punch_soft_min: 1,
     // the whip on a place change (a short turn of the lens into the new place, as Gneef cuts between places)
     place_whip: { deg: 14, dur: 0.18, dirs: ['left', 'right'] },
     // the strength of the motion by the phrase (coordinator, 14 Nov: the probe of granny-loud 1-12 orbited fast on

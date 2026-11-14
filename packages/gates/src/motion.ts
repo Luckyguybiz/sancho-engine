@@ -12,12 +12,17 @@ export interface MotionRules {
   word_tol: number;      // a jump this close to the start of a word is on the word (seconds)
   jitter_flips: number;  // this many reversals of the camera's motion within jitter_window is jitter
   jitter_window: number;
+  jitter_min_s: number;  // a tremor this short is a blow on a word (a shout's jolt), longer is jitter (coordinator 15 Nov)
   shake_len: number;     // a shake the plan asks for lasts this long from its key word (ShotRig: 0.35 s)
   freeze_max_s: number;  // nothing moves for longer than this: frozen
   teleport: number;      // a torso moves more than this many rig units in one frame inside a shot
   pop_ratio: number;     // and this many times more than in the frames around it: a pop, not a fast move (a jump starts fast and slows)
 }
-export const MOTION_RULES: MotionRules = { jump_deg: 5, jump_move: 0.06, jump_fov: 0.04, word_tol: 0.15, jitter_flips: 3, jitter_window: 0.5, shake_len: 0.35, freeze_max_s: 0.5, teleport: 0.6, pop_ratio: 3 };
+/** the tremors that are jitter: longer than jitter_min_s (a short blow on a word, as a shout's jolt of 0.2 s, is asked
+ *  for: «короткий удар на слове да, дрожь дольше 0,2 с нет», coordinator 15 Nov; v9 flagged 0.07 and 0.1 s in 2a, 2b) */
+export const longJitter = (jitter: [number, number][], R: Pick<MotionRules, 'jitter_min_s'>): [number, number][] => jitter.filter(([a, b]) => b - a > R.jitter_min_s + 1e-9);
+
+export const MOTION_RULES: MotionRules = { jump_deg: 5, jump_move: 0.06, jump_fov: 0.04, word_tol: 0.15, jitter_flips: 3, jitter_window: 0.5, jitter_min_s: 0.2, shake_len: 0.35, freeze_max_s: 0.5, teleport: 0.6, pop_ratio: 3 };
 
 export interface MotionStats {
   frames: number; seconds: number;
@@ -144,7 +149,7 @@ export function motionGates(ctx: EvalContext, R: MotionRules = MOTION_RULES): { 
     }
     prev = s;
   }
-  for (const [a, b] of jitter) add('6.2', shotNo(evaluate(ctx, a)), a, `дрожание камеры от ${comma(a)} до ${comma(b)} с`);
+  for (const [a, b] of longJitter(jitter, R)) add('6.2', shotNo(evaluate(ctx, a)), a, `дрожание камеры от ${comma(a)} до ${comma(b)} с`);
   const frames = n1 - n0 + 1, seconds = r2((n1 - n0) / fps);
   return { findings, stats: { frames, seconds, jumps, jumpsPerMin: r2((jumps.length / Math.max(seconds, 1e-6)) * 60), frozenShare: r2(frozenCount / Math.max(frames - 1, 1)), frozen, jitter } };
 }

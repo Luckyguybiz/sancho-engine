@@ -43,8 +43,6 @@ export interface WarehouseProp { scale: number; box_center: Vec3; box_size: Vec3
 const JOINTS = ['neck', 'rshoulder', 'lshoulder', 'rhip', 'lhip', 'torso', 'root'] as const;
 type FullPose = Record<(typeof JOINTS)[number], Joint3>;
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
-/** the share of the turn (pan, tilt, sweep) spread evenly over a shot whose move holds, so its hold creeps on */
-const HOLD_CREEP = 0.08;
 const lua = (x: unknown) => x !== undefined && x !== null && x !== false;
 
 function mix(a: Pose, b: Pose, w: number): FullPose {
@@ -655,6 +653,10 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
   else if (mv === 'tilt_up') tilt += amt * 1.6; else if (mv === 'zoom') zoom += amt;
   else if (mv === 'orbit') orbit += (c.deg as number) ?? 14;
   let sweepAmt = (c.sweep as number) ?? 0;
+  // the floor of a calm turn (rules turn_min, frame widths a second): the layer's sweep turns at least that fast through
+  // the shot, whatever share of the layer fitLayer kept (a turn under about 7% of the width a second reads as frozen)
+  const turnMin = (c.turn_min as number | undefined) ?? 0;
+  if (turnMin > 0 && hold > 0 && sweepAmt !== 0) sweepAmt = Math.sign(sweepAmt) * Math.max(Math.abs(sweepAmt), turnMin * dur);
   /** the camera of the shot at move phase mm (0 start, 1 end), before the punch, whip and shake */
   /** mm moves the lens (orbit, dolly, rise, zoom: what makes parallax), mr turns it (pan, tilt, sweep): a hold stops the
    *  move and lets the turn run on, so the picture never freezes while the scene holds still (coordinator 15 Nov) */
@@ -867,9 +869,12 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     const lowest = Math.min(moved(eye, look, fov, 0)[0][1], moved(eye, look, fov, 1)[0][1]);
     if (lowest < floor0) eye = add(eye, [0, floor0 - lowest, 0]);
   }
-  // in a hold the turn keeps creeping (a twelfth of its way spread over the whole shot, about 3% of the width a second):
-  // the picture does not freeze, and a slow turn leaves the scene still (the video measures both)
-  const mr = hold > 0 ? m * (1 - HOLD_CREEP) + HOLD_CREEP * clamp(u / dur, 0, 1) : m;
+  // when the travel holds, the turn eases with it but never slows under turn_min: the eased path and an even one mixed so
+  // that its last speed is the floor (a turn has no parallax, the heroes stay still on the video, and the picture never
+  // freezes; v9 crept on at 8% of the turn and froze 23% of the picture, an even turn through the whole shot put heads of
+  // the event shots 1a, 4a, 4b, 6b out of the zone 7 more times)
+  const even = turnMin > 0 && hold > 0 && sweepAmt !== 0 ? clamp((turnMin * dur) / Math.abs(sweepAmt), 0, 1) : 0;
+  const mr = even > 0 ? m * (1 - even) + even * clamp(u / dur, 0, 1) : m;
   [eye, look, fov] = moved(eye, look, fov, m, mr);
   if (c.punch && c.punch_t !== undefined && u >= c.punch_t) {
     if (c.punch_cut) {
@@ -884,11 +889,13 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
         evaluateRaw(ctx, s.t0 + c.punch_t + 1e-6, 0, got);
         side = got.side;
       }
-      // the second punch cut (punch2_t, the shot's second stressed word): a soft cut back out to the other side, half the
-      // zoom (the hook of Gneef jumps more than once a shot)
-      const second = c.punch2_t !== undefined && u >= (c.punch2_t as number);
+      // the second punch cut (punch2_t, the shot's second stressed word): a soft cut back out to the middle, half the zoom
+      // (the hook of Gneef jumps more than once a shot). Until 15 Nov it went over to the other side: a jump of both
+      // offsets at once (16-28 px on v9), which the video read as a cut
+      // a second word before the first (plans of 15 Nov: 7, 8, 9, 12) would cut straight to the middle: no jump at all
+      const second = c.punch2_t !== undefined && (c.punch2_t as number) > c.punch_t && u >= (c.punch2_t as number);
       const r = second
-        ? punchCut(eye, look, fov, -(side ?? 1), { punch: (c.punch2 as number | undefined) ?? c.punch * 0.5, az: -(c.punch_az ?? 9), dx: c.punch_dx !== undefined ? -c.punch_dx : undefined })
+        ? punchCut(eye, look, fov, -(side ?? 1), { punch: (c.punch2 as number | undefined) ?? c.punch * 0.5, az: 0, dx: 0 })
         : punchCut(eye, look, fov, side);
       [eye, look, fov] = r;
       if (atPunch && sink) sink.side = r[3];
