@@ -5,6 +5,7 @@
 //
 //   Sancho Engine [--selftest] [--workspace DIR] [--config-dir DIR] [--no-golden] [--write-reference] [--show-pages]
 //   Sancho Engine --render-spec FILE   (states of a spec rendered in hidden windows, for tools/compare-hosts.ts)
+//   Sancho Engine --build ID [--shots A-B] [--draft] [--workspace DIR] [--report FILE]   (the build button without a window)
 
 import { app, BrowserWindow, dialog, protocol, safeStorage, shell } from 'electron';
 import fs from 'node:fs';
@@ -28,7 +29,9 @@ const value = (f: string) => { const i = argv.indexOf(f); return i >= 0 ? argv[i
 const selftestMode = flag('--selftest');
 // no window either: render the states of a spec file in hidden windows and quit (tools/compare-hosts.ts)
 const renderMode = value('--render-spec');
-const headless = selftestMode || !!renderMode;
+// no window: build a video with the button's own call and print its stages (the same path the screen takes)
+const buildMode = value('--build');
+const headless = selftestMode || !!renderMode || !!buildMode;
 if (value('--config-dir')) process.env.SANCHO_CONFIG_DIR = path.resolve(value('--config-dir')!);
 
 app.setName('Sancho Engine');
@@ -51,6 +54,8 @@ for (const [p, env] of [['ffmpeg', 'SANCHO_FFMPEG'], ['ffprobe', 'SANCHO_FFPROBE
   let ws: string | undefined;
   try { ws = value('--workspace') ?? loadSettings().workspace; } catch { ws = undefined; }
   if (!process.env.SANCHO_LIBRARY && ws && fs.existsSync(path.join(ws, 'library', 'manifest.json'))) process.env.SANCHO_LIBRARY = path.join(ws, 'library');
+  // render segments of the program's builds live in the working folder's cache (pipeline segmentsDir)
+  if (!process.env.SANCHO_SEGMENTS && ws) process.env.SANCHO_SEGMENTS = path.join(ws, 'cache', 'segments');
 }
 
 let mainWindow: BrowserWindow | null = null;
@@ -136,6 +141,23 @@ if (!headless && !app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     setRenderHost(windowHost({ show: flag('--show-pages') }));
     protocol.handle('sancho', appHandler(bridge));
+    if (buildMode) {
+      let code = 1;
+      try {
+        const { startBuild, watchBuild } = await import('./build-job.ts');
+        const range = value('--shots')?.split('-').map(Number);
+        const t0 = Date.now();
+        watchBuild((e) => { if (e.status !== 'progress' || (e.done ?? 0) % 60 === 0 || e.done === e.total) process.stdout.write(`${((Date.now() - t0) / 1000).toFixed(1).padStart(6)} с · ${e.stage} · ${e.status}${e.total ? ` ${e.done}/${e.total}` : ''}${e.seconds !== undefined ? ` · ${e.seconds.toFixed(1)} с` : ''}${e.out ? ` · ${e.out}` : ''}${e.note ? ` · ${e.note}` : ''}${e.error ? ` · ${e.error}` : ''}\n`); });
+        const job = await startBuild(buildMode, { draft: flag('--draft'), shots: range && range.length === 2 ? [range[0], range[1]] : undefined });
+        await job.done;
+        if (value('--report')) writeFileAtomic(path.resolve(value('--report')!), JSON.stringify({ ...job, done: undefined }, null, 1) + '\n');
+        process.stdout.write(job.state === 'done' ? `готово: ${job.result?.release ?? job.result?.draft ?? job.result?.dir}${job.result?.gates ? ` · ворота ${job.result.gates.pass ? 'пройдены' : 'не пройдены'} ${JSON.stringify(job.result.gates.counts)}` : ''}\n` : `сборка остановилась: ${job.error}\n`);
+        code = job.state === 'done' ? 0 : 1;
+      } catch (e) { logError('build', e); }
+      fs.rmSync(chromiumDir, { recursive: true, force: true });
+      app.exit(code);
+      return;
+    }
     if (renderMode) {
       let code = 1;
       try {

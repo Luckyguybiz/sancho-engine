@@ -53,7 +53,8 @@
     <section id="build" class="view" hidden>
       <header class="head"><div><h1>Сборка ролика</h1><p class="sub" id="build-support"></p></div></header>
       <div class="card">
-        <div class="row"><span class="label">План</span><select id="build-plan"></select></div>
+        <div class="row"><span class="label">Эпизод</span><select id="build-plan"></select></div>
+        <div class="row"><span class="label">Планы</span><input id="build-from" class="num" type="number" min="1" placeholder="с"><input id="build-to" class="num" type="number" min="1" placeholder="по"><span class="hint">пусто значит весь ролик; часть планов собирается черновиком</span></div>
         <div class="actions"><button class="primary" id="build-run">Собрать</button><button id="build-draft">Черновик</button></div>
         <p class="hint">Сборка идёт своим рендером в скрытых окнах программы: решение плана, кадры, финиш, ворота. Одна сборка за раз.</p>
         <p class="err" id="build-err" hidden></p>

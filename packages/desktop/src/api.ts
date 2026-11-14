@@ -148,13 +148,16 @@ async function desktopApi(req: Request, route: string, bridge: ShellBridge): Pro
     return json(200, { deleted: store.delete(decodeURIComponent(route.slice(8))) });
   }
   if (route === 'build' && m === 'GET') {
-    return json(200, { support: await buildSupport(), plans: ws ? listPlans(ws) : [], job: currentJob() });
+    const job = currentJob();
+    return json(200, { support: await buildSupport(), plans: ws ? listPlans(ws) : [], job: job ? { ...job, done: undefined } : null });
   }
   if (route === 'build' && m === 'POST') {
     if (!ws) return fail(409, 'сначала выбери рабочую папку');
-    const b = await body<{ plan?: string; draft?: boolean }>(req);
+    const b = await body<{ plan?: string; draft?: boolean; shots?: [number, number] }>(req);
     if (!b.plan || !listPlans(ws).includes(b.plan)) return fail(400, `нет такого плана в рабочей папке: ${b.plan ?? ''}`);
-    try { return json(200, await startBuild(b.plan, { draft: !!b.draft })); }
+    const shots = Array.isArray(b.shots) && b.shots.length === 2 && b.shots.every((n) => Number.isInteger(n) && n > 0) && b.shots[0] <= b.shots[1] ? b.shots : undefined;
+    if (b.shots && !shots) return fail(400, 'планы «с» и «по»: целые числа от 1, «с» не больше «по»');
+    try { const job = await startBuild(b.plan, { draft: !!b.draft, shots }); return json(200, { ...job, done: undefined }); }
     catch (e) { return fail(409, (e as Error).message); }
   }
   if (route === 'open' && m === 'POST') {

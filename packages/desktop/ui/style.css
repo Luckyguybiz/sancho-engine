@@ -12,6 +12,7 @@ button:hover { border-color: #3a414b; }
 button:disabled { opacity: .5; cursor: default; }
 button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
 button.primary:hover { filter: brightness(1.06); }
+input.num { font: inherit; color: var(--text); background: #0f1114; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; width: 84px; }
 select { font: inherit; color: var(--text); background: #0f1114; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; min-width: 320px; }
 code { font-family: var(--mono); font-size: 12.5px; color: var(--text); background: #0f1114; border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; word-break: break-all; }
 

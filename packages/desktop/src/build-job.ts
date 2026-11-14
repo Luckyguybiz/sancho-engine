@@ -7,14 +7,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { appRoot } from '@sancho/platform';
 
-export interface BuildEvent { at: string; stage: string; status: 'start' | 'done' | 'cached' | 'error'; seconds?: number; out?: string; error?: string; done?: number; total?: number }
+export interface BuildEvent { at: string; stage: string; status: 'start' | 'progress' | 'done' | 'cached' | 'error'; seconds?: number; out?: string; error?: string; note?: string; done?: number; total?: number }
 export interface BuildJob {
-  plan: string; state: 'running' | 'done' | 'failed'; started: string; finished?: string; events: BuildEvent[];
-  result?: { release: string | null; dir: string; draft?: string; gates?: { pass: boolean; counts: Record<string, number> } };
+  plan: string; shots?: [number, number]; state: 'running' | 'done' | 'failed'; started: string; finished?: string; events: BuildEvent[];
+  result?: { release: string | null; dir: string; draft?: string; gates?: { pass: boolean; counts: Record<string, number> }; range?: { from: number; to: number; total: number; fps: number }; picture?: { drawn: number; cached: number } };
   error?: string;
+  /** resolves when the build ends (not sent to the screen) */
+  done?: Promise<void>;
 }
 
-type Pipeline = { BACKENDS?: readonly string[]; build?: (id: string, o: Record<string, unknown>) => Promise<{ dir: string; release: string | null; draft?: string; gates?: { pass: boolean; counts: Record<string, number> }; log?: { stage: string; cached: boolean; seconds: number; out: string; error?: string }[] }> };
+type Pipeline = { BACKENDS?: readonly string[]; build?: (id: string, o: Record<string, unknown>) => Promise<{ dir: string; release: string | null; draft?: string; gates?: { pass: boolean; counts: Record<string, number> }; range?: { from: number; to: number; total: number; fps: number }; picture?: { drawn: string[]; cached: string[] }; log?: { stage: string; cached: boolean; seconds: number; out: string; error?: string }[] }> };
 
 let pipeline: Pipeline | null = null;
 async function loadPipeline(): Promise<Pipeline> {
@@ -32,7 +34,8 @@ export async function buildSupport(load: () => Promise<Pipeline> = loadPipeline)
   return { ok: true, why: 'свой рендер в скрытых окнах программы' };
 }
 
-/** Plans of the working folder: episodes/<episode>/shots/<plan>.json as "<episode>/<plan>" (pipeline ids). */
+/** What the working folder can build, as pipeline ids: a script episode (a folder with script.json) by its path,
+ *  a SHOTS plan (episodes/<episode>/shots/<plan>.json) as "<episode>/<plan>". */
 export function listPlans(workspace: string): string[] {
   const root = path.join(workspace, 'episodes');
   const out: string[] = [];
@@ -41,6 +44,7 @@ export function listPlans(workspace: string): string[] {
     if (!fs.existsSync(dir) || depth > 3) return;
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       if (!e.isDirectory() || e.name.startsWith('.') || e.name.startsWith('_')) continue;
+      if (fs.existsSync(path.join(dir, e.name, 'script.json'))) out.push(path.join(rel, e.name).split(path.sep).join('/'));
       if (e.name === 'shots') {
         for (const f of fs.readdirSync(path.join(dir, 'shots'))) if (f.endsWith('.json') && !f.startsWith('.')) out.push(`${rel.split(path.sep).join('/')}/${f.slice(0, -5)}`);
       } else walk(path.join(rel, e.name), depth + 1);
@@ -51,25 +55,35 @@ export function listPlans(workspace: string): string[] {
 }
 
 let current: BuildJob | null = null;
+let onEvent: ((e: BuildEvent) => void) | undefined;
+
+/** Someone who wants every event as it comes (the --build mode prints them). */
+export function watchBuild(f: ((e: BuildEvent) => void) | undefined): void { onEvent = f; }
 
 export function currentJob(): BuildJob | null { return current; }
 
 /** Start a build; refuses while another runs (one heavy task at a time on a 16 GB Mac; the queue is pipeline's). */
-export async function startBuild(plan: string, o: { draft?: boolean } = {}, load: () => Promise<Pipeline> = loadPipeline): Promise<BuildJob> {
+export async function startBuild(plan: string, o: { draft?: boolean; shots?: [number, number] } = {}, load: () => Promise<Pipeline> = loadPipeline): Promise<BuildJob> {
   if (current?.state === 'running') throw new Error(`идёт сборка ${current.plan}: дождись её конца`);
   const support = await buildSupport(load);
   if (!support.ok) throw new Error(support.why);
-  const job: BuildJob = { plan, state: 'running', started: new Date().toISOString(), events: [] };
+  const job: BuildJob = { plan, shots: o.shots, state: 'running', started: new Date().toISOString(), events: [] };
   current = job;
   const p = await load();
-  void (async () => {
+  job.done = (async () => {
     try {
       const r = await p.build!(plan, {
-        backend: 'own', draft: !!o.draft,
-        onStage: (e: Omit<BuildEvent, 'at'>) => { job.events.push({ ...e, at: new Date().toISOString() }); },
+        draft: !!o.draft || !!o.shots, ...(o.shots ? { shots: o.shots } : {}),
+        onStage: (e: Omit<BuildEvent, 'at'>) => {
+          // the picture reports every frame: keep one progress line per stage instead of thousands
+          const last = job.events[job.events.length - 1];
+          if (e.status === 'progress' && last?.stage === e.stage && last.status === 'progress') job.events[job.events.length - 1] = { ...e, at: new Date().toISOString() };
+          else job.events.push({ ...e, at: new Date().toISOString() });
+          onEvent?.(job.events[job.events.length - 1]);
+        },
       });
       if (!job.events.length) for (const l of r.log ?? []) job.events.push({ at: new Date().toISOString(), stage: l.stage, status: l.error ? 'error' : l.cached ? 'cached' : 'done', seconds: l.seconds, out: l.out, error: l.error });
-      job.result = { release: r.release, dir: r.dir, draft: r.draft, gates: r.gates ? { pass: r.gates.pass, counts: r.gates.counts } : undefined };
+      job.result = { release: r.release, dir: r.dir, draft: r.draft, gates: r.gates ? { pass: r.gates.pass, counts: r.gates.counts } : undefined, range: r.range, picture: r.picture ? { drawn: r.picture.drawn.length, cached: r.picture.cached.length } : undefined };
       job.state = 'done';
     } catch (e) {
       job.error = String((e as Error).message ?? e).slice(0, 2000);

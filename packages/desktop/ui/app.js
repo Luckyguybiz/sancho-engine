@@ -163,7 +163,7 @@ async function loadKeys() {
   }
 }
 
-const STATUS = { start: 'идёт', done: 'готово', cached: 'из кэша', error: 'ошибка' };
+const STATUS = { start: 'идёт', progress: 'идёт', done: 'готово', cached: 'из кэша', error: 'ошибка' };
 let buildTimer = null;
 
 function renderJob(job) {
@@ -173,7 +173,8 @@ function renderJob(job) {
   $('build-open').hidden = !(job && job.result);
   if (!job) { v.hidden = true; return; }
   v.hidden = false;
-  if (job.state === 'running') { v.className = 'verdict run'; v.textContent = `Идёт сборка ${job.plan}…`; }
+  const part = job.shots ? `, планы ${job.shots[0]}-${job.shots[1]}` : '';
+  if (job.state === 'running') { v.className = 'verdict run'; v.textContent = `Идёт сборка ${job.plan}${part}…`; }
   else if (job.state === 'failed') { v.className = 'verdict bad'; v.textContent = `Сборка ${job.plan} остановилась: ${job.error}`; }
   else {
     const g = job.result && job.result.gates;
@@ -184,11 +185,11 @@ function renderJob(job) {
   const last = new Map();
   for (const e of job.events) last.set(e.stage, e);
   for (const e of last.values()) {
-    const li = el('li', e.status === 'error' ? 'bad' : e.status === 'start' ? 'soft' : 'ok');
+    const li = el('li', e.status === 'error' ? 'bad' : e.status === 'start' || e.status === 'progress' ? 'soft' : 'ok');
     li.append(el('span', 'dot'));
     const name = el('span', 'name', e.stage);
     name.append(el('span', 'req', STATUS[e.status] || e.status));
-    const detail = e.error || (e.total ? `${e.done} из ${e.total}` : '') || e.out || '';
+    const detail = e.error || (e.total ? `кадр ${e.done} из ${e.total}` : '') || [e.out, e.note].filter(Boolean).join(' · ');
     li.append(name, el('span', 'detail', detail), el('span', 'ms', e.seconds ? `${num(e.seconds)} с` : ''));
     list.append(li);
   }
@@ -212,7 +213,9 @@ async function loadBuild() {
 
 async function runBuild(draft) {
   showError('build-err', null);
-  try { await api('build', { method: 'POST', body: { plan: $('build-plan').value, draft } }); await loadBuild(); }
+  const from = Number($('build-from').value), to = Number($('build-to').value);
+  const shots = from || to ? [from || to, to || from] : undefined;
+  try { await api('build', { method: 'POST', body: { plan: $('build-plan').value, draft, shots } }); await loadBuild(); }
   catch (e) { showError('build-err', e); }
 }
 
