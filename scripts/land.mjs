@@ -8,6 +8,23 @@
 //   node scripts/land.mjs            run inside your worktree, with everything committed
 //   node scripts/land.mjs --check    rebase + typecheck + tests, do not move main
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+// A tree's node_modules must match its package-lock.json: a workspace added by another session otherwise
+// has no link and the type check fails for a reason that is not the lander's change.
+function ensureDeps(dir) {
+  const lock = join(dir, 'package-lock.json');
+  if (!existsSync(lock)) return;
+  const want = createHash('sha256').update(readFileSync(lock)).digest('hex');
+  const marker = join(dir, 'node_modules', '.sancho-lock-sha');
+  if (existsSync(marker) && readFileSync(marker, 'utf8').trim() === want) return;
+  console.log(`Обновляю зависимости в ${dir} (изменился package-lock.json).`);
+  const r = spawnSync('npm', ['ci', '--no-audit', '--no-fund'], { cwd: dir, stdio: 'inherit' });
+  if (r.status !== 0) { console.error('npm ci не прошёл.'); process.exit(1); }
+  writeFileSync(marker, want + '\n');
+}
 
 const check = process.argv.includes('--check');
 const git = (args, opts = {}) => execFileSync('git', args, { encoding: 'utf8', ...opts }).trim();
@@ -24,6 +41,7 @@ if (git(['-C', mainTree, 'rev-parse', '--abbrev-ref', 'HEAD']) !== 'main') fail(
 const rebase = spawnSync('git', ['rebase', 'main'], { cwd: here, stdio: 'inherit' });
 if (rebase.status !== 0) fail('Перенос на main остановился на конфликте: разреши, `git rebase --continue`, затем запусти посадку снова.');
 
+ensureDeps(here);
 for (const [name, cmd] of [['проверка типов', ['run', 'typecheck']], ['тесты', ['test']]]) {
   const r = spawnSync('npm', cmd, { cwd: here, stdio: 'inherit' });
   if (r.status !== 0) fail(`Посадка отменена: ${name} не прошли. main не тронут.`);
@@ -35,4 +53,5 @@ if (git(['-C', mainTree, 'status', '--porcelain', '--untracked-files=no'])) {
 }
 const merge = spawnSync('git', ['-C', mainTree, 'merge', '--ff-only', branch], { stdio: 'inherit' });
 if (merge.status !== 0) fail('main не сдвинулся: кто-то посадил правки раньше или мешает неотслеживаемый файл в главной копии. Повтори посадку.');
+ensureDeps(mainTree);
 console.log(`Посажено на main: ${git(['-C', mainTree, 'rev-parse', '--short', 'HEAD'])} (${branch}).`);
