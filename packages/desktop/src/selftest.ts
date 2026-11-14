@@ -46,7 +46,9 @@ const nf = (x: number, d: number) => x.toFixed(d).replace('.', ',');
 /** Reference picture of the built-in scene: one per target, the Mac one as a looser fallback for another GPU. */
 export function referencePath(t = target()): string { return path.join(REFERENCE_DIR, `scene-${t}.png`); }
 export const SAME_TARGET_MIN = 0.99;
-export const OTHER_GPU_MIN = 0.93;
+/** Without a reference of its own (a new system or card) the picture is compared with the Mac one only for gross
+ *  breakage: another GPU vendor draws shadow edges and filtering a little differently. */
+export const OTHER_GPU_MIN = 0.85;
 
 async function adapterProbe(): Promise<Record<string, unknown> | null> {
   const page = await renderHost().open({ width: 64, height: 64 });
@@ -147,7 +149,7 @@ export async function runSelftest(o: SelftestOptions = {}): Promise<Report> {
       if (!fs.existsSync(ref)) return { ok: false, detail: 'нет эталона встроенной сцены в комплекте' };
       const min = ref === own ? SAME_TARGET_MIN : OTHER_GPU_MIN;
       const s = ssim(toRgb(decodePng(fs.readFileSync(ref))), toRgb(img)).ssim;
-      return { ok: same && s >= min, detail: `SSIM ${nf(s, 4)} к ${path.basename(ref)} (порог ${nf(min, 2)}) · детерминизм ${same ? `есть (3 кадра в 2 окнах, ${sha(f1.rgba).slice(0, 12)})` : 'НЕТ: кадры различаются'} · кадр ${f2.timing.totalMs.toFixed(0)} мс` };
+      return { ok: same && s >= min, detail: `SSIM ${nf(s, 4)} к ${path.basename(ref)} (порог ${nf(min, 2)}${ref === own ? '' : `: своего эталона у ${target()} нет, сравнение с Mac только на грубую поломку; снять: --selftest --write-reference`}) · детерминизм ${same ? `есть (3 кадра в 2 окнах, ${sha(f1.rgba).slice(0, 12)})` : 'НЕТ: кадры различаются'} · кадр ${f2.timing.totalMs.toFixed(0)} мс` };
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
