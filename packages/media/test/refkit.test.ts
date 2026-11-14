@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { MotionTrack, summarize, camJumps, detailContrast, saturation, lookOf, MW, MH, analyzeVideo, SceneTrack, summarizeScene, unzoom, acceptChecks } from '../src/refkit.ts';
+import { MotionTrack, summarize, camJumps, detailContrast, saturation, lookOf, MW, MH, analyzeVideo, SceneTrack, summarizeScene, unzoom, acceptChecks, sceneChecks } from '../src/refkit.ts';
 import { parseCube, gradeRgb } from '../src/lut.ts';
 import { systemTools } from '../src/tools.ts';
 
@@ -126,7 +126,7 @@ test('scene motion: a camera push-in and drift over a still set is still; a walk
   assert.equal(a.summary.shots, 1);
   assert.ok(a.summary.scene_median < 0.35, `push-in scene ${a.summary.scene_median}`);
   assert.ok(a.summary.still_share > 0.8, `still ${a.summary.still_share}`);
-  assert.ok(a.summary.raw_median_levels > 2, `uncompensated difference ${a.summary.raw_median_levels}`);
+  assert.ok(a.summary.raw_median_levels > 1, `uncompensated difference ${a.summary.raw_median_levels}`); // the camera alone moves the picture
   const walk = new SceneTrack(), o = texture(8, 40, 30);
   for (let i = 0; i < 40; i++) {
     const f = zoomFrame(t, 1.0125 ** i);
@@ -169,4 +169,12 @@ test('B5: the corridors of 1.2 on numbers: the probe v19 against Gneef as accept
   // before a render: camera, jumps and cuts only
   const plan = acceptChecks(gneef, { camera_smooth: 3.2, jumps_per_min: 3.2, cuts_per_min: 35.1 });
   assert.deepEqual(plan.checks.map((c) => [c.key, c.pass]), [['camera_smooth', false], ['jumps_per_min', false], ['cuts_per_min', false]]);
+});
+
+test('scene corridors: the probe-own-v1 picture fails on frozen heroes, Gneef and the Studio draft pass', () => {
+  const base = { fps: 30, dur: 18.8, zone: [0.14, 0.62] as [number, number], still_thr: 0.35, raw_median_levels: 0, shots: 16, shot_len_median: 1.2, still_share: 0.26 };
+  const probe = sceneChecks({ ...base, scene_median: 0.49, scene_p90: 1.82, longest_still_s: 1.07, still_shot_share: 0.25, hook_shots_10s: 10 });
+  assert.deepEqual(probe.checks.filter((c) => !c.pass).map((c) => c.key), ['scene_median', 'scene_p90', 'still_shot_share']);
+  assert.equal(sceneChecks({ ...base, scene_median: 1.1, scene_p90: 7.25, longest_still_s: 2.07, still_shot_share: 0.16, hook_shots_10s: 12 }).pass, true); // Gneef hook
+  assert.equal(sceneChecks({ ...base, scene_median: 1.74, scene_p90: 7.69, longest_still_s: 0, still_shot_share: 0, hook_shots_10s: 11 }).pass, true); // Studio draft
 });

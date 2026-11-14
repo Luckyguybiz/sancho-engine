@@ -467,7 +467,7 @@ export function summarizeScene(t: SceneTrack, fps: number, o: { start?: number; 
     for (let i = a; i < b; i++) {
       const fr = t.frames[i];
       if (i === 0 || cutSet.has(i) || !Number.isFinite(fr.scene)) continue;
-      vals.push(fr.scene); all.push(fr.scene); raws.push(fr.raw * 2.55);
+      vals.push(fr.scene); all.push(fr.scene); raws.push(fr.raw); // raw: mean |difference| in grey levels, no camera taken out
       if (fr.scene < thr) { still++; run++; longest = Math.max(longest, run); } else run = 0;
     }
     stillAll += still; countAll += vals.length; longestAll = Math.max(longestAll, longest);
@@ -490,4 +490,23 @@ export async function sceneMotion(tools: MediaTools, file: string, o: { start?: 
   const t = new SceneTrack(o.zone ?? SCENE_ZONE);
   await streamFrames(tools, file, { start: o.start, dur: o.dur, fps, w: MW, h: MH, fmt: 'gray' }, (f) => t.push(f));
   return summarizeScene(t, fps, { start: o.start ?? 0, stillThr: o.stillThr });
+}
+
+/**
+ * Scene motion corridors (proposal of 14 Nov from Gneef IbGoMtWk6-0, 0qXh-DmUzYU, NY5Ma2qKmzM and SoyGelo 1klR6ZAp18c,
+ * first 18.8 s and first minute; see docs/adr/0006): the heroes move as much as the references (median), there are
+ * events (90th percentile), no hero stands still longer than the longest stop of the references, few shots are
+ * mostly still, and the hook is cut fast enough.
+ */
+export const SCENE_RULES = { medianMin: 0.7, p90Min: 2.0, longestStillMaxS: 2.5, stillShotShareMax: 0.2, hookShotsMin: 5 };
+
+export function sceneChecks(s: SceneSummary, R = SCENE_RULES): { pass: boolean; checks: AcceptCheck[] } {
+  const checks: AcceptCheck[] = [
+    { key: 'scene_median', name: 'движение героев без камеры, медиана', ref: R.medianMin, ours: s.scene_median, rule: `не ниже ${R.medianMin} (образцы 0,6-1,1)`, pass: s.scene_median >= R.medianMin },
+    { key: 'scene_p90', name: 'события: движение героев, 90-й перцентиль', ref: R.p90Min, ours: s.scene_p90, rule: `не ниже ${R.p90Min} (образцы 2,0-7,3)`, pass: s.scene_p90 >= R.p90Min },
+    { key: 'longest_still_s', name: 'самый долгий неподвижный герой в плане, с', ref: R.longestStillMaxS, ours: s.longest_still_s, rule: `не дольше ${R.longestStillMaxS} (образцы до 2,2)`, pass: s.longest_still_s <= R.longestStillMaxS },
+    { key: 'still_shot_share', name: 'доля планов, где герой стоит больше половины времени', ref: R.stillShotShareMax, ours: s.still_shot_share, rule: `не больше ${R.stillShotShareMax} (Gneef 0,08-0,16)`, pass: s.still_shot_share <= R.stillShotShareMax },
+    { key: 'hook_shots_10s', name: 'планов за первые 10 с', ref: R.hookShotsMin, ours: s.hook_shots_10s, rule: `не меньше ${R.hookShotsMin} (образцы 5-12)`, pass: s.hook_shots_10s >= R.hookShotsMin },
+  ];
+  return { pass: checks.every((c) => c.pass), checks };
 }
