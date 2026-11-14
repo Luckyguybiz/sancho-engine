@@ -42,3 +42,12 @@ test('judge words the findings like shots.py check, with requirement numbers', (
   assert.ok(f.some((x) => x.requirement === '5.1' && x.text.includes('сверху')));
   assert.ok(sampleTimes(s).length >= 3);
 });
+
+test('5.3: an establishing shot up to 1 s may hold the head down to 12%, other shots 15%', () => {
+  const s = { ...resolved.shots[0], establish: true, scale_shot: false, t0: 0, t1: 0.9 };
+  const st = evaluate(ctx, 0.04);
+  const m = { ...measure(st, resolved.shots[0], rigs, ep.cast), headH: 0.13 };
+  assert.ok(!judge(m, s, F as never).some((f) => f.requirement === '5.3'));
+  assert.ok(judge({ ...m, headH: 0.11 }, s, F as never).some((f) => f.requirement === '5.3' && f.text.includes('12%')));
+  assert.ok(judge(m, { ...s, t1: 1.6 }, F as never).some((f) => f.requirement === '5.3' && f.text.includes('15%')));
+});

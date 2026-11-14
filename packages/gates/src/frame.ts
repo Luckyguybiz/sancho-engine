@@ -29,7 +29,7 @@ const union = (a: Box, b: Box): Box => [Math.min(a[0], b[0]), Math.min(a[1], b[1
 
 export interface FrameRules {
   safe: { top: number; bottom: number; right: number; left: number }; head_max: number; hero_head_max: number; head_min: number; establish_max_s: number;
-  turn_max: number; cover_max: number; caption_band?: number[]; body_min?: number;
+  turn_max: number; cover_max: number; caption_band?: number[]; body_min?: number; establish_head_min?: number;
 }
 
 export interface FrameMeasure { t: number; shot: number; who: string; head: Box; tag: Box | null; body: Box; headH: number; bodyH: number; turn: number; cover: number; coverBy: string | null;
@@ -109,8 +109,11 @@ export function judge(m: FrameMeasure, shot: ResolvedShot, F: FrameRules): GateF
   const lim = shot.hero ? F.hero_head_max : F.head_max;
   if (!m.head[4]) add('5.1', 'голова за камерой');
   if (m.headH > lim) add('5.2', `голова ${Math.round(m.headH * 100)}% кадра > ${Math.round(lim * 100)}%`);
-  if (!(shot.establish && shot.t1 - shot.t0 <= F.establish_max_s) && !shot.scale_shot && m.headH < F.head_min - 0.005)
-    add('5.3', `мелко: голова ${Math.round(m.headH * 100)}% < ${Math.round(F.head_min * 100)}%`);
+  // an establishing wide shot up to establish_max_s may hold the head down to establish_head_min (12%, coordinator
+  // 14 Nov), every other shot to head_min (15%); a scale shot shows size, not a face
+  const minHead = shot.establish && shot.t1 - shot.t0 <= F.establish_max_s ? (F.establish_head_min ?? 0.12) : F.head_min;
+  if (!shot.scale_shot && m.headH < minHead - 0.005)
+    add('5.3', `мелко: голова ${Math.round(m.headH * 100)}% < ${Math.round(minHead * 100)}%`);
   if (F.body_min && !shot.establish && m.bodyH < F.body_min - 0.005) add('5.2', `герой мелко: ${Math.round(m.bodyH * 100)}% высоты кадра < ${Math.round(F.body_min * 100)}%`);
   const outside = (b: Box, name: string) => {
     const o: string[] = [];

@@ -24,7 +24,7 @@ export interface EvalContext {
   resolved: Resolved;
   poses: PoseLibrary;
   rigs: Record<string, RigMetrics>;      // by warehouse model name, role__outfit
-  frame: { top: number; head_target: number; hero_target: number; head_min?: number; right?: number; left?: number };
+  frame: { top: number; head_target: number; hero_target: number; head_min?: number; right?: number; left?: number; establish_head_min?: number };
   light?: LightState;
   /** reproduce ShotRig of 13 Nov 2026 exactly (golden tests against Studio): the pose drop switches at once and the punch
    *  side follows the subject every frame. Off by default: both made jumps the motion gates catch (6.2, 4.6). */
@@ -383,7 +383,9 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     if (!ctx.compat) {
       // the body never goes under the floor: a sit or a kneel lowers the hips before the legs have turned, a fall turns the
       // body around the hips (ShotRig let the feet sink 0.4 studs into the shop floor as Dad sat down, gate 4.6)
-      const groundY = (sat[1] ?? 0) + (place[3] ?? 0);
+      // the floor under the feet: the placed surface for a standing actor (a bed, a pillow), the zone floor for a sitting
+      // one (its ground point is the seat top and its legs hang below it)
+      const groundY = (sat[1] ?? 0) + (drop > 0.01 ? 0 : (place[3] ?? 0));
       let low = Infinity;
       for (const [pn, c] of Object.entries(body.parts)) {
         const half: Vec3 = pn === 'Head' ? [rig.headSize[0] / 2, rig.headSize[1] / 2, rig.headSize[2] / 2] : pn === 'Torso' ? [rig.k, rig.k, rig.k / 2] : [rig.k / 2, rig.k, rig.k / 2];
@@ -487,6 +489,13 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
         if (D > Dmax) { eye = add(look, scale(unit(dir), Dmax)); D = Dmax; }
       }
       if (D < Dmin) { eye = add(look, scale(unit(dir), Dmin)); D = Dmin; }
+      if (s.establish && !s.scale_shot && !ctx.compat && !c.group && !w2) {
+        // an establishing wide shot of one subject still keeps the head at 12% of the frame at least (coordinator 14 Nov,
+        // gate 5.3), also at the end of a pull; a group shot keeps the whole group in (heads under the captions otherwise)
+        const pull = Math.max(0, -(c.push ?? 0), c.move === 'pull' ? ((c.amt as number) ?? 0.12) : 0);
+        const Dmax = (Hh / (2 * th * ((Fz.establish_head_min ?? 0.12) + 0.01))) * (1 - pull);
+        if (D > Dmax) { eye = add(look, scale(unit(dir), Dmax)); D = Dmax; }
+      }
       let top = -Infinity;
       for (const an of Object.keys(s.actors)) {
         const b = bodies[an];

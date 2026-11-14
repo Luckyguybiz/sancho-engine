@@ -30,7 +30,24 @@ export function shotFindings(ctx: EvalContext, s: ResolvedShot, world: World, F:
 export function solveCameras(ctx: EvalContext, world: World, F: FrameRules): CameraChoice[] {
   const out: CameraChoice[] = [];
   ctx.resolved.shots.forEach((s, si) => {
-    if (s.cam.eye || s.cam.rig_locked) return; // a camera placed by hand stays
+    if (s.cam.eye) {
+      // a camera placed by hand keeps its angle: only a dolly along its own line of sight towards the aim point
+      const base = shotFindings(ctx, s, world, F).length;
+      if (!base) return;
+      const cam0 = { ...s.cam };
+      const e = cam0.eye as number[], l = cam0.look as number[];
+      let best = { f: 1, n: base };
+      for (const f of [0.9, 0.8, 0.7, 0.6, 0.5]) {
+        s.cam = { ...cam0, eye: e.map((x, i) => +(l[i] + (x - l[i]) * f).toFixed(3)) } as ResolvedShot['cam'];
+        const n = shotFindings(ctx, s, world, F).length;
+        if (n < best.n) best = { f, n };
+        if (n === 0) break;
+      }
+      s.cam = best.f === 1 ? cam0 : ({ ...cam0, eye: e.map((x, i) => +(l[i] + (x - l[i]) * best.f).toFixed(3)) } as ResolvedShot['cam']);
+      if (best.f !== 1) out.push({ shot: si + 1, az: 0, dist: best.f, rig: 'hand', before: base, after: best.n });
+      return;
+    }
+    if (s.cam.rig_locked) return; // a rig the plan locked stays
     const base = shotFindings(ctx, s, world, F).length;
     if (!base) return;
     const cam0 = { ...s.cam };
