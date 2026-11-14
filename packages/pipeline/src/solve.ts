@@ -26,7 +26,7 @@ export interface SolvedVersion extends Solved { key: string; at: string; seconds
 /** a second a shot, twenty seconds the episode, on this Mac (coordinator, 14 Nov) */
 export const SOLVE_BUDGET = { shotMs: 1000, totalMs: 20000 };
 /** a search stops this share into its shot's budget: the try under way when the clock runs out still has to finish */
-export const SOLVE_CLOCK_SHARE = 0.75;
+export const SOLVE_CLOCK_SHARE = 0.6;
 
 const late = (c: Clock) => performance.now() > c.end;
 
