@@ -14,8 +14,16 @@ import '@sancho/render/node/chrome'; // the default render host when the program
 import { renderHost } from '@sancho/render/node/host';
 import { Encoder, codecArgs, concat, countFrames, ffmpegVersion, type Quality } from '@sancho/render/node/encode';
 import { budget } from '@sancho/render/node/resources';
+import { REPO_ROOT } from '@sancho/assets/library-dir';
 
 export interface ShotRange { id: string; start: number; end: number } // frames [start, end)
+
+/** The one place of the segment cache (keys by content, shared by every tree and by `sancho build --backend own`):
+ *  .cache/segments of the checkout, or SANCHO_SEGMENTS. */
+export function segmentsDir(o: { root?: string } = {}): string {
+  if (process.env.SANCHO_SEGMENTS && !o.root) return path.resolve(process.env.SANCHO_SEGMENTS);
+  return path.join(o.root ?? REPO_ROOT, '.cache', 'segments');
+}
 
 export interface VideoJob {
   library: string;
