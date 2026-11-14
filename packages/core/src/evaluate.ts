@@ -438,9 +438,6 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
     }
   }
   const m = ease(u / dur, (c.ease as string) ?? 'linear');
-  let back = sub(eye, look);
-  const dist = len(back);
-  const right = unit(cross(back, UP));
   let push = c.push ?? 0, orbit = c.orbit ?? 0, pan = c.pan ?? 0, tilt = c.tilt ?? 0, rise = c.rise ?? 0, zoom = c.zoom ?? 0;
   const mv = c.move, amt = c.amt ?? 0.12;
   if (mv === 'push') push += amt; else if (mv === 'pull') push -= amt;
@@ -448,15 +445,58 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
   else if (mv === 'rise') rise += amt; else if (mv === 'sink') rise -= amt;
   else if (mv === 'tilt_up') tilt += amt * 1.6; else if (mv === 'zoom') zoom += amt;
   else if (mv === 'orbit') orbit += (c.deg as number) ?? 14;
-  back = rotY(orbit * (m - 0.5), back);
-  back = scale(back, 1 - push * m);
-  eye = add(add(look, back), [0, dist * rise * (m - 0.5), 0]);
-  look = add(add(look, scale(right, dist * pan * (m - 0.5))), [0, dist * tilt * (m - 0.5), 0]);
-  if (c.sweep && c.sweep !== 0) {
-    const hfw = 2 * dist * Math.tan(rad(fov) / 2) * 9 / 16;
-    look = add(look, scale(right, hfw * (c.sweep * (m - 0.5) + ((c.sweep_bias as number) ?? 0.04))));
+  /** the camera of the shot at move phase mm (0 start, 1 end), before the punch, whip and shake */
+  const moved = (e0: Vec3, l0: Vec3, fov0: number, mm: number): [Vec3, Vec3, number] => {
+    let back = sub(e0, l0);
+    const dist = len(back);
+    const right = unit(cross(back, UP));
+    back = rotY(orbit * (mm - 0.5), back);
+    back = scale(back, 1 - push * mm);
+    const e = add(add(l0, back), [0, dist * rise * (mm - 0.5), 0]);
+    let l = add(add(l0, scale(right, dist * pan * (mm - 0.5))), [0, dist * tilt * (mm - 0.5), 0]);
+    if (c.sweep && c.sweep !== 0) {
+      const hfw = 2 * dist * Math.tan(rad(fov0) / 2) * 9 / 16;
+      l = add(l, scale(right, hfw * (c.sweep * (mm - 0.5) + ((c.sweep_bias as number) ?? 0.04))));
+    }
+    return [e, l, fov0 * (1 - zoom * mm)];
+  };
+  if (!ctx.compat && Fz && c.auto !== false && !c.eye) {
+    // the whole path: the top of the subject's head (or tag) stays under the safe line at the start, the middle and the
+    // end of the shot (a tilt up, a rise, an orbit from below or the punch carried it over the line at one end)
+    const b = bodies[subj];
+    const topY = h[1] + b.headSizeY * 0.6 + (tagText[subj] ? (0.9 + 0.72) * k * (ep.cast[subj].tag_scale ?? 1) : 0.15 * k);
+    const P: Vec3 = [h[0], topY, h[2]];
+    const floorY = (sat[1] ?? 0) + 0.3 * k;
+    const limit = Fz.top + 0.02;
+    const lowRig = c.rig === 'low' || c.rig === 'worm' || c.rig === 'high' || c.rig === 'top';
+    for (let it = 0; it < 4; it++) {
+      let worst = Infinity, depth = 1, tanH = 1;
+      let need = 0;
+      for (const mm of [0, 0.5, 1]) {
+        const [e1, l1, f1] = moved(eye, look, fov, mm);
+        const e: Vec3 = e1[1] < floorY ? [e1[0], floorY, e1[2]] : e1;
+        // the punch narrows the lens from its word on (often the first word of the shot)
+        const at = mm * dur;
+        const punched = c.punch && c.punch_t !== undefined && at >= c.punch_t - 0.05;
+        const fv = punched ? f1 * (1 - (c.punch ?? 0)) : f1;
+        const fwd = unit(sub(l1, e)), rv = unit(cross(fwd, UP)), upv = cross(rv, fwd);
+        const q = sub(P, e), z = dot(q, fwd);
+        if (z <= 0.1) continue;
+        const th2 = Math.tan(rad(fv) / 2);
+        // a little room for the shake on the key word (0.6 of its swing, at most 5% of the frame): a full swing lowered the
+        // whole shot so far that heads under a price tag went under the captions; a tag keeps its own room above the head
+        const shakeRoom = !tagText[subj] && c.shake && c.shake_t !== undefined && Math.abs(at - c.shake_t) < 0.6 ? Math.min((0.6 * c.shake * k) / (2 * z * th2), 0.05) : 0;
+        const y = 0.5 - dot(q, upv) / (z * 2 * th2);
+        const n = limit + shakeRoom - y;
+        if (n > need) { need = n; worst = y; depth = lowRig ? len(sub(l1, e)) : z; tanH = th2; }
+      }
+      if (need <= 0 || !Number.isFinite(worst)) break;
+      const d = (need + 0.004) * 2 * depth * tanH;
+      look = add(look, [0, d, 0]);
+      if (!lowRig) eye = add(eye, [0, d, 0]);
+    }
   }
-  fov = fov * (1 - zoom * m);
+  [eye, look, fov] = moved(eye, look, fov, m);
   if (c.punch && c.punch_t !== undefined && u >= c.punch_t) {
     if (c.punch_cut) {
       fov = fov * (1 - c.punch);
