@@ -55,7 +55,16 @@ const sha256 = createHash('sha256').update(readFileSync(file)).digest('hex');
 const size = statSync(file).size;
 // Asset library (zones, characters, textures, meshes) ships as its own deterministic archive:
 // the same library gives the same bytes and the same name, so it is uploaded only when it changed.
-const ASSETS_LIB = process.env.SANCHO_ASSETS_LIB || join(root, '.cache', 'library');
+// The library this code is locked to, kept by hash and never rewritten (packages/assets/src/library-dir.ts).
+const lockedHash = (() => {
+  try { return JSON.parse(execFileSync('git', ['show', 'HEAD:packages/assets/library.lock.json'], { cwd: root, encoding: 'utf8' })).library; }
+  catch { return null; }
+})();
+const ASSETS_LIB = process.env.SANCHO_ASSETS_LIB || (lockedHash ? join(root, '.cache', 'libraries', lockedHash) : join(root, '.cache', 'library'));
+if (lockedHash && !process.env.SANCHO_ASSETS_LIB && !existsSync(join(ASSETS_LIB, 'manifest.json'))) {
+  console.error(`Нет библиотеки ассетов ${lockedHash}, на которую закрыт код (${ASSETS_LIB}). Выпуск без неё не собирается.`);
+  process.exit(7);
+}
 const packer = join(root, 'packages', 'assets', 'src', 'pack.ts');
 let assets = null;
 let assetsFile = null;
