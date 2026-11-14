@@ -48,6 +48,7 @@ declare namespace Electron {
     readonly debugger: Debugger;
     isDestroyed(): boolean;
     getURL(): string;
+    readonly id: number;
     capturePage(rect?: { x: number; y: number; width: number; height: number }): Promise<NativeImage>;
   }
 
@@ -92,7 +93,8 @@ declare namespace Electron {
 
   interface ProtocolModule extends Protocol { registerSchemesAsPrivileged(customSchemes: CustomScheme[]): void }
 
-  interface Session { readonly protocol: Protocol; clearCache(): Promise<void> }
+  interface WebRequest { onCompleted(listener: (details: { url: string; statusCode: number; webContentsId?: number; method: string }) => void): void }
+  interface Session { readonly protocol: Protocol; readonly webRequest: WebRequest; clearCache(): Promise<void> }
   interface SessionModule { fromPartition(partition: string, options?: { cache?: boolean }): Session; readonly defaultSession: Session }
 
   interface OpenDialogOptions {

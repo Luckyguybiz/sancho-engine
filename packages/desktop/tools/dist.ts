@@ -89,6 +89,22 @@ export function stage(tt: string, o: { dirty?: boolean } = {}): string {
   return app;
 }
 
+function countFiles(dir: string): number {
+  return (fs.readdirSync(dir, { recursive: true, withFileTypes: true }) as fs.Dirent[]).filter((e) => e.isFile()).length;
+}
+
+/** Files of the staged app folder the built program lacks (electron-builder filters node_modules on its own). */
+export function missingInProgram(staged: string, built: string): string[] {
+  const out: string[] = [];
+  for (const e of fs.readdirSync(staged, { recursive: true, withFileTypes: true }) as fs.Dirent[]) {
+    if (!e.isFile()) continue;
+    const rel = path.relative(staged, path.join(e.parentPath, e.name));
+    if (/(^|[\\/])(README|readme|CHANGELOG|LICENSE)[^\\/]*$|\.d\.ts$|\.map$/.test(rel)) continue;
+    if (!fs.existsSync(path.join(built, rel))) out.push(rel);
+  }
+  return out;
+}
+
 function builderConfig(tt: string, app: string): Record<string, unknown> {
   const vendor = targetDir(tt);
   const bad = checkVendor(vendor);
@@ -100,6 +116,7 @@ function builderConfig(tt: string, app: string): Record<string, unknown> {
     electronVersion: ELECTRON,
     ...(tt === currentTarget() ? { electronDist: electronDist() } : {}),
     asar: false, npmRebuild: false, nodeGypRebuild: false, buildDependenciesFromSource: false,
+    onNodeModuleFile: path.join(ROOT, 'packages', 'desktop', 'build', 'keep-node-module-file.cjs'),
     files: ['**/*', '!**/*.map'],
     extraResources: [{ from: vendor, to: 'vendor', filter: ['**/*'] }],
     publish: null,
@@ -126,6 +143,13 @@ if (import.meta.main) {
   });
   if (r.status !== 0) throw new Error(`electron-builder: код ${r.status}`);
   const out = path.join(distRoot(t), 'out');
+  const unpacked = fs.readdirSync(out).map((d) => path.join(out, d)).find((d) => fs.statSync(d).isDirectory() && /unpacked$|mac-arm64$/.test(d));
+  if (unpacked) {
+    const res = t === 'mac-arm64' ? path.join(unpacked, 'Sancho Engine.app', 'Contents', 'Resources') : path.join(unpacked, 'resources');
+    const missing = missingInProgram(app, path.join(res, 'app'));
+    if (missing.length) throw new Error(`в собранной программе не хватает файлов папки программы (${missing.length}): ${missing.slice(0, 8).join(', ')}`);
+    console.log(`собранная программа содержит все ${countFiles(app)} файлов папки программы`);
+  }
   if (!process.argv.includes('--keep-unpacked')) for (const d of fs.readdirSync(out)) if (/unpacked$|^mac(-arm64)?$/.test(d)) fs.rmSync(path.join(out, d), { recursive: true, force: true });
   fs.rmSync(app, { recursive: true, force: true });
   for (const f of fs.readdirSync(out)) console.log(`${path.join(out, f)}  ${(fs.statSync(path.join(out, f)).size / 2 ** 20).toFixed(1)} МБ`);

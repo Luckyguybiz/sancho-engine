@@ -25,6 +25,8 @@ const withTimeout = <T>(p: Promise<T>, ms: number, what: string): Promise<T> =>
 
 let opened = 0;
 let renderSession: Electron.Session | null = null;
+/** console lines of each open page by webContents id, for HTTP errors of the page server (not console messages) */
+const pageLines = new Map<number, string[]>();
 
 const PROBE_HTML = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Проверка WebGPU</title></head><body></body></html>';
 
@@ -33,6 +35,8 @@ const PROBE_HTML = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><
 function pagesSession(): Electron.Session {
   if (renderSession) return renderSession;
   const s = session.fromPartition('render');
+  // a 404 of a module (a file missing from the program) never reaches the console: put it there for error messages
+  s.webRequest.onCompleted((d) => { if (d.statusCode >= 400 && d.webContentsId !== undefined) pageLines.get(d.webContentsId)?.push(`http ${d.statusCode}: ${d.url}`); });
   s.protocol.handle('sancho', (req: Request) => new URL(req.url).pathname === '/probe.html'
     ? new Response(PROBE_HTML, { headers: { 'content-type': 'text/html; charset=utf-8' } })
     : new Response('нет', { status: 404 }));
@@ -56,6 +60,7 @@ export function windowHost(o: { show?: boolean } = {}): RenderHost {
       const lines: string[] = [];
       const push = (s: string) => { lines.push(s.slice(0, 2000)); if (lines.length > 400) lines.splice(0, 100); };
       win.webContents.on('console-message', (e) => push(`${e.level}: ${e.message}`));
+      pageLines.set(win.webContents.id, lines);
       win.webContents.on('render-process-gone', (_e, d) => push(`exception: процесс страницы завершился (${d.reason}, код ${d.exitCode})`));
       win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
       const dbg = win.webContents.debugger;
@@ -77,6 +82,7 @@ export function windowHost(o: { show?: boolean } = {}): RenderHost {
         async close() {
           if (win.isDestroyed()) return;
           try { if (dbg.isAttached()) dbg.detach(); } catch { /* gone */ }
+          pageLines.delete(win.webContents.id);
           win.destroy();
         },
         console: lines,

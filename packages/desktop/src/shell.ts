@@ -18,6 +18,7 @@ import { appHandler, selftestNow, type ShellBridge } from './api.ts';
 import { PAGE_SWITCHES, windowHost } from './pages.ts';
 import { reportText, writeReport } from './report.ts';
 import { runSelftest } from './selftest.ts';
+import { initWorkspace } from './workspace.ts';
 
 const argv = process.argv;
 const flag = (f: string) => argv.includes(f);
@@ -105,6 +106,7 @@ function createMainWindow(): BrowserWindow {
 
 async function selftestRun(): Promise<number> {
   const ws = value('--workspace') ?? loadSettings().workspace ?? null;
+  if (value('--workspace')) initWorkspace(value('--workspace')!); // a folder given on the command line is laid out like the first start does
   const r = await runSelftest({
     workspace: ws, secrets: secrets(), golden: !flag('--no-golden'), writeReference: flag('--write-reference'),
     onCheck: (c) => process.stdout.write(`${c.ok ? 'да ' : c.required ? 'НЕТ' : 'нет'} · ${c.name} · ${c.detail}\n`),
