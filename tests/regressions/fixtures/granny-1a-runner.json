@@ -1,0 +1,161 @@
+{
+ "_doc": "granny-loud director's plan at 513816a (14 Nov, 22:49), shot 1a: the cop with a runner passing the lens; the plan the own render drew as probe-own-v2 (A28)",
+ "plan": {
+  "_doc": "directed plan granny-loud (direct/direct.py): every shot staged by the director on the Gneef shot schemes; rules fill moves and punches where the shot leaves them out",
+  "title": "In This World, the Louder You Are, the Bigger You Get",
+  "start": 0,
+  "end": 0.95,
+  "fps": 30,
+  "lead": 0.06,
+  "light": null,
+  "accent": "louder|bigger|yelling|over|grass|taller|whispers|desk|hear|rose|quietest|backpack|school|voice|yell|everything|secrets|granny|shouting|bus|judge|bread|taxes|dishes|hand|roared|gone|lost|crowd|everywhere|help|shoe|nobody|see|dancing|ears|foot|same|name|enough|again|burned|him|lily|noise|anyone|closer|first|breath|stop|giant|cover|froze|down|thumb|mom|saw|silent|sorry|shrank|tight|contest|whispering|year|second|poof",
+  "hide_models": [
+   "PriceFilm",
+   "Battery_Film",
+   "Hub.Stage"
+  ],
+  "warehouse": true,
+  "wh_light": "warm-gneef",
+  "actors": {
+   "OfficerDuke": {
+    "role": "cop",
+    "outfit": 1
+   },
+   "Jogger": {
+    "role": "jogger",
+    "outfit": 1
+   }
+  },
+  "shots": [
+   {
+    "n": 1,
+    "w": 0,
+    "check": "In",
+    "at": [
+     11000,
+     24.6,
+     0,
+     0
+    ],
+    "key": 3,
+    "scale": false,
+    "solve": false,
+    "fx_auto": false,
+    "actors": {
+     "OfficerDuke": {
+      "place": [
+       -12.0,
+       5.0,
+       -90
+      ],
+      "pose": "stand_neutral",
+      "face": "anger",
+      "act": [
+       {
+        "w": 1,
+        "dur": 0.3,
+        "ease": "out",
+        "pose": "proud_chest_out",
+        "face": "anger"
+       },
+       {
+        "w": 3,
+        "dur": 0.2,
+        "ease": "snap",
+        "pose": "angry_shout_point",
+        "face": "roar"
+       }
+      ]
+     },
+     "Jogger": {
+      "place": [
+       -8.8,
+       8.4,
+       0
+      ],
+      "pose": "run_happy",
+      "face": "calm",
+      "act": [
+       {
+        "w": 0,
+        "dur": 0.9,
+        "ease": "linear",
+        "pose": "run_happy",
+        "face": "calm",
+        "cycle": "run",
+        "move": [
+         0,
+         -2.2
+        ]
+       },
+       {
+        "w": 3,
+        "dur": 0.2,
+        "ease": "snap",
+        "face": "fear"
+       }
+      ]
+     }
+    },
+    "cam": {
+     "eye": [
+      -6.478,
+      5.976,
+      1.757
+     ],
+     "look": [
+      -12.256,
+      4.405,
+      4.451
+     ],
+     "fov": 55,
+     "on": "OfficerDuke",
+     "orbit": 30,
+     "push": 0.06,
+     "_fitted": true
+    },
+    "part": "a",
+    "fx": [
+     {
+      "type": "dust",
+      "on": "Jogger",
+      "w": 1
+     }
+    ],
+    "emo": "anger",
+    "in_frame": [
+     "OfficerDuke",
+     "Jogger"
+    ],
+    "_note": "коп обычного роста начинает орать"
+   }
+  ]
+ },
+ "words": [
+  {
+   "word": "In",
+   "start": 0.0,
+   "end": 0.07
+  },
+  {
+   "word": "this",
+   "start": 0.11,
+   "end": 0.27
+  },
+  {
+   "word": "world,",
+   "start": 0.35,
+   "end": 0.71
+  },
+  {
+   "word": "the",
+   "start": 0.83,
+   "end": 0.91
+  },
+  {
+   "word": "louder",
+   "start": 0.95,
+   "end": 1.23
+  }
+ ]
+}

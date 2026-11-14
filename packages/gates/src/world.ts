@@ -186,6 +186,14 @@ export interface WorldRules {
   one_actor_max: number; ref_whole: number;
   /** 5.4 an effect covers at most this share of the hero's face, and of its body */
   fx_on_face_max: number; fx_on_body_max: number;
+  /** 5.4 the hero behind something of the scene (a part of the map of any kind, another actor): at most this share of its
+   *  face and of its figure hidden (A28) */
+  hidden_face_max: number; hidden_figure_max: number;
+  /** the figure counts as hidden only by what stands in this share of the way nearest the lens */
+  hidden_near: number;
+  /** 5.6 something right at the lens (closer than near_lens studs, or a third of the way to the hero) covers at most this
+   *  share of the frame (A28: a runner passing the lens) */
+  near_lens: number; near_max: number;
 }
 export const WORLD_RULES: WorldRules = {
   wall_radius: 0.6, pass_depth: 0.35, floor_gap: 0.35, look_max: 60,
@@ -193,6 +201,7 @@ export const WORLD_RULES: WorldRules = {
   giant_min: 1.5, tiny_max: 0.6, tiny_big: 4, tiny_share: 0.1,
   // models of the map with a size everyone knows (a part counts when one of the names on its path is one of these)
   fx_max: 0.4, one_actor_max: 0.85, ref_whole: 0.1, fx_on_face_max: 0.25, fx_on_body_max: 0.5,
+  hidden_face_max: 0.4, hidden_figure_max: 0.35, hidden_near: 0.5, near_lens: 2.5, near_max: 0.25,
   scale_ratio: 1.8, ref_share: 0.03, ref_kinds: '^(bus|school ?bus|car|van|truck|taxi|door|jail ?door|bench|park bench|picnic bench|desk|chair|rolling ?chair|table|coffee ?table|meeting ?table|bed|model sofa house|couch|sofa|fridge|street ?lamp|trash|bus ?stop|filing ?cabinet|hydrant|mailbox|shelf|counter|cash ?register|vending ?machine)$',
 };
 
@@ -214,6 +223,10 @@ export interface WorldMeasure {
   seen?: string[];
   /** the hand props in the picture (their position inside the frame, in front of the lens) */
   propsSeen?: string[];
+  /** 5.4 the share of the hero's face and figure hidden by the scene, and by what (A28) */
+  hidden?: { by: string | null; face: number; figure: number } | null;
+  /** 5.6 what is right at the lens and the share of the frame it covers (A28) */
+  nearLens?: { by: string; share: number } | null;
   /** 5.7 the actor the lens is inside, 5.6 the actor that covers most of the frame */
   insideActor?: string | null; filled?: { who: string; share: number } | null;
   /** 5.6 the share of the frame the effects cover (their parts that are less than 60% transparent) */
@@ -257,6 +270,45 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
       if (a.id === who) continue;
       for (const b of boxes[a.id]) { const t = rayBox(b.cf, b.size, eye, d, L * 0.97); if (t !== null && (!hit || t < hit.t)) { blocked = a.id; break; } }
     }
+  }
+
+  // 5.4 the hero behind something (A28, coordinator 14 Nov: a runner passing the lens covered the cop, and a ray to the
+  // middle of the face missed it): rays from the lens to points over the face and over every body part, against the
+  // whole map (any solid part, the bounds of a mesh too) and every other actor; what hides the most is named
+  let hidden: WorldMeasure['hidden'] = null;
+  if (subj) {
+    let n = 0, nf = 0, hid = 0, hidF = 0;
+    const by = new Map<string, number>();
+    // what touches the body (the bench under a sitter, the bounds of a mesh around it, a hand on a shoulder) does not hide
+    // it: a part of the map counts a stud in front of the point, another actor a third of one (at the hero's size). The
+    // face is hidden by anything; the figure (the upper body: legs behind a counter are staging) only by what stands in
+    // the half of the way nearer the lens (a runner passing it, a ball at it), never by the furniture at the hero
+    const kh = rig[who].k;
+    for (const b of boxes[who]) {
+      if (b.part.endsWith('Leg')) continue;
+      const face = b.part === 'Head';
+      for (const [ox, oy] of [[0, 0], [-0.3, -0.3], [0.3, -0.3], [-0.3, 0.3], [0.3, 0.3]]) {
+        const p = point(b.cf, [ox * b.size[0], oy * b.size[1], 0]);
+        const [x, y, f] = project(state, p);
+        if (!f || x < 0 || x > 1 || y < 0 || y > 1) continue;
+        n++; if (face) nf++;
+        const v = sub(p, eye), L = Math.hypot(v[0], v[1], v[2]);
+        if (L < 1e-6) continue;
+        const d: Vec3 = [v[0] / L, v[1] / L, v[2] / L];
+        let best = Math.max(0, L - 1.0 * kh), name: string | null = null;
+        const hw = raycast(w, eye, d, best, solid);
+        if (hw) { best = hw.t; name = w.parts[hw.i].name; }
+        const reachA = Math.max(0, L - 0.35 * kh);
+        for (const a of vis) {
+          if (a.id === who) continue;
+          for (const ob of boxes[a.id]) { const t = rayBox(ob.cf, ob.size, eye, d, name ? best : reachA); if (t !== null && t < (name ? best : reachA)) { best = t; name = a.id; } }
+        }
+        if (name && face) hidF++;
+        if (name && best < L * R.hidden_near) { hid++; by.set(name, (by.get(name) ?? 0) + 1); }
+        else if (name && face) by.set(name, (by.get(name) ?? 0) + 1);
+      }
+    }
+    if (n > 0) hidden = { by: [...by].sort((x, y) => y[1] - x[1])[0]?.[0] ?? null, face: nf ? +(hidF / nf).toFixed(2) : 0, figure: +(hid / n).toFixed(2) };
   }
 
   // 4.6 through walls and furniture: a body part deep inside a solid part that is not the floor under the feet
@@ -314,6 +366,10 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
   const partHits = new Map<string, number>(); // actor/part -> rays: what of an actor is really seen
   let sky = 0, floor = 0, upright = 0;
   const V = R.view;
+  // A28: what is right at the lens (closer than near_lens, and than a third of the way to the hero's head)
+  const heroHead = subj ? pos(subj.parts!.Head as CFrame) : null;
+  const nearT = Math.min(R.near_lens, heroHead ? Math.hypot(...sub(heroHead, eye)) / 3 : R.near_lens);
+  const nearBy = new Map<string, number>();
   for (let r = 0; r < V.rows; r++) for (let c = 0; c < V.cols; c++) {
     const u = (c + 0.5) / V.cols, v = (r + 0.5) / V.rows;
     const dc: Vec3 = [(u - 0.5) * 2 * tx, (0.5 - v) * 2 * ty, -1];
@@ -322,6 +378,7 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
     const hw = raycast(w, eye, d, V.max_t, solid);
     let key: string | null = hw ? `w:${hw.i}` : null, best = hw ? hw.t : Infinity, part: string | null = null;
     for (const a of vis) for (const b of boxes[a.id]) { const t = rayBox(b.cf, b.size, eye, d, best); if (t !== null && t < best) { best = t; key = `a:${a.id}`; part = `${a.id}/${b.part}`; } }
+    if (key && best < nearT) { const nm = key.startsWith('a:') ? key.slice(2) : w.parts[hw!.i].name; nearBy.set(nm, (nearBy.get(nm) ?? 0) + 1); }
     if (!key) sky++;
     else {
       hits.set(key, (hits.get(key) ?? 0) + 1);
@@ -462,7 +519,9 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
     if (Hc) fxOnFace = covered(boxOf(state, Hc, [hs[0] * 1.1, hs[1] * 1.1, hs[2] * 1.1]));
     if (Tc) fxOnBody = covered(boxOf(state, Tc, [2 * k, 2 * k, k]));
   }
-  return { t: state.t, shot: Number(state.shot), who, wall, blocked, pass, overlap, look, view, giant, tiny, scale, seen, propsSeen, fx: { share: fxShare, kind: fxKind, onFace: fxOnFace, onBody: fxOnBody }, insideActor, filled };
+  const nearTop = [...nearBy].sort((x, y) => y[1] - x[1])[0];
+  const nearLens = nearTop ? { by: nearTop[0], share: +([...nearBy.values()].reduce((m, x) => m + x, 0) / (V.cols * V.rows)).toFixed(3) } : null;
+  return { t: state.t, shot: Number(state.shot), who, wall, blocked, hidden, nearLens, pass, overlap, look, view, giant, tiny, scale, seen, propsSeen, fx: { share: fxShare, kind: fxKind, onFace: fxOnFace, onBody: fxOnBody }, insideActor, filled };
 }
 
 /** findings for one world measure, worded for the app (Russian) */
@@ -472,6 +531,9 @@ export function judgeWorld(m: WorldMeasure, shot: ResolvedShot, R: WorldRules = 
   const short = (n: string) => n.split('.').slice(-2).join('.');
   if (m.wall) add('5.7', `камера в стене: ${short(m.wall)}`);
   if (m.blocked) add('5.4', `лицо ${m.who} закрыто: ${short(m.blocked)}`);
+  else if (m.hidden && m.hidden.by && m.hidden.face > R.hidden_face_max) add('5.4', `лицо ${m.who} закрыто: ${short(m.hidden.by)} (${Math.round(m.hidden.face * 100)}%)`);
+  if (m.hidden && m.hidden.by && m.hidden.figure > R.hidden_figure_max) add('5.4', `фигуру ${m.who} закрывает ${short(m.hidden.by)} (${Math.round(m.hidden.figure * 100)}%)`);
+  if (m.nearLens && m.nearLens.share > R.near_max) add('5.6', `у объектива ${short(m.nearLens.by)} закрывает ${Math.round(m.nearLens.share * 100)}% кадра`);
   for (const p of m.pass) add('4.6', `${p.who} проходит сквозь ${short(p.into)} (${p.part}, на ${String(p.depth).replace('.', ',')} ст.)`);
   for (const o of m.overlap) add('4.6', `${o.a} и ${o.b} проходят друг сквозь друга (на ${String(o.depth).replace('.', ',')} ст.)`);
   for (const l of m.look) if (l.angle > R.look_max) add('4.6', `${l.who} смотрит мимо: ни на собеседника, ни на предмет, ни в камеру (${l.angle}°)`, 'warning');
