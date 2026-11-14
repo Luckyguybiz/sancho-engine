@@ -94,16 +94,20 @@ test('plans without grow are evaluated exactly as before', () => {
   for (const u of [0.1, 0.5, 1]) assert.deepEqual(evaluate(a.ctx, a.shot.t0 + u), evaluate(b.ctx, b.shot.t0 + u));
 });
 
-test('a shout pushes on every word of its phrase and leaves the pose as it found it', () => {
-  assert.ok(Math.abs(beatPulse(0.09) - 1) < 1e-12 && beatPulse(-0.01) === 0 && beatPulse(0.4) < 0.3);
+test('a shout bursts on every word of its phrase and holds its pose between the bursts', () => {
+  assert.ok(beatPulse(0.08) === 1 && beatPulse(0) === 0 && beatPulse(0.25) === 0 && beatPulse(0.4) === 0, 'всплеск 0,25 с с пиком на 0,08');
   const acts = bodyActions([{ t: 0.2, do: 'shout' }, { t: 0.1, pose: 'x' } as never], 1.5, [0.1, 0.6, 1.0, 1.6]);
   assert.deepEqual(acts, [{ do: 'shout', t: 0.2, dur: 1.3, beats: [0.2, 0.6, 1.0] }], 'слова фразы внутри действия это его такты');
-  assert.deepEqual(bodyActions([{ t: 0, do: 'shout', ddur: 0.5 }], 2, [0.3, 0.9])[0].beats, [0, 0.3]);
+  assert.deepEqual(bodyActions([{ t: 0, do: 'shout', ddur: 0.5 }], 2, [0.3, 0.9])[0].beats, [0], 'слово ближе 0,4 с не даёт второго всплеска');
+  assert.deepEqual(bodyActions([{ t: 0, do: 'shout' }], 2, [0.2, 0.4, 0.6, 0.8, 1.0])[0].beats, [0, 0.4, 0.8], 'частые слова: всплеск на каждое второе');
   assert.deepEqual(actionOffsets(0.1, acts), {}, 'до крика ничего');
   assert.deepEqual(actionOffsets(1.6, acts), {}, 'после крика ничего');
-  const peak = actionOffsets(0.6 + 0.09, acts), between = actionOffsets(0.55, acts);
-  assert.ok(peak.torso![0] > 12 && peak.neck![0] < -14, `на слове корпус вперёд ${peak.torso![0].toFixed(1)}, голова назад ${peak.neck![0].toFixed(1)}`);
-  assert.ok(between.torso![0] < peak.torso![0] - 5, 'между словами корпус возвращается');
+  const peak = actionOffsets(0.6 + 0.08, acts);
+  assert.ok(peak.torso![0] > 18 && peak.neck![0] < -20, `на слове корпус вперёд ${peak.torso![0].toFixed(1)}, голова назад ${peak.neck![0].toFixed(1)}`);
+  // between the bursts the pose is held: the same offsets at any moment, only the lean of the shout
+  const hold1 = actionOffsets(0.6 + 0.3, acts), hold2 = actionOffsets(0.6 + 0.38, acts);
+  assert.deepEqual(hold1, hold2, 'между всплесками поза стоит');
+  assert.ok(Math.abs(hold1.torso![0] - 5) < 1e-9 && Math.abs(hold1.neck![0]) < 1e-9, 'держит только наклон крика');
 });
 
 test('a shouting hero: the body on the words of the phrase, the camera starts on them, nothing before the shout', () => {

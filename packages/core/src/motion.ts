@@ -103,11 +103,14 @@ export interface BodyAction { do: string; t: number; dur: number; beats: number[
 
 export const ACTIONS = ['shout', 'snore', 'knocked', 'whisper'] as const;
 
-/** A beat: up to its peak in 0.09 s, then down over about 0.3 s (x seconds after the beat). */
-export function beatPulse(x: number, rise = 0.09): number {
-  if (x < 0) return 0;
-  const y = x / rise;
-  return y * Math.exp(1 - y);
+/** A beat (x seconds after its word): a burst of 0.25 s, up to its peak in 0.08 s and back to nothing in 0.17 s; the
+ *  body holds its pose between bursts (coordinator: a burst on the word, a held pose between them; the B15 gate counts
+ *  the held stretches). */
+export const BEAT_RISE = 0.08, BEAT_LEN = 0.25, BEAT_GAP = 0.4;
+export function beatPulse(x: number): number {
+  if (x <= 0 || x >= BEAT_LEN) return 0;
+  const s = (v: number) => v * v * (3 - 2 * v);
+  return x < BEAT_RISE ? s(x / BEAT_RISE) : 1 - s((x - BEAT_RISE) / (BEAT_LEN - BEAT_RISE));
 }
 
 /** In over 0.12 s, out over the last 0.15 s: the action leaves the pose where it found it. */
@@ -164,7 +167,9 @@ export function actionOffsets(u: number, actions: readonly BodyAction[]): JointO
 export function bodyActions(acts: readonly { t?: number; do?: unknown; ddur?: unknown; to?: unknown }[] | undefined, shotDur: number, wordTimes: readonly number[]): BodyAction[] {
   return (acts ?? []).filter((a) => typeof a.do === 'string').map((a) => {
     const t = a.t ?? 0, dur = typeof a.ddur === 'number' && a.ddur > 0 ? a.ddur : Math.max(0, shotDur - t);
-    const beats = [t, ...wordTimes.filter((w) => w > t + 0.05 && w < t + dur)];
+    // one burst a word, but never closer than 0.4 s: words faster than that get one burst for two
+    const beats: number[] = [t];
+    for (const w of wordTimes) if (w > t + 0.05 && w < t + dur && w - beats[beats.length - 1] >= BEAT_GAP - 1e-9) beats.push(w);
     return { do: a.do as string, t, dur, beats, ...(typeof a.to === 'string' ? { to: a.to } : {}) };
   });
 }

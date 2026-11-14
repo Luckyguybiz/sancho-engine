@@ -914,7 +914,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     for (const b of a.beats) {
       const su = u - b;
       if (su < 0 || su >= 0.25) continue;
-      const e = (1 - su / 0.25) * 0.12 * k * beatPulse(su + 0.09);
+      const e = 0.12 * k * beatPulse(su + 0.08);
       eye = add(eye, [Math.sin(su * 91 + b) * e, Math.cos(su * 77 + b) * e, Math.sin(su * 63 + b) * e * 0.5]);
       roll += Math.sin(su * 70 + b) * 1.2 * (1 - su / 0.25);
     }
