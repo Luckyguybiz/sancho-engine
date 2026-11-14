@@ -7,6 +7,8 @@
 //
 //   node packages/media/tools/fit-look-hook.ts --stills DIR --ref REF.mp4 --hook PICTURE.mp4 --hook-dur 18.8 --out-dir DIR
 //     --name own-look-v3 [--start '{"gamma":0.87,...}'] [--pick "own-20.png:город,..."] [--hook-frames "0.5,3.5,7,12"]
+//     [--hook-captions FINISH_WORK/captions]  the hook judged as delivered: our caption bands (not graded) over the
+//                                            graded picture, the whole frame, against the reference's whole frame
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -41,6 +43,55 @@ async function videoSamples(file: string, o: { fps: number; dur?: number }, bw: 
   return sm.map((s, i) => sample(s, bg[i], bw, bh));
 }
 
+// our caption bands as delivered (from a finish work folder): one RGBA band per hook sample, scaled to the sample sizes
+interface Overlay { a: Float32Array; rgb: Float32Array; y0: number; h: number } // premultiplied colour, alpha
+const capDir = opt('hook-captions');
+const capMan = capDir ? JSON.parse(fs.readFileSync(path.join(capDir, 'manifest.json'), 'utf8')) as { fps: number; overlayY: number; blocks: { f0: number; f1: number; png: string }[] } : null;
+const bandCache = new Map<string, ReturnType<typeof decodePng>>();
+function overlayAt(t: number, w: number): Overlay | null {
+  if (!capMan || !capDir) return null;
+  const f = Math.floor(t * capMan.fps + 1e-6);
+  const b = capMan.blocks.find((x) => f >= x.f0 && f < x.f1);
+  if (!b) return null;
+  let img = bandCache.get(b.png);
+  if (!img) { img = decodePng(fs.readFileSync(path.join(capDir, b.png))); bandCache.set(b.png, img); }
+  const k = w / img.width, h = Math.max(1, Math.round(img.height * k)), y0 = Math.round(capMan.overlayY * k);
+  const a = new Float32Array(w * h), rgb = new Float32Array(w * h * 3), fx = img.width / w, fy = img.height / h;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let sa = 0, sr = 0, sg = 0, sb = 0, n = 0;
+    for (let j = Math.floor(y * fy); j < Math.floor((y + 1) * fy); j++) for (let i = Math.floor(x * fx); i < Math.floor((x + 1) * fx); i++) {
+      const o = (j * img.width + i) * 4, al = img.data[o + 3] / 255;
+      sa += al; sr += (img.data[o] / 255) * al; sg += (img.data[o + 1] / 255) * al; sb += (img.data[o + 2] / 255) * al; n++;
+    }
+    a[y * w + x] = sa / n; rgb[(y * w + x) * 3] = sr / n; rgb[(y * w + x) * 3 + 1] = sg / n; rgb[(y * w + x) * 3 + 2] = sb / n;
+  }
+  return { a, rgb, y0, h };
+}
+function composite(f: Uint8Array, w: number, ov: Overlay | null): Uint8Array {
+  if (!ov) return f;
+  const out = Uint8Array.from(f);
+  for (let y = 0; y < ov.h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x, al = ov.a[i];
+    if (al <= 0) continue;
+    const o = ((ov.y0 + y) * w + x) * 3;
+    for (let c = 0; c < 3; c++) out[o + c] = Math.round(Math.min(1, ov.rgb[i * 3 + c] + (f[o + c] / 255) * (1 - al)) * 255);
+  }
+  return out;
+}
+/** hook samples as delivered: the picture frame and the caption band of that moment, whole frame */
+interface HookSample { small: Uint8Array; big: Uint8Array; bw: number; ovSmall: Overlay | null; ovBig: Overlay | null }
+async function hookSamples(file: string, dur: number, bw: number, bh: number): Promise<HookSample[]> {
+  const sm: Uint8Array[] = [], bg: Uint8Array[] = [];
+  await streamFrames(tools, file, { fps: 6, dur, w: 54, h: 96, fmt: 'rgb24' }, (f) => sm.push(Uint8Array.from(f)));
+  await streamFrames(tools, file, { fps: 6, dur, w: bw, h: bh, fmt: 'rgb24' }, (f) => bg.push(Uint8Array.from(f)));
+  return sm.map((s, i) => ({ small: s, big: bg[i], bw, ovSmall: overlayAt(i / 6, 54), ovBig: overlayAt(i / 6, bw) }));
+}
+/** look numbers of hook samples through a grade (the table or the .cube): grade the picture, then lay the captions */
+function hookLook(H: HookSample[], grade: (f: Uint8Array) => Uint8Array): LookNumbers {
+  return lookNumbers(H.map((h) => ({ small: composite(grade(h.small), 54, h.ovSmall), big: composite(grade(h.big), h.bw, h.ovBig) })), null);
+}
+const tableMap = (T: Uint8Array) => (f: Uint8Array) => { const out = new Uint8Array(f.length); for (let i = 0; i < f.length; i += 3) { const j = (((f[i] >> 2) * 64 + (f[i + 1] >> 2)) * 64 + (f[i + 2] >> 2)) * 3; out[i] = T[j]; out[i + 1] = T[j + 1]; out[i + 2] = T[j + 2]; } return out; };
+
 // frames: the fit works on 108 x 192 for speed, the report measures 216 x 384 through the .cube itself
 const files = fs.readdirSync(stillsDir).filter((f) => /^own-\d+\.png$/.test(f)).sort((a, b) => Number(/\d+/.exec(a)?.[0]) - Number(/\d+/.exec(b)?.[0]));
 const epFit: LookSample[] = [], epBig: LookSample[] = [], thumbs = new Map<string, Uint8Array>();
@@ -50,17 +101,23 @@ for (const f of files) {
   epFit.push(sample(small, boxDown(img, 108, 192), 108, 192)); epBig.push(sample(small, big, 216, 384)); thumbs.set(f, big);
 }
 const hookFit = await videoSamples(hookFile, { fps: 6, dur: hookDur }, 108, 192), hookBig = await videoSamples(hookFile, { fps: 6, dur: hookDur }, 216, 384);
-const refWhole = await videoSamples(ref, { fps: 1 }, 216, 384), refHook = await videoSamples(ref, { fps: 6, dur: hookDur }, 216, 384);
+const hookFitAsDelivered = capMan ? await hookSamples(hookFile, hookDur, 108, 192) : null, hookBigAsDelivered = capMan ? await hookSamples(hookFile, hookDur, 216, 384) : null;
+const refWhole = await videoSamples(ref, { fps: 1 }, 216, 384);
+// the hook reference: whole frames with its own captions when ours are laid over our picture, else without the band
+const refHook = capMan ? (await hookSamples(ref, hookDur, 216, 384)).map((h) => ({ small: h.small, big: h.big })) /* its own captions are in its frames */ : await videoSamples(ref, { fps: 6, dur: hookDur }, 216, 384);
 const Tw = lookNumbers(refWhole, null), Th = lookNumbers(refHook, null);
 
+// the hook aim: 1.10 of the reference; with our captions laid over, the prediction reads about 3.6% under the encoded
+// draft (4:2:0 chroma, captions laid at full size), so --hook-aim 1.06 keeps the real draft near 1.10
+const hookAim = Number(opt('hook-aim', '1.1'));
 const start: GradeParams = { ...GRADE_DEFAULT, luma_gamma: 1, blue_mute: 0, red_mute: 0, ...(opt('start') ? JSON.parse(opt('start')!) : {}) };
 const err = (P: GradeParams) => {
-  const T = gradeTable(P), W = lookNumbersTable(epFit, T), H = lookNumbersTable(hookFit, T);
+  const T = gradeTable(P), W = lookNumbersTable(epFit, T), H = hookFitAsDelivered ? hookLook(hookFitAsDelivered, tableMap(T)) : lookNumbersTable(hookFit, T);
   return (W.saturation / Tw.saturation - 0.95) ** 2 + (W.contrast / Tw.contrast - 1) ** 2 + 0.5 * (W.luma_p50 / Tw.luma_p50 - 1) ** 2
-    + 4 * Math.max(0, H.saturation / Th.saturation - 1.1) ** 2 + 0.5 * (H.contrast / Th.contrast - 1) ** 2
+    + 4 * Math.max(0, H.saturation / Th.saturation - hookAim) ** 2 + 0.5 * (H.contrast / Th.contrast - 1) ** 2
     + 0.01 * ((P.blue_mute ?? 0) ** 2 + (P.red_mute ?? 0) ** 2);
 };
-const fit = descend(start, [
+const fit = argv.includes('--no-fit') ? { params: start, error: err(start) } : descend(start, [
   { key: 'sat', lo: 0.6, hi: 1.2, step: 0.1 }, { key: 'contrast', lo: -0.9, hi: 0.8, step: 0.2 }, { key: 'gamma', lo: 0.8, hi: 1.2, step: 0.08 },
   { key: 'blue_mute', lo: 0, hi: 0.9, step: 0.2 }, { key: 'red_mute', lo: 0, hi: 0.9, step: 0.2 },
 ], err, 6);
@@ -76,7 +133,9 @@ const through = (s: LookSample[]) => lookNumbers(s.map((x) => ({ small: gradeRgb
 const r1 = (x: LookNumbers) => ({ saturation: +x.saturation.toFixed(1), contrast: +x.contrast.toFixed(1), luma_p50: +x.luma_p50.toFixed(1) });
 const pct = (a: number, b: number) => +((a / b) * 100).toFixed(1);
 const share = (x: LookNumbers, t: LookNumbers) => ({ saturation: pct(x.saturation, t.saturation), contrast: pct(x.contrast, t.contrast) });
-const epBefore = lookNumbers(epBig, null), epAfter = through(epBig), hkBefore = lookNumbers(hookBig, null), hkAfter = through(hookBig);
+const epBefore = lookNumbers(epBig, null), epAfter = through(epBig);
+const hkBefore = hookBigAsDelivered ? hookLook(hookBigAsDelivered, (f) => f) : lookNumbers(hookBig, null);
+const hkAfter = hookBigAsDelivered ? hookLook(hookBigAsDelivered, (f) => gradeRgb(lut, f)) : through(hookBig);
 
 // hue on the same pixels before and after (episode stills and hook frames together)
 const skin = (r: number, g: number, b: number) => r > 0.6 && g > 0.45 && b < 0.4 && r >= g, sky = (r: number, g: number, b: number) => b > 0.5 && b > r + 0.15 && b > g + 0.03;
@@ -94,7 +153,7 @@ const hue = (pick: typeof skin) => {
 };
 const report = {
   name, file: path.basename(cubeFile), sha256: sha, size: 33, made: 'packages/media/tools/fit-look-hook.ts',
-  source: { stills: stillsDir, stills_count: files.length, hook: hookFile, hook_s: hookDur, hook_frames: hookBig.length, reference: ref, reference_whole_frames: refWhole.length, reference_hook_frames: refHook.length, caption_band_left_out: BAND },
+  source: { stills: stillsDir, stills_count: files.length, hook: hookFile, hook_measured: capMan ? 'whole frame with our caption bands over the graded picture, against the reference whole frame with its captions' : 'caption band left out', hook_s: hookDur, hook_frames: hookBig.length, reference: ref, reference_whole_frames: refWhole.length, reference_hook_frames: refHook.length, caption_band_left_out: BAND },
   goal: { episode_saturation: '90-100% of the whole reference', hook_saturation: 'at most 112% of the reference start', contrast: 'within 15% on both', hue: 'skin and sky unmoved' },
   params: Object.fromEntries(Object.entries(fit.params).map(([k, v]) => [k, typeof v === 'number' ? +v.toFixed(4) : v])),
   episode: { reference: r1(Tw), before: r1(epBefore), after: r1(epAfter), share_before: share(epBefore, Tw), share_after: share(epAfter, Tw) },
