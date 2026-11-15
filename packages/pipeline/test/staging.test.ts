@@ -9,7 +9,9 @@ import { importShots, resolveEpisode, evaluate, keyActors, isGroupShot, shotLabe
 import type { Word, GateFinding } from '@sancho/schema';
 import { loadWorld, measure, judge, worldMeasure, judgeWorld, sampleTimes, actorBoxes, rigFor, type FrameRules } from '@sancho/gates';
 import { solveStaging } from '../src/staging.ts';
-import { solvePlan } from '../src/solve.ts';
+import os from 'node:os';
+import path from 'node:path';
+import { solvePlan, solveEpisode } from '../src/solve.ts';
 import { captionBoxAt } from '../src/gates.ts';
 
 const read = (p: string) => JSON.parse(fs.readFileSync(new URL(p, import.meta.url), 'utf8'));
@@ -108,4 +110,24 @@ test('no body part goes under the floor on any frame', () => {
     }
   }
   assert.ok(worst < 0.03, `a body part ${worst.toFixed(2)} rig units under the floor`);
+});
+
+test('the parts of a plan shot the director cut himself: neither split again nor doubled by the solver', async () => {
+  // the director cuts a plan shot into parts himself (4a, 4b, both numbered 4). With the solver on (director-solved, 15
+  // Nov) the solver split 4a again, and every part came back with all the shots of its number: 94 shots became 182 and
+  // two were named «4b». Shots 21 and 22 of the Price plan (22 is the one the solver splits) stand for 22a and 22b
+  const plan = structuredClone(fx.plan) as ShotsJson;
+  const shots = plan.shots as unknown as Record<string, unknown>[];
+  shots.forEach((s, i) => { s.n = i + 1; });
+  shots[20].n = 22; shots[20].part = 'a'; shots[21].part = 'b';
+  const ep = importShots(plan, words, 'price-argon-009/full-70s');
+  const ctx: EvalContext = { episode: ep, resolved: resolveEpisode(ep, R), poses, rigs, frame: { top: F.safe.top, right: F.safe.right, left: F.safe.left, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min } };
+  const before = ctx.resolved.shots.length;
+  // the solve stage (worker threads): every shot's solution comes back with its own shots
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-parts-'));
+  try { await solveEpisode(ctx, F as unknown as FrameRules, dir, { force: true, fuse: false }); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  const labels = ctx.resolved.shots.map((s, i) => shotLabel(s, i));
+  assert.equal(new Set(labels).size, labels.length, `повторы: ${labels.filter((l, i) => labels.indexOf(l) !== i).join(', ')}`);
+  assert.deepEqual(ctx.resolved.shots.filter((s) => s.n === 22).map((s) => s.part), ['a', 'b']);
+  assert.equal(ctx.resolved.shots.length, before);
 });

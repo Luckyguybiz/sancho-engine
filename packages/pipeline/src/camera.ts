@@ -273,7 +273,9 @@ export function solveCameras(ctx: EvalContext, world: World, F: FrameRules, only
       () => (s.cam.eye ? dolly(ctx, s, world, F, false, clock) : search(ctx, s, world, F, rigsFor(ctx, s.cam, s, faceUp), { group, wholeGroup: false }, clock)), clock);
     if (own.n === 0) { out.push(choiceOf(s, plan, before, 0)); report?.(s.n as number, 0); continue; }
     // the dolly cannot keep the hero big and the group inside: split into an establishing and a medium part
-    if (group && !late(clock)) {
+    // a shot that is already a part of a plan shot (the director cut 4 into 4a and 4b) is not split again: its parts
+    // would take the names of the plan's own (two shots «4b», 15 Nov)
+    if (group && !s.part && !late(clock)) {
       const parts = trySplit(ctx, si, plan, world, F, before, clock);
       if (parts) { out.push(...parts); report?.(s.n as number, 0); si++; continue; }
     }

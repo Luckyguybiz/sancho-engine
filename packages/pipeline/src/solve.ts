@@ -164,7 +164,9 @@ export function solveShot(ctx: EvalContext, world: World, F: FrameRules, si: num
   }
   if (reserve) clock.left! += reserve;
   // the motion layer of every part, fitted to the solved camera
-  const parts = shots.filter((x) => x.n === n);
+  // the shots this shot became: itself, or the two parts of its split in its place (not every shot of its number: a
+  // plan whose own parts share a number, 4a and 4b, came back doubled, 94 shots as 182)
+  const parts = shots.includes(s) ? [s] : shots.slice(si, si + 2);
   if (parts.some((x) => (x.cam as { _layer?: string[] })._layer?.length)) {
     let f = 0;
     for (const x of parts) { const r = fitLayer(ctx, world, F, x, clock); f += r && r.findings >= 0 ? r.findings : 0; }
