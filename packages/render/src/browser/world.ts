@@ -593,9 +593,12 @@ export class World {
     }
     for (const [k, v] of this.actors) v.group.visible = seen.has(k) && v.group.visible;
     // an actor over nothing (terrain the renderer does not draw: the beach, the mountains) is a gap of the frame, so the
-    // assets stage stops a build before its picture (coordinator, 15 Nov)
-    const ground = [...this.chunks.values()].flatMap((c) => c.ground);
-    for (const id of standsOnNothing(ground, s.actors as never)) gaps.add(`ground ${id}`);
+    // assets stage stops a build before its picture (coordinator, 15 Nov). A state with no place (zone 'none': the face
+    // sheets, the warehouse's hero and pose previews) is a portrait on the sky on purpose, not an actor over nothing.
+    if (s.zone !== 'none') {
+      const ground = [...this.chunks.values()].flatMap((c) => c.ground);
+      for (const id of standsOnNothing(ground, s.actors as never)) gaps.add(`ground ${id}`);
+    }
     // labels
     for (const l of s.labels) await this.setLabel(l);
     for (const [id, l] of this.labels) if (!s.labels.some((x) => x.id === id && x.visible)) l.mesh.visible = false;
