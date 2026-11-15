@@ -85,6 +85,22 @@ export class StubVoice implements VoiceProvider {
   }
 }
 
+/**
+ * A provider that refuses a request that would pass a budget of characters (Nikita's limit for an episode): `spent` is
+ * what has been sent so far, counted by the caller where the takes are saved. Nothing is requested past the limit.
+ */
+export function withBudget(p: VoiceProvider, budget: number, spent: () => number): VoiceProvider {
+  return {
+    name: p.name,
+    ...(p.remaining ? { remaining: () => p.remaining!() } : {}),
+    async generate(text, v, language) {
+      const s = spent();
+      if (s + text.length > budget) throw new Error(`предел ${budget} символов: потрачено ${s}, запрос ${text.length}. Стоп до слова Никиты.`);
+      return p.generate(text, v, language);
+    },
+  };
+}
+
 // ---------------------------------------------------------------- plan, key, gate
 
 export interface VoicePlan {

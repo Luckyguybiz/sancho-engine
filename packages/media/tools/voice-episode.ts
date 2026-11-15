@@ -15,7 +15,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { keychainStore } from '@sancho/platform';
 import { captionGates } from '@sancho/gates';
-import { ElevenLabs, StubVoice, generateTakes, prepareVoice, assembleVoice, lineCutFaults, takeKey, blockText, type Take, type VoicePlan, type VoiceProvider, type VoiceMap, type DeliveryTag } from '../src/voice.ts';
+import { ElevenLabs, StubVoice, generateTakes, prepareVoice, assembleVoice, lineCutFaults, withBudget, takeKey, blockText, type Take, type VoicePlan, type VoiceProvider, type VoiceMap, type DeliveryTag } from '../src/voice.ts';
 import { pace, pauseStats, pauseGates } from '../src/pace.ts';
 import { recognize } from '../src/asr.ts';
 import { readPcm16, resample, writeWav, SR } from '../src/audio.ts';
@@ -91,13 +91,11 @@ if (stage === 'gen') {
     console.log(`блок ${n}: прежний дубль в raw/attempt-${k}`);
   }
   const base = new ElevenLabs(keys);
-  // the budget is checked before every request; a request that fails for the network or the service is tried again
-  const provider: VoiceProvider = {
+  // a request that fails for the network or the service is tried again; the budget is checked before every request
+  const retrying: VoiceProvider = {
     name: base.name,
     remaining: () => base.remaining(),
     async generate(text, v, language) {
-      const s = spend();
-      if (s.total + text.length > budget) throw new Error(`предел ${budget} символов: потрачено ${s.total}, запрос ${text.length}. Стоп.`);
       for (let k = 0; ; k++) {
         try { return await base.generate(text, v, language); } catch (e) {
           const m = (e as Error).message, code = Number(/код (\d+)/.exec(m)?.[1] ?? 0);
@@ -107,6 +105,7 @@ if (stage === 'gen') {
       }
     },
   };
+  const provider = withBudget(retrying, budget, () => spend().total);
   const r = await generateTakes(provider, {
     ...request, have: (n) => have(n),
     save(name, _key, take, meta) {

@@ -2,7 +2,7 @@
 // and words from takes, pauses like the references and gate 3.2, whisper.cpp output to words.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assembleVoice, assertSpeed, ElevenLabs, generateTakes, StubVoice, takeKey, voicePlan, prepareVoice, linesOf, lineCutFaults, CHANNEL_VOICE, PLAN_DEFAULTS, type VoicePlan, type Take } from '../src/voice.ts';
+import { assembleVoice, assertSpeed, ElevenLabs, generateTakes, StubVoice, takeKey, voicePlan, prepareVoice, linesOf, lineCutFaults, withBudget, CHANNEL_VOICE, PLAN_DEFAULTS, type VoicePlan, type Take } from '../src/voice.ts';
 import { VOICE_RULES, NEEDS_WORD } from '@sancho/gates';
 import { pace, pauseGates, pauseStats, classify } from '../src/pace.ts';
 import fs from 'node:fs';
@@ -222,4 +222,16 @@ test('the recogniser is known by content: another model under the same name, or 
     assert.notEqual(recognizerId(tools), b);
     assert.equal(recognizerId({ ...tools, whisperModel: null }), null);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a budget of characters: the request that would pass it is not sent, the blocks before it are kept', async () => {
+  const stub = new StubVoice();
+  let spent = 0;
+  const p = plan(), a = '[fast-paced, energetic storyteller] Mom yelled. Then she shrank, fast.'.length;
+  const saved: string[] = [];
+  const run = generateTakes(withBudget(stub, a + 10, () => spent), { plan: p, texts, lang: 'en', script, have: () => false, save: (n, _k, _t, meta) => { saved.push(n); spent += meta.text.length; }, rules });
+  await assert.rejects(run, /предел/);
+  assert.deepEqual(saved, ['A']);      // block A fitted, block B would pass the limit
+  assert.equal(stub.calls.length, 1); // and was never asked for
+  assert.equal(spent, a);
 });
