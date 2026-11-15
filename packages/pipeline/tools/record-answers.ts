@@ -1,0 +1,54 @@
+// The known answers of the gates (coordinator, 15 Nov, rule B4 for the gates): the states of the frames the coordinator
+// decided on, accepted or refused, with the shot, its cast and rigs; tests/regressions/gate-answers.test.ts judges them
+// with the gates of the code and every change of a threshold goes through it. The set grows with every decision.
+//
+//   node packages/pipeline/tools/record-answers.ts ID SPEC.json [--solved solved-version.json] [--out fixture.json.gz]
+//
+// ID is an episode (a script id or a path to script.json, with :variant), SPEC a list of decisions:
+//   [{ "id": "v11 принят", "verdict": "accept" | "reject", "why": "...", "requirement": "4.6", "shots": ["1a", "8"],
+//      "times": "path" | "stills" }]
+// "path" records a frame every 0.1 s over the shot, "stills" the middle and the key word as `sancho stills` draws them.
+// --solved takes the shots (with their cameras) of a solved version a sheet was drawn from, in the episode's context.
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+import { evaluate, shotLabel } from '@sancho/core';
+import type { FrameRules } from '@sancho/gates';
+import { loadScriptEpisode } from '../src/script.ts';
+import { solveEpisode } from '../src/solve.ts';
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const a = process.argv.slice(2);
+const opt = (n: string) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : undefined; };
+const [id, specFile] = a;
+if (!id || !specFile) { console.log('нужно: ID SPEC.json [--solved версия.json] [--out набор.json.gz]'); process.exit(2); }
+const out = path.resolve(opt('--out') ?? path.join(REPO, 'tests/regressions/fixtures/gate-answers.json.gz'));
+const L = loadScriptEpisode(id);
+const solved = opt('--solved');
+if (solved) L.ctx.resolved.shots = JSON.parse(fs.readFileSync(solved, 'utf8')).shots;
+else await solveEpisode(L.ctx, L.rules.frame as unknown as FrameRules, L.solveDir);
+const shots = L.ctx.resolved.shots;
+type Spec = { id: string; verdict: 'accept' | 'reject'; why: string; requirement?: string; shots: string[]; times?: 'path' | 'stills' };
+const cases: Record<string, unknown>[] = [];
+for (const c of JSON.parse(fs.readFileSync(specFile, 'utf8')) as Spec[]) {
+  shots.forEach((s, i) => {
+    const lab = shotLabel(s, i);
+    if (!c.shots.includes(lab) && !c.shots.includes(String(parseInt(lab, 10)))) return;
+    const times: number[] = [];
+    if ((c.times ?? 'path') === 'stills') {
+      times.push((s.t0 + s.t1) / 2);
+      const kt = s.cam.punch_t; if (kt !== undefined && s.t0 + kt + 0.1 < s.t1) times.push(s.t0 + kt + 0.1);
+    } else for (let t = s.t0 + 0.04; t < s.t1 - 0.02; t += 0.1) times.push(+t.toFixed(4));
+    const states = times.map((t) => { const st = evaluate(L.ctx, t); return { ...st, actors: st.actors.filter((x) => x.visible) }; });
+    const names = Object.keys(s.actors);
+    const cast = Object.fromEntries(names.map((n) => [n, L.ctx.episode.cast[n]]));
+    const rigs = Object.fromEntries(names.map((n) => { const cc = L.ctx.episode.cast[n] as { role?: string; outfit?: number | string }; const k = `${cc.role}__${cc.outfit ?? 1}`; return [k, L.ctx.rigs[k]]; }).filter(([, x]) => x));
+    cases.push({ id: `${c.id} ${lab}`, verdict: c.verdict, why: c.why, requirement: c.requirement, shot: s, states, cast, rigs });
+  });
+}
+const prev = fs.existsSync(out) ? JSON.parse(zlib.gunzipSync(fs.readFileSync(out)).toString()) as { cases: { id: string }[] } : { cases: [] };
+const ids = new Set(cases.map((c) => c.id as string));
+fs.mkdirSync(path.dirname(out), { recursive: true });
+fs.writeFileSync(out, zlib.gzipSync(JSON.stringify({ world: 'hub-v003', cases: [...prev.cases.filter((c) => !ids.has(c.id)), ...cases] })));
+console.log(`записано планов ${cases.length}, кадров ${cases.reduce((n, c) => n + (c.states as unknown[]).length, 0)} -> ${path.relative(REPO, out)}`);
