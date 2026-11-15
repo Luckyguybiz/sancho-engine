@@ -211,21 +211,29 @@ try {
     const video = arg('--video') ?? buildId ?? '';
     const pub = arg('--publishing');
     const only = arg('--screens')?.split(',');
-    const screens: { name: string; route: string; wait: number; script?: string }[] = [
-      { name: 'videos', route: 'videos', wait: 3000 },
-      ...(video ? [{ name: 'build', route: `build?id=${video}`, wait: 3000 }, { name: 'watch', route: `watch?id=${video}`, wait: 8000, script: arg('--watch-script') ?? 'player.seek(player.duration() / 2)' }] : []),
-      { name: 'publish', route: 'publish', wait: 3000 },
-      { name: 'system', route: 'selftest', wait: 3000 },
+    // what must hold on a screen for its picture to count: a collapsed layout still gives a picture (15 Nov: the
+    // viewer's video shrank to a strip 25 px wide after a style change and the picture was not looked at)
+    const shown = (id: string) => `!document.getElementById('${id}').hidden`;
+    const wide = `(() => { const v = document.querySelector('#watch-stage video'); if (!v) return false; const r = v.getBoundingClientRect(); return r.width >= 200 && r.height >= 300; })()`;
+    const screens: { name: string; route: string; wait: number; script?: string; expect?: string }[] = [
+      { name: 'videos', route: 'videos', wait: 3000, expect: `${shown('videos')} && document.querySelectorAll('#videos-list .video').length > 0` },
+      ...(video ? [{ name: 'build', route: `build?id=${video}`, wait: 3000, expect: shown('build') }, { name: 'watch', route: `watch?id=${video}`, wait: 8000, script: arg('--watch-script') ?? 'player.seek(player.duration() / 2)', expect: `${shown('watch')} && ${wide}` }] : []),
+      { name: 'publish', route: 'publish', wait: 3000, expect: shown('publish') },
+      { name: 'system', route: 'selftest', wait: 3000, expect: shown('selftest') },
       ...(arg('--more')?.split(',').map((x) => ({ name: x.split('?')[0], route: x.includes('?') || !video ? x : `${x}?id=${video}`, wait: 6000 })) ?? []),
     ].filter((x) => !only || only.includes(x.name));
     const pbad: string[] = [];
     const made: string[] = [];
+    // no screen names a path of this machine in full: inside the working folder from its root, the home as «~»
+    const noPaths = `!/\\/Users\\/|[A-Z]:\\\\Users\\\\/.test(document.querySelector('main').innerText)`;
     for (const sc of screens) {
       const file = path.join(dir, `app-${sc.name}-${day}.png`);
       fs.rmSync(file, { force: true });
-      const w = await watched(exe, ['--config-dir', cfg, '--workspace', ws, '--screenshot', file, '--route', sc.route, '--size', arg('--size') ?? '1440x900', '--screenshot-wait', String(sc.wait),
+      const expect = [sc.expect, noPaths].filter(Boolean).map((x) => `(${x})`).join(' && ');
+      const w = await watched(exe, ['--config-dir', cfg, '--workspace', ws, '--screenshot', file, '--route', sc.route, '--size', arg('--size') ?? '1440x900', '--screenshot-wait', String(sc.wait), '--expect', expect,
         ...(sc.script ? ['--script', sc.script] : []), ...(pub ? ['--publishing', path.resolve(pub)] : [])], env, path.join(root, `programs-proof-${sc.name}.jsonl`));
       if (fs.existsSync(file) && fs.statSync(file).size > 20000) made.push(file); else pbad.push(`снимок экрана ${sc.name} не получился (код ${w.code}): ${w.stderr.slice(-300)}`);
+      if (w.code === 3) pbad.push(`экран ${sc.name}: на странице не выполнено условие снимка (${w.stderr.trim().split('\n').pop()?.slice(0, 300)})`);
       pbad.push(...watchReport(w).bad.map((x) => `${sc.name}: запрещённый путь: ${x}`));
     }
     console.log(`\nСнимки экранов из установленной программы (${path.basename(dmg)}, коммит ${rep.build.commit}):\n${made.map((f) => '  ' + f).join('\n')}`);

@@ -203,7 +203,12 @@ if (!headless && !app.requestSingleInstanceLock()) {
         setTimeout(async () => {
           const img = await win.webContents.capturePage();
           writeFileAtomic(path.resolve(shot), img.toPNG());
-          app.exit(0);
+          // --expect "…": what must hold on the page for the picture to count (a layout that collapsed still gives a
+          // picture); the picture is kept either way, the exit code says the condition failed
+          const expect = value('--expect');
+          const held = expect ? await win.webContents.executeJavaScript(`Boolean(${expect})`).catch((e: unknown) => { logError('screenshot-expect', e); return false; }) : true;
+          if (!held) process.stderr.write(`условие снимка не выполнено: ${expect}\n`);
+          app.exit(held ? 0 : 3);
         }, 1500);
       }, wait));
     }

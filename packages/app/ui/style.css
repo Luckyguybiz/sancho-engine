@@ -222,8 +222,7 @@ input.search { background: var(--paper); border: 1px solid var(--line-strong); b
 .stage { display: grid; gap: 18px; }
 .stage .main { min-width: 0; }
 .players { display: flex; gap: 10px; justify-content: center; background: var(--ink); border-radius: var(--radius); padding: 10px; width: fit-content; max-width: 100%; margin: 0 auto; }
-/* as wide as its picture: a long name of the version wraps under it */
-.player { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; width: min-content; }
+.player { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
 /* the picture stands as tall as the window lets it: the title above, the strip of shots below; the dark box is only
    as wide as the pictures in it (ours, and the reference beside it at the same height) */
 .player video { display: block; height: clamp(300px, calc(100vh - 424px), 920px); max-width: 100%; aspect-ratio: 9 / 16; background: #000; border-radius: 4px; }
@@ -234,7 +233,9 @@ input.search { background: var(--paper); border: 1px solid var(--line-strong); b
 .player .spot b { position: absolute; left: -2px; bottom: 100%; font: 600 11px/1.6 var(--ui); background: var(--signal); color: var(--ink); padding: 0 5px; border-radius: 3px 3px 3px 0; white-space: nowrap; }
 .player .spot.zone { border: 1px dashed rgba(255, 255, 255, .8); box-shadow: none; border-radius: 0; }
 .player .spot.band { border: 0; border-radius: 0; box-shadow: none; background: rgba(255, 196, 0, .16); border-top: 1px dashed rgba(255, 255, 255, .8); border-bottom: 1px dashed rgba(255, 255, 255, .8); }
-.player .tag { color: #c9ced6; font-size: 12.5px; overflow-wrap: anywhere; text-align: center; }
+/* the name of the version never widens the box: it takes the width of the picture and wraps under it (a width of
+   min-content on the box itself collapsed the picture, whose own width comes from its height) */
+.player .tag { color: #c9ced6; font-size: 12.5px; overflow-wrap: anywhere; text-align: center; width: 0; min-width: 100%; }
 .transport { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
 .transport .break { flex: 0 0 100%; height: 0; }
 .transport .time { font-variant-numeric: tabular-nums; color: var(--muted); }
