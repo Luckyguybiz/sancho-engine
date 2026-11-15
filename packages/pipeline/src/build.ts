@@ -111,6 +111,28 @@ export function pictureJob(L: Pick<Loaded, 'ctx'>, r: FrameRange): { frames: num
 }
 
 /** a build of some shots, or one asked as a draft, is a draft: never a release (coordinator, 14 Nov) */
+/** how long the picture waits for memory on a busy machine before the build gives up */
+export const PICTURE_WAIT_MS = 45 * 60_000;
+
+/**
+ * Draw when the machine has the memory: the renderer's «не хватает ресурсов для рендера» is a wait, not an error. The
+ * first try runs at once (a cached picture never waits); then the heavy slot is taken (it waits for the memory of a
+ * page), the picture is tried again, and so on with a pause, until it is drawn or waitMs pass. Any other error is thrown
+ * at once.
+ */
+export async function drawWhenMemory<T>(draw: () => Promise<T>, takeSlot: (waitMs: number) => Promise<{ release(): void }>, o: { waitMs?: number; pauseMs?: number; onWait?: (why: string) => void } = {}): Promise<T> {
+  const short = (e: unknown) => /не хватает ресурсов для рендера/.test(String((e as Error)?.message ?? e));
+  const until = Date.now() + (o.waitMs ?? PICTURE_WAIT_MS);
+  try { return await draw(); } catch (e) { if (!short(e)) throw e; o.onWait?.(String((e as Error).message)); }
+  for (;;) {
+    const slot = await takeSlot(Math.max(1000, until - Date.now()));
+    try { return await draw(); } catch (e) {
+      if (!short(e) || Date.now() > until) throw e;
+      o.onWait?.(String((e as Error).message));
+    } finally { slot.release(); }
+    await new Promise((r) => setTimeout(r, o.pauseMs ?? 20_000));
+  }
+}
 export const draftOf = (o: Pick<BuildOptions, 'draft'>, r: FrameRange): boolean => !!o.draft || !!r.shots;
 
 /** the hash of every segment's states: what decides whether a segment is drawn again (the renderer adds its own key) */
@@ -259,14 +281,12 @@ export async function build(id: string, o: BuildOptions = {}): Promise<BuildResu
       onProgress: (p) => emit({ stage: 'picture', status: 'progress', done: p.done, total: p.total }),
     });
     // not enough free memory for one render page (render's budget) is a wait, not an error: the heavy slot waits for the
-    // memory of the reserve and a page (desktop, 14 Nov), then the picture is drawn; a cached picture never waits
-    let res: Awaited<ReturnType<typeof draw>>;
-    try { res = await draw(); } catch (e) {
-      if (!/не хватает ресурсов для рендера/.test(String((e as Error).message))) throw e;
-      const { RESERVE_GB, WORKER_GB } = await import('@sancho/render/node/resources');
-      const slot = await heavySlot('sancho build picture', { gb: RESERVE_GB + WORKER_GB, onWait: (why) => emit({ stage: 'picture', status: 'progress', note: `ждёт память: ${why}` }) });
-      try { res = await draw(); } finally { slot.release(); }
-    }
+    // memory of the reserve and a page (desktop, 14 Nov), then the picture is drawn; a cached picture never waits. The
+    // memory of a busy machine comes and goes, so the wait is repeated until the picture is drawn or PICTURE_WAIT_MS pass
+    // (the first full episode, 15 Nov, stopped here after one wait: «память 2.0 из 16 ГБ»)
+    const { RESERVE_GB, WORKER_GB } = await import('@sancho/render/node/resources');
+    const res = await drawWhenMemory(draw, (waitMs) => heavySlot('sancho build picture', { gb: RESERVE_GB + WORKER_GB, waitMs, onWait: (why) => emit({ stage: 'picture', status: 'progress', note: `ждёт память: ${why}` }) }),
+      { onWait: (why) => emit({ stage: 'picture', status: 'progress', note: `ждёт память: ${why}` }) });
     drawn = res.shots.filter((s) => !s.cached).map((s) => s.id);
     cachedShots = res.shots.filter((s) => s.cached).map((s) => s.id);
     const key = sha(JSON.stringify({ segments: res.shots.map((s) => path.basename(s.file)), from: r.from, to: r.to, fps: r.fps }));

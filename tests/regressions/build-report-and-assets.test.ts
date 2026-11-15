@@ -37,3 +37,24 @@ test('the report reads by plan: stages with their time, the acceptance, the erro
   assert.match(text, /## Ошибки ворот по планам \(2\)\n\n- 2b: 4\.5 масштаб не читается; 5\.1 голова вне зоны \(слева\) \(от 2,67 до 2,88 с, проб 7\) \(таких отрезков 2\)\n- 10: 5\.1 голова Max/);
   assert.ok(!/[–—]/.test(text));
 });
+
+// The first full episode (15 Nov) stopped at the picture: «не хватает ресурсов для рендера: память 2.0 из 16 ГБ», after
+// one wait for the heavy slot. On a busy machine the memory comes and goes: the picture waits and tries again.
+test('the picture waits for memory and tries again; another error or the end of the wait stops it', async () => {
+  const { drawWhenMemory } = await import('@sancho/pipeline');
+  const shortErr = () => new Error('не хватает ресурсов для рендера: память 2.0 из 16 ГБ, ядер 10');
+  let tries = 0, slots = 0, released = 0;
+  const waits: string[] = [];
+  const takeSlot = async () => { slots++; return { release: () => { released++; } }; };
+  const got = await drawWhenMemory(async () => { if (++tries <= 3) throw shortErr(); return 'picture'; }, takeSlot, { pauseMs: 1, onWait: (w) => waits.push(w) });
+  assert.equal(got, 'picture');
+  assert.deepEqual([tries, slots, released, waits.length], [4, 3, 3, 3], 'three waits, every slot released');
+  // drawn at once: no slot at all
+  slots = 0;
+  assert.equal(await drawWhenMemory(async () => 'cached', takeSlot), 'cached');
+  assert.equal(slots, 0);
+  // another error is not a wait
+  await assert.rejects(drawWhenMemory(async () => { throw new Error('4.2: в кадре нет ассетов'); }, takeSlot), /4\.2/);
+  // the wait is over: the last error comes out
+  await assert.rejects(drawWhenMemory(async () => { throw shortErr(); }, takeSlot, { waitMs: 5, pauseMs: 10 }), /не хватает ресурсов/);
+});
