@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { PublishPlan, PublishRules, PublishVideo, ScheduledPost } from '@sancho/schema';
+import type { PostedMark, PublishPlan, PublishRules, PublishVideo, ScheduledPost } from '@sancho/schema';
 import { rulesProblems } from './core/schedule.ts';
 
 /** a file the command cannot use: its message says which and why (exit code 2) */
@@ -72,12 +72,10 @@ export function releaseVerdict(file: string | undefined): { ready: true | string
   return { ready: true, sha256: sha, release: f };
 }
 
-/** the new videos: [{ id, title, description, release }] or { videos: [...] }; release paths relative to the list */
-export function loadVideos(file: string): PublishVideo[] {
-  const j = readJson(file, 'список роликов') as unknown;
-  const list = Array.isArray(j) ? j : Array.isArray((j as { videos?: unknown })?.videos) ? (j as { videos: unknown[] }).videos : null;
-  if (!list) throw new InputError(`список роликов ${file}: нужен список или { "videos": [...] }`);
-  const base = path.dirname(path.resolve(file));
+export interface VideoInput { id: string; title: string; description?: string; release?: string }
+
+/** the videos of a list with the verdict on each release; release paths relative to base */
+export function videosFromList(list: unknown[], base: string, what = 'список роликов'): PublishVideo[] {
   const bad: string[] = [];
   const out = list.map((v, i) => {
     const x = v as Record<string, unknown>;
@@ -86,8 +84,25 @@ export function loadVideos(file: string): PublishVideo[] {
     const r = releaseVerdict(release);
     return { id: String(x?.id ?? ''), title: String(x?.title ?? ''), ...(typeof x?.description === 'string' ? { description: x.description } : {}), ...(r.release ? { release: r.release } : {}), ...(r.sha256 ? { sha256: r.sha256 } : {}), ready: r.ready } satisfies PublishVideo;
   });
-  if (bad.length) throw new InputError(`список роликов ${file}: ${bad.join('; ')}`);
+  if (bad.length) throw new InputError(`${what}: ${bad.join('; ')}`);
   return out;
+}
+
+/** the new videos of a file: [{ id, title, description, release }] or { videos: [...] }; release paths relative to the file */
+export function loadVideos(file: string): PublishVideo[] {
+  const j = readJson(file, 'список роликов') as unknown;
+  const list = Array.isArray(j) ? j : Array.isArray((j as { videos?: unknown })?.videos) ? (j as { videos: unknown[] }).videos : null;
+  if (!list) throw new InputError(`список роликов ${file}: нужен список или { "videos": [...] }`);
+  return videosFromList(list, path.dirname(path.resolve(file)), `список роликов ${file}`);
+}
+
+/** posted.json beside the schedule: the posts the operator has put on the platform by a plan and marked */
+export function postedPathFor(scheduleFile: string): string { return path.join(path.dirname(path.resolve(scheduleFile)), 'posted.json'); }
+export function loadPosted(file: string): PostedMark[] {
+  if (!fs.existsSync(file)) return [];
+  const j = readJson(file, 'отметки поставленного');
+  if (!Array.isArray(j)) throw new InputError(`отметки поставленного ${file}: нужен список`);
+  return j as PostedMark[];
 }
 
 export function loadPlan(file: string): PublishPlan {

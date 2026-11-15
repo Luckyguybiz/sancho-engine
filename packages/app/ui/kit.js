@@ -10,8 +10,25 @@ const num = (x, d = 1) => (x === null || x === undefined ? '?' : Number(x).toFix
 const plural = (n, one, few, many) => { const a = Math.abs(n) % 100, b = a % 10; return `${n} ${a > 10 && a < 20 ? many : b === 1 ? one : b >= 2 && b <= 4 ? few : many}`; };
 /** seconds as 1:02,35 */
 const tc = (t) => { const s = Math.max(0, t); const m = Math.floor(s / 60); return `${m}:${(s - m * 60).toFixed(2).padStart(5, '0').replace('.', ',')}`; };
+/** "2026-11-16 09:00" (a moment on the channel's clock) as "пн, 16 ноября · 09:00" */
+const niceLocal = (label) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}:\d{2})$/.exec(label || '');
+  if (!m) return label || '';
+  return `${new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], 12)).toLocaleDateString('ru-RU', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'long' })} · ${m[4]}`;
+};
 const shortDate = (iso) => new Date(iso).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const remember = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { /* no storage: nothing is remembered */ } return null; };
+
+/** A path for the screen: inside the working folder from its root, elsewhere its last two folders; never a path of
+ *  this machine in full (the same program runs on another machine with another home). */
+function shortPath(p, workspace) {
+  if (!p) return '';
+  const norm = String(p).replace(/\\/g, '/'), ws = workspace ? String(workspace).replace(/\\/g, '/').replace(/\/$/, '') : '';
+  if (ws && norm === ws) return 'рабочая папка';
+  if (ws && norm.startsWith(ws + '/')) return norm.slice(ws.length + 1);
+  const parts = norm.split('/').filter(Boolean);
+  return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : norm;
+}
 
 async function request(base, path, opts = {}) {
   const res = await fetch(base + path, { method: opts.method ?? 'GET', headers: opts.body ? { 'content-type': 'application/json' } : undefined, body: opts.body ? JSON.stringify(opts.body) : undefined });

@@ -4,17 +4,20 @@
 //   sancho publish check --schedule FILE [--rules FILE] [--now ISO] [--json]
 //   sancho publish plan  --schedule FILE --videos FILE [--rules FILE] [--now ISO] [--out FILE] [--json]
 //   sancho publish apply --plan FILE --schedule FRESH_FILE [--rules FILE] [--now ISO] [--json]
+//   sancho publish posted --plan FILE --schedule FILE      the operator has put the plan's posts on the platform: their
+//                                                           slots are held until the next export shows them
 // The rules default to rules.json next to the schedule (library/publishing/), now to the clock of this machine.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { PublishFinding } from '@sancho/schema';
 import { localLabel, parseMoment, plural } from './core/index.ts';
 import { InputError } from './io.ts';
-import { applyOp, checkOp, planOp } from './ops.ts';
+import { applyOp, checkOp, markPostedOp, planOp } from './ops.ts';
 
 export const USAGE = `sancho publish check --schedule ФАЙЛ [--rules ФАЙЛ] [--now ISO] [--json]
 sancho publish plan --schedule ФАЙЛ --videos ФАЙЛ [--rules ФАЙЛ] [--now ISO] [--out ФАЙЛ] [--json]
-sancho publish apply --plan ФАЙЛ --schedule СВЕЖИЙ_ФАЙЛ [--rules ФАЙЛ] [--now ISO] [--json]`;
+sancho publish apply --plan ФАЙЛ --schedule СВЕЖИЙ_ФАЙЛ [--rules ФАЙЛ] [--now ISO] [--json]
+sancho publish posted --plan ФАЙЛ --schedule ФАЙЛ [--rules ФАЙЛ] [--json]`;
 
 interface Io { out: (s: string) => void; err: (s: string) => void; clock: () => number }
 const stdio: Io = { out: (s) => process.stdout.write(s + '\n'), err: (s) => process.stderr.write(s + '\n'), clock: () => Date.now() };
@@ -29,7 +32,7 @@ export async function publishMain(args: string[], io: Io = stdio): Promise<numbe
   const val = (k: string) => { const i = rest.indexOf(k); return i >= 0 && rest[i + 1] && !rest[i + 1].startsWith('--') ? rest[i + 1] : undefined; };
   const json = rest.includes('--json');
   try {
-    if (!['check', 'plan', 'apply'].includes(sub ?? '')) throw new InputError(`команда publish: ${sub ?? 'не задана'}\n${USAGE}`);
+    if (!['check', 'plan', 'apply', 'posted'].includes(sub ?? '')) throw new InputError(`команда publish: ${sub ?? 'не задана'}\n${USAGE}`);
     const scheduleFile = val('--schedule');
     if (!scheduleFile) throw new InputError(`нужен --schedule ФАЙЛ (выгрузка расписания)\n${USAGE}`);
     const nowArg = val('--now');
@@ -71,9 +74,15 @@ export async function publishMain(args: string[], io: Io = stdio): Promise<numbe
       return r.plan.skipped.length ? 1 : 0;
     }
 
-    // apply: the plan against the schedule exported right before posting
     const planFile = val('--plan');
     if (!planFile) throw new InputError(`нужен --plan ФАЙЛ\n${USAGE}`);
+    if (sub === 'posted') {
+      const r = markPostedOp({ ...input, plan: planFile });
+      if (json) io.out(JSON.stringify(r, null, 1));
+      else io.out(`отмечено поставленным: ${r.marks.map((m) => m.id).join(', ')} (${r.file}); их слоты заняты до следующей выгрузки расписания`);
+      return 0;
+    }
+    // apply: the plan against the schedule exported right before posting
     const { rules, plan, result: a } = applyOp({ ...input, plan: planFile });
     const when = (iso: string) => localLabel(parseMoment(iso)!, rules.timezone);
     if (json) io.out(JSON.stringify(a, null, 1));

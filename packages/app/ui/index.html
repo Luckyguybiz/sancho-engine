@@ -127,13 +127,17 @@
       <p class="err" id="pub-err" hidden></p>
       <ol class="checks" id="pub-findings"></ol>
       <div class="block">
-        <div class="actions"><button class="primary" id="pub-plan">Построить план</button><span class="sub" id="pub-plan-why"></span></div>
+        <h2>Ролики с выпуском</h2>
+        <div id="pub-videos"></div>
+        <p class="empty" id="pub-videos-empty" hidden>Пока ни у одного ролика нет выпуска. Выпуск даёт целый ролик с пройденными воротами: собери его на шаге «Сборка».</p>
+        <div class="actions mt14"><button class="primary" id="pub-plan">Построить план</button><span class="sub" id="pub-plan-why"></span></div>
         <div id="pub-planbox" hidden>
           <p class="state mt14" id="pub-plan-head"></p>
           <ul class="planlist" id="pub-items"></ul>
           <p class="hint" id="pub-skipped-head" hidden>Не вошли в план:</p>
           <ul class="planlist" id="pub-skipped"></ul>
-          <p class="hint">Посты на Lucky Team ставит оператор по этому плану. Перед постановкой выгрузи свежее расписание: если оно изменилось, план устареет и его нужно построить заново.</p>
+          <p class="hint" id="pub-plan-hint">Посты на Lucky Team ставит оператор по этому плану. Когда поставит, отметь это: слоты останутся заняты до следующей выгрузки расписания.</p>
+          <div class="actions"><button id="pub-posted">Отметить поставленным</button></div>
         </div>
       </div>
       <div class="block">

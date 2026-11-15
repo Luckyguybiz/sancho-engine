@@ -246,47 +246,71 @@ test('a video goes to the page by byte ranges; nothing but the videos of the epi
   } finally { fs.rmSync(ws, { recursive: true, force: true }); }
 });
 
-test('«Выкладка»: the schedule of the chosen folder, its findings, the plan of videos.json; a plan of another schedule is stale', async () => {
+test('«Выкладка»: videos with a release and their texts by the rules, a plan of the chosen ones, the mark of the posted, no file written by hand', async () => {
   const { ws } = workspace();
   try {
     const ctx = context(ws);
-    const none = await (await call(ctx, 'publish')).json() as { problem: string };
-    assert.match(none.problem, /нет rules\.json/);
+    const id = `${EP}:director`;
+    assert.match(((await (await call(ctx, 'publish')).json()) as { problem: string }).problem, /нет rules\.json/);
     const dir = path.join(ws, 'publishing');
-    put(path.join(dir, 'rules.json'), { version: 1, timezone: 'Europe/Moscow', slots: ['02:00', '17:00', '21:00'], max_per_day: 3, min_gap_minutes: 180, never_same_time: true, lead_minutes: 120, title: { emoji_at_end: true }, description: {} });
-    assert.match(((await (await call(ctx, 'publish')).json()) as { problem: string }).problem, /нет выгрузки расписания/);
-    const live = [{ id: 'argon-012', title: 'Fear 🤯', at: '2026-11-15T18:00:00Z', status: 'scheduled', source: 'lt' }, { id: 'old', title: 'Old 😱', at: '2026-11-14T23:00:00Z', status: 'published', source: 'lt' }];
-    put(path.join(dir, 'schedule-2026-11-14.json'), [{ ...live[0], at: '2026-11-15T18:00:00Z' }, { ...live[0], id: 'twin', title: 'Twin 😱' }]);
+    put(path.join(dir, 'rules.json'), { version: 1, timezone: 'Europe/Moscow', slots: ['02:00', '17:00', '21:00'], max_per_day: 3, min_gap_minutes: 180, never_same_time: true, lead_minutes: 120,
+      title: { min_chars: 10, max_chars: 40, emoji_at_end: true, max_emoji: 1, forbidden: ['#shorts'] }, description: { required_hashtags: ['#shorts'], max_hashtags: 3, template: '{one_line_story}\n\n#shorts #roblox' } });
+    const live = [{ id: 'lt-1', title: 'Fear 🤯', at: '2026-11-15T18:00:00Z', status: 'scheduled', source: 'lt' }, { id: 'lt-0', title: 'Old 😱', at: '2026-11-14T23:00:00Z', status: 'published', source: 'lt' }];
     put(path.join(dir, 'schedule-2026-11-15.json'), live);
-    type S = { problem: string | null; schedule: string; posts: number; findings: { kind: string; severity: string }[]; days: { day: string; slots: { time: string; post: { id: string } | null; planned: boolean; past: boolean }[] }[]; videos: string | null; plan: { plan: { items: { id: string; local: string }[] } } | null; planStale: boolean };
-    const s = await (await call(ctx, 'publish')).json() as S;
-    assert.deepEqual([s.problem, path.basename(s.schedule), s.posts, s.findings.length, s.days.length, s.videos], [null, 'schedule-2026-11-15.json', 2, 0, 14, null], 'the newest export by its date');
-    assert.deepEqual(s.days[0].slots.map((c) => [c.time, c.post?.id ?? null, c.past]), [['02:00', 'old', true], ['17:00', null, false], ['21:00', 'argon-012', false]], '15 Nov on the channel\'s clock');
-    assert.equal((await post(ctx, 'publish/plan', {})).status, 409, 'no videos.json');
-    const release = put(path.join(buildDirOf(ws, `${EP}:director`)!, 'release', 'granny-loud-director-v1.mp4'), 'release');
+    type C = { id: string; name: string; ready: true | string; title: string; description: string; problems: { title: string[]; description: string[] }; state: string; when: string | null };
+    type S = { problem: string | null; schedule: string; posts: number; posted: number; findings: { kind: string; severity: string }[]; candidates: C[]; days: { slots: { time: string; post: { id: string; status: string } | null; planned: boolean }[] }[]; plan: { file: string; plan: { items: { id: string; local: string }[] } } | null; planStale: boolean };
+    const get = async () => (await (await call(ctx, 'publish')).json()) as S;
+    // only drafts so far: nothing to publish
+    assert.deepEqual((await get()).candidates, []);
+    // a release with its gate report beside it: the video appears with the script's title and the template's description
+    const release = put(path.join(buildDirOf(ws, id)!, 'release', 'granny-loud-director-v1.mp4'), 'release');
     put(release.replace(/\.mp4$/, '.gates.json'), { sha256: sha(Buffer.from('release')), pass: true, range: { shots: null }, counts: {} });
-    put(path.join(dir, 'videos.json'), [{ id: 'granny-loud', title: 'Granny Is Louder 😱', release }, { id: 'draft', title: 'A Draft 😨', release: path.join(buildDirOf(ws, `${EP}:director`)!, 'drafts', 'granny-loud-director-shots-13-27-v2.mp4') }]);
-    const made = await (await post(ctx, 'publish/plan', {})).json() as { file: string; refused: string | null; skipped: { id: string }[] };
-    assert.deepEqual([path.basename(made.file), made.refused, made.skipped.map((x) => x.id)], ['plan-2026-11-15-15-00.json', null, ['draft']]);
-    const withPlan = await (await call(ctx, 'publish')).json() as S;
-    assert.deepEqual(withPlan.plan?.plan.items.map((i) => [i.id, i.local]), [['granny-loud', '2026-11-15 17:00']]);
-    assert.equal(withPlan.planStale, false);
-    assert.deepEqual(withPlan.days[0].slots[1], { time: '17:00', post: { id: 'granny-loud', title: 'Granny Is Louder 😱', status: 'plan' }, planned: true, past: false, bad: false });
-    // the schedule moved on after the plan: the plan is shown as stale and leaves the calendar
-    put(path.join(dir, 'schedule-2026-11-16.json'), [...live, { id: 'by-hand', title: 'By hand 😱', at: '2026-11-16T14:00:00Z', status: 'scheduled', source: 'lt' }]);
-    const stale = await (await call(ctx, 'publish')).json() as S;
-    assert.equal(stale.planStale, true);
-    assert.equal(stale.days[0].slots[1].post, null);
+    let s = await get();
+    assert.deepEqual(s.candidates.map((c) => [c.id, c.ready, c.state, c.title, c.description]), [[id, true, 'new', 'The Louder You Are, the Bigger You Get', '#shorts #roblox']]);
+    assert.deepEqual(s.candidates[0].problems, { title: ['название не кончается эмодзи'], description: [] });
+    // a plan with a title against the rules leaves the video out, with the reason
+    const early = await (await post(ctx, 'publish/plan', { ids: [id] })).json() as { skipped: { id: string; reason: string }[] };
+    assert.match(early.skipped[0].reason, /не кончается эмодзи/);
+    // the texts are checked as they are typed and kept with the episode
+    const typed = await (await post(ctx, 'publish/text', { id, title: 'Granny Is Louder #shorts 😱😱', description: 'One line.' })).json() as { problems: { title: string[]; description: string[] } };
+    assert.deepEqual(typed.problems, { title: ['в названии 2 эмодзи, можно не больше 1', 'название содержит запрещённое «#shorts»'], description: ['в описании нет хэштега #shorts'] });
+    const good = await (await post(ctx, 'publish/text', { id, title: 'Granny Is Louder Than the Bell 😱', description: 'She shushed the whole town.\n\n#shorts #roblox' })).json() as { problems: { title: string[]; description: string[] } };
+    assert.deepEqual(good.problems, { title: [], description: [] });
+    assert.equal(JSON.parse(fs.readFileSync(path.join(ws, 'episodes', EP, 'engine', 'publish.json'), 'utf8'))[id].title, 'Granny Is Louder Than the Bell 😱');
+    assert.equal((await post(ctx, 'publish/text', { id: 'no/such', title: 'x' })).status, 404);
+    // the plan of the chosen video: the nearest free slot, written as a file for the operator
+    assert.equal((await post(ctx, 'publish/plan', { ids: [] })).status, 409, 'nothing chosen');
+    assert.equal((await post(ctx, 'publish/plan', { ids: [EP] })).status, 409, 'the autoplan has no release');
+    const made = await (await post(ctx, 'publish/plan', { ids: [id] })).json() as { file: string; refused: string | null; skipped: unknown[] };
+    assert.deepEqual([path.basename(made.file), made.refused, made.skipped], ['plan-2026-11-15-15-00.json', null, []]);
+    s = await get();
+    assert.deepEqual([s.candidates[0].state, s.candidates[0].when, s.planStale], ['planned', '2026-11-15 17:00', false]);
+    assert.deepEqual(s.days[0].slots.map((c) => [c.time, c.post?.id ?? null, c.planned]), [['02:00', 'lt-0', false], ['17:00', id, true], ['21:00', 'lt-1', false]]);
+    // the operator has posted it: the slot is held without a new export, the plan is carried out and cannot be marked twice
+    assert.deepEqual(await (await post(ctx, 'publish/posted', {})).json(), { marked: [id] });
+    s = await get();
+    assert.deepEqual([s.candidates[0].state, s.candidates[0].when, s.posted, s.posts, s.planStale], ['posted', '2026-11-15 17:00', 1, 3, true]);
+    assert.deepEqual(s.days[0].slots[1].post, { id, title: 'Granny Is Louder Than the Bell 😱', status: 'posted' });
+    assert.equal((await post(ctx, 'publish/posted', {})).status, 409);
+    assert.match(((await (await post(ctx, 'publish/plan', { ids: [id] })).json()) as { skipped: { reason: string }[] }).skipped[0].reason, /уже в расписании|этот файл уже стоит/);
+    // the next export shows the post itself: the mark drops out, nothing is counted twice
+    put(path.join(dir, 'schedule-2026-11-16.json'), [...live, { id: 'lt-2', title: 'Granny Is Louder Than the Bell 😱', at: '2026-11-15T14:00:00Z', status: 'scheduled', source: 'lt' }]);
+    s = await get();
+    assert.deepEqual([s.candidates[0].state, s.posts, s.posted, s.findings.length], ['scheduled', 3, 0, 0]);
+    // a release whose gates did not pass is shown with the reason and never planned
+    const bad = put(path.join(buildDirOf(ws, EP)!, 'release', 'granny-loud-v1.mp4'), 'unjudged');
+    put(bad.replace(/\.mp4$/, '.gates.json'), { sha256: sha(Buffer.from('unjudged')), pass: false, range: { shots: null }, counts: { '5.1': 2 } });
+    s = await get();
+    assert.match(s.candidates.find((c) => c.id === EP)!.ready as string, /ворота не пройдены: 5\.1 2/);
     // a schedule with two at one time: an error, and no plan
     put(path.join(dir, 'schedule-2026-11-17.json'), [live[0], { ...live[0], id: 'twin', title: 'Twin 😱' }]);
-    const bad = await (await call(ctx, 'publish')).json() as S;
-    assert.deepEqual(bad.findings.map((f) => `${f.kind}:${f.severity}`), ['same_time:error']);
-    assert.match(((await (await post(ctx, 'publish/plan', {})).json()) as { refused: string }).refused, /1 ошибка/);
+    assert.deepEqual((await get()).findings.map((f) => `${f.kind}:${f.severity}`), ['same_time:error']);
+    assert.match(((await (await post(ctx, 'publish/plan', { ids: [id] })).json()) as { refused: string }).refused, /1 ошибка/);
     // another folder is picked: it is remembered
     const other = path.join(ws, 'elsewhere');
     put(path.join(other, 'rules.json'), fs.readFileSync(path.join(dir, 'rules.json'), 'utf8'));
     const picked = context(ws, { pickFolder: async () => other });
-    assert.equal(((await (await post(picked, 'publish/folder', {})).json()) as S & { dir: string }).dir, other);
+    assert.equal(((await (await post(picked, 'publish/folder', {})).json()) as { dir: string }).dir, other);
     assert.equal(((await (await call(picked, 'publish')).json()) as { dir: string }).dir, other);
   } finally { fs.rmSync(ws, { recursive: true, force: true }); }
 });

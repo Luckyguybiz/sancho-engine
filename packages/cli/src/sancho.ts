@@ -15,6 +15,7 @@
 //   sancho publish check --schedule FILE [--rules FILE] [--now ISO] [--json]
 //   sancho publish plan --schedule FILE --videos FILE [--rules FILE] [--now ISO] [--out FILE] [--json]
 //   sancho publish apply --plan FILE --schedule FRESH_FILE [--rules FILE] [--now ISO] [--json]
+//   sancho publish posted --plan FILE --schedule FILE [--rules FILE] [--json]
 //                                        the publish schedule: no two videos at one time, none twice; the operator posts
 //                                        on Lucky Team by the plan (ADR 0010); exit 0 clean, 1 findings or refusal, 2 input
 import { exitWhenDone } from './exit.ts';
@@ -188,7 +189,7 @@ async function main() {
     const { publishMain } = await import('@sancho/publish');
     process.exitCode = await publishMain(a);
   } else {
-    console.log('sancho plan ID | state ID T | bake ID OUT.json | plan-init ID:director [--force] | solve ID [--force] | build ID [--shots 1-12] [--draft] | gates ID [--json] | stills ID [--out DIR] [--shots 2,18] [--preview] | publish check|plan|apply');
+    console.log('sancho plan ID | state ID T | bake ID OUT.json | plan-init ID:director [--force] | solve ID [--force] | build ID [--shots 1-12] [--draft] | gates ID [--json] | stills ID [--out DIR] [--shots 2,18] [--preview] | publish check|plan|apply|posted');
     process.exitCode = 2;
   }
 }

@@ -7,7 +7,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Note } from '@sancho/schema';
 import { fileResponse, insideFile } from './files.ts';
-import { buildPublishPlan, publishState } from './publish-view.ts';
+import { buildPublishPlan, markPlanPosted, publishState, saveTexts, textProblems } from './publish-view.ts';
+import { loadRules } from '@sancho/publish';
 import { buildDirOf, lastBuild, listVideos } from './videos.ts';
 import { decide, decisionOf, decisions, type Decision } from './review.ts';
 import { addNote, setNoteStatus, watchState, type ShotsLoader } from './watch.ts';
@@ -63,18 +64,32 @@ export async function studioApi(req: Request, route: string, ctx: StudioContext)
   const screen = await screenHandle(step);
   if (screen) return screen(req, rest.join('/'), ctx);
 
-  if (route === 'publish' && m === 'GET') return json(200, publishState(pubDir(), ctx.now()));
+  if (route === 'publish' && m === 'GET') return json(200, publishState(pubDir(), ctx.now(), ws));
   if (route === 'publish/folder' && m === 'POST') {
     const dir = await ctx.pickFolder({ title: 'Папка выкладки: rules.json и выгрузки расписания', defaultPath: pubDir() ?? undefined });
     if (!dir) return json(200, { cancelled: true });
     ctx.setPublishingDir(dir);
-    return json(200, publishState(dir, ctx.now()));
+    return json(200, publishState(dir, ctx.now(), ws));
   }
-  if (route === 'publish/plan' && m === 'POST') {
+  if (route.startsWith('publish/') && m === 'POST') {
     const dir = pubDir();
-    if (!dir) return fail(409, 'сначала выбери рабочую папку');
-    try { const r = buildPublishPlan(dir, ctx.now()); return json(200, { file: r.file, refused: r.refused ?? null, skipped: r.plan?.skipped ?? [] }); }
-    catch (e) { return fail(409, (e as Error).message); }
+    if (!dir || !ws) return fail(409, 'сначала выбери рабочую папку');
+    try {
+      if (route === 'publish/text') {
+        // the title and the description of a video, saved as they are typed, with what the rules say about them
+        const b = await body<{ id?: string; title?: string; description?: string }>(req);
+        if (!b.id || !buildDirOf(ws, b.id)) return fail(404, `нет такого ролика в рабочей папке: ${b.id ?? ''}`);
+        const t = { title: b.title ?? '', description: b.description ?? '' };
+        saveTexts(ws, b.id, t, new Date(ctx.now()).toISOString());
+        return json(200, { problems: textProblems(loadRules(path.join(dir, 'rules.json')), t) });
+      }
+      if (route === 'publish/plan') {
+        const b = await body<{ ids?: string[] }>(req);
+        const r = buildPublishPlan(dir, ws, Array.isArray(b.ids) ? b.ids : [], ctx.now());
+        return json(200, { file: r.file, refused: r.refused ?? null, skipped: r.plan?.skipped ?? [] });
+      }
+      if (route === 'publish/posted') return json(200, markPlanPosted(dir, ctx.now()));
+    } catch (e) { return fail(409, (e as Error).message); }
   }
 
   if (!ws) return fail(409, 'сначала выбери рабочую папку');

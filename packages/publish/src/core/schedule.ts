@@ -3,7 +3,7 @@
 // nothing reads the clock, files or the network, the same input gives the same plan.
 import { createHash } from 'node:crypto';
 import { ACTIVE_STATUSES, POST_STATUSES } from '@sancho/schema';
-import type { PublishFinding, PublishPlan, PublishPlanItem, PublishRules, PublishVideo, ScheduledPost } from '@sancho/schema';
+import type { PostedMark, PublishFinding, PublishPlan, PublishPlanItem, PublishRules, PublishVideo, ScheduledPost } from '@sancho/schema';
 import { checkText, normTitle, plural } from './text.ts';
 import { addDays, dayOf, isoUtc, localLabel, momentOf, parseMoment, slotMinutes, validZone, wallOf } from './time.ts';
 
@@ -105,6 +105,18 @@ export function checkSchedule(rules: PublishRules, posts: ScheduledPost[], now?:
   groups('duplicate_sha', (x) => (x.p.sha256 ?? '').toLowerCase(), 'один файл');
   groups('duplicate_title', (x) => normTitle(x.p.title), 'одно название');
   return out.sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || (a.at ?? '').localeCompare(b.at ?? '') || a.ids.join().localeCompare(b.ids.join()));
+}
+
+/**
+ * The schedule that counts: the export of the platform plus the posts the operator has put there since and marked.
+ * A mark drops out once the export shows the post itself (by its file, else by its title), so nothing is counted twice.
+ */
+export function withPosted(posts: ScheduledPost[], posted: PostedMark[]): ScheduledPost[] {
+  const ids = new Set(posts.map((p) => p.id));
+  const shas = new Set(posts.map((p) => (p.sha256 ?? '').toLowerCase()).filter(Boolean));
+  const titles = new Set(posts.filter((p) => !['cancelled', 'failed'].includes(p.status)).map((p) => normTitle(p.title)).filter(Boolean));
+  const extra = posted.filter((m) => !ids.has(m.id) && !(m.sha256 && shas.has(m.sha256.toLowerCase())) && !titles.has(normTitle(m.title)));
+  return [...posts, ...extra.map((m) => ({ id: m.id, title: m.title, at: m.at, status: 'scheduled', source: 'posted', ...(m.sha256 ? { sha256: m.sha256 } : {}) }))];
 }
 
 function sha256(s: string): string { return createHash('sha256').update(s).digest('hex'); }

@@ -84,6 +84,17 @@ test('sancho publish check, plan and apply: exit codes, a plan file, a stale sch
 
     assert.equal(await run('apply', '--plan', planFile, '--schedule', schedule), 0);
     assert.match(lines.join('\n'), /можно ставить/);
+    // the operator has posted it and says so: the slot is held before any new export, the plan cannot be marked twice
+    assert.equal(await run('posted', '--plan', planFile, '--schedule', schedule), 0);
+    assert.match(lines.join('\n'), /отмечено поставленным: granny-loud/);
+    assert.equal(await run('posted', '--plan', planFile, '--schedule', schedule), 2);
+    assert.match(lines.join('\n'), /отметить нельзя/);
+    assert.equal(await run('check', '--schedule', schedule), 0);
+    assert.match(lines.join('\n'), /2 записи/, 'the export has one post, the mark is the second');
+    const second = path.join(d, 'plan2.json');
+    assert.equal(await run('plan', '--schedule', schedule, '--videos', videos, '--out', second), 1);
+    assert.match(lines.join('\n'), /granny-loud: уже в расписании/);
+    fs.rmSync(path.join(pub, 'posted.json'));
     // the operator posted it: the next export has it, the same plan is refused
     const after = put(path.join(pub, 'schedule-after.json'), JSON.stringify([...live, { id: 'granny-loud', title: plan.items[0].title, at: plan.items[0].at, status: 'scheduled', source: 'lucky-team new', sha256: plan.items[0].sha256 }]));
     assert.equal(await run('apply', '--plan', planFile, '--schedule', after), 1);

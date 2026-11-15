@@ -44,6 +44,11 @@ export function checkText(kind: 'title' | 'description', text: string | undefine
   if (r.min_chars !== undefined && n < r.min_chars) out.push(`${name} короче ${chars(r.min_chars)} (${n})`);
   if (r.max_chars !== undefined && n > r.max_chars) out.push(`${name} длиннее ${chars(r.max_chars)} (${n})`);
   if (r.emoji_at_end && !/\p{Extended_Pictographic}/u.test(lastGrapheme(t))) out.push(`${name} не кончается эмодзи`);
+  if (r.max_emoji !== undefined) {
+    let emoji = 0;
+    for (const g of graphemes.segment(t)) if (/\p{Extended_Pictographic}/u.test(g.segment)) emoji++;
+    if (emoji > r.max_emoji) out.push(`${inside[kind]} ${emoji} эмодзи, можно не больше ${r.max_emoji}`);
+  }
   const found = [...t.matchAll(TAG)].map((m) => m[0].toLowerCase());
   const tags = new Set(found);
   if (r.max_hashtags !== undefined && found.length > r.max_hashtags) out.push(`${inside[kind]} ${plural(found.length, 'хэштег', 'хэштега', 'хэштегов')}, можно не больше ${r.max_hashtags}`);

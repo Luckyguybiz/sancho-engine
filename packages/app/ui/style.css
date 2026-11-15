@@ -265,12 +265,27 @@ input.search { background: var(--paper); border: 1px solid var(--line-strong); b
   .stage .side { max-height: calc(100vh - 212px); overflow: auto; padding-right: 4px; }
 }
 
+/* «Выкладка»: a video with its texts; what the rules say stands under the field it is about */
+.pubvideo { display: grid; gap: 10px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.pubvideo:first-child { border-top: 1px solid var(--line); }
+.pubvideo .who { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 2px 10px; align-items: baseline; cursor: pointer; }
+.pubvideo .who .name { font-weight: 650; }
+.pubvideo .who .meta { grid-column: 2; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+.pubvideo .field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; margin-left: 28px; }
+.pubvideo .field .label { grid-column: 1 / -1; min-width: 0; font-size: 12.5px; }
+.pubvideo .field input.text, .pubvideo .field textarea { width: 100%; }
+.pubvideo .field textarea { grid-column: 1 / -1; min-height: 0; }
+.pubvideo .count { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.pubvideo .count.bad { color: var(--bad); font-weight: 650; }
+.problems { list-style: none; margin: 0; padding: 0; grid-column: 1 / -1; color: var(--bad); font-size: 13px; }
+@media (min-width: 900px) { .pubvideo .field { grid-template-columns: minmax(0, 620px) auto; } .pubvideo .field textarea, .pubvideo .field .problems { max-width: 620px; } }
+
 /* «Выкладка»: two weeks of the channel, a row a day, a cell a slot */
 .days { border-top: 1px solid var(--line); }
 .day { display: grid; grid-template-columns: 1fr; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .day .date { color: var(--muted); }
 /* a column a slot: the slots of every day stand under each other */
-.day .cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(208px, 1fr)); gap: 6px; }
+.day .cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(184px, 1fr)); gap: 6px; }
 .slot { display: flex; gap: 8px; align-items: baseline; border: 1px solid var(--line); border-radius: 6px; padding: 4px 9px; min-width: 0; max-width: 100%; }
 .slot .time { font-variant-numeric: tabular-nums; font-weight: 650; font-size: 12.5px; }
 .slot .id { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
@@ -279,11 +294,12 @@ input.search { background: var(--paper); border: 1px solid var(--line-strong); b
 .slot.past { border-color: transparent; background: var(--wash); }
 .slot.busy { border-color: var(--line-strong); }
 .slot.plan { border-color: var(--ink); background: var(--signal-soft); }
+.slot.posted { border-color: var(--ink); }
 .slot.off { border-style: dotted; }
 .slot.bad { border-color: var(--bad); color: var(--bad); }
 .planlist { list-style: none; margin: 8px 0 0; padding: 0; }
 .planlist:empty { display: none; }
-.planlist li { display: grid; grid-template-columns: 136px minmax(0, 1fr); gap: 2px 12px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.planlist li { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 2px 12px; padding: 7px 0; border-bottom: 1px solid var(--line); }
 .planlist .when { font-variant-numeric: tabular-nums; font-weight: 650; }
 .planlist .id { color: var(--muted); font-size: 12.5px; grid-column: 2; overflow-wrap: anywhere; }
 .planlist .title { grid-column: 2; overflow-wrap: anywhere; }

@@ -13,6 +13,8 @@ export interface PublishTextRules {
   forbidden?: string[];
   /** at most this many hashtags in the text */
   max_hashtags?: number;
+  /** at most this many emoji in the text (1 with emoji_at_end: one emoji, at the end) */
+  max_emoji?: number;
 }
 
 /** library/publishing/rules.json, written by the operator */
@@ -50,6 +52,19 @@ export interface ScheduledPost {
   source: string;
   /** sha256 of the published file, when known */
   sha256?: string;
+}
+
+/** A post the operator has put on the platform by a plan and marked so (posted.json beside the schedule): it holds its
+ *  time until the next export of the schedule shows it. */
+export interface PostedMark {
+  id: string;
+  title: string;
+  /** ISO UTC */
+  at: string;
+  sha256?: string;
+  /** the plan file it came from */
+  plan?: string;
+  marked_at: string;
 }
 
 /** a new video for the plan; ready is the verdict on its release (a release of a build with passed gates) */
