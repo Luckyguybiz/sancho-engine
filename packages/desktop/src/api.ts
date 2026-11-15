@@ -1,6 +1,7 @@
-// What the main window talks to, without a port: the shell serves the interface and the API over its own scheme
-// sancho://app/ (Fetch API in, Fetch API out). /api/desktop/* is the shell's own part (self-test, profile, working
-// folder, library, import, keys); every other /api/* goes to @sancho/server's handle(req) once that package exists
+// What the main window talks to, without a port: the shell serves the interface (packages/app/ui) and the API over its
+// own scheme sancho://app/ (Fetch API in, Fetch API out). /api/desktop/* is the shell's own part (self-test, profile,
+// working folder, library, import, keys, the build job); /api/app/* is the studio (@sancho/app: videos, the viewer,
+// notes, the publish schedule); every other /api/* goes to @sancho/server's handle(req) once that package exists
 // (contract agreed with sancho-engine-app 14 Nov: handle(req: Request): Promise<Response>, the same handle sits behind
 // node:http on 127.0.0.1 in development). Keys go in once and never come back to the page.
 
@@ -10,18 +11,23 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   KNOWN_SECRETS, appRoot, isPackaged, logsDir, machineProfile, profileLine, suggestedWorkspace, updateSettings, loadSettings, type SecretStore,
 } from '@sancho/platform';
+import { studioApi, type StudioContext } from '@sancho/app';
+import { libraryDir } from '@sancho/assets/library-dir';
 import { reportText, writeReport, type Report } from './report.ts';
 import { buildData, buildSupport, currentJob, listPlans, startBuild } from './build-job.ts';
 import { findEpisodes, importEpisodes, initWorkspace, installLibrary, workspaceState } from './workspace.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-export const UI_DIR = path.resolve(HERE, '..', 'ui');
+/** the interface of the whole program lives in the app package */
+export const UI_DIR = path.resolve(HERE, '..', '..', 'app', 'ui');
+/** the caption typeface of the videos (media's file) is the title typeface of the window */
+const CAPTION_FONT = path.resolve(HERE, '..', '..', 'media', 'fonts', 'Montserrat-Black.ttf');
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.ttf': 'font/ttf',
 };
-const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
 
 /** What the API needs from the shell: dialogs, opening folders, the key store, the self-test options. */
 export interface ShellBridge {
@@ -46,15 +52,50 @@ export function productionGuess(): string | null {
   return null;
 }
 
+/** The reference video of the acceptance: the asset library's (the only one an installed program has), else the
+ *  project's by the tree's config (pipeline's referenceVideo keeps the same order). */
+export function referenceFile(): string | null {
+  const lib = path.join(libraryDir(), 'refs', 'reference.mp4');
+  if (fs.existsSync(lib)) return lib;
+  if (isPackaged()) return null;
+  for (const f of ['config.local.json', 'config.json', 'config.example.json']) {
+    const cfg = path.join(appRoot(), f);
+    if (!fs.existsSync(cfg)) continue;
+    const c = JSON.parse(fs.readFileSync(cfg, 'utf8')) as { projectRoot?: string; referenceVideo?: string };
+    if (!c.referenceVideo) return null;
+    const p = path.isAbsolute(c.referenceVideo) ? c.referenceVideo : path.join(c.projectRoot ?? '', c.referenceVideo);
+    return fs.existsSync(p) ? p : null;
+  }
+  return null;
+}
+
+/** The working folder of this run: the one of the command line (SANCHO_WORKSPACE, as pipeline reads it), else the
+ *  one chosen at first start. */
+export function currentWorkspace(): string | null {
+  return process.env.SANCHO_WORKSPACE ? path.resolve(process.env.SANCHO_WORKSPACE) : loadSettings().workspace ?? null;
+}
+
+/** What the studio needs from the shell: the working folder, the dialogs, where the publish files are. */
+function studioContext(bridge: ShellBridge): StudioContext {
+  return {
+    workspace: currentWorkspace,
+    now: () => Date.now(),
+    reference: referenceFile,
+    publishingDir: () => (process.env.SANCHO_PUBLISHING ? path.resolve(process.env.SANCHO_PUBLISHING) : loadSettings().publishing ?? null),
+    setPublishingDir: (dir) => { updateSettings((x) => ({ ...x, publishing: dir })); },
+    pickFolder: (o) => bridge.pickFolder(o),
+    openPath: (p) => bridge.openPath(p),
+  };
+}
+
 let running: Promise<Report> | null = null;
 
 /** Run the self-test once at a time and keep the report in the logs and settings. */
 export async function selftestNow(bridge: ShellBridge, extra: { golden?: boolean } = {}): Promise<Report> {
   if (running) return running;
   running = (async () => {
-    const s = loadSettings();
     const { runSelftest } = await import('./selftest.ts'); // Electron only: the API itself loads in plain Node
-    const r = await runSelftest({ workspace: s.workspace ?? null, secrets: bridge.secrets(), golden: extra.golden });
+    const r = await runSelftest({ workspace: currentWorkspace(), secrets: bridge.secrets(), golden: extra.golden });
     const files = writeReport(r);
     updateSettings((x) => ({ ...x, selftest: { at: r.at, ok: r.ok, build: `${r.build.version} ${r.build.commit ?? ''}`.trim(), report: files.json } }));
     return r;
@@ -88,8 +129,9 @@ async function desktopApi(req: Request, route: string, bridge: ShellBridge): Pro
   const m = req.method;
   if (route === 'status' && m === 'GET') {
     const s = loadSettings();
+    const w = currentWorkspace();
     return json(200, {
-      workspace: s.workspace ? workspaceState(s.workspace) : null, suggested: suggestedWorkspace(), production: productionGuess(),
+      workspace: w ? workspaceState(w) : null, suggested: suggestedWorkspace(), production: productionGuess(),
       selftest: s.selftest ?? null, packaged: isPackaged(),
     });
   }
@@ -99,8 +141,7 @@ async function desktopApi(req: Request, route: string, bridge: ShellBridge): Pro
     return json(200, { ...r, text: reportText(r) });
   }
   if (route === 'profile' && m === 'GET') {
-    const s = loadSettings();
-    const p = machineProfile({ dir: s.workspace });
+    const p = machineProfile({ dir: currentWorkspace() ?? undefined });
     return json(200, { ...p, line: profileLine(p) });
   }
   if (route === 'workspace' && m === 'POST') {
@@ -111,7 +152,7 @@ async function desktopApi(req: Request, route: string, bridge: ShellBridge): Pro
     updateSettings((x) => ({ ...x, workspace: state.dir }));
     return json(200, state);
   }
-  const ws = loadSettings().workspace;
+  const ws = currentWorkspace();
   if (route === 'library' && m === 'POST') {
     if (!ws) return fail(409, 'сначала выбери рабочую папку');
     const b = await body<{ file?: string }>(req);
@@ -182,10 +223,12 @@ export function appHandler(bridge: ShellBridge): (req: Request) => Promise<Respo
     if (u.host !== 'app') return new Response('нет', { status: 404 });
     try {
       if (u.pathname.startsWith('/api/desktop/')) return await desktopApi(req, u.pathname.slice('/api/desktop/'.length), bridge);
+      if (u.pathname.startsWith('/api/app/')) return await studioApi(req, u.pathname.slice('/api/app/'.length), studioContext(bridge));
       if (u.pathname.startsWith('/api/')) {
         const h = await serverHandle();
         return h ? await h(req) : fail(404, 'API приложения ещё не подключён (packages/server)');
       }
+      if (u.pathname === '/font/caption.ttf') return fs.existsSync(CAPTION_FONT) ? new Response(fs.readFileSync(CAPTION_FONT), { headers: { 'content-type': 'font/ttf', 'cache-control': 'max-age=86400' } }) : new Response('нет файла', { status: 404 });
       const rel = decodeURIComponent(u.pathname === '/' ? '/index.html' : u.pathname);
       const file = path.resolve(UI_DIR, '.' + path.posix.normalize(rel));
       if (!file.startsWith(UI_DIR + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return new Response('нет файла', { status: 404 });

@@ -8,6 +8,7 @@
   "main": "src/main.ts",
   "exports": { "./*": "./src/*.ts" },
   "dependencies": {
+    "@sancho/app": "0.1.0",
     "@sancho/assets": "0.1.0",
     "@sancho/platform": "0.1.0",
     "@sancho/render": "0.1.0",

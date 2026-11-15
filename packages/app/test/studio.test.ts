@@ -1,0 +1,255 @@
+// The studio's data in plain Node on a working folder made here: the list of videos with their steps and the next
+// step, one version for the viewer (the gate report by the file's sha256, times of the file against the episode's
+// clock, shots with their words, findings and notes), notes that outlive versions, a video by byte ranges and nothing
+// of the disk outside the episodes, the publish schedule of a chosen folder.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { studioApi, type StudioContext } from '../src/api.ts';
+import { fileResponse, insideFile } from '../src/files.ts';
+import { buildDirOf, listVideos } from '../src/videos.ts';
+import { watchState, type EpisodeShots } from '../src/watch.ts';
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-app-test-'));
+const put = (f: string, data: string | Buffer | object) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, typeof data === 'string' || Buffer.isBuffer(data) ? data : JSON.stringify(data)); return f; };
+const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+const EP = 'scripts-2026-11-13/granny-loud';
+
+/** a working folder with one script episode: the director's plan built twice as drafts of shots 13-27 (60 fps, frames
+ *  1128..2475 of the episode), the newer one with its gate report; a plan episode never built */
+function workspace(): { ws: string; v1: Buffer; v2: Buffer } {
+  const ws = tmp();
+  const ep = path.join(ws, 'episodes', EP);
+  put(path.join(ep, 'script.json'), { title: 'The Louder You Are, the Bigger You Get' });
+  put(path.join(ep, 'engine', 'plan-auto.json'), { shots: new Array(81).fill({}) });
+  put(path.join(ep, 'engine', 'plan-director.json'), { shots: new Array(94).fill({}) });
+  put(path.join(ep, 'engine', 'voice-ep', 'paced', 'voice-map-paced.json'), {});
+  const b = path.join(ep, 'engine', 'build-director');
+  const v1 = Buffer.from('draft one'), v2 = Buffer.from('draft two');
+  put(path.join(b, 'drafts', 'granny-loud-director-shots-13-27-v1.mp4'), v1);
+  put(path.join(b, 'drafts', 'granny-loud-director-shots-13-27-v2.mp4'), v2);
+  fs.utimesSync(path.join(b, 'drafts', 'granny-loud-director-shots-13-27-v1.mp4'), new Date('2026-11-15T01:00:00Z'), new Date('2026-11-15T01:00:00Z'));
+  fs.utimesSync(path.join(b, 'drafts', 'granny-loud-director-shots-13-27-v2.mp4'), new Date('2026-11-15T01:16:00Z'), new Date('2026-11-15T01:16:00Z'));
+  put(path.join(b, `gates-${sha(v2).slice(0, 12)}.json`), {
+    final: 'final-x.mp4', sha256: sha(v2), range: { from: 1128, to: 2475, total: 7004, fps: 60, shots: [13, 27] }, pass: false, counts: { '5.1': 2, '4.6': 1 }, wer: 0.0175, loudness: { lufs: -15.1, tp: -1.5 },
+    findings: [
+      { gate: 'frame', requirement: '5.1', severity: 'error', shot: 14, plan: '14', t: 19.855, text: 'голова Kid вне зоны (слева)' },
+      { gate: 'frame', requirement: '5.1', severity: 'error', shot: 13, plan: '13', t: 19.015, text: 'голова Cop вне зоны (справа)' },
+      { gate: 'world', requirement: '4.6', severity: 'error', shot: 14, plan: '14', t: 21.315, text: 'герой за предметом сцены' },
+      { gate: 'accept', requirement: '1.2', severity: 'warning', text: 'нет референса для приёмки' },
+    ],
+    path: { perShot: [{ shot: 13, label: '13', t0: 18.8 }, { shot: 14, label: '14', t0: 19.82 }, { shot: 15, label: '15', t0: 21.36 }] },
+    accept: { checks: [{ key: 'cuts_per_min', name: 'склеек в минуту', ref: 63.8, ours: 76.6, rule: 'в пределах 20%', pass: false }] },
+  });
+  put(path.join(b, 'build-log-shots-13-27.json'), { id: `${EP}:director`, at: '2026-11-14T22:16:02.850Z', range: { from: 1128, to: 2475, total: 7004, fps: 60, shots: [13, 27] }, release: null, draft: 'episodes/x/drafts/granny-loud-director-shots-13-27-v2.mp4', reason: 'черновик', gates: `episodes/x/gates-${sha(v2).slice(0, 12)}.json`, log: [{ stage: 'solve' }, { stage: 'gates' }] });
+  put(path.join(ws, 'episodes', 'price-009', 'shots', 'full-70s.json'), { shots: [{}, {}] });
+  put(path.join(ws, 'episodes', 'price-009', 'episode.json'), { title: 'The Price' });
+  put(path.join(ws, 'episodes', '_rejected', 'old', 'script.json'), {});
+  return { ws, v1, v2 };
+}
+
+const SHOTS: EpisodeShots = {
+  title: 'The Louder You Are',
+  shots: [
+    { label: '12', n: 12, t0: 17.9, t1: 18.8, hero: 'Cop', note: null, key: null },
+    { label: '13', n: 13, t0: 18.8, t1: 19.82, hero: 'Cop', note: 'коп орёт', key: 'louder' },
+    { label: '14', n: 14, t0: 19.82, t1: 21.36, hero: 'Kid', note: null, key: 'you' },
+    { label: '15', n: 15, t0: 21.36, t1: 41.25, hero: 'Granny', note: null, key: null },
+    { label: '28', n: 28, t0: 41.25, t1: 43, hero: 'Granny', note: null, key: null },
+  ],
+  words: [{ i: 60, word: 'quiet', start: 18.5, end: 18.7 }, { i: 61, word: 'The', start: 18.8, end: 18.95 }, { i: 62, word: 'louder', start: 19.0, end: 19.4 }, { i: 63, word: 'you', start: 19.9, end: 20.1 }, { i: 99, word: 'later', start: 41.3, end: 41.5 }],
+};
+const shots = async () => SHOTS;
+
+test('«Ролики»: every episode with its plans, five steps in words, the next step; rejected folders stay out', () => {
+  const { ws } = workspace();
+  try {
+    const rows = listVideos(ws);
+    assert.deepEqual(rows.map((r) => r.episode), ['price-009', EP]);
+    const granny = rows[1];
+    assert.equal(granny.title, 'The Louder You Are, the Bigger You Get');
+    assert.deepEqual(granny.variants.map((v) => v.id), [`${EP}:director`, EP], 'the plan with the newest video first');
+    const d = granny.variants[0];
+    assert.deepEqual(d.steps.map((s) => `${s.key}:${s.state}`), ['script:ok', 'voice:ok', 'plan:ok', 'build:part', 'release:none']);
+    assert.equal(d.steps[4].detail, 'нет: собраны части, выпуск даёт целый ролик');
+    assert.match(d.steps[2].detail, /планов: 94/);
+    assert.match(d.steps[3].detail, /планы 13-27 · ворота не пройдены, находок 3/);
+    assert.equal(d.videos, 2);
+    assert.equal(d.latest?.name, 'granny-loud-director-shots-13-27-v2');
+    assert.deepEqual(d.next, { action: 'watch', text: 'Смотреть и принимать' });
+    assert.deepEqual(granny.variants[1].next, { action: 'build', text: 'Собрать' }, 'the autoplan was never built');
+    const price = rows[0].variants[0];
+    assert.equal(price.id, 'price-009/full-70s');
+    assert.deepEqual(price.steps.map((s) => s.state), ['none', 'none', 'ok', 'none', 'none']);
+    // a build that stopped, and an episode without a voice
+    put(path.join(ws, 'episodes', 'price-009', 'engine', 'full-70s', 'build-log.json'), { at: '2026-11-15T02:00:00Z', release: null, reason: 'picture: нет ассета', log: [{ stage: 'solve' }, { stage: 'picture', error: 'нет ассета Bench' }] });
+    assert.match(listVideos(ws)[0].variants[0].steps[3].detail, /остановилась на шаге «кадры»: нет ассета Bench/);
+    assert.equal(listVideos(ws)[0].variants[0].steps[3].state, 'bad');
+    fs.rmSync(path.join(ws, 'episodes', EP, 'engine', 'voice-ep'), { recursive: true });
+    assert.equal(listVideos(ws)[1].variants[0].next.action, 'voice');
+    // a release: the next step is the publish schedule
+    put(path.join(ws, 'episodes', EP, 'engine', 'voice-ep', 'paced', 'voice-map-paced.json'), {});
+    put(path.join(buildDirOf(ws, `${EP}:director`)!, 'release', 'granny-loud-director-v1.mp4'), 'release');
+    const rel = listVideos(ws)[1].variants[0];
+    assert.equal(rel.steps[4].state, 'ok');
+    assert.equal(rel.next.action, 'publish');
+    assert.equal(buildDirOf(ws, '../../etc'), null);
+    assert.equal(buildDirOf(ws, 'nothing/here'), null);
+  } finally { fs.rmSync(ws, { recursive: true, force: true }); }
+});
+
+test('«Просмотр»: the report of this very file, times of the file, shots with words, findings and notes on them', async () => {
+  const { ws } = workspace();
+  try {
+    const id = `${EP}:director`;
+    const w = await watchState(ws, id, null, { shots });
+    assert.deepEqual(w.versions.map((v) => v.key), ['draft/granny-loud-director-shots-13-27-v2.mp4', 'draft/granny-loud-director-shots-13-27-v1.mp4']);
+    assert.equal(w.current, 'draft/granny-loud-director-shots-13-27-v2.mp4');
+    assert.equal(w.video, `episodes/${EP}/engine/build-director/drafts/granny-loud-director-shots-13-27-v2.mp4`);
+    assert.deepEqual([w.fps, w.frames, w.offset, w.duration], [60, 1347, 18.8, 22.45]);
+    assert.deepEqual(w.range, { from: 1128, to: 2475, total: 7004, shots: [13, 27] });
+    assert.deepEqual(w.report, { pass: false, counts: { '5.1': 2, '4.6': 1 }, wer: 0.0175, loudness: { lufs: -15.1, tp: -1.5 }, file: w.report!.file });
+    // the shots of the file only (12 ends where the file starts, 28 starts where it ends), in the file's seconds
+    assert.deepEqual(w.shots.map((s) => [s.label, s.t0, s.t1, s.errors]), [['13', 0, 1.02, 1], ['14', 1.02, 2.56, 2], ['15', 2.56, 22.45, 0]]);
+    assert.deepEqual(w.shots[0].words, [61, 62]);
+    assert.deepEqual(w.words.map((x) => [x.i, x.t0]), [[61, 0], [62, 0.2], [63, 1.1]]);
+    assert.deepEqual(w.findings.map((f) => [f.t, f.plan, f.requirement]), [[0.215, '13', '5.1'], [1.055, '14', '5.1'], [2.515, '14', '4.6'], [null, null, '1.2']], 'by time, the file\'s seconds');
+    assert.equal(w.accept.length, 1);
+    assert.equal(w.detailed, true);
+    // the older version has no report: its part of the episode comes from its name and the episode's shots
+    const old = await watchState(ws, id, 'draft/granny-loud-director-shots-13-27-v1.mp4', { shots });
+    assert.equal(old.report, null);
+    assert.match(old.reportMissing!, /нет отчёта ворот/);
+    assert.deepEqual([old.offset, old.duration, old.range?.shots], [18.8, 22.45, [13, 27]]);
+    assert.deepEqual(old.findings, []);
+    // the episode cannot be loaded: the shot starts of the report, no words
+    const bare = await watchState(tmpCopy(ws), id, null, { shots: async () => null });
+    assert.equal(bare.detailed, false);
+    assert.deepEqual(bare.shots.map((s) => [s.label, s.t0, s.t1]), [['13', 0, 1.02], ['14', 1.02, 2.56], ['15', 2.56, 22.45]]);
+    assert.deepEqual(bare.words, []);
+    await assert.rejects(watchState(ws, id, 'draft/none.mp4', { shots }), /нет такой версии/);
+    await assert.rejects(watchState(ws, 'no/such', null, { shots }), /нет такого ролика/);
+    // a video never built: versions empty, nothing to play
+    const never = await watchState(ws, EP, null, { shots });
+    assert.deepEqual([never.versions.length, never.current, never.video], [0, null, null]);
+  } finally { fs.rmSync(ws, { recursive: true, force: true }); }
+});
+
+const copies: string[] = [];
+/** a copy of a working folder: watchState caches the shots of an episode by the folder */
+function tmpCopy(ws: string): string { const d = tmp(); fs.cpSync(ws, d, { recursive: true, preserveTimestamps: true }); copies.push(d); return d; }
+test.after(() => { for (const d of copies) fs.rmSync(d, { recursive: true, force: true }); });
+
+function context(ws: string | null, o: Partial<StudioContext> = {}): StudioContext {
+  let pub: string | null = null;
+  return { workspace: () => ws, now: () => Date.parse('2026-11-15T12:00:00Z'), reference: () => null, publishingDir: () => pub, setPublishingDir: (d) => { pub = d; }, pickFolder: async () => null, openPath: async () => {}, shots, ...o };
+}
+const call = (ctx: StudioContext, route: string, init?: RequestInit) => studioApi(new Request(`sancho://app/api/app/${route}`, init), route.split('?')[0], ctx);
+const post = (ctx: StudioContext, route: string, body: unknown) => call(ctx, route, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
+
+test('notes keep the episode\'s clock: made on a draft of some shots, they stand on the same moment of every version', async () => {
+  const { ws } = workspace();
+  try {
+    const id = `${EP}:director`, ctx = context(ws);
+    const version = 'draft/granny-loud-director-shots-13-27-v2.mp4';
+    assert.equal((await post(ctx, 'notes', { id, text: '   ', version, t: 20, frame: 1200, shot: 14 })).status, 400);
+    assert.equal((await post(ctx, 'notes', { id: 'no/such', text: 'x' })).status, 404);
+    const r = await (await post(ctx, 'notes', { id, text: 'мальчик закрыт скамейкой', version, t: 20.0, frame: 1200, shot: 14 })).json() as { notes: { id: string; status: string; t: number; created_at: string }[] };
+    assert.deepEqual(r.notes.map((n) => [n.id, n.status, n.t, n.created_at]), [['n1', 'open', 20, '2026-11-15T12:00:00.000Z']]);
+    await post(ctx, 'notes', { id, text: 'второе', version, t: 19, frame: 1140, shot: 13 });
+    // the note of 20.0 s of the episode falls in shot 14 of this file (1.02..2.56 s of the file)
+    const w = await (await call(ctx, `watch?id=${encodeURIComponent(id)}`)).json() as { shots: { label: string; notes: number }[]; notes: unknown[] };
+    assert.deepEqual(w.shots.map((s) => [s.label, s.notes]), [['13', 1], ['14', 1], ['15', 0]]);
+    // closed in a version: it stays in the list, no longer counted on the strip; the autoplan has its own notes
+    const closed = await (await post(ctx, 'notes/status', { id, note: 'n1', status: 'closed', version })).json() as { notes: { id: string; status: string; closed_version: string | null }[] };
+    assert.deepEqual(closed.notes.map((n) => [n.id, n.status, n.closed_version]), [['n1', 'closed', version], ['n2', 'open', undefined]]);
+    assert.equal((await post(ctx, 'notes/status', { id, note: 'n9', status: 'closed' })).status, 400);
+    assert.equal((await post(ctx, 'notes/status', { id, note: 'n2', status: 'done' })).status, 400);
+    const again = await (await call(ctx, `watch?id=${encodeURIComponent(id)}`)).json() as { shots: { notes: number }[] };
+    assert.deepEqual(again.shots.map((s) => s.notes), [1, 0, 0]);
+    assert.deepEqual(((await (await call(ctx, `watch?id=${encodeURIComponent(EP)}`)).json()) as { notes: unknown[] }).notes, []);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(ws, 'episodes', EP, 'engine', 'notes.json'), 'utf8')).length, 2, 'with the episode');
+  } finally { fs.rmSync(ws, { recursive: true, force: true }); }
+});
+
+test('a video goes to the page by byte ranges; nothing but the videos of the episodes leaves the disk', async () => {
+  const { ws, v2 } = workspace();
+  try {
+    const ctx = context(ws);
+    const rel = `episodes/${EP}/engine/build-director/drafts/granny-loud-director-shots-13-27-v2.mp4`;
+    const all = await call(ctx, `media?f=${encodeURIComponent(rel)}`);
+    assert.deepEqual([all.status, all.headers.get('content-type'), all.headers.get('accept-ranges'), all.headers.get('content-length')], [200, 'video/mp4', 'bytes', String(v2.length)]);
+    assert.equal(Buffer.from(await all.arrayBuffer()).toString(), 'draft two');
+    const part = await call(ctx, `media?f=${encodeURIComponent(rel)}`, { headers: { range: 'bytes=2-4' } });
+    assert.deepEqual([part.status, part.headers.get('content-range'), await part.text()], [206, `bytes 2-4/${v2.length}`, 'aft']);
+    const tail = await call(ctx, `media?f=${encodeURIComponent(rel)}`, { headers: { range: 'bytes=-3' } });
+    assert.deepEqual([tail.status, await tail.text()], [206, 'two']);
+    const open = await call(ctx, `media?f=${encodeURIComponent(rel)}`, { headers: { range: 'bytes=6-' } });
+    assert.deepEqual([open.status, open.headers.get('content-range'), await open.text()], [206, `bytes 6-8/${v2.length}`, 'two']);
+    assert.equal((await call(ctx, `media?f=${encodeURIComponent(rel)}`, { headers: { range: 'bytes=99-' } })).status, 416);
+    assert.equal((await call(ctx, `media?f=${encodeURIComponent(rel)}`, { method: 'HEAD' })).body, null);
+    // not a video, outside the episodes, out of the folder, an absolute path, a link that leads out
+    put(path.join(ws, 'episodes', 'secret.json'), '{}');
+    put(path.join(ws, 'cache', 'x.mp4'), 'x');
+    const outside = put(path.join(tmpCopy(ws), 'out.mp4'), 'outside');
+    fs.symlinkSync(outside, path.join(ws, 'episodes', 'link.mp4'));
+    for (const f of ['episodes/secret.json', 'cache/x.mp4', `episodes/../cache/x.mp4`, `../${path.basename(ws)}/${rel}`, path.join(ws, rel), 'episodes/link.mp4', 'episodes/none.mp4', ''])
+      assert.equal((await call(ctx, `media?f=${encodeURIComponent(f)}`)).status, 404, f);
+    assert.equal(insideFile(ws, 'episodes/link.mp4'), null);
+    assert.equal((await call(ctx, 'media?ref=1')).status, 404, 'no reference in the library');
+    const ref = put(path.join(ws, 'library', 'refs', 'reference.mp4'), 'reference');
+    assert.equal(await (await call(context(ws, { reference: () => ref }), 'media?ref=1')).text(), 'reference');
+    assert.equal(fileResponse(new Request('sancho://app/x', { headers: { range: 'lines=1-2' } }), ref).status, 416);
+    // before a working folder is chosen nothing is served
+    assert.equal((await call(context(null), 'videos')).status, 409);
+    assert.equal((await call(ctx, 'nothing')).status, 404);
+  } finally { fs.rmSync(ws, { recursive: true, force: true }); }
+});
+
+test('«Выкладка»: the schedule of the chosen folder, its findings, the plan of videos.json; a plan of another schedule is stale', async () => {
+  const { ws } = workspace();
+  try {
+    const ctx = context(ws);
+    const none = await (await call(ctx, 'publish')).json() as { problem: string };
+    assert.match(none.problem, /нет rules\.json/);
+    const dir = path.join(ws, 'publishing');
+    put(path.join(dir, 'rules.json'), { version: 1, timezone: 'Europe/Moscow', slots: ['02:00', '17:00', '21:00'], max_per_day: 3, min_gap_minutes: 180, never_same_time: true, lead_minutes: 120, title: { emoji_at_end: true }, description: {} });
+    assert.match(((await (await call(ctx, 'publish')).json()) as { problem: string }).problem, /нет выгрузки расписания/);
+    const live = [{ id: 'argon-012', title: 'Fear 🤯', at: '2026-11-15T18:00:00Z', status: 'scheduled', source: 'lt' }, { id: 'old', title: 'Old 😱', at: '2026-11-14T23:00:00Z', status: 'published', source: 'lt' }];
+    put(path.join(dir, 'schedule-2026-11-14.json'), [{ ...live[0], at: '2026-11-15T18:00:00Z' }, { ...live[0], id: 'twin', title: 'Twin 😱' }]);
+    put(path.join(dir, 'schedule-2026-11-15.json'), live);
+    type S = { problem: string | null; schedule: string; posts: number; findings: { kind: string; severity: string }[]; days: { day: string; slots: { time: string; post: { id: string } | null; planned: boolean; past: boolean }[] }[]; videos: string | null; plan: { plan: { items: { id: string; local: string }[] } } | null; planStale: boolean };
+    const s = await (await call(ctx, 'publish')).json() as S;
+    assert.deepEqual([s.problem, path.basename(s.schedule), s.posts, s.findings.length, s.days.length, s.videos], [null, 'schedule-2026-11-15.json', 2, 0, 14, null], 'the newest export by its date');
+    assert.deepEqual(s.days[0].slots.map((c) => [c.time, c.post?.id ?? null, c.past]), [['02:00', 'old', true], ['17:00', null, false], ['21:00', 'argon-012', false]], '15 Nov on the channel\'s clock');
+    assert.equal((await post(ctx, 'publish/plan', {})).status, 409, 'no videos.json');
+    const release = put(path.join(buildDirOf(ws, `${EP}:director`)!, 'release', 'granny-loud-director-v1.mp4'), 'release');
+    put(release.replace(/\.mp4$/, '.gates.json'), { sha256: sha(Buffer.from('release')), pass: true, range: { shots: null }, counts: {} });
+    put(path.join(dir, 'videos.json'), [{ id: 'granny-loud', title: 'Granny Is Louder 😱', release }, { id: 'draft', title: 'A Draft 😨', release: path.join(buildDirOf(ws, `${EP}:director`)!, 'drafts', 'granny-loud-director-shots-13-27-v2.mp4') }]);
+    const made = await (await post(ctx, 'publish/plan', {})).json() as { file: string; refused: string | null; skipped: { id: string }[] };
+    assert.deepEqual([path.basename(made.file), made.refused, made.skipped.map((x) => x.id)], ['plan-2026-11-15-15-00.json', null, ['draft']]);
+    const withPlan = await (await call(ctx, 'publish')).json() as S;
+    assert.deepEqual(withPlan.plan?.plan.items.map((i) => [i.id, i.local]), [['granny-loud', '2026-11-15 17:00']]);
+    assert.equal(withPlan.planStale, false);
+    assert.deepEqual(withPlan.days[0].slots[1], { time: '17:00', post: { id: 'granny-loud', title: 'Granny Is Louder 😱', status: 'plan' }, planned: true, past: false, bad: false });
+    // the schedule moved on after the plan: the plan is shown as stale and leaves the calendar
+    put(path.join(dir, 'schedule-2026-11-16.json'), [...live, { id: 'by-hand', title: 'By hand 😱', at: '2026-11-16T14:00:00Z', status: 'scheduled', source: 'lt' }]);
+    const stale = await (await call(ctx, 'publish')).json() as S;
+    assert.equal(stale.planStale, true);
+    assert.equal(stale.days[0].slots[1].post, null);
+    // a schedule with two at one time: an error, and no plan
+    put(path.join(dir, 'schedule-2026-11-17.json'), [live[0], { ...live[0], id: 'twin', title: 'Twin 😱' }]);
+    const bad = await (await call(ctx, 'publish')).json() as S;
+    assert.deepEqual(bad.findings.map((f) => `${f.kind}:${f.severity}`), ['same_time:error']);
+    assert.match(((await (await post(ctx, 'publish/plan', {})).json()) as { refused: string }).refused, /1 ошибка/);
+    // another folder is picked: it is remembered
+    const other = path.join(ws, 'elsewhere');
+    put(path.join(other, 'rules.json'), fs.readFileSync(path.join(dir, 'rules.json'), 'utf8'));
+    const picked = context(ws, { pickFolder: async () => other });
+    assert.equal(((await (await post(picked, 'publish/folder', {})).json()) as S & { dir: string }).dir, other);
+    assert.equal(((await (await call(picked, 'publish')).json()) as { dir: string }).dir, other);
+  } finally { fs.rmSync(ws, { recursive: true, force: true }); }
+});

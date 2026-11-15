@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sancho Engine</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="nav">
+    <div class="brand"><span class="mark" aria-hidden="true"></span><span>Sancho Engine</span></div>
+    <nav aria-label="Разделы">
+      <button data-view="videos">Ролики</button>
+      <button data-view="build">Сборка</button>
+      <button data-view="watch">Просмотр</button>
+      <button data-view="publish">Выкладка</button>
+      <span class="gap" aria-hidden="true"></span>
+      <button data-view="system">Система</button>
+    </nav>
+    <div class="ver" id="ver"></div>
+  </aside>
+
+  <main>
+    <div class="tabs subnav" id="system-tabs" hidden>
+      <button data-view="selftest">Самотест</button>
+      <button data-view="resources">Ресурсы</button>
+      <button data-view="workspace">Рабочая папка</button>
+      <button data-view="keys">Ключи</button>
+    </div>
+
+    <section id="first" class="view narrow" hidden>
+      <h1>Рабочая папка</h1>
+      <p class="lead">Здесь будут эпизоды, библиотека ассетов и кэш. Нужно не меньше 8 ГБ свободного места; на Windows удобнее большой диск.</p>
+      <div class="row"><span class="label">Папка</span><code id="suggested"></code></div>
+      <div class="actions">
+        <button class="primary" id="use-suggested">Создать здесь</button>
+        <button id="pick-folder">Выбрать другую папку</button>
+      </div>
+      <p class="err" id="first-err" hidden></p>
+    </section>
+
+    <section id="videos" class="view" hidden>
+      <header class="head">
+        <div><h1>Ролики</h1><p class="sub" id="videos-sub"></p></div>
+        <div class="actions"><button id="videos-import">Импортировать эпизоды</button><button id="videos-refresh">Обновить</button></div>
+      </header>
+      <p class="err" id="videos-err" hidden></p>
+      <div class="videos" id="videos-list"></div>
+      <div class="empty" id="videos-empty" hidden>
+        <p>В рабочей папке пока нет эпизодов.</p>
+        <p class="hint">Эпизод это папка со сценарием или планом. Перенеси эпизоды из папки production: документы и звук скопируются, рендеры соберутся заново.</p>
+        <div class="actions"><button class="primary" id="videos-import-first">Импортировать эпизоды</button></div>
+      </div>
+    </section>
+
+    <section id="build" class="view narrow" hidden>
+      <header class="head"><div><h1>Сборка</h1><p class="sub" id="build-support"></p></div></header>
+      <div class="row"><span class="label">Ролик</span><select id="build-plan" aria-label="Ролик"></select></div>
+      <div class="row"><span class="label">Планы</span><input id="build-from" class="num" type="number" min="1" placeholder="с" aria-label="С плана"><input id="build-to" class="num" type="number" min="1" placeholder="по" aria-label="По план"><span class="hint m0">пусто значит весь ролик; часть планов собирается черновиком</span></div>
+      <div class="actions"><button class="primary" id="build-run">Собрать выпуск</button><button id="build-draft">Собрать черновик</button></div>
+      <p class="hint">Шаги: решение планов, путь камеры, кадры, финиш, распознавание речи, ворота. Одна сборка за раз. Выпуск получается только из целого ролика с пройденными воротами, иначе остаётся черновик.</p>
+      <p class="err" id="build-data" hidden></p>
+      <p class="err" id="build-err" hidden></p>
+      <div class="verdict mt16" id="build-verdict" hidden></div>
+      <ol class="checks" id="build-stages"></ol>
+      <div class="actions mt14" id="build-open" hidden><button class="primary" id="build-watch">Смотреть</button><button id="build-open-file">Открыть файл</button><button id="build-open-dir">Папка сборки</button></div>
+    </section>
+
+    <section id="watch" class="view" hidden>
+      <div class="watch-top">
+        <button class="quiet back" id="watch-back">‹ Ролики</button>
+        <h1 id="watch-title">Просмотр</h1>
+        <select id="watch-version" aria-label="Версия" hidden></select>
+      </div>
+      <p class="sub" id="watch-id"></p>
+      <p class="err" id="watch-err" hidden></p>
+      <div class="empty" id="watch-empty" hidden>
+        <p id="watch-empty-text"></p>
+        <div class="actions mt12"><button class="primary" id="watch-to-videos">К роликам</button><button id="watch-to-build" hidden>Собрать черновик</button></div>
+      </div>
+      <div id="watch-body" class="mt12" hidden>
+        <div class="verdict" id="watch-verdict"></div>
+        <div class="stage">
+          <div class="main">
+            <div class="players">
+              <div class="player"><video id="v-ours" playsinline preload="auto"></video><span class="tag" id="v-ours-tag"></span></div>
+              <div class="player" id="ref-box" hidden><video id="v-ref" playsinline preload="metadata" muted></video><span class="tag">образец · без звука</span></div>
+            </div>
+            <div class="strip-wrap mt10"><div class="strip" id="strip"></div></div>
+            <div class="transport mt10">
+              <button id="t-prev-shot" title="К началу плана (Shift и стрелка влево)">‹‹ план</button>
+              <button id="t-prev" title="Кадр назад (стрелка влево)">‹ кадр</button>
+              <button class="primary" id="t-play" title="Пробел">Пуск</button>
+              <button id="t-next" title="Кадр вперёд (стрелка вправо)">кадр ›</button>
+              <button id="t-next-shot" title="К следующему плану (Shift и стрелка вправо)">план ››</button>
+              <span class="time" id="t-time"></span>
+              <span class="spacer"></span>
+              <select id="t-speed" aria-label="Скорость"><option value="0.25">0,25×</option><option value="0.5">0,5×</option><option value="1" selected>1×</option></select>
+              <button id="t-ref" hidden>Образец рядом</button>
+            </div>
+            <div class="now mt10"><div class="who" id="now-who"></div><div class="line" id="now-line"></div></div>
+            <p class="hint" id="strip-hint"></p>
+          </div>
+          <div class="side">
+            <div class="tabs">
+              <button data-tab="findings" class="on">Находки<span class="count" id="c-findings"></span></button>
+              <button data-tab="notes">Замечания<span class="count" id="c-notes"></span></button>
+              <button data-tab="accept">Против образца<span class="count" id="c-accept"></span></button>
+            </div>
+            <div id="tab-findings">
+              <div class="filter"><label><input type="checkbox" id="f-shot"> только текущий план</label><label><input type="checkbox" id="f-errors" checked> только ошибки</label></div>
+              <ul class="list" id="findings"></ul>
+              <p class="empty" id="findings-empty" hidden></p>
+            </div>
+            <div id="tab-notes" hidden>
+              <form class="note-form" id="note-form">
+                <textarea id="note-text" placeholder="Что не так в этом кадре" aria-label="Замечание"></textarea>
+                <div class="actions"><button class="primary" id="note-add">Записать к кадру</button><span class="sub" id="note-where"></span></div>
+                <p class="err" id="note-err" hidden></p>
+              </form>
+              <ul class="list" id="notes"></ul>
+              <p class="empty" id="notes-empty" hidden>Замечаний к этому ролику пока нет. Останови на нужном кадре и запиши, что не так.</p>
+            </div>
+            <div id="tab-accept" hidden>
+              <table class="table" id="accept"><thead><tr><th>Мера</th><th>У нас</th><th>Образец</th><th>Правило</th></tr></thead><tbody></tbody></table>
+              <p class="empty" id="accept-empty" hidden></p>
+              <p class="hint" id="accept-sound"></p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="publish" class="view" hidden>
+      <header class="head">
+        <div><h1>Выкладка</h1><p class="sub" id="pub-sub"></p></div>
+        <div class="actions"><button id="pub-open">Открыть папку</button><button id="pub-folder">Выбрать папку</button><button id="pub-refresh">Обновить</button></div>
+      </header>
+      <div class="verdict" id="pub-verdict" hidden></div>
+      <p class="err" id="pub-err" hidden></p>
+      <ol class="checks" id="pub-findings"></ol>
+      <div class="block">
+        <div class="actions"><button class="primary" id="pub-plan">Построить план</button><span class="sub" id="pub-plan-why"></span></div>
+        <div id="pub-planbox" hidden>
+          <p class="state mt14" id="pub-plan-head"></p>
+          <ul class="planlist" id="pub-items"></ul>
+          <p class="hint" id="pub-skipped-head" hidden>Не вошли в план:</p>
+          <ul class="planlist" id="pub-skipped"></ul>
+          <p class="hint">Посты на Lucky Team ставит оператор по этому плану. Перед постановкой выгрузи свежее расписание: если оно изменилось, план устареет и его нужно построить заново.</p>
+        </div>
+      </div>
+      <div class="block">
+        <h2>Две недели канала</h2>
+        <div class="days" id="pub-days"></div>
+      </div>
+    </section>
+
+    <section id="selftest" class="view" hidden>
+      <header class="head">
+        <div><h1>Самотест</h1><p class="sub" id="st-sub">Проверка программы на этой машине: версии, WebGPU, эталонный кадр, кодирование, распознавание речи, ресурсы.</p></div>
+        <div class="actions"><button id="st-open">Открыть отчёт</button><button class="primary" id="st-run">Проверить</button></div>
+      </header>
+      <div class="verdict" id="st-verdict" hidden></div>
+      <ol class="checks" id="st-checks"></ol>
+      <p class="empty" id="st-empty">Самотест ещё не запускался.</p>
+    </section>
+
+    <section id="resources" class="view" hidden>
+      <header class="head"><div><h1>Ресурсы</h1><p class="sub">Профиль машины. По нему программа решает, сколько окон рендера и роликов идёт сразу.</p></div>
+        <div class="actions"><button id="res-refresh">Обновить</button></div></header>
+      <div class="grid" id="res-grid"></div>
+    </section>
+
+    <section id="workspace" class="view narrow" hidden>
+      <header class="head"><div><h1>Рабочая папка</h1><p class="sub" id="ws-path"></p></div>
+        <div class="actions"><button id="ws-open">Открыть в системе</button><button id="ws-change">Сменить папку</button></div></header>
+      <div class="block">
+        <h2>Библиотека ассетов</h2>
+        <p id="lib-state" class="state"></p>
+        <div class="actions"><button class="primary" id="lib-install">Поставить из архива sancho-assets-…zip</button></div>
+        <p class="err" id="lib-err" hidden></p>
+      </div>
+      <div class="block">
+        <h2>Эпизоды</h2>
+        <p id="ep-state" class="state"></p>
+        <p class="hint">Импорт копирует документы и звук эпизодов (сценарий, планы, слова, озвучку, вид эпизода). Рендеры, захваты и сборки не копируются: они собираются заново. Папка источника только читается.</p>
+        <div class="actions"><button class="primary" id="ep-import">Импортировать из папки production</button></div>
+        <p class="state mt10" id="ep-result" hidden></p>
+        <p class="err" id="ep-err" hidden></p>
+      </div>
+    </section>
+
+    <section id="keys" class="view narrow" hidden>
+      <header class="head"><div><h1>Ключи</h1><p class="sub" id="keys-where"></p></div></header>
+      <p class="hint">Ключ хранится в защищённом хранилище системы и в окно больше не возвращается. Здесь видно только, задан ли он.</p>
+      <div id="keys-list"></div>
+    </section>
+  </main>
+</div>
+<script src="app.js"></script>
+<script src="studio.js"></script>
+<script src="publish.js"></script>
+<script src="start.js"></script>
+</body>
+</html>

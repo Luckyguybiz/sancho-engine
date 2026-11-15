@@ -1,0 +1,9 @@
+{
+  "name": "@sancho/app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The studio in the shell's window: the screens (ui/) and what they show (videos, the viewer with findings and notes, the publish schedule)",
+  "exports": { ".": "./src/api.ts", "./*": "./src/*.ts" },
+  "dependencies": { "@sancho/schema": "0.1.0", "@sancho/core": "0.1.0", "@sancho/pipeline": "0.1.0", "@sancho/publish": "0.1.0" }
+}

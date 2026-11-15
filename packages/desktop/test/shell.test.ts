@@ -25,7 +25,10 @@ test('shell self-test without a window: hidden-window render, reference frame, d
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-shell-test-'));
   try {
     const ws = path.join(dir, 'ws'), cfg = path.join(dir, 'cfg'), report = path.join(dir, 'report.json');
-    const r = spawnSync(electron!, [APP, '--selftest', '--config-dir', cfg, '--workspace', ws, '--report', report], { encoding: 'utf8', timeout: 280000, env: { ...process.env, ELECTRON_ENABLE_LOGGING: '' } });
+    const r = spawnSync(electron!, [APP, '--selftest', '--config-dir', cfg, '--workspace', ws, '--report', report], { encoding: 'utf8', timeout: 280000, killSignal: 'SIGKILL', env: { ...process.env, ELECTRON_ENABLE_LOGGING: '' } });
+    // SIGKILL, not the default SIGTERM: a shell that hangs under a loaded machine ignored SIGTERM and held node --test and
+    // the landing for 17 minutes (15 Nov, load average 200); killed, the test fails with what it printed
+    assert.notEqual(r.signal, 'SIGKILL', `самотест оболочки не уложился в 280 с (машина перегружена?):\n${String(r.stdout).slice(-1500)}`);
     const out = `${r.stdout}\n${(r.stderr ?? '').split('\n').filter((l) => !/ExperimentalWarning|trace-warnings/.test(l)).join('\n')}`;
     assert.ok(fs.existsSync(report), `отчёта нет, код ${r.status}:\n${out.slice(-2000)}`);
     const rep = JSON.parse(fs.readFileSync(report, 'utf8')) as { ok: boolean; checks: Check[]; build: { host: string; electron: string } };

@@ -4,6 +4,7 @@
 // and exits with 0 (passed) or 1.
 //
 //   Sancho Engine [--selftest] [--workspace DIR] [--config-dir DIR] [--no-golden] [--write-reference] [--show-pages]
+//   Sancho Engine --screenshot FILE [--route SECTION] [--size WxH] [--screenshot-wait MS] [--script JS]   (a picture of the window, for the proofs)
 //   Sancho Engine --render-spec FILE   (states of a spec rendered in hidden windows, for tools/compare-hosts.ts)
 //   Sancho Engine --build ID [--shots A-B] [--draft] [--workspace DIR] [--report FILE]   (the build button without a window)
 
@@ -35,6 +36,8 @@ const headless = selftestMode || !!renderMode || !!buildMode;
 if (value('--config-dir')) process.env.SANCHO_CONFIG_DIR = path.resolve(value('--config-dir')!);
 // pipeline finds the working folder through platform's workspaceDir(): the one of the command line, not the settings'
 if (value('--workspace')) process.env.SANCHO_WORKSPACE = path.resolve(value('--workspace')!);
+// the folder of the operator's publish files for this run (the «Выкладка» screen), instead of the remembered one
+if (value('--publishing')) process.env.SANCHO_PUBLISHING = path.resolve(value('--publishing')!);
 
 app.setName('Sancho Engine');
 // Chromium's own profile (caches, GPU shader cache) lives with our settings; a self-test run gets a throwaway one so it
@@ -106,9 +109,15 @@ function logError(where: string, e: unknown): void {
 process.on('uncaughtException', (e) => logError('uncaughtException', e));
 process.on('unhandledRejection', (e) => logError('unhandledRejection', e));
 
+/** --size 1440x900: the window of a screenshot (default 1440x900, a narrow one checks the 390 px layout) */
+function windowSize(): { width: number; height: number } {
+  const m = /^(\d{3,4})x(\d{3,4})$/.exec(value('--size') ?? '');
+  return m ? { width: Number(m[1]), height: Number(m[2]) } : { width: 1440, height: 900 };
+}
+
 function createMainWindow(): BrowserWindow {
   const win = new BrowserWindow({
-    width: 1280, height: 860, minWidth: 900, minHeight: 600, show: false, title: 'Sancho Engine', backgroundColor: '#14161a',
+    ...windowSize(), minWidth: 380, minHeight: 560, show: false, title: 'Sancho Engine', backgroundColor: '#ffffff',
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
   });
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -118,7 +127,9 @@ function createMainWindow(): BrowserWindow {
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('sancho://app/')) e.preventDefault(); });
   win.once('ready-to-show', () => win.show());
   win.on('closed', () => { mainWindow = null; });
-  void win.loadURL('sancho://app/index.html');
+  // --route videos, --route "watch?id=<video>": the section the window opens on (the address after #)
+  const route = value('--route');
+  void win.loadURL(`sancho://app/index.html${route ? `#${route.replace(/^#/, '')}` : ''}`);
   return win;
 }
 
@@ -187,6 +198,8 @@ if (!headless && !app.requestSingleInstanceLock()) {
       const wait = Number(value('--screenshot-wait') ?? 4000);
       win.webContents.on('did-finish-load', () => setTimeout(async () => {
         if (value('--view')) await win.webContents.executeJavaScript(`document.querySelector('[data-view="${value('--view')!.replace(/[^a-z]/g, '')}"]')?.click()`);
+        // --script "…": a step of the check before the picture (seek the viewer to a moment, open a tab)
+        if (value('--script')) await win.webContents.executeJavaScript(value('--script')!).catch((e: unknown) => logError('screenshot-script', e));
         setTimeout(async () => {
           const img = await win.webContents.capturePage();
           writeFileAtomic(path.resolve(shot), img.toPNG());

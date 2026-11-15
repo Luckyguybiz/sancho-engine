@@ -12,6 +12,8 @@ export interface Settings {
   workspace?: string;
   /** when the self-test last passed, and on which build */
   selftest?: { at: string; ok: boolean; build: string; report: string };
+  /** the folder of the operator's publish files (rules.json, schedule exports); default <workspace>/publishing */
+  publishing?: string;
 }
 
 export function settingsFile(): string {
