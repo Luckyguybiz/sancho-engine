@@ -170,25 +170,62 @@ export function pace(x: Float32Array, x16: Float32Array, map: VoiceMap, o: { rul
 
 // ---------------------------------------------------------------- measure and gate 3.2
 
-export interface PauseStats { words: number; spanS: number; wpm: number; silenceShare: number; silenceMaxMs: number; longest: { after: string; t: number; ms: number }[] }
-
-/** measure.py on a word map with its audio: silence share and the longest silences between words */
-export function pauseStats(words: PWord[], x16: Float32Array | null): PauseStats {
-  let w = words.filter((q) => q.end > q.start && /\w/.test(q.word)).map((q) => ({ ...q }));
-  for (let i = 1; i < w.length; i++) if (w[i].start < w[i - 1].end) w[i].start = w[i - 1].end;
-  if (x16) w = refine(w, x16);
-  const span = w[w.length - 1].end - w[0].start;
-  const covered = w.reduce((s, q) => s + (q.end - q.start), 0);
-  const gaps = w.slice(1).map((q, i) => ({ after: w[i].word, t: w[i].end, ms: Math.round(Math.max(0, q.start - w[i].end) * 1000) }));
-  const longest = [...gaps].sort((a, b) => b.ms - a.ms).slice(0, 5);
-  return { words: w.length, spanS: Number(span.toFixed(2)), wpm: Number(((w.length / span) * 60).toFixed(1)), silenceShare: Number((1 - covered / span).toFixed(3)), silenceMaxMs: longest[0]?.ms ?? 0, longest };
+export interface PauseStats {
+  words: number; spanS: number; wpm: number;
+  /** the share of the voice that is silence and the longest silence, ms: by the sound when it is given (see below) */
+  silenceShare: number; silenceMaxMs: number; longest: { after: string; t: number; ms: number }[];
+  /** measure.py's figure: the share of the span outside the loud cores of the words (soft word ends count as gaps) */
+  gapShare: number;
 }
 
 /**
- * Gate 3.2 (C4): long pauses and silence. An error is the incident level (Mom before voice-pace: share 0.42, a 2020 ms
- * pause); a warning is above the references (median 0.23 and 410 ms) by more than the margin the voice allows.
+ * The pauses of a voice with its word map. With the sound: silence is what is heard as silence, 10 ms frames more
+ * than 26 dB under the level of speech, between the first and the last word; its share and its longest stretches,
+ * each named by the word before it. measure.py took the share outside the loud cores of the words instead, and that
+ * figure follows the text, not the pauses: a word that ends in a soft "s" counts as a gap (mom-shrinks and domino-leo
+ * read 42% and 43% against granny-loud's 37% while all three hold 16% of real silence and no pause over 380 ms;
+ * "laters. Zero" read as a 590 ms pause with 60 ms of silence in it). Without the sound: the gaps of the word map.
  */
-export const PAUSE_RULES = { errorMaxMs: 750, errorShare: 0.4, warnMaxMs: 410, warnShare: 0.3 };
+export function pauseStats(words: PWord[], x16: Float32Array | null): PauseStats {
+  let w = words.filter((q) => q.end > q.start && /\w/.test(q.word)).map((q) => ({ ...q }));
+  for (let i = 1; i < w.length; i++) if (w[i].start < w[i - 1].end) w[i].start = w[i - 1].end;
+  const map = w;
+  if (x16) w = refine(w, x16);
+  const span = w[w.length - 1].end - w[0].start;
+  const covered = w.reduce((s, q) => s + (q.end - q.start), 0);
+  const gapShare = Number((1 - covered / span).toFixed(3));
+  const base = { words: w.length, spanS: Number(span.toFixed(2)), wpm: Number(((w.length / span) * 60).toFixed(1)), gapShare };
+  if (!x16) {
+    const gaps = w.slice(1).map((q, i) => ({ after: w[i].word, t: w[i].end, ms: Math.round(Math.max(0, q.start - w[i].end) * 1000) }));
+    const longest = [...gaps].sort((a, b) => b.ms - a.ms).slice(0, 5);
+    return { ...base, silenceShare: gapShare, silenceMaxMs: longest[0]?.ms ?? 0, longest };
+  }
+  const H = 160, n = Math.floor(x16.length / H), e = new Float64Array(n);
+  for (let k = 0; k < n; k++) { let s = 0; for (let q = k * H; q < (k + 1) * H; q++) s += x16[q] * x16[q]; e[k] = 10 * Math.log10(s / H + 1e-12); }
+  const f0 = Math.max(0, Math.floor(map[0].start * 100)), f1 = Math.min(n, Math.ceil(map[map.length - 1].end * 100));
+  const voiced = Array.from(e.subarray(f0, f1)).filter((v) => v > -45);
+  const thr = (voiced.length ? median(voiced) : -24) - 26;
+  // the stretch between the first and the last frame of sound
+  let a = f0, b = f1;
+  while (a < b && e[a] < thr) a++;
+  while (b > a && e[b - 1] < thr) b--;
+  const runs: { t: number; ms: number }[] = [];
+  let silent = 0;
+  for (let k = a; k < b; ) {
+    if (e[k] < thr) { let j = k; while (j < b && e[j] < thr) j++; silent += j - k; runs.push({ t: k / 100, ms: (j - k) * 10 }); k = j; } else k++;
+  }
+  const before = (t: number) => { let name = map[0].word; for (const q of map) { if (q.start <= t + 0.05) name = q.word; else break; } return name; };
+  const longest = runs.sort((x, y) => y.ms - x.ms).slice(0, 5).map((r) => ({ after: before(r.t), t: Number(r.t.toFixed(2)), ms: r.ms }));
+  return { ...base, silenceShare: Number((silent / Math.max(1, b - a)).toFixed(3)), silenceMaxMs: longest[0]?.ms ?? 0, longest };
+}
+
+/**
+ * Gate 3.2 (C4): long pauses and silence, by the sound. An error is the incident level (a pause over 750 ms; Mom before
+ * voice-pace had one of 2020 ms) or a third of the voice in silence; a warning is a pause over the references' 410 ms
+ * or more silence than a take keeps after its pauses are trimmed (takes as generated hold 19% of silence, trimmed ones
+ * 16%: granny-loud at 0.38 and 0.50, mom-shrinks, domino-leo).
+ */
+export const PAUSE_RULES = { errorMaxMs: 750, errorShare: 0.3, warnMaxMs: 410, warnShare: 0.18 };
 export function pauseGates(s: PauseStats, R = PAUSE_RULES): GateFinding[] {
   const out: GateFinding[] = [];
   const add = (severity: 'error' | 'warning', text: string, t?: number) => out.push({ gate: 'voice', requirement: '3.2', severity, text, ...(t !== undefined ? { t } : {}) });
@@ -196,7 +233,7 @@ export function pauseGates(s: PauseStats, R = PAUSE_RULES): GateFinding[] {
     if (g.ms > R.errorMaxMs) add('error', `пауза ${g.ms} мс после «${g.after}»: длинная тишина, у референсов до ${R.warnMaxMs} мс`, g.t);
     else if (g.ms > R.warnMaxMs) add('warning', `пауза ${g.ms} мс после «${g.after}», у референсов до ${R.warnMaxMs} мс`, g.t);
   }
-  if (s.silenceShare > R.errorShare) add('error', `тишина ${Math.round(s.silenceShare * 100)}% голоса, допустимо до ${Math.round(R.errorShare * 100)}% (у референсов 23%)`);
-  else if (s.silenceShare > R.warnShare) add('warning', `тишина ${Math.round(s.silenceShare * 100)}% голоса, у референсов 23%`);
+  if (s.silenceShare > R.errorShare) add('error', `тишина ${Math.round(s.silenceShare * 100)}% голоса, допустимо до ${Math.round(R.errorShare * 100)}% (после подрезки пауз бывает 16%)`);
+  else if (s.silenceShare > R.warnShare) add('warning', `тишина ${Math.round(s.silenceShare * 100)}% голоса: паузы как из генерации, после подрезки бывает 16%`);
   return out;
 }

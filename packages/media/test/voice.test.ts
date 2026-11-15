@@ -235,3 +235,22 @@ test('a budget of characters: the request that would pass it is not sent, the bl
   assert.equal(stub.calls.length, 1); // and was never asked for
   assert.equal(spent, a);
 });
+
+test('3.2 by the sound: a word that ends softly is not a pause; a real pause of 0.9 s is an error', () => {
+  // two words with loud cores; the first ends in a soft tail 20 dB under its core (an "s"), then 60 ms of silence
+  const mk = (gap: number) => {
+    const x = new Float32Array(Math.round((1.6 + gap) * 16000));
+    const tone = (a: number, b: number, amp: number) => { for (let i = Math.round(a * 16000); i < Math.round(b * 16000); i++) x[i] = amp * Math.sin((2 * Math.PI * 300 * i) / 16000); };
+    tone(0.1, 0.4, 0.3); tone(0.4, 0.84, 0.03); tone(0.9 + gap, 1.5 + gap, 0.3);
+    return { x, words: [{ word: 'laters.', start: 0.1, end: 0.84 }, { word: 'Zero', start: 0.9 + gap, end: 1.5 + gap }] };
+  };
+  const soft = mk(0), s = pauseStats(soft.words, soft.x);
+  assert.ok(s.silenceMaxMs >= 50 && s.silenceMaxMs <= 70, `silence ${s.silenceMaxMs}`);
+  assert.ok(s.gapShare > 0.3, `the old figure counts the soft tail as a gap: ${s.gapShare}`);
+  assert.ok(s.silenceShare < 0.06);
+  assert.deepEqual(pauseGates(s), []);
+  const long = mk(0.9), l = pauseStats(long.words, long.x);
+  assert.ok(l.silenceMaxMs >= 940 && l.silenceMaxMs <= 980, `pause ${l.silenceMaxMs}`);
+  assert.equal(l.longest[0].after, 'laters.');
+  assert.ok(pauseGates(l).some((f) => f.severity === 'error' && f.requirement === '3.2'));
+});

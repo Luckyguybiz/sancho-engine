@@ -1,5 +1,5 @@
 // The voice of an episode from its approved script, on own code (voice.ts, pace.ts, asr.ts):
-//   node packages/media/tools/voice-episode.ts --episode <episode dir> --out <voice dir> --stage plan|gen|build|check
+//   node packages/media/tools/voice-episode.ts --episode <episode dir> --out <voice dir> --stage plan|gen|build|check|report
 //     [--budget <characters>] [--retake Q,L] [--old <previous voice dir>]
 // plan:  the blocks, the text as it would be sent, gate 3.1, the characters to spend, what the account has left.
 //        Nothing is generated.
@@ -8,7 +8,7 @@
 //        raw/attempt-N and generates them again.
 // build: the voice track and word map from the takes, then the pauses (speed is never changed), gate 3.2.
 // check: the paced track through the recogniser against the words of the map (3.6), the report, and with --old how far
-//        the phrase boundaries moved against the previous take.
+//        the phrase boundaries moved against the previous take. report: the report again from the last check.
 // The key is read from the system key store at the moment of a request and is never printed or written.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -164,12 +164,14 @@ if (stage === 'build') {
   process.exit(0);
 }
 
-if (stage === 'check') {
+if (stage === 'check' || stage === 'report') {
   const map = readJson<VoiceMap>(pacedMap);
   const caps = map.lines.flatMap((l) => l.words.map((w) => ({ ...w, line: l.id }))).map((w, i) => ({ ...w, i }));
   let k = 1;
   while (fs.existsSync(path.join(out, `asr-${k}.json`))) k++;
-  const heard = recognize(tools, pacedWav);
+  // report: the report again from the last recognition (the track has not changed), without the recogniser
+  if (stage === 'report') { k--; if (k < 1) { console.error('нет сверки: сначала --stage check'); process.exit(1); } }
+  const heard = stage === 'report' ? readJson<ReturnType<typeof recognize>>(path.join(out, `asr-${k}.json`)) : recognize(tools, pacedWav);
   writeJson(path.join(out, `asr-${k}.json`), heard);
   const g = captionGates(caps, heard.words);
   const mismatches = g.findings.filter((f) => f.t !== undefined).map((f) => { const w = caps.find((c) => c.start === f.t)!; return { t: f.t, line: w.line, block: blockOfLine(w.line), text: f.text }; });
@@ -184,7 +186,7 @@ if (stage === 'check') {
   console.log(`время слов против распознавателя: дальше 0,3 с ${late.length}`);
   for (const m of late) console.log(`  ${m.t} с, строка ${m.line}, блок ${m.block}: «${m.word}» в карте ${m.map_minus_heard_s > 0 ? 'позже' : 'раньше'} на ${Math.abs(m.map_minus_heard_s)} с`);
   // the report (the pipeline reads voice.settings of it for gate 3.1)
-  const pm = readJson<{ assembled: ReturnType<typeof pauseStats>; paced: ReturnType<typeof pauseStats> }>(path.join(out, 'pace-measure.json'));
+  const pm = readJson<{ assembled: ReturnType<typeof pauseStats>; paced: ReturnType<typeof pauseStats>; gates_3_2: unknown[] }>(path.join(out, 'pace-measure.json'));
   const asm = readJson<VoiceMap>(mapFile), s = spend();
   const report: Record<string, unknown> = {
     source: { locked: lockedFile, sha256: prepared.sha256 },
@@ -195,6 +197,7 @@ if (stage === 'check') {
     duration_s: { assembled: asm.duration, paced: map.duration },
     wpm: { assembled: pm.assembled.wpm, paced: pm.paced.wpm },
     silence_share: { assembled: pm.assembled.silenceShare, paced: pm.paced.silenceShare },
+    gates_3_2: pm.gates_3_2,
     longest_silence_ms: { assembled: pm.assembled.silenceMaxMs, paced: pm.paced.silenceMaxMs },
     files: { paced_voice: 'paced/voice-paced.wav', paced_map: 'paced/voice-map-paced.json', assembled: 'audio/voice/voice-en.wav', raw_takes: 'audio/voice/raw' },
     sha256_paced_voice: crypto.createHash('sha256').update(fs.readFileSync(pacedWav)).digest('hex'),
