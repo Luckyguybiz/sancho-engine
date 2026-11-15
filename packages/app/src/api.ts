@@ -25,6 +25,9 @@ export interface StudioContext {
   setPublishingDir(dir: string): void;
   pickFolder(o: { title: string; defaultPath?: string }): Promise<string | null>;
   openPath(p: string): Promise<void>;
+  /** a service's key from the key store of the machine (the Keychain on a Mac, the protected store on Windows), or
+   *  null when it is not there. For a screen's own requests to its service: the value never goes to the page. */
+  secret?(name: string): Promise<string | null>;
   /** tests give the shots of an episode themselves */
   shots?: ShotsLoader;
 }

@@ -93,6 +93,8 @@ function studioContext(bridge: ShellBridge): StudioContext {
     setPublishingDir: (dir) => { updateSettings((x) => ({ ...x, publishing: dir })); },
     pickFolder: (o) => bridge.pickFolder(o),
     openPath: (p) => bridge.openPath(p),
+    // the keys of the screens' services come from the shell's store on both systems (media's «Голос» on Windows)
+    secret: async (name) => bridge.secrets().store?.get(name) ?? null,
   };
 }
 
