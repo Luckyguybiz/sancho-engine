@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { MotionTrack, summarize, camJumps, detailContrast, saturation, lookOf, MW, MH, analyzeVideo, SceneTrack, summarizeScene, unzoom, acceptChecks, sceneChecks } from '../src/refkit.ts';
+import { MotionTrack, summarize, camJumps, detailContrast, saturation, lookOf, MW, MH, analyzeVideo, SceneTrack, summarizeScene, unzoom } from '../src/refkit.ts';
+import { acceptChecks, sceneChecks } from '../src/accept.ts';
 import { parseCube, gradeRgb } from '../src/lut.ts';
 import { systemTools } from '../src/tools.ts';
 import { cameraFrames } from '../src/synthetic.ts';
@@ -265,4 +266,28 @@ test('B4: a camera shake of several pixels on a word is not a cut; a change of w
   assert.equal(r.summary.shots, 2);
   assert.equal(summarizeScene(sc, 30).summary.shots, 2);
   assert.ok(camJumps(m, 30, 55 / 30).jumps >= 1, 'the shake is a jump of the camera');
+});
+
+test('B4: a jolt on a word (the camera pushes and shakes, a hero jumps, eight frames in a row) is not a cut; the cut after it is', async () => {
+  const { sharpSet } = await import('../src/synthetic.ts');
+  const Z = 2, a = sharpSet(1, 0.4), b0 = sharpSet(2, 0.4), b = (x: number, y: number) => Math.min(255, b0(x, y) + 60), hero = texture(8, 40, 30);
+  const grid = (set: (x: number, y: number) => number, ox: number, oy: number, z: number) => {
+    const f = new Uint8Array(MW * MH), cx = MW / 2, cy = MH / 2;
+    for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) { let v = 0; for (let j = 0; j < Z; j++) for (let i = 0; i < Z; i++) v += set(Z * (cx + (x - cx) / z + ox) + i, Z * (cy + (y - cy) / z + oy) + j); f[y * MW + x] = Math.round(v / (Z * Z)); }
+    return f;
+  };
+  // frames 20-27: the camera pushes 3% a frame and shakes 3-5 pixels while a hero of 40 x 70 jumps 8 pixels a frame
+  const shake = [[4, -3], [-3, 4], [5, 2], [-4, -3], [3, 3], [-2, -4], [4, 1], [-3, 2]];
+  const m = new MotionTrack(30), sc = new SceneTrack(undefined, undefined, 30);
+  let z = 1;
+  for (let i = 0; i < 55; i++) {
+    const k = i - 20, jolt = k >= 0 && k < 8;
+    if (jolt) z *= 1.03;
+    const f = i < 40 ? grid(a, jolt ? shake[k][0] : 0, jolt ? shake[k][1] : 0, z) : grid(b, 0, 0, 1);
+    if (i < 40) { const hy = 60 - (jolt ? 8 * (k % 2 === 0 ? k : 8 - k) : 0); for (let y = Math.max(0, hy); y < hy + 70; y++) for (let x = 30; x < 70; x++) f[y * MW + x] = hero(x, y - hy); }
+    m.push(f); sc.push(f);
+  }
+  const r = summarize(m, 30, look(55));
+  assert.deepEqual(r.curves.cuts, [Number((40 / 30).toFixed(3))], `cuts ${r.curves.cuts}`);
+  assert.equal(summarizeScene(sc, 30).summary.shots, 2);
 });

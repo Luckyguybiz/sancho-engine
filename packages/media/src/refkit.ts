@@ -303,6 +303,11 @@ export function findCuts(raw: number[], hist: number[], after?: number[]): numbe
     // the camera explains it: what is left after the camera is a fraction of the raw change (app 15 Nov: 5 of 7 extra
     // cuts of v11 were shakes). after[i]: % of brightness left after the camera, raw[i] a share of 255
     if (after && Number.isFinite(after[i]) && after[i] < 0.35 * raw[i] * 100) continue;
+    // a cut is one frame that stands out of the frames on both sides; a fast push of the camera with the heroes jumping
+    // on a word changes six to eight frames in a row about as much, and the camera with its parallax is not taken out
+    // whole (v11 at 2.17 and 4.56 s: 'bigger' and 'yelling')
+    const nb = Math.max(raw[i - 1] ?? 0, i + 1 < n ? raw[i + 1] : 0);
+    if (raw[i] < 1.5 * nb) continue;
     cuts.push(i);
   }
   return cuts;
@@ -414,51 +419,10 @@ export async function analyzeVideo(tools: MediaTools, file: string, o: AnalyzeOp
   return { ...summarize(m, fps, look, { start, label: o.label, size: `${info.width}x${info.height}` }), motion: m };
 }
 
-// ---------------------------------------------------------------- acceptance next to the reference (1.2)
-
-export const ACCEPT = { cameraMin: 0.8, cameraMax: 1.3, motionMin: 0.8, motionMax: 1.3, frozenPlus: 0.05, cutsTol: 0.2, colorTol: 0.15, jumpsMin: 60, jumpsMax: 90, emptyStd: 6.0, lufs: -15, lufsTol: 1 };
-
-export interface AcceptCheck { key: string; name: string; ref: number; ours: number; rule: string; pass: boolean; severity?: 'error' | 'warning' } // a warning never fails the result
-export interface AcceptResult { pass: boolean; checks: AcceptCheck[]; ref: Summary & Record<string, number>; ours: Summary & Record<string, number>; empty: [number, number][];
-  /** heroes' motion without the camera (sceneMotion) of both, judged by the corridors of SCENE_RULES */
-  scene?: { ref: SceneSummary; ours: SceneSummary } }
-
-/** the numbers the corridors of 1.2 judge, from a finished video (accept) or from the camera path before a render */
-export interface AcceptNumbers {
-  camera_smooth: number; jumps_per_min: number; motion_mean: number; frozen_share: number; cuts_per_min: number;
-  saturation: number; contrast: number; empty_s?: number; av_diff_s?: number;
-}
-
-/**
- * The corridors of requirement 1.2 on numbers (pure): ours against the reference, each check with its rule in Russian.
- * Only the numbers given are judged: a plan before its render has camera, jumps and cuts but no colour, so pass only
- * those (omit or set NaN the rest and they are left out).
- */
-export function acceptChecks(a: Partial<AcceptNumbers>, b: Partial<AcceptNumbers>, o: { empty?: boolean; avDiff?: boolean; loudness?: number | null } = {}): { pass: boolean; checks: AcceptCheck[] } {
-  const G = ACCEPT;
-  const pct = (x: number) => `${Math.round(x * 100)}%`;
-  const has = (k: keyof AcceptNumbers) => Number.isFinite(a[k]) && Number.isFinite(b[k]);
-  const checks: AcceptCheck[] = [];
-  const add = (key: keyof AcceptNumbers, name: string, rule: string, pass: (x: number, y: number) => boolean) => { if (has(key)) checks.push({ key, name, ref: a[key]!, ours: b[key]!, rule, pass: pass(a[key]!, b[key]!) }); };
-  add('camera_smooth', 'плавная камера, %/с (титры закрыты, без рывков)', `от ${pct(G.cameraMin)} до ${pct(G.cameraMax)}`, (x, y) => G.cameraMin * x <= y && y <= G.cameraMax * x);
-  add('jumps_per_min', 'рывки и мягкие склейки в минуту', `от ${G.jumpsMin} до ${G.jumpsMax}`, (_, y) => G.jumpsMin <= y && y <= G.jumpsMax);
-  add('motion_mean', 'движение в кадре (титры закрыты)', `не ниже ${pct(G.motionMin)}`, (x, y) => y >= G.motionMin * x);
-  // above 130% is a note, not a refusal (app 14 Nov: the v3 draft flickered at 130%): refkit's motion keeps a zoom of
-  // the camera in it, so the refusal for too much motion is the heroes' corridor without the camera (sceneChecks), and
-  // the probe v19 the coordinator accepted at 164% does not fail after the fact
-  if (has('motion_mean') && b.motion_mean! > G.motionMax * a.motion_mean!) checks.push({ key: 'motion_mean_max', name: 'движение в кадре выше образца (титры закрыты)', ref: a.motion_mean!, ours: b.motion_mean!, rule: `не выше ${pct(G.motionMax)}, замечание: отказ даёт коридор движения героев`, pass: false, severity: 'warning' });
-  add('frozen_share', 'замерло, доля (титры закрыты)', 'не выше реф. + 5 п.', (x, y) => y <= x + G.frozenPlus);
-  add('cuts_per_min', 'склеек в минуту', `в пределах ${pct(G.cutsTol)}`, (x, y) => Math.abs(y - x) <= G.cutsTol * x);
-  add('saturation', 'насыщенность', `в пределах ${pct(G.colorTol)}`, (x, y) => Math.abs(y - x) <= G.colorTol * x);
-  add('contrast', 'контраст', `в пределах ${pct(G.colorTol)}`, (x, y) => Math.abs(y - x) <= G.colorTol * x);
-  if (o.empty && Number.isFinite(b.empty_s)) checks.push({ key: 'empty_s', name: 'пустой кадр (почти один цвет) от 0,5 с, с', ref: a.empty_s ?? 0, ours: b.empty_s!, rule: 'нет', pass: b.empty_s! === 0 });
-  if (o.avDiff && Number.isFinite(b.av_diff_s)) checks.push({ key: 'av_diff_s', name: 'звук и картинка разной длины, с', ref: 0, ours: b.av_diff_s!, rule: 'не больше кадра', pass: b.av_diff_s! <= 1 / 30 + 0.001 });
-  if (o.loudness !== undefined && o.loudness !== null) checks.push({ key: 'lufs', name: 'громкость, LUFS', ref: G.lufs, ours: o.loudness, rule: `около ${G.lufs} (±${G.lufsTol})`, pass: Math.abs(o.loudness - G.lufs) <= G.lufsTol });
-  return { pass: checks.every((c) => c.pass || c.severity === 'warning'), checks };
-}
+// ---------------------------------------------------------------- the numbers of the acceptance (judged in accept.ts)
 
 /** grey std of the frame above the caption band, 4 a second (an empty, almost one-colour frame) */
-async function flatness(tools: MediaTools, file: string, start: number, dur: number): Promise<number[]> {
+export async function flatness(tools: MediaTools, file: string, start: number, dur: number): Promise<number[]> {
   const st: number[] = [];
   await streamFrames(tools, file, { start, dur, fps: 4, w: 54, h: 58, fmt: 'gray', pre: `${CAPTION_BAND},crop=iw:ih*0.6:0:0` }, (f) => st.push(std(f)));
   return st;
@@ -468,51 +432,20 @@ async function flatness(tools: MediaTools, file: string, start: number, dur: num
  * shots.py cmd_accept on own code: refkit of both on the same length; camera, motion and frozen with the caption band
  * covered; smooth camera and jumps at 30 fps; colour and cuts on the originals; empty frames; sound as long as picture.
  */
-export async function accept(tools: MediaTools, video: string, ref: string, o: { refStart?: number; dur?: number; loudness?: number | null; scene?: boolean } = {}): Promise<AcceptResult> {
-  const info = probe(tools, video, false);
-  const dur = o.dur ?? info.durationS, rs = o.refStart ?? 0;
-  const A = await analyzeVideo(tools, ref, { start: rs, dur, label: 'Референс' });
-  const B = await analyzeVideo(tools, video, { start: 0, dur, label: 'Мы' });
-  const Am = await analyzeVideo(tools, ref, { start: rs, dur, mask: true, look: false });
-  const Bm = await analyzeVideo(tools, video, { start: 0, dur, mask: true, look: false });
-  const Aj = await analyzeVideo(tools, ref, { start: rs, dur, mask: true, look: false, fps: 30 });
-  const Bj = await analyzeVideo(tools, video, { start: 0, dur, mask: true, look: false, fps: 30 });
-  const a = { ...A.summary } as Summary & Record<string, number>, b = { ...B.summary } as Summary & Record<string, number>;
-  for (const k of ['camera_speed', 'motion_mean', 'frozen_share'] as const) { a[k] = Am.summary[k]; b[k] = Bm.summary[k]; }
-  const ja = camJumps(Aj.motion, 30, dur), jb = camJumps(Bj.motion, 30, dur);
-  a.camera_smooth = ja.smooth; b.camera_smooth = jb.smooth; a.jumps_per_min = ja.jumps_per_min; b.jumps_per_min = jb.jumps_per_min;
-  const checks = acceptChecks(a, b).checks;
-  const fo = await flatness(tools, video, 0, dur), fr = await flatness(tools, ref, rs, dur);
-  const empty: [number, number][] = [];
-  let run: number[] = [];
-  const flush = () => { if (run.length >= 2) empty.push([run[0] / 4, (run[run.length - 1] + 1) / 4]); run = []; };
-  fo.forEach((v, i) => { if (v < ACCEPT.emptyStd) run.push(i); else flush(); });
-  flush();
-  a.empty_s = fr.filter((v) => v < ACCEPT.emptyStd).length / 4;
-  b.empty_s = Number(empty.reduce((s, [x, y]) => s + y - x, 0).toFixed(2));
-  a.av_diff_s = 0; b.av_diff_s = info.audioS === null ? 0 : Number(Math.abs(info.videoS - info.audioS).toFixed(3));
-  checks.push(...acceptChecks(a, b, { empty: true, avDiff: true, loudness: o.loudness ?? null }).checks.slice(checks.length));
-  // the heroes' motion without the camera: frozen and swaying heroes and a scene that never settles (SCENE_RULES)
-  let scene: AcceptResult['scene'];
-  if (o.scene !== false) {
-    const sr = await sceneMotion(tools, ref, { start: rs, dur }), so = await sceneMotion(tools, video, { start: 0, dur });
-    scene = { ref: sr.summary, ours: so.summary };
-    checks.push(...sceneChecks(so.summary).checks);
-  }
-  return { pass: checks.every((c) => c.pass || c.severity === 'warning'), checks, ref: a, ours: b, empty, scene };
-}
-
-/** the acceptance as a Russian markdown table */
-export function acceptMarkdown(r: AcceptResult, title: string): string {
-  const L = [`# Приёмка: ${title}`, '', '| Замер | Референс | Мы | Доля | Порог | Итог |', '|---|---|---|---|---|---|'];
-  const sceneRef = (k: string) => (r.scene ? (r.scene.ref as unknown as Record<string, number>)[k] : undefined);
-  for (const c of r.checks) {
-    const ref = sceneRef(c.key) ?? c.ref;
-    const verdict = c.pass ? 'да' : c.severity === 'warning' ? 'замечание' : 'НЕТ';
-    L.push(`| ${c.name} | ${ref} | ${c.ours} | ${ref ? Math.round((c.ours / ref) * 100) : 0}% | ${c.rule} | ${verdict} |`);
-  }
-  L.push('', `Итог: ${r.pass ? 'пройдено' : 'не пройдено'}. План медиана ${r.ours.shot_len_median} с (образец ${r.ref.shot_len_median} с).`);
-  return L.join('\n') + '\n';
+/**
+ * The numbers accept judges, of one file on one span: colour and cuts on the original; camera, motion and frozen with
+ * the caption band covered; the smooth camera (with its pan and zoom) and the jumps at 30 fps.
+ */
+export async function acceptNumbers(tools: MediaTools, file: string, o: { start?: number; dur: number; label?: string }): Promise<Summary & Record<string, number>> {
+  const start = o.start ?? 0, dur = o.dur;
+  const A = await analyzeVideo(tools, file, { start, dur, label: o.label });
+  const M = await analyzeVideo(tools, file, { start, dur, mask: true, look: false });
+  const J = await analyzeVideo(tools, file, { start, dur, mask: true, look: false, fps: 30 });
+  const a = { ...A.summary } as Summary & Record<string, number>;
+  for (const k of ['camera_speed', 'motion_mean', 'frozen_share'] as const) a[k] = M.summary[k];
+  const j = camJumps(J.motion, 30, dur);
+  a.camera_smooth = j.smooth; a.camera_pan = j.pan; a.camera_zoom = j.zoom; a.jumps_per_min = j.jumps_per_min;
+  return a;
 }
 
 // ---------------------------------------------------------------- the look under candidate grades
@@ -691,36 +624,4 @@ export async function sceneMotion(tools: MediaTools, file: string, o: { start?: 
   const t = new SceneTrack(o.zone ?? SCENE_ZONE, undefined, fps);
   await streamFrames(tools, file, { start: o.start, dur: o.dur, fps, w: MW, h: MH, fmt: 'gray' }, (f) => t.push(f));
   return summarizeScene(t, fps, { start: o.start ?? 0, stillThr: o.stillThr });
-}
-
-/**
- * Scene motion corridors, both sides (coordinator 14 Nov: a one-sided floor let the swaying Studio draft through, B5).
- * From the three Gneef videos of the channel style (IbGoMtWk6-0, 0qXh-DmUzYU, NY5Ma2qKmzM; first 18.8 s and first minute)
- * with a margin; SoyGelo 1klR6ZAp18c is quieter (median 0.36-0.60) and would let a frozen probe through, so it is
- * reported, not used. Frozen heroes fail the floor, a hero who never stops (continuous sway) fails the still floor.
- * The hook counts visible cuts in the first 10 s, punch-ins included, the same way for the reference and for us.
- */
-export const SCENE_RULES = {
-  median: [0.65, 1.25] as [number, number],      // Gneef 0.69-1.10
-  p90: [2.0, 8.0] as [number, number],           // Gneef 2.02-7.25
-  stillShare: [0.05, 0.35] as [number, number],  // Gneef 0.06-0.30
-  longestStillS: [0.3, 2.5] as [number, number], // Gneef 0.43-2.07
-  stillShotShareMax: 0.2,                        // Gneef 0.08-0.16
-  hookCuts: [5, 14] as [number, number],         // all four 5-12
-  hookCutsRef: 12,                               // IbGoMtWk6-0, the video Nikita named: fewer is a note, not a refusal
-};
-
-export function sceneChecks(s: SceneSummary, R = SCENE_RULES): { pass: boolean; checks: AcceptCheck[] } {
-  const inR = (v: number, [lo, hi]: [number, number]) => v >= lo && v <= hi;
-  const span = ([lo, hi]: [number, number]) => `от ${lo} до ${hi}`;
-  const checks: AcceptCheck[] = [
-    { key: 'scene_median', name: 'движение героев без камеры, медиана', ref: R.median[0], ours: s.scene_median, rule: `${span(R.median)} (Gneef 0,69-1,10)`, pass: inR(s.scene_median, R.median) },
-    { key: 'scene_p90', name: 'события: движение героев, 90-й перцентиль', ref: R.p90[0], ours: s.scene_p90, rule: `${span(R.p90)} (Gneef 2,02-7,25)`, pass: inR(s.scene_p90, R.p90) },
-    { key: 'still_share', name: 'доля времени, когда герой стоит', ref: R.stillShare[0], ours: s.still_share, rule: `${span(R.stillShare)} (Gneef 0,06-0,30; ноль это непрерывное качание)`, pass: inR(s.still_share, R.stillShare) },
-    { key: 'longest_still_s', name: 'самый долгий неподвижный герой в плане, с', ref: R.longestStillS[1], ours: s.longest_still_s, rule: `${span(R.longestStillS)} (Gneef 0,43-2,07)`, pass: inR(s.longest_still_s, R.longestStillS) },
-    { key: 'still_shot_share', name: 'доля планов, где герой стоит больше половины времени', ref: R.stillShotShareMax, ours: s.still_shot_share, rule: `не больше ${R.stillShotShareMax} (Gneef 0,08-0,16)`, pass: s.still_shot_share <= R.stillShotShareMax },
-    { key: 'hook_cuts_10s', name: 'склеек и наездов за первые 10 с', ref: R.hookCuts[0], ours: s.hook_cuts_10s, rule: `${span(R.hookCuts)} (образцы 5-12)`, pass: inR(s.hook_cuts_10s, R.hookCuts) },
-  ];
-  if (s.hook_cuts_10s < R.hookCutsRef && inR(s.hook_cuts_10s, R.hookCuts)) checks.push({ key: 'hook_cuts_ref', name: 'склеек и наездов за первые 10 с против IbGoMtWk6-0', ref: R.hookCutsRef, ours: s.hook_cuts_10s, rule: `как у IbGoMtWk6-0 (${R.hookCutsRef}), замечание без отказа`, pass: false, severity: 'warning' });
-  return { pass: checks.every((c) => c.pass || c.severity === 'warning'), checks };
 }
