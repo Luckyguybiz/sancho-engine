@@ -157,15 +157,21 @@ if (!headless && !app.requestSingleInstanceLock()) {
     if (buildMode) {
       let code = 1;
       try {
-        const { jobView, startBuild, watchBuild } = await import('./build-job.ts');
+        const { jobView, startBuild, stopBuild, watchBuild } = await import('./build-job.ts');
         const range = value('--shots')?.split('-').map(Number);
         const t0 = Date.now();
         watchBuild((e) => { if (e.status !== 'progress' || (e.done ?? 0) % 60 === 0 || e.done === e.total) process.stdout.write(`${((Date.now() - t0) / 1000).toFixed(1).padStart(6)} с · ${e.stage} · ${e.status}${e.total ? ` ${e.done}/${e.total}` : ''}${e.seconds !== undefined ? ` · ${e.seconds.toFixed(1)} с` : ''}${e.out ? ` · ${e.out}` : ''}${e.note ? ` · ${e.note}` : ''}${e.error ? ` · ${e.error}` : ''}\n`); });
         const job = await startBuild(buildMode, { draft: flag('--draft'), shots: range && range.length === 2 ? [range[0], range[1]] : undefined });
+        // --stop-after S: the button «Остановить» pressed after S seconds (a check of the stop through the whole chain:
+        // the build's signal, the heavy slot, the renderer); the run then counts as passed when the build ends stopped
+        const stopAfter = Number(value('--stop-after') ?? NaN);
+        const stopper = Number.isFinite(stopAfter) ? setTimeout(() => { process.stdout.write(`${((Date.now() - t0) / 1000).toFixed(1).padStart(6)} с · Остановить: ${stopBuild() ? 'нажата' : 'нечего останавливать'}\n`); }, stopAfter * 1000) : null;
         await job.done;
+        if (stopper) clearTimeout(stopper);
         if (value('--report')) writeFileAtomic(path.resolve(value('--report')!), JSON.stringify(jobView(job), null, 1) + '\n');
         process.stdout.write(job.state === 'done' ? `готово: ${job.result?.release ?? job.result?.draft ?? job.result?.dir}${job.result?.gates ? ` · ворота ${job.result.gates.pass ? 'пройдены' : 'не пройдены'} ${JSON.stringify(job.result.gates.counts)}` : ''}\n` : `сборка остановилась: ${job.error}\n`);
-        code = job.state === 'done' ? 0 : 1;
+        code = job.state === 'done' || (Number.isFinite(stopAfter) && job.state === 'stopped') ? 0 : 1;
+        if (job.state === 'stopped') process.stdout.write(`остановлена через ${((Date.parse(job.finished!) - Date.parse(job.started)) / 1000).toFixed(1)} с после начала: ${job.error}\n`);
       } catch (e) { logError('build', e); }
       fs.rmSync(chromiumDir, { recursive: true, force: true });
       app.exit(code);

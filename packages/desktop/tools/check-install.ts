@@ -12,7 +12,8 @@
 // With --proof DIR the installed program then takes pictures of its screens (videos, build, the viewer, the publish
 // schedule, the system section; --more plan,voice adds others) for docs/proof: a screen is accepted by its picture.
 //
-//   node packages/desktop/tools/check-install.ts --dmg FILE [--workspace DIR] [--build ID [--shots A-B] [--draft]] [--keep]
+//   node packages/desktop/tools/check-install.ts --dmg FILE [--workspace DIR] [--build ID [--shots A-B] [--draft] [--stop-after S]] [--keep]
+//   (--stop-after S: «Остановить» after S seconds; the check passes when the build ends stopped, not failed)
 //        [--proof DIR [--video ID] [--publishing DIR] [--screens a,b] [--more plan,voice] [--size WxH] [--watch-script JS]]
 
 import { execFileSync, spawn } from 'node:child_process';
@@ -168,15 +169,16 @@ try {
   if (buildId) {
     const jobFile = path.join(root, 'build.json');
     const t0 = Date.now();
-    const args = ['--build', buildId, '--config-dir', cfg, '--workspace', ws, '--report', jobFile, ...(arg('--shots') ? ['--shots', arg('--shots')!] : []), ...(process.argv.includes('--draft') ? ['--draft'] : [])];
+    const args = ['--build', buildId, '--config-dir', cfg, '--workspace', ws, '--report', jobFile, ...(arg('--shots') ? ['--shots', arg('--shots')!] : []), ...(process.argv.includes('--draft') ? ['--draft'] : []), ...(arg('--stop-after') ? ['--stop-after', arg('--stop-after')!] : [])];
+    const stopping = !!arg('--stop-after');
     const b = await watched(exe, args, env, path.join(root, 'programs-build.jsonl'));
     const job = fs.existsSync(jobFile) ? JSON.parse(fs.readFileSync(jobFile, 'utf8')) as { state: string; error?: string; result?: { release: string | null; draft?: string; dir: string; gates?: { pass: boolean; counts: Record<string, number> }; range?: { from: number; to: number; total: number; fps: number }; picture?: { drawn: number; cached: number } } } : null;
     const file = job?.result?.release ?? job?.result?.draft ?? null;
     const br = watchReport(b);
     const probe = file && fs.existsSync(file) ? execFileSync(path.join(app, 'Contents', 'Resources', 'vendor', 'bin', 'ffprobe'), ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,codec_name,width,height', '-of', 'compact', file], { encoding: 'utf8' }).trim() : '';
     const bproblems = [
-      !job ? `программа не написала отчёт сборки (код ${b.code}): ${b.stderr.slice(-800)}` : job.state !== 'done' ? `сборка остановилась: ${job.error}` : '',
-      job?.state === 'done' && !(file && fs.existsSync(file)) ? 'сборка закончилась без файла ролика' : '',
+      !job ? `программа не написала отчёт сборки (код ${b.code}): ${b.stderr.slice(-800)}` : stopping ? (job.state !== 'stopped' ? `«Остановить» не остановила сборку: она кончилась состоянием ${job.state}${job.error ? ` (${job.error})` : ''}` : '') : job.state !== 'done' ? `сборка остановилась: ${job.error}` : '',
+      !stopping && job?.state === 'done' && !(file && fs.existsSync(file)) ? 'сборка закончилась без файла ролика' : '',
       ...br.bad.map((x) => `запрещённый путь: ${x}`),
     ].filter(Boolean);
     const blines = [
@@ -184,17 +186,17 @@ try {
       `план ${buildId}${arg('--shots') ? `, планы ${arg('--shots')}` : ''}; рабочая папка ${ws} (эпизод импортирован, библиотека установлена, данных проекта нет); ${((Date.now() - t0) / 1000).toFixed(0)} с, код выхода ${b.code}`,
       '',
       'Шаги (как их пишет программа):',
-      ...b.stdout.split('\n').filter((l) => / с · /.test(l) || /^(готово|сборка остановилась)/.test(l)).map((l) => '  ' + l.trim()),
+      ...b.stdout.split('\n').filter((l) => / с · /.test(l) || /^(готово|сборка остановилась|остановлена через)/.test(l)).map((l) => '  ' + l.trim()),
       '',
       job?.result ? `итог: ${file ?? '-'} · кадры ${job.result.range ? `${job.result.range.from}..${job.result.range.to} из ${job.result.range.total}, ${job.result.range.fps} к/с` : '?'} · сегменты нарисовано ${job.result.picture?.drawn ?? '?'}, из кэша ${job.result.picture?.cached ?? '?'} · ворота ${job.result.gates ? `${job.result.gates.pass ? 'пройдены' : 'не пройдены'} ${JSON.stringify(job.result.gates.counts)}` : 'не считались'}` : '',
       probe ? `файл (ffprobe комплекта): ${probe.replace(/\n/g, ' · ')}` : '',
       '',
       ...br.lines,
       '',
-      bproblems.length ? `ПРОБЛЕМЫ:\n${bproblems.map((p) => '  ' + p).join('\n')}` : 'Сборка прошла из установленной программы, запрещённых путей нет.',
+      bproblems.length ? `ПРОБЛЕМЫ:\n${bproblems.map((p) => '  ' + p).join('\n')}` : stopping ? 'Сборка из установленной программы остановлена кнопкой и кончилась состоянием «остановлена», запрещённых путей нет.' : 'Сборка прошла из установленной программы, запрещённых путей нет.',
       '',
     ].filter((l, i, a) => l !== '' || a[i - 1] !== '');
-    const buildReport = dmg.replace(/\.dmg$/, '.build-check.txt');
+    const buildReport = dmg.replace(/\.dmg$/, stopping ? '.stop-check.txt' : '.build-check.txt');
     fs.writeFileSync(buildReport, blines.join('\n'));
     console.log('\n' + blines.join('\n'));
     console.log(`отчёт сборки: ${buildReport}`);
