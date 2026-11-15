@@ -195,6 +195,10 @@ test('the decision of the review belongs to the exact file: accepted or returned
     await post(ctx, 'review', { id, version, decision: 'accepted' });
     const after = await (await call(ctx, `watch?id=${encodeURIComponent(id)}`)).json() as W;
     assert.deepEqual([after.decision?.decision, after.decision?.at], ['accepted', '2026-11-15T12:00:00.000Z']);
+    // «Ролики» carries the word of the review: an accepted part asks for the whole clip next
+    const row = listVideos(ws).find((r) => r.episode === EP)!.variants[0];
+    assert.deepEqual([row.review, row.next], ['accepted', { action: 'build', text: 'Собрать весь ролик' }]);
+    assert.match(row.steps[3].detail, /принято приёмкой$/);
     assert.deepEqual(after.versions.map((v) => [v.key.slice(-6), v.decision]), [['v2.mp4', 'accepted'], ['v1.mp4', null]]);
     assert.equal(JSON.parse(fs.readFileSync(path.join(ws, 'episodes', EP, 'engine', 'review.json'), 'utf8')).length, 2);
     // the version is rebuilt under the same name: other bytes, no decision

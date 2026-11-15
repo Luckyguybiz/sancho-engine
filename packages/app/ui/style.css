@@ -145,6 +145,17 @@ main { flex: 1; padding: 20px 16px 48px; min-width: 0; }
 .key form { display: flex; gap: 8px; grid-column: 1 / -1; flex-wrap: wrap; }
 .key input { flex: 1 1 220px; }
 
+/* pictures with names: the warehouse, frames of shots */
+input.search { background: var(--paper); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 7px 10px; min-width: min(320px, 100%); }
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 16px 14px; }
+.gallery .shot { display: grid; gap: 3px; margin: 0; padding: 0; border: 0; background: none; text-align: left; white-space: normal; align-content: start; }
+.gallery button.shot:hover .pic { outline: 2px solid var(--ink); outline-offset: 1px; }
+.gallery .pic { display: block; aspect-ratio: 1; background: var(--wash); border-radius: 6px; overflow: hidden; }
+.gallery .tall .pic { aspect-ratio: 9 / 16; }
+.gallery .pic img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.gallery .cap { font-weight: 600; font-size: 13px; overflow-wrap: anywhere; line-height: 1.3; }
+.gallery .note { color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; line-height: 1.3; }
+
 /* «Ролики»: an episode a row; five steps, each a dot and its state in words */
 .videos { border-top: 1px solid var(--line); }
 .video { padding: 18px 0; border-bottom: 1px solid var(--line); display: grid; gap: 12px; }
@@ -165,7 +176,8 @@ main { flex: 1; padding: 20px 16px 48px; min-width: 0; }
 .video .actions { align-self: start; }
 @media (min-width: 1100px) {
   .video { grid-template-columns: minmax(200px, 270px) minmax(0, 1fr) 176px; gap: 24px; align-items: start; }
-  .steps { grid-template-columns: repeat(3, max-content) minmax(0, 1.5fr) minmax(0, 1.2fr); column-gap: 26px; }
+  /* fixed columns: the steps of every row stand under each other */
+  .steps { grid-template-columns: 104px 112px 120px minmax(0, 1.5fr) minmax(0, 1.2fr); column-gap: 20px; }
   .video .actions { flex-direction: column; align-items: stretch; }
 }
 
@@ -191,6 +203,7 @@ main { flex: 1; padding: 20px 16px 48px; min-width: 0; }
 .transport .time { font-variant-numeric: tabular-nums; color: var(--muted); }
 .transport .time b { color: var(--ink); font-weight: 650; }
 .transport .spacer { flex: 1; }
+@media (max-width: 520px) { .transport button { padding: 7px 9px; } .transport { gap: 6px; } }
 .transport .extra { display: inline-flex; gap: 8px; }
 .transport .extra:empty { display: none; }
 /* a sound has no picture: the player is its transport alone */

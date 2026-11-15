@@ -151,6 +151,38 @@ const Kit = {
     return Object.assign(s, { set });
   },
 
+  /** A search line: onInput(text) a little after the typing stops. */
+  search(placeholder, onInput) {
+    const i = el('input', 'search');
+    i.type = 'search'; i.placeholder = placeholder; i.setAttribute('aria-label', placeholder);
+    let timer = 0;
+    i.oninput = () => { clearTimeout(timer); timer = setTimeout(() => onInput(i.value.trim()), 180); };
+    return i;
+  },
+
+  /**
+   * Pictures with their names: places, heroes, outfits, faces, frames of shots. item: { image (an address of this
+   * program, loaded when it comes into view), title, note, tall (9:16 instead of a square), onClick }. set(items) fills it.
+   */
+  gallery(items = []) {
+    const g = el('div', 'gallery');
+    const set = (list) => {
+      g.textContent = '';
+      for (const it of list) {
+        const f = el(it.onClick ? 'button' : 'figure', it.tall ? 'shot tall' : 'shot');
+        if (it.onClick) { f.type = 'button'; f.onclick = it.onClick; }
+        const pic = el('span', 'pic');
+        if (it.image) { const img = document.createElement('img'); img.loading = 'lazy'; img.alt = ''; img.src = it.image; pic.append(img); }
+        f.append(pic, el('span', 'cap', it.title));
+        if (it.note) f.append(el('span', 'note', it.note));
+        if (it.tip) f.title = it.tip;
+        g.append(f);
+      }
+    };
+    set(items);
+    return Object.assign(g, { set });
+  },
+
   /**
    * The strip of time: a cell a stretch (a shot, a phrase, a take), as wide as it is long, marks under it, ticks on the
    * edge, a yellow line for now. o.onSeek(t) when it is clicked.

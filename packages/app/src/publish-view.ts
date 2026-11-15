@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { PublishFinding, PublishPlan, PublishRules, ScheduledPost } from '@sancho/schema';
-import { addDays, checkSchedule, dayOf, loadPlan, loadRules, loadSchedule, loadVideos, localLabel, momentOf, parseMoment, planSlots, rulesHash, scheduleHash, wallOf, writeJson } from '@sancho/publish';
+import { addDays, checkSchedule, dayOf, loadPlan, loadRules, loadSchedule, localLabel, momentOf, parseMoment, planOp, rulesHash, scheduleHash, wallOf } from '@sancho/publish';
 
 export const DAYS = 14;
 
@@ -90,16 +90,12 @@ export function publishState(dir: string | null, now: number): PublishState {
   return { dir, problem: null, rules, schedule: file, posts: posts.length, findings, days: calendar(rules, posts, findings, now, planStale ? null : plan?.plan), videos, plan, planStale };
 }
 
-/** the plan of videos.json against the newest schedule, written as plan-<local time>.json beside them */
+/** «построить план» of the window: publish's planOp on videos.json and the newest schedule of the folder */
 export function buildPublishPlan(dir: string, now: number): { file: string | null; plan: PublishPlan | null; findings: PublishFinding[]; refused?: string } {
-  const rules = loadRules(path.join(dir, 'rules.json'));
-  const file = latestSchedule(dir);
-  if (!file) throw new Error(`в папке ${dir} нет выгрузки расписания schedule-<дата>.json`);
-  const videosFile = path.join(dir, 'videos.json');
-  if (!fs.existsSync(videosFile)) throw new Error(`в папке ${dir} нет videos.json: список новых роликов (id, title, description, release)`);
-  const r = planSlots(rules, loadSchedule(file), loadVideos(videosFile), now);
-  if (!r.plan) return { file: null, plan: null, findings: r.findings, refused: r.refused };
-  const out = path.join(dir, `plan-${localLabel(now, rules.timezone).replace(/[ :]/g, '-')}.json`);
-  writeJson(out, r.plan);
-  return { file: out, plan: r.plan, findings: r.findings };
+  const schedule = latestSchedule(dir);
+  if (!schedule) throw new Error(`в папке ${dir} нет выгрузки расписания schedule-<дата>.json`);
+  const videos = path.join(dir, 'videos.json');
+  if (!fs.existsSync(videos)) throw new Error(`в папке ${dir} нет videos.json: список новых роликов (id, title, description, release)`);
+  const r = planOp({ schedule, rules: path.join(dir, 'rules.json'), videos, now });
+  return { file: r.file, plan: r.plan, findings: r.findings, refused: r.refused };
 }

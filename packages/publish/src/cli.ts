@@ -8,8 +8,9 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { PublishFinding } from '@sancho/schema';
-import { applyPlan, checkSchedule, localLabel, parseMoment, planSlots, plural } from './core/index.ts';
-import { InputError, loadPlan, loadRules, loadSchedule, loadVideos, rulesPathFor, writeJson } from './io.ts';
+import { localLabel, parseMoment, plural } from './core/index.ts';
+import { InputError } from './io.ts';
+import { applyOp, checkOp, planOp } from './ops.ts';
 
 export const USAGE = `sancho publish check --schedule ФАЙЛ [--rules ФАЙЛ] [--now ISO] [--json]
 sancho publish plan --schedule ФАЙЛ --videos ФАЙЛ [--rules ФАЙЛ] [--now ISO] [--out ФАЙЛ] [--json]
@@ -31,20 +32,17 @@ export async function publishMain(args: string[], io: Io = stdio): Promise<numbe
     if (!['check', 'plan', 'apply'].includes(sub ?? '')) throw new InputError(`команда publish: ${sub ?? 'не задана'}\n${USAGE}`);
     const scheduleFile = val('--schedule');
     if (!scheduleFile) throw new InputError(`нужен --schedule ФАЙЛ (выгрузка расписания)\n${USAGE}`);
-    const rulesFile = val('--rules') ?? rulesPathFor(scheduleFile);
-    const rules = loadRules(rulesFile);
-    const schedule = loadSchedule(scheduleFile);
     const nowArg = val('--now');
     const now = nowArg === undefined ? io.clock() : parseMoment(nowArg);
     if (now === null) throw new InputError(`--now ${nowArg}: нужен момент ISO с Z или смещением`);
-    const when = (iso: string) => localLabel(parseMoment(iso)!, rules.timezone);
+    const input = { schedule: scheduleFile, rules: val('--rules'), now };
 
     if (sub === 'check') {
-      const f = checkSchedule(rules, schedule, now);
-      const errors = f.filter((x) => x.severity === 'error').length;
+      const r = checkOp(input);
+      const { rules, findings: f, errors } = r;
       if (json) io.out(JSON.stringify({ ok: errors === 0, findings: f }, null, 1));
       else {
-        io.out(`расписание ${path.basename(scheduleFile)}: ${plural(schedule.length, 'запись', 'записи', 'записей')}, правила ${path.basename(rulesFile)} (${rules.timezone}, слоты ${rules.slots.join(', ')}, не больше ${rules.max_per_day} в сутки, промежуток от ${rules.min_gap_minutes} мин)`);
+        io.out(`расписание ${path.basename(scheduleFile)}: ${plural(r.posts.length, 'запись', 'записи', 'записей')}, правила ${path.basename(r.rulesFile)} (${rules.timezone}, слоты ${rules.slots.join(', ')}, не больше ${rules.max_per_day} в сутки, промежуток от ${rules.min_gap_minutes} мин)`);
         io.out(f.length ? findingLines(f).join('\n') : 'нарушений нет');
         if (errors) io.out(`${plural(errors, 'ошибка', 'ошибки', 'ошибок')}: исправить в расписании Lucky Team, выгрузить заново и проверить ещё раз`);
       }
@@ -54,18 +52,16 @@ export async function publishMain(args: string[], io: Io = stdio): Promise<numbe
     if (sub === 'plan') {
       const videosFile = val('--videos');
       if (!videosFile) throw new InputError(`нужен --videos ФАЙЛ (новые ролики: id, title, description, release)\n${USAGE}`);
-      const videos = loadVideos(videosFile);
-      const r = planSlots(rules, schedule, videos, now);
+      const r = planOp({ ...input, videos: videosFile, out: val('--out') });
+      const rules = r.rules;
       if (!r.plan) {
         if (json) io.out(JSON.stringify({ ok: false, refused: r.refused, findings: r.findings }, null, 1));
         else io.out(`план не построен: ${r.refused}\n${findingLines(r.findings).join('\n')}`);
         return 1;
       }
-      const out = path.resolve(val('--out') ?? path.join(path.dirname(path.resolve(scheduleFile)), `plan-${localLabel(now, rules.timezone).replace(/[ :]/g, '-')}.json`));
-      writeJson(out, r.plan);
-      if (json) io.out(JSON.stringify({ ok: r.plan.skipped.length === 0, file: out, plan: r.plan, findings: r.findings }, null, 1));
+      if (json) io.out(JSON.stringify({ ok: r.plan.skipped.length === 0, file: r.file, plan: r.plan, findings: r.findings }, null, 1));
       else {
-        io.out(`план ${out}`);
+        io.out(`план ${r.file}`);
         io.out(r.plan.items.length ? r.plan.items.map((i) => `  ${i.local} (${rules.timezone}) · ${i.id} · ${i.title}`).join('\n') : '  в плане ни одного ролика');
         if (r.plan.skipped.length) io.out(`не вошли:\n${r.plan.skipped.map((s) => `  ${s.id}: ${s.reason}`).join('\n')}`);
         const notes = r.findings.filter((x) => x.severity === 'note');
@@ -78,8 +74,8 @@ export async function publishMain(args: string[], io: Io = stdio): Promise<numbe
     // apply: the plan against the schedule exported right before posting
     const planFile = val('--plan');
     if (!planFile) throw new InputError(`нужен --plan ФАЙЛ\n${USAGE}`);
-    const plan = loadPlan(planFile);
-    const a = applyPlan(rules, schedule, plan, now);
+    const { rules, plan, result: a } = applyOp({ ...input, plan: planFile });
+    const when = (iso: string) => localLabel(parseMoment(iso)!, rules.timezone);
     if (json) io.out(JSON.stringify(a, null, 1));
     else if (a.ok) {
       io.out(`план ${path.basename(planFile)} можно ставить: расписание то же, по которому он построен, нарушений после него нет`);

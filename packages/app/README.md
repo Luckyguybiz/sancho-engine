@@ -65,6 +65,8 @@ export async function handle(req: Request, route: string, ctx: StudioContext): P
 | `Kit.steps([{ name, state, detail }])` | шаги ролика: `ok`, `part`, `bad`, `none` |
 | `Kit.tabs([{ id, title }], onPick)` | вкладки, `count(id, n, bad)` ставит счётчик |
 | `Kit.field(label, control)`, `Kit.select(options, { onChange })` | подписанное поле, выбор |
+| `Kit.search(placeholder, onInput)` | строка поиска, зовёт `onInput` после паузы в наборе |
+| `Kit.gallery([{ image, title, note, tall, onClick }])` | картинки с подписями: места, герои, образы, лица, кадры планов; `tall` даёт кадр 9:16, `set(items)` заполняет заново |
 | `Kit.strip({ onSeek })` | лента времени: `build({ duration, cells, ticks })`, `setTime(t, follow)`; ячейка это план, фраза или дубль |
 | `Kit.player({ kind, stretch, onTime })` | плеер видео или звука с шагом по кадру и по отрезку: `set({ src, fps, frames, duration, marks, tag })`, `seek(t)` |
 

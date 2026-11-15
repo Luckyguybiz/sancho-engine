@@ -17,6 +17,8 @@ export interface Variant {
   latest: VideoFile | null;
   videos: number;
   next: { action: 'voice' | 'plan' | 'build' | 'watch' | 'publish'; text: string };
+  /** the review's last word on the newest video (engine/review.json), when it has one */
+  review: 'accepted' | 'returned' | null;
 }
 export interface EpisodeRow { episode: string; title: string; variants: Variant[] }
 
@@ -91,12 +93,20 @@ function variant(ws: string, id: string, label: string, o: { script: boolean; vo
     // why there is no release yet, when a build was made: only the whole clip with passed gates becomes one
     { key: 'release', name: 'Выпуск', state: release ? 'ok' : 'none', detail: release ? `${release.name} · ${when(release.at)}` : !log || build.state === 'bad' ? 'нет' : log.range?.shots ? 'нет: собраны части, выпуск даёт целый ролик' : gates && !gates.pass ? 'нет: ворота не пройдены' : 'нет' },
   ];
-  const next: Variant['next'] = o.voice === false ? { action: 'voice', text: 'Сначала голос: без него сборка не идёт' }
-    : !o.plan ? { action: 'plan', text: 'Нужен план' }
+  // the review's last word on the newest video (by the version's name: every build gets a new one)
+  const newest = videos[0] ?? null;
+  const e = episodeDirOf(ws, id);
+  const said = newest && e ? (readJson<{ plan: string; version: string; decision: 'accepted' | 'returned' }[]>(path.join(e.dir, 'engine', 'review.json')) ?? []).filter((d) => d.plan === id && d.version === `${newest.kind}/${path.basename(newest.file)}`).pop()?.decision ?? null : null;
+  if (said && build.state !== 'bad' && build.state !== 'none') build.detail += said === 'accepted' ? ' · принято приёмкой' : ' · возвращено приёмкой';
+  const part = !!log?.range?.shots;
+  const next: Variant['next'] = o.voice === false ? { action: 'voice', text: 'Записать голос' }
+    : !o.plan ? { action: 'plan', text: 'Составить план' }
     : release ? { action: 'publish', text: 'К выкладке' }
     : !videos.length || build.state === 'bad' ? { action: 'build', text: log ? 'Собрать заново' : 'Собрать' }
+    : said === 'returned' ? { action: 'watch', text: 'Смотреть замечания' }
+    : said === 'accepted' ? { action: 'build', text: part ? 'Собрать весь ролик' : 'Собрать выпуск' }
     : { action: 'watch', text: 'Смотреть и принимать' };
-  return { id, label, steps, latest: videos[0] ?? null, videos: videos.length, next };
+  return { id, label, steps, latest: newest, videos: videos.length, next, review: said };
 }
 
 /** every episode of the working folder with its plan variants; the variant built last comes first */
