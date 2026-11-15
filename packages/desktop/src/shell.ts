@@ -199,6 +199,8 @@ if (!headless && !app.requestSingleInstanceLock()) {
     mainWindow = createMainWindow();
     const shot = value('--screenshot');
     if (shot) {
+      // the screenshot mode never outlives a minute past its wait, whatever the page does
+      setTimeout(() => { process.stderr.write('снимок не закончился вовремя: выход\n'); app.exit(4); }, Number(value('--screenshot-wait') ?? 4000) + 60_000).unref();
       // development check of the interface: wait for the page and the first self-test, save the window, quit
       const win = mainWindow;
       const wait = Number(value('--screenshot-wait') ?? 4000);
@@ -211,10 +213,13 @@ if (!headless && !app.requestSingleInstanceLock()) {
           writeFileAtomic(path.resolve(shot), img.toPNG());
           // --expect "…": what must hold on the page for the picture to count (a layout that collapsed still gives a
           // picture); the picture is kept either way, the exit code says the condition failed
+          // a page that stopped answering (a renderer busy with a long video) never settles the call: 10 s, then it
+          // counts as not held, and the program exits either way (15 Nov: the viewer's picture hung a proof run)
           const expect = value('--expect');
-          const held = expect ? await win.webContents.executeJavaScript(`Boolean(${expect})`).catch((e: unknown) => { logError('screenshot-expect', e); return false; }) : true;
-          if (!held) process.stderr.write(`условие снимка не выполнено: ${expect}\n`);
-          app.exit(held ? 0 : 3);
+          const asked = expect ? win.webContents.executeJavaScript(`Boolean(${expect})`).catch((e: unknown) => { logError('screenshot-expect', e); return false; }) : Promise.resolve(true);
+          const held = await Promise.race([asked, new Promise<'silent'>((r) => setTimeout(() => r('silent'), 10_000))]);
+          if (held !== true) process.stderr.write(held === 'silent' ? `страница не ответила на условие снимка за 10 с: ${expect}\n` : `условие снимка не выполнено: ${expect}\n`);
+          app.exit(held === true ? 0 : 3);
         }, 1500);
       }, wait));
     }

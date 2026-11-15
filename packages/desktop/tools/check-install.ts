@@ -236,6 +236,7 @@ try {
         ...(sc.script ? ['--script', sc.script] : []), ...(pub ? ['--publishing', path.resolve(pub)] : [])], env, path.join(root, `programs-proof-${sc.name}.jsonl`));
       if (fs.existsSync(file) && fs.statSync(file).size > 20000) made.push(file); else pbad.push(`снимок экрана ${sc.name} не получился (код ${w.code}): ${w.stderr.slice(-300)}`);
       if (w.code === 3) pbad.push(`экран ${sc.name}: на странице не выполнено условие снимка (${w.stderr.trim().split('\n').pop()?.slice(0, 300)})`);
+      if (w.code === 4) pbad.push(`экран ${sc.name}: программа не вышла после снимка за минуту`);
       pbad.push(...watchReport(w).bad.map((x) => `${sc.name}: запрещённый путь: ${x}`));
     }
     console.log(`\nСнимки экранов из установленной программы (${path.basename(dmg)}, коммит ${rep.build.commit}):\n${made.map((f) => '  ' + f).join('\n')}`);
