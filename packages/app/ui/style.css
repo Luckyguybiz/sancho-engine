@@ -173,12 +173,18 @@ main { flex: 1; padding: 20px 16px 48px; min-width: 0; }
 .watch-top { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 2px; }
 .watch-top .back { padding-left: 0; flex: 0 0 100%; text-align: left; margin-bottom: -6px; }
 .watch-top h1 { margin: 0; font-size: 20px; flex: 1 1 260px; min-width: 0; }
+/* the decision of the review: what stands for this version, and the two words that can be said */
+.review { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; margin: -4px 0 16px; }
+.review .state { margin: 0; flex: 1 1 320px; }
+.review .state.yes { color: var(--ok); font-weight: 600; }
+.review .state.no { color: var(--bad); font-weight: 600; }
+.review .err { flex: 0 0 100%; margin: 0; }
 .stage { display: grid; gap: 18px; }
 .stage .main { min-width: 0; }
 .players { display: flex; gap: 12px; justify-content: center; background: var(--ink); border-radius: var(--radius); padding: 10px; }
 .player { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
 /* the video takes what the window leaves after the title, the strip, the transport and the words of the shot */
-.player video { display: block; height: clamp(260px, calc(100vh - 524px), 760px); max-width: 100%; aspect-ratio: 9 / 16; background: #000; border-radius: 4px; }
+.player video { display: block; height: clamp(260px, calc(100vh - 572px), 760px); max-width: 100%; aspect-ratio: 9 / 16; background: #000; border-radius: 4px; }
 .player .tag { color: #c9ced6; font-size: 12.5px; overflow-wrap: anywhere; text-align: center; }
 .transport { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
 .transport .break { flex: 0 0 100%; height: 0; }

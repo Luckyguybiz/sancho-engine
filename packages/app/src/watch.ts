@@ -20,8 +20,9 @@ export interface WatchState {
   versions: (Omit<VideoFile, 'file'> & { key: string })[];
   /** the version shown (its key), or null when the build has no video yet */
   current: string | null;
-  /** the file of the version, relative to the working folder */
+  /** the file of the version, relative to the working folder, and its sha256 (a review decision belongs to these bytes) */
   video: string | null;
+  sha256: string | null;
   duration: number; fps: number; frames: number;
   /** seconds of the episode before the first frame of this file */
   offset: number;
@@ -174,7 +175,7 @@ export async function watchState(ws: string, id: string, pick: string | null, o:
   if (!ep || ep.stamp !== stamp) { ep = { stamp, value: await (o.shots ?? pipelineShots)(ws, id) }; cache.set(`${ws}|${id}`, ep); }
   const E = ep.value;
   const title = E?.title ?? id;
-  if (!chosen) return { id, title, versions, current: null, video: null, duration: 0, fps: 30, frames: 0, offset: 0, range: null, shots: [], words: [], report: null, reportMissing: null, findings: [], accept: [], notes, reference, detailed: !!E };
+  if (!chosen) return { id, title, versions, current: null, video: null, sha256: null, duration: 0, fps: 30, frames: 0, offset: 0, range: null, shots: [], words: [], report: null, reportMissing: null, findings: [], accept: [], notes, reference, detailed: !!E };
 
   const found = reportOf(chosen.file, buildDir);
   const r = found?.report;
@@ -215,7 +216,7 @@ export async function watchState(ws: string, id: string, pick: string | null, o:
     s.notes = notes.filter((n) => n.status !== 'closed' && n.t !== null && n.t - offset >= s.t0 - 1e-6 && n.t - offset < s.t1 - 1e-6).length;
   }
   return {
-    id, title, versions, current: keyOf(chosen), video: path.relative(ws, chosen.file).split(path.sep).join('/'),
+    id, title, versions, current: keyOf(chosen), video: path.relative(ws, chosen.file).split(path.sep).join('/'), sha256: fileSha(chosen.file),
     duration: round(duration), fps, frames: range ? range.to - range.from : r?.media?.frames ?? 0, offset: round(offset), range,
     shots, words,
     report: r ? { pass: r.pass === true, counts: r.counts ?? {}, wer: r.wer ?? null, loudness: r.loudness ?? null, file: path.basename(found!.file) } : null,

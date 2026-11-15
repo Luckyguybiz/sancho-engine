@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  KNOWN_SECRETS, appRoot, isPackaged, logsDir, machineProfile, profileLine, suggestedWorkspace, updateSettings, loadSettings, type SecretStore,
+  KNOWN_SECRETS, appRoot, availableGB, isPackaged, logsDir, machineProfile, profileLine, slotHolder, suggestedWorkspace, updateSettings, loadSettings, type SecretStore,
 } from '@sancho/platform';
 import { studioApi, type StudioContext } from '@sancho/app';
 import { libraryDir } from '@sancho/assets/library-dir';
@@ -193,7 +193,10 @@ async function desktopApi(req: Request, route: string, bridge: ShellBridge): Pro
     const support = await buildSupport();
     // data the build reads besides the episode: missing ones would stop it at its first stage (4.2), say so before the button
     const data = support.ok && ws ? await buildData(ws) : null;
-    return json(200, { support, data: data && { ok: data.ok, missing: data.from.none, detail: data.detail }, plans: ws ? listPlans(ws) : [], job: job ? { ...job, done: undefined } : null });
+    // one heavy job at a time on the machine: who holds the slot now (another program's build, a render of another tool)
+    const holder = slotHolder();
+    const machine = { availableGB: Math.round(availableGB() * 10) / 10, busy: holder && holder.pid !== process.pid ? { name: holder.name, since: holder.at } : null };
+    return json(200, { support, data: data && { ok: data.ok, missing: data.from.none, detail: data.detail }, plans: ws ? listPlans(ws) : [], job: job ? { ...job, done: undefined } : null, machine });
   }
   if (route === 'build' && m === 'POST') {
     if (!ws) return fail(409, 'сначала выбери рабочую папку');

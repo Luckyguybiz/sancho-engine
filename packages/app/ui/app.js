@@ -208,6 +208,8 @@ async function loadBuild(arg) {
   const can = b.support.ok && !short && b.plans.length > 0 && !(b.job && b.job.state === 'running');
   $('build-run').disabled = !can; $('build-draft').disabled = !can;
   if (!b.plans.length) $('build-support').textContent += ' В рабочей папке нет роликов: импортируй эпизоды.';
+  const m = b.machine;
+  $('build-machine').textContent = m ? `Память: свободно ${num(m.availableGB)} ГБ.${m.busy ? ` Машина сейчас занята задачей «${m.busy.name}» (с ${new Date(m.busy.since).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}): сборка встанет за ней в очередь.` : ''}` : '';
   renderJob(b.job);
   clearTimeout(buildTimer);
   if (b.job && b.job.state === 'running' && current === 'build') buildTimer = setTimeout(() => loadBuild().catch(() => {}), 1000);

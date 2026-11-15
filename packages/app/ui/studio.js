@@ -220,6 +220,7 @@ function renderNotes() {
 }
 
 function afterNotes() {
+  renderReview();
   for (const s of W.shots) s.notes = W.notes.filter((n) => { const t = noteTime(n); return n.status !== 'closed' && t !== null && t >= s.t0 - 1e-6 && t < s.t1 - 1e-6; }).length;
   renderNotes();
   buildStrip();
@@ -245,6 +246,26 @@ function renderAccept() {
   $('accept-sound').textContent = r ? [r.wer !== null ? `Речь: распознано с ошибкой ${pct(r.wer)}%` : '', r.loudness ? `громкость ${String(r.loudness.lufs).replace('.', ',')} LUFS, пик ${String(r.loudness.tp).replace('.', ',')} дБ` : ''].filter(Boolean).join(' · ') : '';
 }
 
+const reviewError = $('review-err');
+const decideButton = (text, decision, kind) => Kit.button(text, { kind, error: reviewError, onClick: async () => {
+  W.decision = (await studio('review', { method: 'POST', body: { id: W.id, version: W.current, decision } })).decision;
+  renderReview();
+} });
+$('review-actions').append(decideButton('Вернуть на доработку', 'returned', ''), decideButton('Принять', 'accepted', 'primary'));
+
+/** what the review said about this very file, and what an acceptance does not give by itself */
+function renderReview() {
+  const d = W.decision, st = $('review-state');
+  showError(reviewError, null);
+  const open = W.notes.filter((n) => n.status !== 'closed').length;
+  if (!d) { st.className = 'state'; st.textContent = `Решения приёмки по этой версии ещё нет.${open ? ` Открытых замечаний: ${open}.` : ''}`; return; }
+  const when = shortDate(d.at);
+  if (d.decision === 'returned') { st.className = 'state no'; st.textContent = `Возвращено на доработку ${when}. Открытых замечаний: ${open}.`; return; }
+  const but = [!d.whole ? 'это отрезок, а выпуск даёт только целый ролик' : '', d.gates_pass === false ? 'ворота не пройдены, выпуска из этой версии не будет' : '', open ? `остались открытые замечания: ${open}` : ''].filter(Boolean);
+  st.className = 'state yes';
+  st.textContent = `Принято ${when}.${but.length ? ` Учти: ${but.join('; ')}.` : ''}`;
+}
+
 function renderWatch() {
   const has = !!(W && W.video);
   $('watch-body').hidden = !has;
@@ -261,7 +282,8 @@ function renderWatch() {
   $('watch-title').textContent = W.title;
   const sel = $('watch-version');
   sel.textContent = '';
-  for (const v of W.versions) { const o = el('option', '', `${v.kind === 'release' ? 'выпуск' : 'черновик'} · ${v.name} · ${shortDate(v.at)}`); o.value = v.key; sel.append(o); }
+  const said = { accepted: ' · принят', returned: ' · возвращён' };
+  for (const v of W.versions) { const o = el('option', '', `${v.kind === 'release' ? 'выпуск' : 'черновик'} · ${v.name} · ${shortDate(v.at)}${said[v.decision] || ''}`); o.value = v.key; sel.append(o); }
   if (!has) {
     $('watch-empty-text').textContent = 'У этого ролика ещё нет ни черновика, ни выпуска. Собери черновик, и он откроется здесь.';
     $('watch-to-build').hidden = false;
@@ -282,6 +304,7 @@ function renderWatch() {
   renderFindings();
   renderNotes();
   renderAccept();
+  renderReview();
   buildStrip();
 }
 

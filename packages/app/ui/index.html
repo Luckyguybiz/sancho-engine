@@ -54,6 +54,7 @@
       <div class="row"><span class="label">Планы</span><input id="build-from" class="num" type="number" min="1" placeholder="с" aria-label="С плана"><input id="build-to" class="num" type="number" min="1" placeholder="по" aria-label="По план"><span class="hint m0">пусто значит весь ролик; часть планов собирается черновиком</span></div>
       <div class="actions"><button class="primary" id="build-run">Собрать выпуск</button><button id="build-draft">Собрать черновик</button></div>
       <p class="hint">Шаги: решение планов, путь камеры, кадры, финиш, распознавание речи, ворота. Одна сборка за раз. Выпуск получается только из целого ролика с пройденными воротами, иначе остаётся черновик.</p>
+      <p class="hint" id="build-machine"></p>
       <p class="err" id="build-data" hidden></p>
       <p class="err" id="build-err" hidden></p>
       <div class="verdict mt16" id="build-verdict" hidden></div>
@@ -75,6 +76,11 @@
       </div>
       <div id="watch-body" class="mt12" hidden>
         <div class="verdict" id="watch-verdict"></div>
+        <div class="review">
+          <p class="state" id="review-state"></p>
+          <div class="actions" id="review-actions"></div>
+          <p class="err" id="review-err" hidden></p>
+        </div>
         <div class="stage">
           <div class="main">
             <div id="watch-player"></div>

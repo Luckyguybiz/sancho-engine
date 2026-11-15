@@ -9,6 +9,7 @@ import type { Note } from '@sancho/schema';
 import { fileResponse, insideFile } from './files.ts';
 import { buildPublishPlan, publishState } from './publish-view.ts';
 import { buildDirOf, listVideos } from './videos.ts';
+import { decide, decisionOf, decisions, type Decision } from './review.ts';
 import { addNote, setNoteStatus, watchState, type ShotsLoader } from './watch.ts';
 
 export interface StudioContext {
@@ -81,8 +82,19 @@ export async function studioApi(req: Request, route: string, ctx: StudioContext)
   if (route === 'watch' && m === 'GET') {
     const id = q.get('id');
     if (!id) return fail(400, 'какой ролик: нужен id');
-    try { return json(200, await watchState(ws, id, q.get('v'), { shots: ctx.shots, reference: () => !!ctx.reference() })); }
-    catch (e) { return fail(404, (e as Error).message); }
+    try {
+      const w = await watchState(ws, id, q.get('v'), { shots: ctx.shots, reference: () => !!ctx.reference() });
+      // the review decision of this very file, and the last word on each version by its name
+      const all = decisions(ws, id);
+      const last = (key: string) => all.filter((d) => d.version === key).pop()?.decision ?? null;
+      return json(200, { ...w, decision: w.sha256 ? decisionOf(ws, id, w.sha256) : null, versions: w.versions.map((v) => ({ ...v, decision: v.key === w.current ? (w.sha256 ? decisionOf(ws, id, w.sha256)?.decision ?? null : null) : last(v.key) })) });
+    } catch (e) { return fail(404, (e as Error).message); }
+  }
+  if (route === 'review' && m === 'POST') {
+    const b = await body<{ id?: string; version?: string; decision?: Decision['decision'] }>(req);
+    if (!b.id || !buildDirOf(ws, b.id)) return fail(404, `нет такого ролика в рабочей папке: ${b.id ?? ''}`);
+    try { return json(200, { decision: decide(ws, b.id, b.version ?? '', b.decision as Decision['decision'], { now: new Date(ctx.now()).toISOString() }) }); }
+    catch (e) { return fail(400, (e as Error).message); }
   }
   if (route === 'media' && (m === 'GET' || m === 'HEAD')) {
     if (q.get('ref')) { const f = ctx.reference(); return f && fs.existsSync(f) ? fileResponse(req, f) : fail(404, 'образца нет в библиотеке ассетов'); }

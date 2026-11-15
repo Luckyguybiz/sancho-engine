@@ -9,7 +9,11 @@
 // the asset library installed: nothing of the project placed by hand), the same call as the build button, watched the
 // same way; the build passes when it finishes with a file and touched nothing forbidden (<dmg>.build-check.txt).
 //
+// With --proof DIR the installed program then takes pictures of its screens (videos, build, the viewer, the publish
+// schedule, the system section; --more plan,voice adds others) for docs/proof: a screen is accepted by its picture.
+//
 //   node packages/desktop/tools/check-install.ts --dmg FILE [--workspace DIR] [--build ID [--shots A-B] [--draft]] [--keep]
+//        [--proof DIR [--video ID] [--publishing DIR] [--screens a,b] [--more plan,voice] [--size WxH] [--watch-script JS]]
 
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -190,6 +194,37 @@ try {
     console.log('\n' + blines.join('\n'));
     console.log(`отчёт сборки: ${buildReport}`);
     if (bproblems.length) process.exitCode = 1;
+  }
+
+  // pictures of the screens from the installed program (docs/proof/app-<screen>-<date>.png): the same bare environment,
+  // watched the same way; a screen is accepted by its picture
+  const proofDir = arg('--proof');
+  if (proofDir) {
+    const dir = path.resolve(proofDir);
+    fs.mkdirSync(dir, { recursive: true });
+    const day = new Date().toLocaleDateString('sv-SE'); // the local date, YYYY-MM-DD
+    const video = arg('--video') ?? buildId ?? '';
+    const pub = arg('--publishing');
+    const only = arg('--screens')?.split(',');
+    const screens: { name: string; route: string; wait: number; script?: string }[] = [
+      { name: 'videos', route: 'videos', wait: 3000 },
+      ...(video ? [{ name: 'build', route: `build?id=${video}`, wait: 3000 }, { name: 'watch', route: `watch?id=${video}`, wait: 8000, script: arg('--watch-script') ?? 'player.seek(player.duration() / 2)' }] : []),
+      { name: 'publish', route: 'publish', wait: 3000 },
+      { name: 'system', route: 'selftest', wait: 3000 },
+      ...(arg('--more')?.split(',').map((x) => ({ name: x.split('?')[0], route: x.includes('?') || !video ? x : `${x}?id=${video}`, wait: 6000 })) ?? []),
+    ].filter((x) => !only || only.includes(x.name));
+    const pbad: string[] = [];
+    const made: string[] = [];
+    for (const sc of screens) {
+      const file = path.join(dir, `app-${sc.name}-${day}.png`);
+      fs.rmSync(file, { force: true });
+      const w = await watched(exe, ['--config-dir', cfg, '--workspace', ws, '--screenshot', file, '--route', sc.route, '--size', arg('--size') ?? '1440x900', '--screenshot-wait', String(sc.wait),
+        ...(sc.script ? ['--script', sc.script] : []), ...(pub ? ['--publishing', path.resolve(pub)] : [])], env, path.join(root, `programs-proof-${sc.name}.jsonl`));
+      if (fs.existsSync(file) && fs.statSync(file).size > 20000) made.push(file); else pbad.push(`снимок экрана ${sc.name} не получился (код ${w.code}): ${w.stderr.slice(-300)}`);
+      pbad.push(...watchReport(w).bad.map((x) => `${sc.name}: запрещённый путь: ${x}`));
+    }
+    console.log(`\nСнимки экранов из установленной программы (${path.basename(dmg)}, коммит ${rep.build.commit}):\n${made.map((f) => '  ' + f).join('\n')}`);
+    if (pbad.length) { console.log(`ПРОБЛЕМЫ снимков:\n${pbad.map((x) => '  ' + x).join('\n')}`); process.exitCode = 1; }
   }
 } finally {
   if (!process.argv.includes('--keep')) fs.rmSync(root, { recursive: true, force: true });

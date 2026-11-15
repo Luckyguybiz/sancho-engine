@@ -175,6 +175,35 @@ test('notes keep the episode\'s clock: made on a draft of some shots, they stand
   } finally { fs.rmSync(ws, { recursive: true, force: true }); }
 });
 
+test('the decision of the review belongs to the exact file: accepted or returned, a return needs a note, a rebuilt file has none', async () => {
+  const { ws, v2 } = workspace();
+  try {
+    const id = `${EP}:director`, ctx = context(ws);
+    const version = 'draft/granny-loud-director-shots-13-27-v2.mp4';
+    type W = { sha256: string; decision: { decision: string; at: string; gates_pass: boolean | null; open_notes: number; whole: boolean } | null; versions: { key: string; decision: string | null }[] };
+    const before = await (await call(ctx, `watch?id=${encodeURIComponent(id)}`)).json() as W;
+    assert.equal(before.decision, null);
+    assert.equal(before.sha256, sha(v2));
+    // nothing to return without a note; an unknown version or decision is refused
+    assert.match(((await (await post(ctx, 'review', { id, version, decision: 'returned' })).json()) as { error: string }).error, /запиши хотя бы одно замечание/);
+    assert.equal((await post(ctx, 'review', { id, version: 'draft/none.mp4', decision: 'accepted' })).status, 400);
+    assert.equal((await post(ctx, 'review', { id, version, decision: 'maybe' })).status, 400);
+    await post(ctx, 'notes', { id, text: 'мальчик закрыт скамейкой', version, t: 20, frame: 1200, shot: 14 });
+    const back = await (await post(ctx, 'review', { id, version, decision: 'returned' })).json() as { decision: { decision: string; open_notes: number; gates_pass: boolean; whole: boolean; sha256: string } };
+    assert.deepEqual([back.decision.decision, back.decision.open_notes, back.decision.gates_pass, back.decision.whole, back.decision.sha256], ['returned', 1, false, false, sha(v2)]);
+    // the newest decision stands; the history stays in the file
+    await post(ctx, 'review', { id, version, decision: 'accepted' });
+    const after = await (await call(ctx, `watch?id=${encodeURIComponent(id)}`)).json() as W;
+    assert.deepEqual([after.decision?.decision, after.decision?.at], ['accepted', '2026-11-15T12:00:00.000Z']);
+    assert.deepEqual(after.versions.map((v) => [v.key.slice(-6), v.decision]), [['v2.mp4', 'accepted'], ['v1.mp4', null]]);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(ws, 'episodes', EP, 'engine', 'review.json'), 'utf8')).length, 2);
+    // the version is rebuilt under the same name: other bytes, no decision
+    fs.writeFileSync(path.join(buildDirOf(ws, id)!, 'drafts', 'granny-loud-director-shots-13-27-v2.mp4'), 'draft two, rebuilt');
+    const rebuilt = await (await call(ctx, `watch?id=${encodeURIComponent(id)}`)).json() as W;
+    assert.equal(rebuilt.decision, null);
+  } finally { fs.rmSync(ws, { recursive: true, force: true }); }
+});
+
 test('a video goes to the page by byte ranges; nothing but the videos of the episodes leaves the disk', async () => {
   const { ws, v2 } = workspace();
   try {
