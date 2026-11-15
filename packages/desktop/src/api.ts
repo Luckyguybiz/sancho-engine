@@ -6,6 +6,7 @@
 // node:http on 127.0.0.1 in development). Keys go in once and never come back to the page.
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -140,6 +141,8 @@ async function desktopApi(req: Request, route: string, bridge: ShellBridge): Pro
     return json(200, {
       workspace: w ? workspaceState(w) : null, suggested: suggestedWorkspace(), production: productionGuess(),
       selftest: s.selftest ?? null, packaged: isPackaged(),
+      // the screens name paths from the working folder's root and the home as «~», never in full
+      home: os.homedir(),
     });
   }
   if (route === 'selftest' && m === 'GET') return json(200, lastReport());

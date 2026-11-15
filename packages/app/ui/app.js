@@ -7,7 +7,8 @@
 
 async function loadStatus() {
   status = await api('status');
-  $('suggested').textContent = status.suggested;
+  setPlaces(status.workspace && status.workspace.dir, status.home);
+  $('suggested').textContent = tidy(status.suggested);
   const first = !status.workspace;
   $('steps').style.visibility = first ? 'hidden' : 'visible';
   if (first) { for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== 'first'; $('system-tabs').hidden = true; }
@@ -46,7 +47,7 @@ function renderReport(r, running) {
     li.append(el('span', 'dot'));
     const name = el('span', 'name', c.name);
     name.append(el('span', 'req', c.required ? 'обязательно' : 'для сведения'));
-    li.append(name, el('span', 'detail', c.detail), el('span', 'ms', c.ms >= 1000 ? `${num(c.ms / 1000)} с` : `${c.ms} мс`));
+    li.append(name, el('span', 'detail', tidy(c.detail)), el('span', 'ms', c.ms >= 1000 ? `${num(c.ms / 1000)} с` : `${c.ms} мс`));
     list.append(li);
   }
 }
@@ -86,11 +87,13 @@ async function loadWorkspace() {
   const s = await loadStatus();
   const w = s.workspace;
   if (!w) return;
-  $('ws-path').textContent = `${w.dir} · свободно ${num(w.freeGB)} ГБ${w.problems.length ? ' · ' + w.problems.join('; ') : ''}`;
+  // where the folder itself is, from the user's home (the one place a location of this machine is the point)
+  const where = homePath(w.dir);
+  $('ws-path').textContent = `${where} · свободно ${num(w.freeGB)} ГБ${w.problems.length ? ' · ' + tidy(w.problems.join('; ')) : ''}`;
   const l = w.library;
   $('lib-state').textContent = !l.installed ? `Не установлена. Нужен архив sancho-assets-${l.locked}.zip.`
     : `Установлена, хеш ${l.hash}${l.matchesCode ? ', совпадает с версией программы' : `; программа сделана с ${l.locked}, поставь этот архив`}${l.problems.length ? ` · ${plural(l.problems.length, 'файл не сходится', 'файла не сходятся', 'файлов не сходятся')} с манифестом` : ''}.`;
-  $('ep-state').textContent = `В рабочей папке эпизодов: ${w.episodes}.${s.production ? ` Источник: ${s.production}.` : ''}`;
+  $('ep-state').textContent = `В рабочей папке эпизодов: ${w.episodes}.${s.production ? ` Источник: ${tidy(s.production)}.` : ''}`;
   // one primary action: the library when it is missing or of another version, else the import while there are no episodes
   const needLibrary = !l.installed || !l.matchesCode || l.problems.length > 0;
   $('lib-install').className = needLibrary ? 'primary' : '';
@@ -142,7 +145,7 @@ async function chooseImport() {
       li.append(label);
       list.append(li);
     }
-    $('ep-choose-head').textContent = r.choices.length ? `В папке ${r.from} эпизодов: ${r.choices.length}. Отметь, какие перенести.` : `В папке ${r.from} эпизодов не нашлось: эпизод это папка со сценарием (script.json) или планами (shots).`;
+    $('ep-choose-head').textContent = r.choices.length ? `В папке ${tidy(r.from)} эпизодов: ${r.choices.length}. Отметь, какие перенести.` : `В папке ${tidy(r.from)} эпизодов не нашлось: эпизод это папка со сценарием (script.json) или планами (shots).`;
     $('ep-choose').hidden = false;
     $('ep-result').hidden = true;
     sumChoices();
@@ -240,7 +243,7 @@ function renderSummary(job) {
   const r = job.result, g = r.gates;
   const whole = !job.shots;
   fact(host, 'Получилось', r.release ? 'выпуск' : `черновик${whole ? '' : `, планы ${job.shots[0]}-${job.shots[1]}`}`);
-  if (!r.release) fact(host, 'Почему не выпуск', job.why || (whole ? (g && !g.pass ? 'ворота не пройдены' : 'собирался черновик') : 'собрана часть планов, выпуск даёт только целый ролик'));
+  if (!r.release) fact(host, 'Почему не выпуск', tidy(job.why) || (whole ? (g && !g.pass ? 'ворота не пройдены' : 'собирался черновик') : 'собрана часть планов, выпуск даёт только целый ролик'));
   if (g) {
     const errors = Object.values(g.counts || {}).reduce((a, x) => a + x, 0);
     fact(host, 'Ворота', g.pass ? 'пройдены' : `не пройдены: ${plural(errors, 'ошибка', 'ошибки', 'ошибок')} (${Object.entries(g.counts).map(([k, n]) => `${k}: ${n}`).join(', ')})`, g.pass ? '' : 'bad-text');
@@ -282,7 +285,7 @@ function renderJob(job, machine, support) {
     }
   }
   else if (job.state === 'stopped') { v.className = 'verdict'; v.textContent = `Сборка ${job.plan}${part} остановлена. Готовое осталось в кэше: следующая сборка продолжит с него.`; }
-  else if (job.state === 'failed') { v.className = 'verdict bad'; v.textContent = `Сборка ${job.plan} остановилась: ${job.error}`; }
+  else if (job.state === 'failed') { v.className = 'verdict bad'; v.textContent = tidy(`Сборка ${job.plan} остановилась: ${job.error}`); }
   else {
     const g = job.result && job.result.gates;
     // a draft whose gates found errors is a finished build with work left, not a failed one
@@ -304,7 +307,7 @@ function renderJob(job, machine, support) {
     li.append(el('span', 'dot'));
     const name = el('span', 'name', STAGES[e.stage] || e.stage);
     name.append(el('span', 'req', cut ? 'остановлена' : waits ? 'ждёт' : STATUS[e.status] || e.status));
-    const detail = cut ? '' : waits ? waitLine(job.wait, machine) : e.error || (e.total ? `кадр ${e.done} из ${e.total}` : '') || [e.out, e.note].filter(Boolean).join(' · ');
+    const detail = cut ? '' : waits ? waitLine(job.wait, machine) : tidy(e.error || (e.total ? `кадр ${e.done} из ${e.total}` : '') || [e.out, e.note].filter(Boolean).join(' · '));
     li.append(name, el('span', 'detail', detail), el('span', 'ms', e.seconds ? `${num(e.seconds)} с` : ''));
     list.append(li);
   }
@@ -329,7 +332,7 @@ async function renderLastBuild(job) {
     li.append(el('span', 'dot'));
     const name = el('span', 'name', STAGES[x.stage] || x.stage);
     name.append(el('span', 'req', x.state === 'error' ? 'ошибка' : x.state === 'cached' ? 'из кэша' : 'готово'));
-    li.append(name, el('span', 'detail', x.detail), el('span', 'ms', x.seconds ? `${num(x.seconds)} с` : ''));
+    li.append(name, el('span', 'detail', tidy(x.detail)), el('span', 'ms', x.seconds ? `${num(x.seconds)} с` : ''));
     rows.append(li);
   }
 }

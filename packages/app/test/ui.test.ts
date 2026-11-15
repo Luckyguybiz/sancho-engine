@@ -81,3 +81,26 @@ test('texts follow the house rules: no long or middle dashes anywhere in the pac
   }
   assert.deepEqual(bad, []);
 });
+
+test('no path of this machine reaches the screen: the working folder from its root, the home as «~», on both systems', async () => {
+  // the kit in a bare context: its helpers are plain functions of the page
+  const vm = await import('node:vm');
+  const ctx = vm.createContext({ document: {}, localStorage: {}, fetch: () => {} });
+  vm.runInContext(`${fs.readFileSync(path.join(UI, 'kit.js'), 'utf8')}\n;globalThis.kit = { tidy, setPlaces, homePath, shortPath };`, ctx);
+  const { tidy, setPlaces, homePath } = (ctx as unknown as { kit: { tidy(t: unknown): string; setPlaces(w: string, h: string): void; homePath(p: string): string } }).kit;
+  assert.equal(tidy('/Users/nik/Sancho Engine/episodes/a/b.json'), '/Users/nik/Sancho Engine/episodes/a/b.json', 'до статуса оболочки текст не трогается');
+  setPlaces('/Users/nik/Sancho Engine', '/Users/nik');
+  assert.equal(tidy('нет файла /Users/nik/Sancho Engine/episodes/a/engine/plan.json: ENOENT'), 'нет файла episodes/a/engine/plan.json: ENOENT');
+  assert.equal(tidy('папка /Users/nik/Sancho Engine не пуста'), 'папка рабочая папка не пуста');
+  assert.equal(tidy('архив /Users/nik/Downloads/sancho-assets.zip'), 'архив ~/Downloads/sancho-assets.zip');
+  assert.equal(homePath('/Users/nik/Sancho Engine'), '~/Sancho Engine');
+  assert.equal(tidy(null), '');
+  assert.equal(tidy(new Error('сбой в /Users/nik/x').message), 'сбой в ~/x');
+  setPlaces('C:\\Users\\nik\\Sancho Engine', 'C:\\Users\\nik');
+  assert.equal(tidy('нет файла C:\\Users\\nik\\Sancho Engine\\episodes\\a\\plan.json'), 'нет файла episodes\\a\\plan.json');
+  assert.equal(tidy('нет файла C:/Users/nik/Sancho Engine/episodes/a/plan.json'), 'нет файла episodes/a/plan.json');
+  assert.equal(homePath('C:\\Users\\nik\\Sancho Engine'), '~\\Sancho Engine');
+  // every text of an error and of a detail passes through it
+  const kit = fs.readFileSync(path.join(UI, 'kit.js'), 'utf8');
+  assert.match(kit, /function showError\(id, e\) \{[^}]*tidy\(/);
+});

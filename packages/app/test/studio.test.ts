@@ -105,6 +105,39 @@ test('«Ролики»: every episode with its plans, five steps in words, the n
   } finally { fs.rmSync(ws, { recursive: true, force: true }); }
 });
 
+test('«Ролики»: the length by the voice, the last thing done, the hook frame only from a video that begins with the first shot', async () => {
+  const { ws } = workspace();
+  try {
+    const ctx = context(ws);
+    const b = buildDirOf(ws, `${EP}:director`)!;
+    // drafts of shots 13-27 have no hook in them; no length while the map of the voice does not say it
+    let g = listVideos(ws)[1];
+    assert.deepEqual([g.seconds, g.hook], [null, null]);
+    assert.equal((await call(ctx, `thumb?id=${encodeURIComponent(`${EP}:director`)}`)).status, 404);
+    assert.equal((await call(ctx, 'thumb?id=no/such')).status, 404);
+    assert.equal((await call(ctx, 'thumb')).status, 404);
+    // the voice gives the length; a note made later is the last thing done
+    put(path.join(ws, 'episodes', EP, 'engine', 'voice-ep', 'paced', 'voice-map-paced.json'), { duration: 118.4 });
+    put(path.join(ws, 'episodes', EP, 'engine', 'notes.json'), []);
+    fs.utimesSync(path.join(ws, 'episodes', EP, 'engine', 'notes.json'), new Date('2026-11-16T10:00:00Z'), new Date('2026-11-16T10:00:00Z'));
+    fs.utimesSync(path.join(ws, 'episodes', EP, 'engine', 'voice-ep', 'paced', 'voice-map-paced.json'), new Date('2026-11-14T10:00:00Z'), new Date('2026-11-14T10:00:00Z'));
+    g = listVideos(ws)[1];
+    assert.equal(g.seconds, 118.4);
+    assert.deepEqual(g.last, { at: '2026-11-16T10:00:00.000Z', what: 'замечание' });
+    // a draft of shots 1-12 and the whole clip begin with the first shot: the newer of them gives the frame
+    const first = put(path.join(b, 'drafts', 'granny-loud-director-shots-1-12-v1.mp4'), 'first shots');
+    fs.utimesSync(first, new Date('2026-11-15T02:00:00Z'), new Date('2026-11-15T02:00:00Z'));
+    g = listVideos(ws)[1];
+    assert.equal(g.hook?.id, `${EP}:director`);
+    const key = g.hook!.key;
+    assert.match(key, /^[0-9a-f]{16}$/);
+    const whole = put(path.join(b, 'drafts', 'granny-loud-director-full-v1.mp4'), 'the whole clip');
+    fs.utimesSync(whole, new Date('2026-11-15T03:00:00Z'), new Date('2026-11-15T03:00:00Z'));
+    assert.notEqual(listVideos(ws)[1].hook!.key, key, 'новое видео даёт новый кадр');
+    assert.equal(listVideos(ws)[0].hook, null, 'эпизод без видео остаётся без кадра');
+  } finally { fs.rmSync(ws, { recursive: true, force: true }); }
+});
+
 test('«Просмотр»: the report of this very file, times of the file, shots with words, findings and notes on them', async () => {
   const { ws } = workspace();
   try {

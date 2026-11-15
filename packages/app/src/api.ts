@@ -9,6 +9,7 @@ import type { Note } from '@sancho/schema';
 import { fileResponse, insideFile } from './files.ts';
 import { buildPublishPlan, markPlanPosted, publishState, saveTexts, textProblems } from './publish-view.ts';
 import { loadRules } from '@sancho/publish';
+import { hookFrame } from './thumbs.ts';
 import { buildDirOf, lastBuild, listVideos } from './videos.ts';
 import { decide, decisionOf, decisions, type Decision } from './review.ts';
 import { addNote, framePlaces, setNoteStatus, watchState, type ShotsLoader } from './watch.ts';
@@ -95,6 +96,16 @@ export async function studioApi(req: Request, route: string, ctx: StudioContext)
 
   if (!ws) return fail(409, 'сначала выбери рабочую папку');
   if (route === 'videos' && m === 'GET') return json(200, { episodes: listVideos(ws) });
+  if (route === 'thumb' && m === 'GET') {
+    // the hook frame of a video for the list: a small picture, cut on the first ask
+    const id = q.get('id');
+    if (!id || !buildDirOf(ws, id)) return fail(404, `нет такого ролика в рабочей папке: ${id ?? ''}`);
+    try {
+      const file = await hookFrame(ws, id);
+      if (!file) return fail(404, 'у ролика ещё нет видео с первым планом');
+      return new Response(fs.readFileSync(file), { status: 200, headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=31536000, immutable' } });
+    } catch (e) { return fail(409, (e as Error).message); }
+  }
   if (route === 'build-log' && m === 'GET') return json(200, { last: q.get('id') ? lastBuild(ws, q.get('id')!) : null });
   if (route === 'watch' && m === 'GET') {
     const id = q.get('id');

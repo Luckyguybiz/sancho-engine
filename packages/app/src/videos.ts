@@ -2,6 +2,7 @@
 // that comes next. Read from the files a build leaves (script.json, engine/voice-ep, plan files, build-log*.json,
 // gates-*.json, drafts/, release/): nothing is loaded or computed, so the list is instant and never starts a job.
 
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -19,8 +20,20 @@ export interface Variant {
   next: { action: 'voice' | 'plan' | 'build' | 'watch' | 'publish'; text: string };
   /** the review's last word on the newest video (engine/review.json), when it has one */
   review: 'accepted' | 'returned' | null;
+  /** when the variant was built last (its build log) */
+  built: string | null;
+  /** its newest video that begins with the first shot: the key and the time of the hook frame's source */
+  hook: { key: string; at: string } | null;
 }
-export interface EpisodeRow { episode: string; title: string; variants: Variant[] }
+export interface EpisodeRow {
+  episode: string; title: string; variants: Variant[];
+  /** the length of the episode by its voice, seconds (null: no voice yet, or the voice is set in the plan) */
+  seconds: number | null;
+  /** the last thing done with the episode, by its files */
+  last: { at: string; what: string } | null;
+  /** the variant whose newest video gives the hook frame (thumb?id=...), with a key that changes with that video */
+  hook: { id: string; key: string } | null;
+}
 
 const readJson = <T>(f: string): T | null => { try { return JSON.parse(fs.readFileSync(f, 'utf8')) as T; } catch { return null; } };
 const mp4s = (dir: string): string[] => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => n.endsWith('.mp4') && !n.includes('.tmp')).map((n) => path.join(dir, n)) : []);
@@ -119,7 +132,37 @@ function variant(ws: string, id: string, label: string, o: { script: boolean; vo
     : said === 'returned' ? { action: 'watch', text: 'Смотреть замечания' }
     : said === 'accepted' ? { action: 'build', text: part ? 'Собрать весь ролик' : 'Собрать выпуск' }
     : { action: 'watch', text: 'Смотреть и принимать' };
-  return { id, label, steps, latest: newest, videos: videos.length, next, review: said };
+  const first = hookSource(videos);
+  return { id, label, steps, latest: newest, videos: videos.length, next, review: said, built: log?.at ?? newest?.at ?? null, hook: first && { key: first.key, at: first.at } };
+}
+
+/** the video a hook frame is cut from: the newest one that begins with the first shot (a draft of shots 13-24 has no
+ *  hook in it), with a key that changes when that video does */
+export function hookSource(videos: VideoFile[]): { file: string; key: string; at: string } | null {
+  const v = videos.filter((x) => { const m = /-shots-(\d+)-\d+-v\d+$/.exec(x.name); return !m || m[1] === '1'; }).sort((a, b) => b.at.localeCompare(a.at))[0];
+  return v ? { file: v.file, at: v.at, key: createHash('sha1').update(`${v.file}|${v.bytes}|${v.at}`).digest('hex').slice(0, 16) } : null;
+}
+
+const mtime = (f: string): string | null => { try { return fs.statSync(f).mtime.toISOString(); } catch { return null; } };
+
+/** the last thing done with an episode: the newest of the files its steps write */
+function lastAction(dir: string, variants: Variant[], extra: [string, string][]): EpisodeRow['last'] {
+  const engine = path.join(dir, 'engine');
+  const seen: [string | null, string][] = [
+    [mtime(path.join(dir, 'script.json')), 'сценарий'], [mtime(path.join(engine, 'notes.json')), 'замечание'], [mtime(path.join(engine, 'review.json')), 'приёмка'],
+    [mtime(path.join(engine, 'publish.json')), 'тексты выкладки'], ...extra.map(([f, what]): [string | null, string] => [mtime(f), what]),
+    ...variants.map((v): [string | null, string] => [v.built, 'сборка']),
+  ];
+  let best: EpisodeRow['last'] = null;
+  for (const [at, what] of seen) if (at && (!best || at > best.at)) best = { at, what };
+  return best;
+}
+
+/** the variant whose newest video begins with the first shot: the hook frame is cut from it (thumbs.ts) */
+function hookOf(variants: Variant[]): EpisodeRow['hook'] {
+  let best: { id: string; key: string; at: string } | null = null;
+  for (const v of variants) if (v.hook && (!best || v.hook.at > best.at)) best = { id: v.id, ...v.hook };
+  return best && { id: best.id, key: best.key };
 }
 
 /** every episode of the working folder with its plan variants; the variant built last comes first */
@@ -137,7 +180,11 @@ export function listVideos(ws: string): EpisodeRow[] {
       const script = readJson<{ title?: string }>(path.join(here, 'script.json'));
       if (script) {
         const engine = path.join(here, 'engine');
-        const voice = fs.existsSync(path.join(engine, 'voice-ep', 'paced', 'voice-map-paced.json')) || fs.existsSync(path.join(here, 'voice', 'voice-map.json'));
+        const maps = [path.join(engine, 'voice-ep', 'paced', 'voice-map-paced.json'), path.join(here, 'voice', 'voice-map.json')];
+        const map = maps.find((f) => fs.existsSync(f));
+        const voice = !!map;
+        // the length of the episode is the length of its voice (the map of the voice says it)
+        const dur = map ? readJson<{ duration?: number }>(map)?.duration : undefined;
         const variants = [variant(ws, ep, 'автоплан', { script: true, voice, plan: true, shots: shotsOf(path.join(engine, 'plan-auto.json')) })];
         for (const f of fs.existsSync(engine) ? fs.readdirSync(engine).sort() : []) {
           const v = /^plan-([a-z][a-z0-9-]*)\.json$/.exec(f)?.[1];
@@ -145,14 +192,19 @@ export function listVideos(ws: string): EpisodeRow[] {
         }
         const worked = (x: Variant) => x.latest?.at ?? '';
         variants.sort((a, b) => worked(b).localeCompare(worked(a)) || Number(b.id.includes(':')) - Number(a.id.includes(':')));
-        out.push({ episode: ep, title: script.title ?? e.name, variants });
+        const plans: [string, string][] = fs.existsSync(engine) ? fs.readdirSync(engine).filter((f) => /^plan-[a-z][a-z0-9-]*\.json$/.test(f)).map((f) => [path.join(engine, f), 'план']) : [];
+        out.push({ episode: ep, title: script.title ?? e.name, variants, seconds: typeof dur === 'number' && dur > 0 ? dur : null, last: lastAction(here, variants, [...plans, ...(map ? [[map, 'голос'] as [string, string]] : [])]), hook: hookOf(variants) });
         continue;
       }
       const shots = path.join(here, 'shots');
       if (fs.existsSync(shots)) {
         const variants = fs.readdirSync(shots).filter((f) => f.endsWith('.json') && !f.startsWith('.')).sort()
           .map((f) => variant(ws, `${ep}/${f.slice(0, -5)}`, f.slice(0, -5), { script: false, voice: null, plan: true, shots: shotsOf(path.join(shots, f)) }));
-        if (variants.length) { out.push({ episode: ep, title: readJson<{ title?: string }>(path.join(here, 'episode.json'))?.title ?? e.name, variants }); continue; }
+        if (variants.length) {
+          const plans = fs.readdirSync(shots).filter((f) => f.endsWith('.json') && !f.startsWith('.')).map((f): [string, string] => [path.join(shots, f), 'план']);
+          out.push({ episode: ep, title: readJson<{ title?: string }>(path.join(here, 'episode.json'))?.title ?? e.name, variants, seconds: null, last: lastAction(here, variants, plans), hook: hookOf(variants) });
+          continue;
+        }
       }
       walk(path.join(rel, e.name), depth + 1);
     }

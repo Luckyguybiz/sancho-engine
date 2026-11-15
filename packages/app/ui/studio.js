@@ -8,11 +8,29 @@
 
 const chosenVariant = new Map(); // episode -> the plan picked in its row
 
+const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+// the step a row sends to, as the screen is called in «экран … ещё не собран»
+const SCREEN_OF = { script: 'сценария', voice: 'голоса', plan: 'плана', build: 'сборки', watch: 'просмотра', publish: 'выкладки' };
+
+/** the hook frame of an episode (the middle of its first shot), or a plain tile while no video has that shot */
+function hookTile(ep) {
+  const box = el('div', 'hook');
+  if (!ep.hook) { box.append(el('span', '', 'кадра ещё нет')); return box; }
+  const img = document.createElement('img');
+  img.alt = `Кадр хука: ${ep.title}`; img.loading = 'lazy'; img.decoding = 'async';
+  img.src = `/api/app/thumb?id=${encodeURIComponent(ep.hook.id)}&k=${ep.hook.key}`;
+  img.onerror = () => { box.textContent = ''; box.append(el('span', '', 'кадр не открылся')); };
+  box.append(img);
+  return box;
+}
+
 function videoRow(ep) {
   const row = el('article', 'video');
   const v = ep.variants.find((x) => x.id === chosenVariant.get(ep.episode)) || ep.variants[0];
   const head = el('div');
   head.append(el('div', 'title', ep.title), el('div', 'id', v.id));
+  const meta = [ep.seconds ? `${mmss(ep.seconds)} по голосу` : '', ep.last ? `${ep.last.what} ${shortDate(ep.last.at)}` : ''].filter(Boolean).join(' · ');
+  if (meta) head.append(el('div', 'meta', meta));
   if (ep.variants.length > 1) {
     const box = el('div', 'variant');
     const sel = Kit.select(ep.variants.map((x) => ({ value: x.id, text: x.label })), { label: 'План ролика', onChange: (id) => { chosenVariant.set(ep.episode, id); row.replaceWith(videoRow(ep)); } });
@@ -26,8 +44,16 @@ function videoRow(ep) {
   if (v.next.action === 'watch') actions.append(Kit.button(v.next.text, { kind: 'primary', onClick: watch }), Kit.button('Собрать ещё', { onClick: build }));
   else if (v.next.action === 'build') { actions.append(Kit.button(v.next.text, { kind: 'primary', onClick: build })); if (v.videos) actions.append(Kit.button('Смотреть', { onClick: watch })); }
   else if (v.next.action === 'publish') actions.append(Kit.button(v.next.text, { kind: 'primary', onClick: () => go('publish') }), Kit.button('Смотреть', { onClick: watch }));
-  else { actions.append(Kit.button(v.next.text, { kind: 'primary', onClick: () => go(v.next.action, { id: v.id }) })); if (v.videos) actions.append(Kit.button('Смотреть', { onClick: watch })); }
-  row.append(head, Kit.steps(v.steps), actions);
+  else if (loaders[v.next.action]) { actions.append(Kit.button(v.next.text, { kind: 'primary', onClick: () => go(v.next.action, { id: v.id }) })); if (v.videos) actions.append(Kit.button('Смотреть', { onClick: watch })); }
+  else {
+    // the next step has no screen yet: the button says so instead of leading to an empty page
+    const off = Kit.button(`Экран ${SCREEN_OF[v.next.action] || v.next.action} ещё не собран`, {});
+    off.disabled = true;
+    off.title = `Следующий шаг: ${v.next.text.toLowerCase()}. Пока он делается вне программы.`;
+    actions.append(el('span', 'nextstep', `Дальше: ${v.next.text.toLowerCase()}`), off);
+    if (v.videos) actions.append(Kit.button('Смотреть', { onClick: watch }));
+  }
+  row.append(hookTile(ep), head, Kit.steps(v.steps), actions);
   return row;
 }
 

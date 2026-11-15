@@ -82,7 +82,7 @@ function renderPublish(s) {
   const v = $('pub-verdict');
   v.hidden = false;
   const errors = s.findings.filter((f) => f.severity === 'error').length;
-  if (s.problem) { v.className = 'verdict bad'; v.textContent = s.problem; }
+  if (s.problem) { v.className = 'verdict bad'; v.textContent = tidy(s.problem); }
   else if (errors) { v.className = 'verdict bad'; v.textContent = `В расписании ${base(s.schedule)} ${plural(errors, 'ошибка', 'ошибки', 'ошибок')}: исправь на Lucky Team и выгрузи заново. До этого план не строится.`; }
   else { v.className = 'verdict ok'; v.textContent = `Расписание ${base(s.schedule)} · ${plural(s.posts, 'запись', 'записи', 'записей')}${s.posted ? ` (из них поставлено по плану и ждёт выгрузки: ${s.posted})` : ''} · нарушений нет`; }
 
@@ -93,7 +93,7 @@ function renderPublish(s) {
     li.append(el('span', 'dot'));
     const name = el('span', 'name', KIND[f.kind] || f.kind);
     name.append(el('span', 'req', f.severity === 'error' ? 'ошибка' : 'в прошлом, для сведения'));
-    li.append(name, el('span', 'detail', f.text), el('span', 'ms', ''));
+    li.append(name, el('span', 'detail', tidy(f.text)), el('span', 'ms', ''));
     list.append(li);
   }
 

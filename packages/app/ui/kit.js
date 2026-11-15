@@ -30,6 +30,28 @@ function shortPath(p, workspace) {
   return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : norm;
 }
 
+// where this machine keeps things: paths under them never reach the screen as they are
+const places = { workspace: '', home: '' };
+function setPlaces(workspace, home) { places.workspace = workspace || ''; places.home = home || ''; }
+
+/** A text for the screen without the paths of this machine: what lies in the working folder is named from its root,
+ *  the folder itself is «рабочая папка», the user's home is «~». Messages of the engine carry full paths; the same
+ *  program on another machine has another home, and a path from the root of the disk tells the reader nothing. */
+function tidy(text) {
+  let s = String(text ?? '');
+  const forms = (p) => [...new Set([p, p.replace(/\\/g, '/'), p.replace(/\//g, '\\')])].filter(Boolean);
+  const ws = places.workspace.replace(/[\\/]+$/, ''), home = places.home.replace(/[\\/]+$/, '');
+  if (ws) for (const f of forms(ws)) { s = s.split(f + '/').join('').split(f + '\\').join('').split(f).join('рабочая папка'); }
+  if (home) for (const f of forms(home)) s = s.split(f).join('~');
+  return s;
+}
+
+/** where a folder of this machine is, from the user's home (for the working folder itself: its place is the point) */
+function homePath(p) {
+  const home = places.home.replace(/[\\/]+$/, '');
+  return home && String(p).startsWith(home) ? '~' + String(p).slice(home.length) : String(p);
+}
+
 async function request(base, path, opts = {}) {
   const res = await fetch(base + path, { method: opts.method ?? 'GET', headers: opts.body ? { 'content-type': 'application/json' } : undefined, body: opts.body ? JSON.stringify(opts.body) : undefined });
   const data = await res.json().catch(() => null);
@@ -41,7 +63,7 @@ const api = (path, opts) => request('/api/desktop/', path, opts);
 /** the studio: /api/app/<screen>/… of every screen */
 const studio = (path, opts) => request('/api/app/', path, opts);
 
-function showError(id, e) { const p = typeof id === 'string' ? $(id) : id; p.textContent = e ? String(e.message || e) : ''; p.hidden = !e; }
+function showError(id, e) { const p = typeof id === 'string' ? $(id) : id; p.textContent = e ? tidy(e.message || e) : ''; p.hidden = !e; }
 
 const Kit = {
   /** A button. onClick may be async: the button is off while it runs, so an action cannot start twice (10.3); what it
@@ -75,8 +97,8 @@ const Kit = {
 
   /** A line that says how things stand: 'ok', 'bad', 'run' (a long operation in progress) or '' (neutral). */
   verdict(state, text) {
-    const v = el('div', `verdict ${state || ''}`.trim(), text);
-    return Object.assign(v, { set: (st, t) => { v.className = `verdict ${st || ''}`.trim(); v.textContent = t; v.hidden = false; } });
+    const v = el('div', `verdict ${state || ''}`.trim(), tidy(text));
+    return Object.assign(v, { set: (st, t) => { v.className = `verdict ${st || ''}`.trim(); v.textContent = tidy(t); v.hidden = false; } });
   },
 
   /** The place of a screen's error: hidden until Kit.button or showError fills it. */
@@ -102,7 +124,7 @@ const Kit = {
         li.append(el('span', 'dot'));
         const name = el('span', 'name', r.name);
         if (r.sub) name.append(el('span', 'req', r.sub));
-        li.append(name, el('span', 'detail', r.detail || ''), el('span', 'ms', r.right || ''));
+        li.append(name, el('span', 'detail', tidy(r.detail || '')), el('span', 'ms', r.right || ''));
         if (r.onClick) { li.classList.add('go'); li.onclick = r.onClick; }
         list.append(li);
       }
@@ -135,7 +157,15 @@ const Kit = {
   /** The steps of a video, each a dot and its state in words. step: { name, state: 'ok' | 'part' | 'bad' | 'none', detail }. */
   steps(steps) {
     const ol = el('ol', 'steps');
-    for (const s of steps) { const li = el('li', `step ${s.state}`); li.append(el('span', 'dot'), el('span', 'name', s.name), el('span', 'detail', s.detail || '')); ol.append(li); }
+    for (const s of steps) {
+      const li = el('li', `step ${s.state}`);
+      const text = tidy(s.detail || '');
+      const detail = el('span', 'detail', text);
+      // a long detail (the text of an error) keeps to four lines; the whole of it is in the hint
+      if (text.length > 70) detail.title = text;
+      li.append(el('span', 'dot'), el('span', 'name', s.name), detail);
+      ol.append(li);
+    }
     return ol;
   },
 
