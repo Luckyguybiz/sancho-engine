@@ -166,47 +166,44 @@ test('the longest still stretch per shot in seconds, the hook pace in the first 
   assert.deepEqual(Array.from(unzoom(new Uint8Array(MW * MH).fill(7), 1.05)).every((v) => v === 7), true);
 });
 
-// The two tests below hold numbers of the measurer before 15 Nov (whole pixels, shakes as cuts): they are written
-// again with the numbers of the reference table once it is measured.
-const OLD_VECTORS = 'числа старого измерителя: переписываются после пересчёта таблицы образца';
+// Known answers of the corridors of 1.2, measured on 15 Nov by the current measurer (the drafts and the reference
+// table: Gneef IbGoMtWk6-0, first 18.8 s). The reference's numbers are given here, so the test does not move with
+// the table; the corridors are the table's.
+const GNEEF_HOOK = { camera_smooth: 26.08, jumps_per_min: 70.2, cuts_per_min: 63.8, frozen_share: 0.08, motion_mean: 0.98, saturation: 53.4, contrast: 18.4,
+  scene_median: 0.63, scene_p90: 5.22, still_share: 0.41, longest_still_s: 2.7, still_shot_share: 0.21, hook_cuts_10s: 12 };
+const scene = (x: Record<string, number>) => ({ fps: 30, dur: 18.8, zone: [0.14, 0.62] as [number, number], still_thr: 0.35, raw_median_levels: 0, shots: 16, shot_len_median: 1.2, scene_median: x.scene_median, scene_p90: x.scene_p90, still_share: x.still_share, longest_still_s: x.longest_still_s, still_shot_share: x.still_shot_share, hook_cuts_10s: x.hook_cuts_10s });
+const failed = (x: { checks: { pass: boolean; severity?: string; key: string }[] }) => x.checks.filter((c) => !c.pass && c.severity !== 'warning').map((c) => c.key);
+const warned = (x: { checks: { severity?: string; key: string }[] }) => x.checks.filter((c) => c.severity === 'warning').map((c) => c.key);
 
-test('B5: the corridors of 1.2 on numbers: the probe v19 against Gneef as accept-v8 judged it; a plan before its render is judged on what it has', { skip: OLD_VECTORS }, () => {
-  const gneef = { camera_smooth: 37.09, jumps_per_min: 89.8, motion_mean: 2.14, frozen_share: 0.05, cuts_per_min: 73.4, saturation: 53.7, contrast: 18.5 };
-  const v8 = { camera_smooth: 34.5, jumps_per_min: 65.3, motion_mean: 3.5, frozen_share: 0, cuts_per_min: 73.5, saturation: 53.9, contrast: 20.2 };
-  const r = acceptChecks(gneef, v8, { loudness: -15.1 });
-  assert.equal(r.pass, true); // accepted on 13 Nov
-  assert.deepEqual(r.checks.filter((c) => c.severity === 'warning').map((c) => c.key), ['motion_mean_max']); // 164%: a note now
-  assert.equal(r.checks.length, 9);
-  const v7 = { ...v8, camera_smooth: 20.34, jumps_per_min: 40.8 };
-  assert.deepEqual(acceptChecks(gneef, v7).checks.filter((c) => !c.pass && c.severity !== 'warning').map((c) => c.key), ['camera_smooth', 'jumps_per_min']);
+test('B5: the corridors of 1.2 on numbers: granny-loud 1-12 v11 against the start of Gneef; a plan before its render is judged on what it has', () => {
+  const v11 = { camera_smooth: 18.56, jumps_per_min: 86.2, cuts_per_min: 60.6, frozen_share: 0.06, motion_mean: 0.9, saturation: 63.9, contrast: 18.4 };
+  // the camera at 71% (its push-ins are missing: zoom 1.8 %/s against 8.3) and the colour of the start at 120%; jumps 123%, cuts 95%
+  assert.deepEqual(failed(acceptChecks(GNEEF_HOOK, v11, { loudness: -15.1 })), ['camera_smooth', 'saturation']);
+  assert.deepEqual(failed(acceptChecks(GNEEF_HOOK, { ...v11, camera_smooth: 22, saturation: 58 })), []);
+  // v10: 99 jumps a minute, 141% of the reference
+  assert.ok(failed(acceptChecks(GNEEF_HOOK, { ...v11, jumps_per_min: 98.9 })).includes('jumps_per_min'));
   // before a render: camera, jumps and cuts only
-  const plan = acceptChecks(gneef, { camera_smooth: 3.2, jumps_per_min: 3.2, cuts_per_min: 35.1 });
+  const plan = acceptChecks(GNEEF_HOOK, { camera_smooth: 3.2, jumps_per_min: 3.2, cuts_per_min: 35.1 });
   assert.deepEqual(plan.checks.map((c) => [c.key, c.pass]), [['camera_smooth', false], ['jumps_per_min', false], ['cuts_per_min', false]]);
 });
 
-test('scene corridors on both sides (B5): the frozen probe fails, the swaying Studio draft fails, the flickering v3 fails, Gneef passes', { skip: OLD_VECTORS }, () => {
-  const base = { fps: 30, dur: 18.8, zone: [0.14, 0.62] as [number, number], still_thr: 0.35, raw_median_levels: 0, shots: 16, shot_len_median: 1.2 };
-  const failed = (x: ReturnType<typeof sceneChecks>) => x.checks.filter((c) => !c.pass && c.severity !== 'warning').map((c) => c.key);
-  const warned = (x: ReturnType<typeof sceneChecks>) => x.checks.filter((c) => c.severity === 'warning').map((c) => c.key);
-  // probe-own-v1, own render, director: heroes almost frozen under a slow camera (the coordinator rejected it)
-  const probe = sceneChecks({ ...base, scene_median: 0.49, scene_p90: 1.82, still_share: 0.26, longest_still_s: 1.07, still_shot_share: 0.25, hook_cuts_10s: 10 });
-  assert.equal(probe.pass, false);
+test('scene corridors on both sides (B5): the frozen probe fails, the swaying Studio draft fails, the flickering v3 fails, Gneef passes, v11 holds no hero still for long', () => {
+  // probe-own-v1, own render: heroes almost frozen under a slow camera (the coordinator rejected it)
+  const probe = sceneChecks(scene({ scene_median: 0.29, scene_p90: 1.23, still_share: 0.56, longest_still_s: 1.07, still_shot_share: 0.58, hook_cuts_10s: 6 }), GNEEF_HOOK);
   assert.deepEqual(failed(probe), ['scene_median', 'scene_p90', 'still_shot_share']);
   assert.deepEqual(warned(probe), ['hook_cuts_ref']);
-  // granny-loud draft 1 from Studio: never still, heroes sway the whole time (rejected, and Nikita returned the like of it)
-  const studio = sceneChecks({ ...base, scene_median: 1.74, scene_p90: 7.69, still_share: 0, longest_still_s: 0, still_shot_share: 0, hook_cuts_10s: 11 });
-  assert.equal(studio.pass, false);
-  assert.deepEqual(failed(studio), ['scene_median', 'still_share', 'longest_still_s']);
-  // Gneef IbGoMtWk6-0 (the format) and 0qXh-DmUzYU, first 18.8 s: pass; the second only with a note on the hook
-  const g1 = sceneChecks({ ...base, scene_median: 1.1, scene_p90: 7.25, still_share: 0.3, longest_still_s: 2.07, still_shot_share: 0.16, hook_cuts_10s: 12 });
-  assert.equal(g1.pass, true); assert.deepEqual(warned(g1), []);
-  const g2 = sceneChecks({ ...base, scene_median: 0.87, scene_p90: 2.04, still_share: 0.06, longest_still_s: 0.43, still_shot_share: 0.11, hook_cuts_10s: 5 });
-  assert.equal(g2.pass, true); assert.deepEqual(warned(g2), ['hook_cuts_ref']);
-  // granny-loud director shots 1-12 v3 (app 14 Nov): camera in the corridor, heroes grow and shout all the time
-  const v3 = sceneChecks({ ...base, scene_median: 2.09, scene_p90: 8.64, still_share: 0, longest_still_s: 0, still_shot_share: 0, hook_cuts_10s: 15 });
-  assert.deepEqual(failed(v3), ['scene_median', 'scene_p90', 'still_share', 'longest_still_s', 'hook_cuts_10s']);
-  // fewer than 5 is a refusal
-  assert.deepEqual(failed(sceneChecks({ ...base, scene_median: 1, scene_p90: 3, still_share: 0.2, longest_still_s: 1, still_shot_share: 0.1, hook_cuts_10s: 4 })), ['hook_cuts_10s']);
+  // granny-loud draft 1 from Studio: heroes sway the whole time
+  assert.deepEqual(failed(sceneChecks(scene({ scene_median: 1.17, scene_p90: 6.92, still_share: 0.3, longest_still_s: 1.4, still_shot_share: 0.23, hook_cuts_10s: 7 }), GNEEF_HOOK)), ['scene_median']);
+  // director 1-12 v3: heroes grow and shout all the time, never still
+  assert.deepEqual(failed(sceneChecks(scene({ scene_median: 1.4, scene_p90: 6.75, still_share: 0.01, longest_still_s: 0.03, still_shot_share: 0, hook_cuts_10s: 14 }), GNEEF_HOOK)), ['scene_median', 'still_share', 'longest_still_s']);
+  // Gneef itself
+  const g = sceneChecks(scene(GNEEF_HOOK), GNEEF_HOOK);
+  assert.equal(g.pass, true); assert.deepEqual(warned(g), []);
+  // v11: in the corridors but for the longest still hero (0.67 s; the reference holds one 2.7 s, its peers 1.2)
+  assert.deepEqual(failed(sceneChecks(scene({ scene_median: 0.7, scene_p90: 4.58, still_share: 0.27, longest_still_s: 0.67, still_shot_share: 0.2, hook_cuts_10s: 14 }), GNEEF_HOOK)), ['longest_still_s']);
+  // fewer than 5 in the first 10 s is a refusal, more than 120% of the reference too
+  assert.ok(failed(sceneChecks(scene({ ...GNEEF_HOOK, hook_cuts_10s: 4 }), GNEEF_HOOK)).includes('hook_cuts_10s'));
+  assert.ok(failed(sceneChecks(scene({ ...GNEEF_HOOK, hook_cuts_10s: 15 }), GNEEF_HOOK)).includes('hook_cuts_10s'));
 });
 
 // B4 again (coordinator 15 Nov): the camera of known speed on a sharp set. refkit took whole grid pixels a frame, so a pan
