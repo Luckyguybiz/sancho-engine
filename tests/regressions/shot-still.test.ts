@@ -20,6 +20,9 @@ test('the key of a still ignores the time, the frame and the shot id, and follow
   assert.notEqual(stillKey(state, 'другая библиотека', '270x480'), k, 'библиотека и рендер');
 });
 
+// a heavy slot of its own: a real build on the machine must not hold this test
+process.env.SANCHO_LOCK_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-test-locks-'));
+
 const haveChrome = hasProgram('chrome');
 if (!haveChrome && process.env.SANCHO_ACCEPTANCE === '1') test('acceptance: Chrome for the shot stills', () => assert.fail('нет Chrome'));
 

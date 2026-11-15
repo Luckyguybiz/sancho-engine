@@ -51,6 +51,10 @@ export interface VideoJob {
   memoryWaitMs?: number;
   /** free memory in GB instead of the machine's own figure (tests) */
   freeGB?: () => number;
+  /** stops the render (the «Остановить» button): renderVideo rejects with the signal's reason. Waiting for the heavy
+   *  slot or for memory ends at once; a page finishes its current frame, takes no other, and closes; the segment under
+   *  way is dropped with its temporary file. Finished segments stay in the cache, a rerun goes on from them. */
+  signal?: AbortSignal;
 }
 
 export interface VideoResult {
@@ -97,6 +101,19 @@ export function rendererKey(library: string, v: { browser: string; ffmpeg: strin
   return h.digest('hex').slice(0, 16);
 }
 
+/** The value of a promise, unless `signal` stops the wait first: then it rejects with the signal's reason, and what the
+ *  promise brings later is handed to `late` (a slot taken after the stop must be given back). */
+function untilStopped<T>(p: Promise<T>, signal: AbortSignal | undefined, late: (v: T) => void): Promise<T> {
+  if (!signal) return p;
+  if (signal.aborted) { void p.then(late, () => undefined); return Promise.reject(signal.reason); }
+  return new Promise<T>((resolve, reject) => {
+    let over = false;
+    const stop = () => { over = true; reject(signal.reason); };
+    signal.addEventListener('abort', stop, { once: true });
+    p.then((v) => { signal.removeEventListener('abort', stop); if (over) late(v); else resolve(v); }, (e) => { signal.removeEventListener('abort', stop); if (!over) reject(e); });
+  });
+}
+
 export function shotKey(states: SceneState[], base: string, extra: string): string {
   const h = createHash('sha256').update(base).update(extra);
   for (const s of states) h.update(JSON.stringify(s));
@@ -130,17 +147,20 @@ export async function renderVideo(job: VideoJob): Promise<VideoResult> {
   let codec = 'кэш';
   for (const p of plan.filter((x) => x.cached)) done.push({ id: p.shot.id, frames: p.states.length, cached: true, seconds: 0, file: p.file });
   const queue = [...todo];
+  const stopped = () => { if (job.signal?.aborted) throw job.signal.reason; };
   const worker = async () => {
     if (!queue.length) return;
     const r = await HeadlessRenderer.start({ library: job.library, width, height, hide: job.hide, mode, fonts });
     try {
       for (let p = queue.shift(); p; p = queue.shift()) {
+        stopped();
         const ts = performance.now();
         const tmp = p.file.replace(/\.mp4$/, `.part-${process.pid}.mp4`);
         const enc = new Encoder({ out: tmp, width, height, fps: job.fps, quality });
         codec = enc.codec;
         try {
           for (const s of p.states) {
+            stopped();
             // final mode: render() throws 4.2 on a missing asset, the segment is dropped and never cached
             const f = await r.render(s);
             await enc.write(f.rgba);
@@ -163,11 +183,13 @@ export async function renderVideo(job: VideoJob): Promise<VideoResult> {
   // one heavy job on the machine (platform heavySlot): the pages only once the slot is ours; the number of pages is the
   // budget's above, so the slot does not wait for memory again
   if (todo.length) {
-    const slot = await heavySlot('рендер ролика');
+    // the wait for the machine's heavy slot says who holds it (onWait) and ends when the render is stopped; a slot that
+    // comes after the stop is given back at once
+    const slot = await untilStopped(heavySlot('рендер ролика', { onWait: job.onWait }), job.signal, (late) => late.release());
     try {
       // too little memory for one page is a wait, not an error (15 Nov: a night build died at the start of its picture
       // from a minute's peak of other programs); the finished segments are in the cache whatever happens next
-      b = await waitForBudget({ ...room, waitMs: job.memoryWaitMs, onWait: job.onWait ?? ((why) => console.log(why)) });
+      b = await waitForBudget({ ...room, waitMs: job.memoryWaitMs, onWait: job.onWait ?? ((why) => console.log(why)), signal: job.signal });
       n = Math.max(1, Math.min(b.workers, todo.length));
       await Promise.all(Array.from({ length: n }, () => worker()));
     } finally { slot.release(); }

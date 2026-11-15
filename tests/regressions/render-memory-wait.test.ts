@@ -1,4 +1,4 @@
-// DEFECTS E24 · the first whole build of granny-loud waited 26 minutes for its turn and died at the start of the
+// DEFECTS E28 · the first whole build of granny-loud waited 26 minutes for its turn and died at the start of the
 // picture: with 2.0 GB free the page budget said zero and renderVideo threw. One page runs from 1.5 GB on; under that
 // the render waits for memory and says so, up to an hour; a roll that stops half way keeps its finished segments.
 import { test } from 'node:test';
@@ -36,6 +36,20 @@ test('too little memory is a wait with a clear line, then the pages start; an ho
   assert.equal((await waitForBudget({ freeGB: () => 8 })).short, null, 'памяти хватает: без ожидания');
 });
 
+test('a stopped wait for memory ends at once with the caller\'s reason', async () => {
+  const stop = new AbortController();
+  const t0 = Date.now();
+  setTimeout(() => stop.abort(new Error('остановлено кнопкой')), 30);
+  await assert.rejects(() => waitForBudget({ freeGB: () => 0.5, pollMs: 60_000, signal: stop.signal }), /остановлено кнопкой/);
+  assert.ok(Date.now() - t0 < 2000, 'не ждал следующего опроса');
+  const before = new AbortController();
+  before.abort(new Error('уже остановлено'));
+  await assert.rejects(() => waitForBudget({ freeGB: () => 8, signal: before.signal }), /уже остановлено/);
+});
+
+// the renders of this file use a heavy slot of their own: a real build on the machine must not hold a test for an hour
+process.env.SANCHO_LOCK_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-test-locks-'));
+
 const can = hasProgram('chrome') && hasProgram('ffmpeg') && hasProgram('ffprobe');
 if (!can && process.env.SANCHO_ACCEPTANCE === '1') test('acceptance: Chrome and ffmpeg for the memory wait', () => assert.fail('нет Chrome или ffmpeg'));
 
@@ -69,5 +83,20 @@ test('a render waits for memory and then draws; a roll that failed half way keep
     const r = await renderVideo(job(false, () => 8) as never);
     assert.deepEqual(r.shots.map((s) => s.cached), [true, true, false]);
     assert.equal(r.frames, 6);
+    // 3. «Остановить»: a new roll (another size) stopped after its first segment rejects with the button's reason, keeps
+    //    that segment and no temporary file; a rerun draws the rest
+    const stop = new AbortController();
+    const cache2 = path.join(dir, 'segments2');
+    const small = { ...job(false, () => 8), cacheDir: cache2, width: 180, height: 320, signal: stop.signal,
+      onProgress: (p: { done: number }) => { if (p.done === 2) stop.abort(new Error('сборка остановлена')); } };
+    await assert.rejects(() => renderVideo(small as never), /сборка остановлена/);
+    const kept = fs.readdirSync(cache2);
+    assert.equal(kept.filter((f) => /^[0-9a-f]+\.mp4$/.test(f)).length, 1, `после остановки в кэше: ${kept.join(', ')}`);
+    assert.equal(kept.filter((f) => f.includes('.part-')).length, 0, 'временного файла сегмента нет');
+    const again = await renderVideo({ ...small, signal: undefined, onProgress: undefined } as never);
+    assert.deepEqual(again.shots.map((s) => s.cached), [true, false, false]);
+    const dead = new AbortController();
+    dead.abort(new Error('остановлено до старта'));
+    await assert.rejects(() => renderVideo({ ...small, cacheDir: path.join(dir, 'segments3'), signal: dead.signal } as never), /остановлено до старта/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

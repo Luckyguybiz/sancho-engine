@@ -44,11 +44,13 @@ export function budget(o: BudgetOptions = {}): Budget {
 
 /** The budget once at least one page fits. Too little memory is a wait, not an error: it is asked again every pollMs
  *  (5 s) for up to waitMs (an hour), `onWait` hears why (again when the figure changes, at most once a minute). A full
- *  disk does not pass by itself: that stops at once. */
-export async function waitForBudget(o: BudgetOptions & { waitMs?: number; pollMs?: number; onWait?: (why: string) => void } = {}): Promise<Budget> {
+ *  disk does not pass by itself: that stops at once. `signal` ends the wait with its reason. */
+export async function waitForBudget(o: BudgetOptions & { waitMs?: number; pollMs?: number; onWait?: (why: string) => void; signal?: AbortSignal } = {}): Promise<Budget> {
   const t0 = Date.now(), waitMs = o.waitMs ?? 3600_000, pollMs = o.pollMs ?? 5000;
   let told = '', toldAt = 0;
   for (;;) {
+    // stopped by its caller (the «Остановить» button of a build): the wait ends at once with the caller's reason
+    if (o.signal?.aborted) throw o.signal.reason;
     const b = budget(o);
     if (b.workers > 0) return b;
     if (b.short === 'disk') throw new Error(`не хватает места на диске для рендера: ${b.reason}`);
@@ -56,6 +58,10 @@ export async function waitForBudget(o: BudgetOptions & { waitMs?: number; pollMs
     if (waited >= waitMs) throw new Error(`не хватает памяти для рендера: за ${Math.max(1, Math.round(waited / 60000))} мин ожидания свободно ${b.freeGB.toFixed(1)} ГБ, одной странице нужно ${ONE_PAGE_GB} (${b.reason}). Закрой тяжёлые программы и запусти снова: готовые планы останутся в кэше`);
     const why = `жду память: свободно ${b.freeGB.toFixed(1)} ГБ, одной странице рендера нужно ${ONE_PAGE_GB}`;
     if (why !== told && Date.now() - toldAt >= (told ? 60_000 : 0)) { o.onWait?.(why); told = why; toldAt = Date.now(); }
-    await new Promise((r) => setTimeout(r, Math.min(pollMs, Math.max(1, waitMs - waited))));
+    await new Promise<void>((r) => {
+      const t = setTimeout(done, Math.min(pollMs, Math.max(1, waitMs - waited)));
+      function done() { clearTimeout(t); o.signal?.removeEventListener('abort', done); r(); }
+      o.signal?.addEventListener('abort', done, { once: true });
+    });
   }
 }
