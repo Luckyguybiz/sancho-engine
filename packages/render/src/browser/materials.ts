@@ -78,7 +78,9 @@ export function makeMaterial(o: MaterialOptions): THREE.MeshStandardNodeMaterial
   const l = look(o.material);
   const m = new THREE.MeshStandardNodeMaterial({ roughness: l.roughness, metalness: l.metalness });
   m.name = `${o.material}${o.transparency ? '/t' + o.transparency.toFixed(2) : ''}`;
-  if (o.map) { m.map = o.map; m.transparent = true; m.alphaTest = 0.02; }
+  // a textured mesh is opaque with its picture's alpha as a cut, like an accessory: as a transparent material it took
+  // the sky-keeping blend and half of its light (B20)
+  if (o.map) { m.map = o.map; m.alphaTest = 0.5; }
   else if (o.detail && o.detail.part) {
     // on the part: studs from its maximum corner, the face picked by the geometry normal; the captured top view has the
     // X axis down the image and Z across, and Roblox runs the long side of bricks and planks along X on every face

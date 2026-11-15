@@ -59,3 +59,20 @@ test('rbxl: the paired marks of the hub face each other, as Studio reads them', 
   const look = [-a[5], -a[8], -a[11]];
   assert.ok((look[0] * d[0] + look[1] * d[1] + look[2] * d[2]) / len > 0.99, 'Mark_pair_a смотрит на Mark_pair_b');
 });
+
+const HUB5 = '/Users/lucky/Roblox Истории Claude/library/scene/hub-v005.rbxl';
+test('rbxl: a place saved with Content properties reads like the old one (hub-v005 against hub-v003)', { skip: fs.existsSync(HUB5) && !skip ? false : 'нет hub-v005 или hub-v003', timeout: 180000 }, () => {
+  const p5 = readPlace(HUB5), p3 = readPlace(HUB);
+  // no property type is left unread, and the old names answer
+  assert.deepEqual([...p5.unknown.keys()].filter((k) => k.endsWith(':34')), []);
+  const shirt = (p: typeof p5, n: string) => find(p, `ServerStorage.WH.Actors.${n}`)!.children.find((c) => c.cls === 'Shirt')!.props.ShirtTemplate;
+  assert.equal(shirt(p5, 'dad__1'), shirt(p3, 'dad__1'));
+  assert.match(String(shirt(p5, 'wd_police__1')), /id=\d+/);
+  // the cast and the zones come out the same, the new roles on top
+  const h3 = exportHub(p3, { place: HUB, prefix: 'hub-v003' }), h5 = exportHub(p5, { place: HUB5, prefix: 'hub-v003' });
+  for (const c of h3.characters) assert.deepEqual(h5.characters.find((x) => x.id === c.id), c, c.id);
+  assert.ok(h5.characters.filter((c) => c.id.startsWith('wd_')).every((c) => Object.values(c.outfits).every((o) => o.shirt?.image || o.pants?.image || o.tshirt)), 'у образов склада есть одежда');
+  const zone = (h: typeof h3, id: string) => h.chunks.find((c) => c.id === id)!.parts;
+  assert.deepEqual(zone(h5, 'hub-v003-kitchen'), zone(h3, 'hub-v003-kitchen'));
+  assert.deepEqual(zone(h5, 'hub-v003-beach'), zone(h3, 'hub-v003-beach'), 'объединения находят свою сетку по Content');
+});

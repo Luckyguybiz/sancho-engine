@@ -129,9 +129,34 @@ function readValues(r: Reader, t: number, n: number, sstr: Buffer[]): RbxValue[]
     case 0x1b: return r.i64s(n);
     case 0x1c: return r.u32s(n).map((i) => sstr[i] ?? null);
     case 0x1d: return Array.from({ length: n }, () => r.str());
+    // Content (Studio of late 2025 on): the source of every value (0 none, 1 a URI, 2 an object), the URIs in order, then
+    // the referents of objects; the places of the hub have URIs only. A value without a URI reads as '' like the old string
+    case 0x22: {
+      const types = r.i32s(n);
+      const uris = Array.from({ length: r.u32() }, () => r.str().toString('utf8'));
+      let k = 0;
+      return types.map((t) => (t === 1 ? uris[k++] ?? '' : ''));
+    }
     case 0x1e: { r.u8(); const cf = readValues(r, 0x10, n, sstr)!; r.u8(); const has = Array.from(r.take(n), (x) => !!x); return cf.map((c, i) => (has[i] ? c : null)); }
     default: return null;
   }
+}
+
+/** the name a Content property had as a string before Studio moved it to Content */
+const LEGACY: Record<string, string> = {
+  'Shirt.ShirtTemplateContent': 'ShirtTemplate', 'Pants.PantsTemplateContent': 'PantsTemplate', 'ShirtGraphic.TextureContent': 'Graphic',
+  'MeshPart.MeshContent': 'MeshId', 'MeshPart.TextureContent': 'TextureID', 'SpecialMesh.MeshContent': 'MeshId', 'SpecialMesh.TextureContent': 'TextureId',
+  'Decal.TextureContent': 'Texture', 'Texture.TextureContent': 'Texture', 'ImageLabel.ImageContent': 'Image', 'ImageButton.ImageContent': 'Image',
+  'ParticleEmitter.TextureContent': 'Texture', 'Beam.TextureContent': 'Texture', 'Trail.TextureContent': 'Texture',
+  'Sky.SkyboxBackContent': 'SkyboxBk', 'Sky.SkyboxDownContent': 'SkyboxDn', 'Sky.SkyboxFrontContent': 'SkyboxFt', 'Sky.SkyboxLeftContent': 'SkyboxLf',
+  'Sky.SkyboxRightContent': 'SkyboxRt', 'Sky.SkyboxUpContent': 'SkyboxUp', 'Sky.SunTextureContent': 'SunTextureId', 'Sky.MoonTextureContent': 'MoonTextureId',
+  'SurfaceAppearance.ColorMapContent': 'ColorMap', 'SurfaceAppearance.NormalMapContent': 'NormalMap', 'SurfaceAppearance.MetalnessMapContent': 'MetalnessMap',
+  'SurfaceAppearance.RoughnessMapContent': 'RoughnessMap', 'CharacterMesh.MeshContent': 'MeshId', 'CharacterMesh.BaseTextureContent': 'BaseTextureId',
+  'CharacterMesh.OverlayTextureContent': 'OverlayTextureId', 'Sound.AudioContent': 'SoundId', 'Animation.AnimationContent': 'AnimationId',
+  'UnionOperation.Content': 'AssetId', 'IntersectOperation.Content': 'AssetId', 'NegateOperation.Content': 'AssetId',
+};
+function legacyName(cls: string, prop: string): string | null {
+  return LEGACY[`${cls}.${prop}`] ?? (prop.endsWith('Content') && prop.length > 7 ? prop.slice(0, -7) : null);
 }
 
 export function readPlace(file: string | Buffer): Place {
@@ -168,6 +193,9 @@ export function readPlace(file: string | Buffer): Place {
       try { vals = readValues(c, t, cl.refs.length, sstr); } catch { vals = null; }
       if (!vals) { const k = `${cl.name}.${pname}:${t}`; unknown.set(k, (unknown.get(k) ?? 0) + 1); continue; }
       cl.refs.forEach((ref, i) => { insts.get(ref)!.props[pname] = vals![i]; });
+      // a Content property also answers to the name the property had before Content (ShirtTemplate, MeshId ...), so the
+      // readers of places keep working on a place Studio saved in the new form
+      if (t === 0x22) { const old = legacyName(cl.name, pname); if (old) cl.refs.forEach((ref, i) => { const x = insts.get(ref)!; if (x.props[old] === undefined) x.props[old] = vals![i]; }); }
     } else if (name === 'PRNT') {
       c.u8();
       const n = c.u32(), kids = c.refs(n), parents = c.refs(n);

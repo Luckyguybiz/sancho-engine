@@ -131,6 +131,9 @@ export class CharacterView {
     fg.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     this.faceMat = new THREE.MeshStandardNodeMaterial({ roughness: plastic.roughness, metalness: 0, transparent: true, alphaTest: 0.05 });
     this.faceMat.polygonOffset = true; this.faceMat.polygonOffsetFactor = -2; this.faceMat.polygonOffsetUnits = -2;
+    // the face lies on the opaque head, never in front of the sky: it blends normally. The sky-keeping blend of
+    // transparent parts (World.finalModes) took about half of its light (DEFECTS B20: teeth grey, faces duller than Studio)
+    this.faceMat.userData.finalMode = 'none';
     this.faceMesh = new THREE.Mesh(fg, this.faceMat);
     this.faceMesh.matrixAutoUpdate = false;
     this.faceMesh.visible = false;

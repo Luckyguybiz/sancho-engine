@@ -477,6 +477,8 @@ export class World {
     const t = await this.lib.texture(d.image, { repeat: d.kind === 'texture' });
     if (!t) return false;
     const mat = new THREE.MeshStandardNodeMaterial({ roughness: look(p.material).roughness, metalness: 0, transparent: true, alphaTest: 0.02 });
+    // a decal lies on its part, never in front of the sky: normal blending keeps its light (B20)
+    mat.userData.finalMode = 'none';
     mat.color.setRGB(d.color[0] / 255, d.color[1] / 255, d.color[2] / 255, SRGB);
     mat.opacity = 1 - d.transparency;
     mat.polygonOffset = true; mat.polygonOffsetFactor = -1; mat.polygonOffsetUnits = -1;
@@ -503,6 +505,7 @@ export class World {
     if (style.lit) {
       const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.6, metalness: 0, transparent: true });
       m.map = map;
+      m.userData.finalMode = 'none'; // text on its part (B20)
       mat = m;
     } else {
       const m = new THREE.MeshBasicNodeMaterial({ transparent: true });
