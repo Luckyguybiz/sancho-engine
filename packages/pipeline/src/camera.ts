@@ -7,6 +7,7 @@
 // pass, the one nearest the plan's own wins. Runs after the staging solver.
 import type { ResolvedShot, GateFinding } from '@sancho/schema';
 import { evaluate, heroesOf, isGroupShot, splitShot, splitTimes, type EvalContext } from '@sancho/core';
+import { captionBoxAt } from './gates.ts';
 import { measure, judge, worldMeasure, judgeWorld, phraseCastFindings, sampleTimes, WORLD_RULES, type World, type FrameRules, type WorldMeasure, type WorldRules } from '@sancho/gates';
 
 export interface CameraChoice {
@@ -46,7 +47,7 @@ export function shotFindings(ctx: EvalContext, s: ResolvedShot, world: World, F:
     const st = evaluate(ctx, t);
     const wm = worldMeasure(st, s, world, ctx.rigs, ctx.episode.cast);
     ms.push(wm);
-    out.push(...judge(measure(st, s, ctx.rigs, ctx.episode.cast), s, F), ...judgeWorld(wm, s));
+    out.push(...judge({ ...measure(st, s, ctx.rigs, ctx.episode.cast), caption: captionBoxAt(ctx, t) }, s, F), ...judgeWorld(wm, s));
   }
   out.push(...phraseCastFindings(ms, s, ctx.episode.cast));
   return out.filter((f) => f.severity === 'error' && f.requirement !== '4.6');
@@ -76,9 +77,9 @@ function score(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, w
   // the Price plan's shot 2 dollied in past the customers' heads and their price tags went with them)
   const crowd = (fs: GateFinding[]) => 0.1 * fs.filter((f) => f.severity === 'warning' && f.requirement === '5.1').length;
   let n = 0, groupOut = false;
-  for (const st of states) {
+  for (const [i, st] of states.entries()) {
     if (fused(clock)) return cap;
-    const m = measure(st, s, ctx.rigs, ctx.episode.cast);
+    const m = { ...measure(st, s, ctx.rigs, ctx.episode.cast), caption: captionBoxAt(ctx, times[i]) };
     const fs = judge(m, s, F);
     n += err(fs) + crowd(fs);
     if (wholeGroup && !groupOut) for (const b of [m.head, ...m.others.map((o) => o.head)]) if (!b[4] || b[0] < 0 || b[2] > 1 || b[1] < 0 || b[3] > 1) groupOut = true;

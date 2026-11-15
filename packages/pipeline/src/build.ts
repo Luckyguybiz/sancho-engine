@@ -321,13 +321,19 @@ export async function build(id: string, o: BuildOptions = {}): Promise<BuildResu
   if (freed) log.push({ stage: 'prune', key: `${(freed / 1e6).toFixed(0)} MB`, cached: false, seconds: 0, out: path.relative(root, dir) });
   const why = releaseBlocked({ draft, lost: [], pass: report.pass, counts: report.counts, needsWord: report.findings.filter((f) => f.gate === NEEDS_WORD).map((f) => f.text) });
   const pic = { drawn, cached: cachedShots };
+  // the solved version a draft or a release was drawn from stays beside it (the folder of versions keeps the newest
+  // few, and the known answers of the gates need the exact frames of a draft the coordinator decided on)
+  // (written from memory: a solve whose fuse fired is not in that folder at all, K-3)
+  const keepSolved = (kept: string) => { const v = (L as { solved?: { shots?: unknown } }).solved; if (v?.shots) fs.writeFileSync(kept.replace(/\.mp4$/, '.solved.json'), JSON.stringify(v)); };
   if (why) {
     const kept = keepVersion(path.join(dir, 'drafts'), `${B.planName}-${tag}`, finalOut, finalSha);
+    keepSolved(kept);
     writeLog({ release: null, draft: path.relative(root, kept), reason: why, gates: path.relative(root, reportOut) });
     return { dir, release: null, log, draft: kept, gates: report, range: r, picture: pic };
   }
   const release = keepVersion(path.join(dir, 'release'), B.planName, finalOut, finalSha);
   releaseSidecars(release, reportOut, finalSha);
+  keepSolved(release);
   writeLog({ release: path.relative(root, release), sha256: finalSha, gates: path.relative(root, reportOut) });
   return { dir, release, log, gates: report, range: r, picture: pic };
 }

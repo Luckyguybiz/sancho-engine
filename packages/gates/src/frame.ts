@@ -69,7 +69,10 @@ export interface FrameMeasure { t: number; shot: number; who: string; head: Box;
   /** the other actors in the frame; key: on the shot's key word (a key hero of the frame, as the camera subject) */
   others: { who: string; head: Box; zone?: Box; tag: Box | null; body?: Box; key?: boolean; hero?: boolean; part?: boolean; ref?: boolean }[]; texts: Record<string, string>;
   /** the camera subject is framed in part on purpose (actor.framed) */
-  part?: boolean }
+  part?: boolean;
+  /** the caption on the screen at this moment as drawn (core captionAt, ADR 0011), in frame shares; null between the
+   *  captions; left out, the caption band of the rules stands in for it */
+  caption?: [number, number, number, number] | null }
 
 /** the measures of R.check for the shot's camera subject at state.t */
 export function measure(state: SceneState, shot: ResolvedShot, rigs: Record<string, RigMetrics>, cast: EvalContext['episode']['cast']): FrameMeasure {
@@ -254,25 +257,33 @@ export function judge(m: FrameMeasure, shot: ResolvedShot, F: FrameRules): GateF
   };
   if (face) outside(m.zone ?? m.head, 'голова');
   if (m.tag) outside(m.tag, 'ценник');
+  // the caption as drawn at this moment (ADR 0011), else the band of the rules (a whole-width stripe)
   const cb = F.caption_band;
-  if (cb) for (const [name, b] of [['голова', face ? m.zone ?? m.head : null], ['ценник', m.tag]] as [string, Box | null][]) {
-    if (b && b[4] && b[3] > cb[0] && b[1] < cb[1] && b[2] > 0 && b[0] < 1) add('5.5', `${name} под титром`);
+  const cap: [number, number, number, number] | null = m.caption !== undefined ? m.caption : cb ? [0, cb[0], 1, cb[1]] : null;
+  const meets = (b: Box) => !!cap && b[4] && b[3] > cap[1] && b[1] < cap[3] && b[2] > Math.max(0, cap[0]) && b[0] < Math.min(1, cap[2]);
+  /** the share of a figure the caption covers (its box in the frame against the caption's) */
+  const covered = (b: Box) => {
+    if (!cap) return 0;
+    const area = Math.max(1e-9, (b[2] - b[0]) * (b[3] - b[1]));
+    return (Math.max(0, Math.min(b[2], cap[2]) - Math.max(b[0], cap[0])) * Math.max(0, Math.min(b[3], cap[3]) - Math.max(b[1], cap[1]))) / area;
+  };
+  for (const [name, b] of [['голова', face ? m.zone ?? m.head : null], ['ценник', m.tag]] as [string, Box | null][]) {
+    if (b && meets(b)) add('5.5', `${name} под титром`);
   }
   // a key hero of the frame besides the camera subject (on the key word: the tiny one at the giant's feet, granny-loud
   // probe 0-2.5 s): the caption band covers neither the face nor, for a small figure, most of the figure
-  if (cb && m.body[4] && !m.growing) {
-    const h = m.body[3] - m.body[1], under = Math.max(0, Math.min(m.body[3], cb[1]) - Math.max(m.body[1], cb[0]));
-    if (h > 0 && h <= CAPTION_FIGURE.small && under / h > CAPTION_FIGURE.covered) add('5.5', `фигура героя под титром (${Math.round((under / h) * 100)}%)`);
+  if (cap && m.body[4] && !m.growing) {
+    const h = m.body[3] - m.body[1], c = covered(m.body);
+    if (h > 0 && h <= CAPTION_FIGURE.small && c > CAPTION_FIGURE.covered) add('5.5', `фигура героя под титром (${Math.round(c * 100)}%)`);
   }
-  if (cb) for (const o of m.others) {
-    if (!(o.hero ?? o.key) || o.part) continue;
+  if (cap) for (const o of m.others) {
+    if (!(o.hero ?? o.key) || o.part || o.ref) continue;
     const face = o.zone ?? o.head;
-    if (face && face[4] && face[3] > cb[0] && face[1] < cb[1] && face[2] > 0 && face[0] < 1) { add('5.5', `лицо ${o.who} под титром`); continue; }
+    if (face && meets(face)) { add('5.5', `лицо ${o.who} под титром`); continue; }
     const b = o.body;
     if (b && b[4] && b[2] > 0 && b[0] < 1) {
-      const h = b[3] - b[1];
-      const under = Math.max(0, Math.min(b[3], cb[1]) - Math.max(b[1], cb[0]));
-      if (h > 0 && h <= CAPTION_FIGURE.small && under / h > CAPTION_FIGURE.covered) add('5.5', `фигура ${o.who} под титром (${Math.round((under / h) * 100)}%)`);
+      const h = b[3] - b[1], c = covered(b);
+      if (h > 0 && h <= CAPTION_FIGURE.small && c > CAPTION_FIGURE.covered) add('5.5', `фигура ${o.who} под титром (${Math.round(c * 100)}%)`);
     }
   }
   if (face) line('5.4', m.turn, F.turn_max, 'max', `отвернулся на ${Math.round(m.turn)}°`);
@@ -287,10 +298,7 @@ export function judge(m: FrameMeasure, shot: ResolvedShot, F: FrameRules): GateF
     const b = o.body, area = Math.max(1e-9, (b[2] - b[0]) * (b[3] - b[1]));
     const seen = (Math.max(0, Math.min(1, b[2]) - Math.max(0, b[0])) * Math.max(0, Math.min(1, b[3]) - Math.max(0, b[1]))) / area;
     line('4.5', seen, REF_RULES.seen, 'min', `ориентир масштаба ${o.who} виден на ${Math.round(seen * 100)}%, нужно от ${Math.round(REF_RULES.seen * 100)}%`);
-    if (cb) {
-      const h = b[3] - b[1], under = Math.max(0, Math.min(b[3], cb[1]) - Math.max(b[1], cb[0]));
-      if (h > 0) line('4.5', under / h, REF_RULES.captioned, 'max', `ориентир масштаба ${o.who} под титром на ${Math.round((under / h) * 100)}%, можно до трети`);
-    }
+    if (cap) { const c = covered(b); line('4.5', c, REF_RULES.captioned, 'max', `ориентир масштаба ${o.who} под титром на ${Math.round(c * 100)}%, можно до трети`); }
   }
   // the heads of the plan's other heroes in the zone; the crowd's heads may leave it (its price tags may not: Nikita's rule
   // keeps tags, signs, faces and the main action whole in the zone)

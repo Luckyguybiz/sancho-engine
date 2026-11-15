@@ -4,8 +4,11 @@
 // record-answers.ts). Now: draft v11 of granny-loud (1a-7 and 10-12 accepted, 8 and 9 refused for the children passing
 // through Max and the desk) and the sheet v4 of 14 Nov (26 and 38 black frames, A22; 54, 57, 73 and 77 views from above
 // on the top of the head, A23). The sheet v1 (A18) has no solved version left to draw its frames from. The frames of v11
-// are the probes of the report (every 1/30 s and the punch cuts); in 2b Schoolgirl is the scale reference, not a hero
-// (the coordinator's word, written as cam.scale_ref into the recorded shot).
+// are the probes of the report (every 1/30 s and the punch cuts), with the captions as drawn (ADR 0011); in 2b Schoolgirl
+// is the scale reference, not a hero (the coordinator's word, cam.scale_ref in the recorded plan). The solved version
+// v11 was drawn from is pruned: these frames are a solve of its code and plan without the wall-clock fuse (the same on
+// any machine); a fuse under load moved v11's camera by up to 0.15 studs (K-3). From now a build keeps its solved
+// version beside each draft (<draft>.solved.json) for the exact frames.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -13,19 +16,22 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import type { ResolvedShot, SceneState } from '@sancho/schema';
-import type { RigMetrics } from '@sancho/core';
+import { captionBlocks, captionAt, type RigMetrics, type CapWord } from '@sancho/core';
 import { measure, judge, worldMeasure, judgeWorld, type FrameRules } from '@sancho/gates';
 import { loadWorldFor, mergeSpans, SHOT_RULES_FILE, GATE_STEP } from '@sancho/pipeline';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-type Case = { id: string; verdict: 'accept' | 'reject'; why: string; requirement?: string; times?: 'report' | 'stills'; shot: ResolvedShot; states: SceneState[]; cast: Record<string, never>; rigs: Record<string, RigMetrics> };
+type Case = { id: string; verdict: 'accept' | 'reject'; why: string; requirement?: string; times?: 'report' | 'stills'; shot: ResolvedShot; states: SceneState[]; cast: Record<string, never>; rigs: Record<string, RigMetrics>; words?: CapWord[] };
 const set = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(HERE, 'fixtures/gate-answers.json.gz'))).toString()) as { world: string; cases: Case[] };
 const F = JSON.parse(fs.readFileSync(SHOT_RULES_FILE, 'utf8')).frame as FrameRules;
 const world = loadWorldFor(set.world);
 /** the errors of a case as the build's report judges them: the probes of the whole path merged into stretches (a head out
  *  of the zone judged as one, B20); a sheet's frames each on its own */
 const errors = (c: Case) => {
-  const probes = c.states.flatMap((st) => [...judge(measure(st, c.shot, c.rigs, c.cast), c.shot, F), ...judgeWorld(worldMeasure(st, c.shot, world, c.rigs, c.cast), c.shot)].map((f) => ({ ...f, t: st.t })));
+  // the captions as drawn from the case's words (ADR 0011); a case without words is judged with the band of the rules
+  const blocks = c.words ? captionBlocks(c.words, 60, Math.ceil((c.shot.t1 + 2) * 60)) : null;
+  const caption = (t: number) => (blocks ? captionAt(blocks, t, 60)?.box ?? null : undefined);
+  const probes = c.states.flatMap((st) => [...judge({ ...measure(st, c.shot, c.rigs, c.cast), caption: caption(st.t) }, c.shot, F), ...judgeWorld(worldMeasure(st, c.shot, world, c.rigs, c.cast), c.shot)].map((f) => ({ ...f, t: st.t })));
   const fs = c.times === 'stills' ? probes : mergeSpans(probes, GATE_STEP, c.shot.t0 + ((c.shot.cam.whip_dur as number) ?? 0));
   return fs.filter((f) => f.severity === 'error').map((f) => `${f.requirement} ${f.text}`);
 };
@@ -34,9 +40,7 @@ const errors = (c: Case) => {
 const WAITING: Record<string, string> = {
   'v11 принят 6b': 'камера доводит кадр первые 0,17 с плана: доводка слоя должна кончаться до склейки (слой камеры) или постановщик',
   'v11 принят 10': 'прыжок Макса: голова в верхней полосе дольше 0,2 с (постановщик)',
-  'v11 принят 1b': 'лицо Jogger под полосой титра: ждёт раскладки титра по слову (определение а, общая функция с media)',
-  'v11 принят 4a': 'второй рывок (обратно к середине) уводит голову за линию на 0,23 с: правка слоя камеры',
-  'v11 принят 2b': 'ориентир Schoolgirl виден на 53% в конце плана, ступни не видны (4.5 по земле не встаёт: 1,31), под полосой титра 35%: ждёт раскладки титра по слову и решения координатора',
+  'v11 принят 2b': 'ориентир Schoolgirl виден на 53% в конце плана и без ступней в кадре (4.5 по земле не встаёт, на экране 1,31): ждёт решения координатора',
 };
 
 for (const c of set.cases) {

@@ -5,7 +5,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import type { GateFinding } from '@sancho/schema';
-import { evaluate, shotLabel, PROP_KINDS, FX_TYPES } from '@sancho/core';
+import { evaluate, shotLabel, captionBlocks, captionAt, PROP_KINDS, FX_TYPES, type CaptionBlock, type EvalContext } from '@sancho/core';
 import { dataFile } from './data.ts';
 import { measure, judge, sampleTimes, loadWorld, worldMeasure, judgeWorld, phraseCastFindings, classOf, varietyFindings, motionGates, assetGates, planAudioGates, type FrameRules, type World, type AssetLibrary, type MotionStats } from '@sancho/gates';
 import { loadWarehouseFaces, type Loaded } from './load.ts';
@@ -84,6 +84,21 @@ export function mergeSpans<T extends GateFinding>(probes: (T & { t?: number })[]
   });
 }
 
+/** the captions of an episode as the finish lays them out (core, ADR 0011), kept per episode */
+const captionsOf = new WeakMap<object, CaptionBlock[]>();
+const CAPTION_FPS = 60;
+/** the caption on the screen at clip time t as drawn, in frame shares, or null between the captions */
+export function captionBoxAt(ctx: EvalContext, t: number): [number, number, number, number] | null {
+  const ep = ctx.episode;
+  let blocks = captionsOf.get(ep);
+  if (!blocks) {
+    const words = (ep.words ?? []).map((w) => ({ word: w.word, start: w.start - (ep.start ?? 0), end: w.end - (ep.start ?? 0) })).filter((w) => w.end > 0);
+    blocks = captionBlocks(words, CAPTION_FPS, Math.ceil(((ep.end ?? 0) - (ep.start ?? 0)) * CAPTION_FPS) + 1);
+    captionsOf.set(ep, blocks);
+  }
+  return captionAt(blocks, t, CAPTION_FPS)?.box ?? null;
+}
+
 export function runGates(L: Loaded, o: { place?: string; step?: number } = {}): GateReport {
   const { ctx } = L;
   const ep = ctx.episode, shots = ctx.resolved.shots;
@@ -104,7 +119,7 @@ export function runGates(L: Loaded, o: { place?: string; step?: number } = {}): 
       for (const t of sampleTimes(s, o.step ?? GATE_STEP, true)) {
         const st = evaluate(ctx, t);
         samples++;
-        for (const f of [...judge(measure(st, s, ctx.rigs, ep.cast), s, F)]) probes.push({ ...f, t });
+        for (const f of [...judge({ ...measure(st, s, ctx.rigs, ep.cast), caption: captionBoxAt(ctx, t) }, s, F)]) probes.push({ ...f, t });
         const wm = worldMeasure(st, s, world, ctx.rigs, ep.cast);
         ms.push(wm);
         for (const f of judgeWorld(wm, s)) probes.push({ ...f, t });

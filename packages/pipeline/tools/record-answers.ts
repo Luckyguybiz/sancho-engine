@@ -2,7 +2,7 @@
 // decided on, accepted or refused, with the shot, its cast and rigs; tests/regressions/gate-answers.test.ts judges them
 // with the gates of the code and every change of a threshold goes through it. The set grows with every decision.
 //
-//   node packages/pipeline/tools/record-answers.ts ID SPEC.json [--solved solved-version.json] [--out fixture.json.gz]
+//   node packages/pipeline/tools/record-answers.ts ID SPEC.json [--solved solved-version.json] [--no-words] [--out fixture.json.gz]
 //
 // ID is an episode (a script id or a path to script.json, with :variant), SPEC a list of decisions:
 //   [{ "id": "v11 принят", "verdict": "accept" | "reject", "why": "...", "requirement": "4.6", "shots": ["1a", "8"],
@@ -28,7 +28,9 @@ const out = path.resolve(opt('--out') ?? path.join(REPO, 'tests/regressions/fixt
 const L = loadScriptEpisode(id);
 const solved = opt('--solved');
 if (solved) L.ctx.resolved.shots = JSON.parse(fs.readFileSync(solved, 'utf8')).shots;
-else await solveEpisode(L.ctx, L.rules.frame as unknown as FrameRules, L.solveDir);
+// solved without the wall-clock fuse (the same frames on any machine and load: audit K-3), unless the solved version a
+// draft or a sheet was made from is given (a build keeps it beside its draft: <draft>.solved.json)
+else await solveEpisode(L.ctx, L.rules.frame as unknown as FrameRules, L.solveDir, { force: true, fuse: false });
 const shots = L.ctx.resolved.shots;
 type Spec = { id: string; verdict: 'accept' | 'reject'; why: string; requirement?: string; shots: string[]; times?: 'report' | 'stills' };
 /** the probes of the gate report (gates sampleTimes(s, GATE_STEP, true)), written out so that the tool runs on the code of
@@ -53,7 +55,11 @@ for (const c of JSON.parse(fs.readFileSync(specFile, 'utf8')) as Spec[]) {
     const names = Object.keys(s.actors);
     const cast = Object.fromEntries(names.map((n) => [n, L.ctx.episode.cast[n]]));
     const rigs = Object.fromEntries(names.map((n) => { const cc = L.ctx.episode.cast[n] as { role?: string; outfit?: number | string }; const k = `${cc.role}__${cc.outfit ?? 1}`; return [k, L.ctx.rigs[k]]; }).filter(([, x]) => x));
-    cases.push({ id: `${c.id} ${lab}`, verdict: c.verdict, why: c.why, requirement: c.requirement, times: c.times ?? 'report', shot: s, states, cast, rigs });
+    // the words around the shot (clip seconds) for the captions as drawn (ADR 0011); --no-words (a sheet whose words may
+    // differ from the episode's now) keeps none, and the case is judged with the band of the rules
+    const ep = L.ctx.episode, e0 = ep.start ?? 0;
+    const words = a.includes('--no-words') ? undefined : (ep.words ?? []).map((w) => ({ word: w.word, start: +(w.start - e0).toFixed(4), end: +(w.end - e0).toFixed(4) })).filter((w) => w.end > s.t0 - 2 && w.start < s.t1 + 1);
+    cases.push({ id: `${c.id} ${lab}`, verdict: c.verdict, why: c.why, requirement: c.requirement, times: c.times ?? 'report', shot: s, states, cast, rigs, ...(words ? { words } : {}) });
   });
 }
 const prev = fs.existsSync(out) ? JSON.parse(zlib.gunzipSync(fs.readFileSync(out)).toString()) as { cases: { id: string }[] } : { cases: [] };
