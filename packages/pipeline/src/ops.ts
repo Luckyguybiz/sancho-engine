@@ -12,6 +12,7 @@ import { listEpisodes, episodeDir, buildDirs, readDecisions, readNotes, reviewFi
 import type { GateFinding, Note } from '@sancho/schema';
 import { PLAN_OPERATIONS } from './plan-ops.ts';
 import { SCRIPT_OPERATIONS } from './script-ops.ts';
+import { libraryDir } from '@sancho/assets/library-dir';
 
 export interface OpContext {
   actor: string;
@@ -252,6 +253,38 @@ op<{ id: string; limit: number }, JournalEntry[]>({
   name: 'journal.read', title: 'Журнал операций эпизода', step: 'episodes', writes: false, input: 'id: эпизод; limit: сколько последних записей (по умолчанию 100)',
   check: (x) => { const o = obj(x, 'journal.read'); const n = o.limit === undefined ? 100 : Number(o.limit); if (!(n > 0)) throw new Error('journal.read: limit больше нуля'); return { id: str(o, 'id', 'journal.read')!, limit: Math.floor(n) }; },
   run: (i) => readJournal(i.id).slice(-i.limit),
+});
+
+op<{ id: string; lut: string; sha256: string | null; note: string | null }, { lut: string; sha256: string; was: string | null }>({
+  name: 'episode.look', title: 'Вид эпизода (LUT финиша)', step: 'episodes', writes: true,
+  input: 'id: эпизод; lut: имя файла вида из библиотеки ассетов (own-look-v4.cube) или путь от папки сценария; sha256: сумма для сверки (по умолчанию пишется сумма найденного файла); note: почему',
+  check: (x) => {
+    const o = obj(x, 'episode.look');
+    const lut = str(o, 'lut', 'episode.look')!;
+    if (!/\.cube$/i.test(lut) || lut.split(/[\\/]/).some((p) => p === '..')) throw new Error('episode.look: lut это файл .cube без «..» в пути');
+    const sha = o.sha256 === undefined || o.sha256 === null ? null : String(o.sha256);
+    if (sha !== null && !/^[0-9a-f]{64}$/.test(sha)) throw new Error('episode.look: sha256 из 64 шестнадцатеричных знаков');
+    return { id: str(o, 'id', 'episode.look')!, lut, sha256: sha, note: str(o, 'note', 'episode.look', false) ?? null };
+  },
+  episode: (i) => i.id,
+  run: (i, ctx) => {
+    const dir = episodeDir(i.id), file = path.join(dir, 'script.json');
+    if (!fs.existsSync(file)) throw new Error(`у эпизода ${i.id} нет script.json`);
+    // the file as the finish will find it (build.ts episodeLook): the episode folder first, then the library's luts/
+    const rel = i.lut.includes('/') ? i.lut : `luts/${i.lut}`;
+    const f = [path.resolve(dir, rel), path.join(libraryDir(), 'luts', path.basename(rel))].find((p) => fs.existsSync(p));
+    if (!f) throw new Error(`вида ${path.basename(rel)} нет ни в папке эпизода, ни в библиотеке ассетов (luts/)`);
+    const sum = crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+    if (i.sha256 && i.sha256 !== sum) throw new Error(`сумма ${path.basename(f)} ${sum.slice(0, 12)} не совпадает с названной ${i.sha256.slice(0, 12)}`);
+    const S = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+    const was = (S.look as { lut?: string } | undefined)?.lut ?? null;
+    S.look = { lut: rel, sha256: sum, for: 'own render', by: ctx.actor, date: new Date().toISOString().slice(0, 10), ...(i.note ? { note: i.note } : {}) };
+    const tmp = `${file}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, JSON.stringify(S, null, 1) + '\n');
+    fs.renameSync(tmp, file);
+    return { lut: rel, sha256: sum, was };
+  },
+  summary: (o) => `вид эпизода ${path.basename(o.lut)} (sha256 ${o.sha256.slice(0, 12)})${o.was ? `, был ${path.basename(o.was)}` : ''}`,
 });
 
 // the steps «Сценарий» and «План» keep their operations in files of their own

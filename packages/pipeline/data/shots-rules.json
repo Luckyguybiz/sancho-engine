@@ -120,6 +120,7 @@
   }
  },
  "transition_flash": true,
+ "flash_color": "FA25FA",
  "hook": {
   "_doc": "Nikita 7 Nov: the first seconds are a physical action of the hero (runs, falls, explodes, transforms, gets grabbed) plus a camera fly plus an effect, in every video; a static shot in the hook is forbidden. Checked by shots.py plan/rec (error).",
   "seconds": 3.0,

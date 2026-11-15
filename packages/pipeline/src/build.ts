@@ -188,6 +188,8 @@ export function finishInput(L: Loaded, r: FrameRange, picture: string, root: str
     // No sharpening (media, 14 Nov: sharpness 83.8 against Gneef's 89.8, unsharp 0.4 overshoots to 145.9)
     lut: rel(ep.lut) ?? episodeLook(L),
     sharpen: 'none',
+    // the flash's colour from the rules (flash_color); the finish without it draws its own default
+    ...(typeof (L.rules as { flash_color?: string }).flash_color === 'string' ? { flashColor: (L.rules as { flash_color?: string }).flash_color } : {}),
     flashes: L.ctx.resolved.shots.filter((s) => s._flash && s.t0 * r.fps >= r.from && s.t0 * r.fps < r.to).map((s) => +(s.t0 - r.from / r.fps).toFixed(4)),
     // slow for every final; a draft of some shots is a look, the faster preset is enough
     x264Preset: o.draft ? 'medium' : 'slow',

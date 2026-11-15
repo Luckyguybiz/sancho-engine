@@ -152,3 +152,18 @@ test('an operation on the working folder the window chose: <root>/episodes, what
     assert.deepEqual(r.output!.map((e) => [e.id, e.title]), [['other', 'Другой']]);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('episode.look: the look of the finish set through an operation, its sum checked and written, the change in the journal', async () => {
+  const w = workspace();
+  try {
+    fs.mkdirSync(path.join(w.ep, 'engine/look'), { recursive: true });
+    fs.writeFileSync(path.join(w.ep, 'engine/look/own-look-test.cube'), 'LUT_3D_SIZE 2\n');
+    assert.match((await runOperation('episode.look', { id: 'demo', lut: 'engine/look/own-look-test.cube', sha256: 'a'.repeat(64) }, me)).error!, /не совпадает с названной/);
+    assert.match((await runOperation('episode.look', { id: 'demo', lut: '../x.cube' }, me)).error!, /без «\.\.»/);
+    const r = await runOperation<{ lut: string; sha256: string }>('episode.look', { id: 'demo', lut: 'engine/look/own-look-test.cube', note: 'проба' }, { actor: 'координатор' });
+    assert.ok(r.ok, r.error);
+    const look = JSON.parse(fs.readFileSync(path.join(w.ep, 'script.json'), 'utf8')).look;
+    assert.deepEqual([look.lut, look.sha256, look.by, look.note], ['engine/look/own-look-test.cube', sha('LUT_3D_SIZE 2\n'), 'координатор', 'проба']);
+    assert.match(readJournal('demo').pop()!.summary!, /вид эпизода own-look-test\.cube/);
+  } finally { w.done(); }
+});

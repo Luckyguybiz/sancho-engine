@@ -45,6 +45,9 @@ export interface Rules {
   words: { re: string; emo: string }[];
   scale: Record<string, { re: string; rig: string; dist?: number } | string>;
   transition_flash?: boolean;
+  /** the colour of that flash, six hex digits (the coordinator, 15 Nov: as Gneef's, magenta FA25FA; the finish draws one
+   *  opaque frame of it after the grade) */
+  flash_color?: string;
   hook: { seconds: number; min_orbit: number; physical_poses: string[] };
   crowd: { min_actors: number };
   start_face?: string;
