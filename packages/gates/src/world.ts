@@ -3,7 +3,7 @@
 // a bounding volume tree so a frame costs a few hundred box tests. Pure: no Studio, no renderer.
 import type { CFrame, Vec3, SceneState, GateFinding, ResolvedShot, ActorState } from '@sancho/schema';
 import { scaleRig, rigMetricsOf, point, inv, maxScale, type RigMetrics, type EvalContext, type ScaledRig } from '@sancho/core';
-import { project, boxOf, type Box } from './frame.ts';
+import { project, boxOf, pastLine, scaleRefs, type Box } from './frame.ts';
 
 /** kind: only a block fills its box; mesh and union boxes are bounds (a couch, a tree), fine for what the lens sees, too rough for touching */
 export interface WorldPart { name: string; cf: CFrame; size: Vec3; tr: number; collide: boolean; kind: string; lo: Vec3; hi: Vec3 }
@@ -215,8 +215,8 @@ export interface WorldMeasure {
   t: number; shot: number; who: string;
   wall: string | null;                                   // 5.7
   blocked: string | null;                                // 5.4 a ray from the lens to the face hits something first
-  pass: { who: string; part: string; into: string; depth: number }[]; // 4.6 through walls and furniture
-  overlap: { a: string; b: string; depth: number; held?: boolean }[];    // 4.6 through each other (held: deeper than the staged touch)
+  pass: { who: string; part: string; into: string; depth: number; line?: number }[]; // 4.6 through walls and furniture
+  overlap: { a: string; b: string; depth: number; line?: number; held?: boolean }[];    // 4.6 through each other (held: deeper than the staged touch)
   look: { who: string; angle: number }[];                // 4.6 the smallest angle to anything worth looking at
   // 5.6 shares of the frame: walls, things and buildings (upright), the ground under them (floor), sky; the biggest single part
   view: { others: string[]; upright: number; floor: number; sky: number; parts: number; top: string | null; topShare: number };
@@ -225,6 +225,8 @@ export interface WorldMeasure {
   /** 4.5 the reference a giant or a tiny one is read against (null: none in the picture) and how many times bigger or
    *  smaller it looks on the screen */
   scale: { who: string; kind: 'giant' | 'tiny'; ref: string | null; ratio: number; ground?: boolean }[];
+  /** the plan's scale references (cam.scale_ref) and whether a foot of each is seen on the ground in the picture */
+  refFeet?: { who: string; seen: boolean }[];
   /** the actors in the picture: the head inside the frame, or the body on at least ref_share of it */
   seen?: string[];
   /** the hand props in the picture (their position inside the frame, in front of the lens) */
@@ -331,7 +333,7 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
         const p = w.parts[i];
         if (p.kind !== 'block' || !p.collide || p.tr >= 0.5 || p.hi[1] <= feet) continue; // the floor, a curb, or the seat
         const depth = boxPenetration(b.cf, b.size, p.cf, p.size);
-        if (depth > R.pass_depth * k && (!worst || depth > worst.depth)) worst = { who: a.id, part: b.part, into: p.name, depth: +depth.toFixed(2) };
+        if (depth > R.pass_depth * k && (!worst || depth > worst.depth)) worst = { who: a.id, part: b.part, into: p.name, depth: +depth.toFixed(2), line: +(R.pass_depth * k).toFixed(4) };
       }
     }
     if (worst) pass.push(worst);
@@ -344,7 +346,7 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
     const A = vis[i].id, B = vis[j].id;
     const held = !!(shot.actors[A]?.holds as string[] | undefined)?.includes(B) || !!(shot.actors[B]?.holds as string[] | undefined)?.includes(A);
     const lim = held ? R.contact_depth * Math.max(rig[A].k, rig[B].k) : R.pass_depth * Math.min(rig[A].k, rig[B].k);
-    if (deep > lim) overlap.push({ a: A, b: B, depth: +deep.toFixed(2), ...(held ? { held } : {}) });
+    if (deep > lim) overlap.push({ a: A, b: B, depth: +deep.toFixed(2), line: +lim.toFixed(4), ...(held ? { held } : {}) });
   }
 
   // in frame: the head box projects inside the picture
@@ -508,6 +510,8 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
     scale.push({ who: a.id, kind, ref, ratio: +ratio.toFixed(2), ...(ground ? { ground } : {}) });
   }
   const seen = vis.filter(inPicture).map((a) => a.id);
+  const refNames = scaleRefs(shot);
+  const refFeet = vis.filter((a) => refNames.has(a.id)).map((a) => ({ who: a.id, seen: feetSeen(a) }));
   // 5.7 the lens inside an actor (a giant's leg in front of a worm camera: a black frame on the key word)
   const insideActor = vis.find((a) => boxes[a.id].some((b) => { const q = point(inv(b.cf), eye); return Math.abs(q[0]) < b.size[0] / 2 && Math.abs(q[1]) < b.size[1] / 2 && Math.abs(q[2]) < b.size[2] / 2; }))?.id ?? null;
   // 5.6 one actor over nearly the whole frame (a back or a sleeve at the lens)
@@ -559,21 +563,23 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
   let heroHeadH: number | undefined;
   if (subj) { const z = depth(pos(subj.parts!.Head as CFrame)); if (z > 0.1) heroHeadH = +(rig[who].headSize[1] / (2 * z * Math.tan((state.camera.fovY * Math.PI) / 360))).toFixed(3); }
   const nearLens = nearTop ? { by: nearTop[0], share: +([...nearBy.values()].reduce((m, x) => m + x, 0) / (V.cols * V.rows)).toFixed(3) } : null;
-  return { t: state.t, shot: Number(state.shot), who, wall, blocked, hidden, nearLens, heroHead: heroHeadH, pass, overlap, look, view, giant, tiny, scale, seen, propsSeen, fx: { share: fxShare, kind: fxKind, onFace: fxOnFace, onBody: fxOnBody }, insideActor, filled };
+  return { t: state.t, shot: Number(state.shot), who, wall, blocked, hidden, nearLens, heroHead: heroHeadH, pass, overlap, look, view, giant, tiny, scale, seen, propsSeen, fx: { share: fxShare, kind: fxKind, onFace: fxOnFace, onBody: fxOnBody }, insideActor, filled, refFeet };
 }
 
 /** findings for one world measure, worded for the app (Russian) */
 export function judgeWorld(m: WorldMeasure, shot: ResolvedShot, R: WorldRules = WORLD_RULES): GateFinding[] {
   const out: GateFinding[] = [];
-  const add = (requirement: string, text: string, severity: GateFinding['severity'] = 'error') => out.push({ gate: 'world', requirement, severity, shot: m.shot, t: +m.t.toFixed(3), text });
+  const add = (requirement: string, text: string, severity: GateFinding['severity'] = 'error', over?: number) => out.push({ gate: 'world', requirement, severity, shot: m.shot, t: +m.t.toFixed(3), text, ...(over !== undefined ? { over } : {}) });
+  /** a geometric line with its noise band (GEOM_BAND): a note within the band, an error past it */
+  const line = (requirement: string, value: number, l: number, kind: 'max' | 'min', text: string) => { const p = pastLine(value, l, kind); if (p) add(requirement, text, p.severity, p.over); };
   const short = (n: string) => n.split('.').slice(-2).join('.');
   if (m.wall) add('5.7', `камера в стене: ${short(m.wall)}`);
   if (m.blocked) add('5.4', `лицо ${m.who} закрыто: ${short(m.blocked)}`);
-  else if (m.hidden && m.hidden.by && m.hidden.face > R.hidden_face_max) add('5.4', `лицо ${m.who} закрыто: ${short(m.hidden.by)} (${Math.round(m.hidden.face * 100)}%)`);
-  if (m.hidden && m.hidden.by && m.hidden.figure > R.hidden_figure_max) add('5.4', `фигуру ${m.who} закрывает ${short(m.hidden.by)} (${Math.round(m.hidden.figure * 100)}%)`);
-  if (m.nearLens && m.nearLens.share > R.near_max) add('5.6', `у объектива ${short(m.nearLens.by)} закрывает ${Math.round(m.nearLens.share * 100)}% кадра`);
-  for (const p of m.pass) add('4.6', `${p.who} проходит сквозь ${short(p.into)} (${p.part}, на ${String(p.depth).replace('.', ',')} ст.)`);
-  for (const o of m.overlap) add('4.6', `${o.a} и ${o.b} проходят друг сквозь друга${o.held ? ' глубже касания' : ''} (на ${String(o.depth).replace('.', ',')} ст.)`);
+  else if (m.hidden && m.hidden.by) line('5.4', m.hidden.face, R.hidden_face_max, 'max', `лицо ${m.who} закрыто: ${short(m.hidden.by)} (${Math.round(m.hidden.face * 100)}%)`);
+  if (m.hidden && m.hidden.by) line('5.4', m.hidden.figure, R.hidden_figure_max, 'max', `фигуру ${m.who} закрывает ${short(m.hidden.by)} (${Math.round(m.hidden.figure * 100)}%)`);
+  if (m.nearLens) line('5.6', m.nearLens.share, R.near_max, 'max', `у объектива ${short(m.nearLens.by)} закрывает ${Math.round(m.nearLens.share * 100)}% кадра`);
+  for (const p of m.pass) { const t = `${p.who} проходит сквозь ${short(p.into)} (${p.part}, на ${String(p.depth).replace('.', ',')} ст.)`; if (p.line) line('4.6', p.depth, p.line, 'max', t); else add('4.6', t); }
+  for (const o of m.overlap) { const t = `${o.a} и ${o.b} проходят друг сквозь друга${o.held ? ' глубже касания' : ''} (на ${String(o.depth).replace('.', ',')} ст.)`; if (o.line) line('4.6', o.depth, o.line, 'max', t); else add('4.6', t); }
   for (const l of m.look) if (l.angle > R.look_max) add('4.6', `${l.who} смотрит мимо: ни на собеседника, ни на предмет, ни в камеру (${l.angle}°)`, 'warning');
   const v = m.view;
   if (v.others.length === 0 && v.upright + v.sky < R.view.min_context) add('5.6', `пустой план: кроме героя только пол (стены, предметы и небо ${Math.round((v.upright + v.sky) * 100)}% кадра), нет второго героя`);
@@ -584,12 +590,13 @@ export function judgeWorld(m: WorldMeasure, shot: ResolvedShot, R: WorldRules = 
     const byGround = (m.scale ?? []).some((x) => x.who === g.who && x.ground && x.ratio >= R.scale_ratio);
     if (!g.highest && !byGround) add('4.5', `гигант ${g.who} в кадре не выше остальных`);
   }
-  for (const t of m.tiny) if (t.bigShare < R.tiny_share) add('4.5', `крошка ${t.who} без большого предмета рядом (${Math.round(t.bigShare * 100)}% кадра)`);
+  for (const r of m.refFeet ?? []) if (!r.seen) add('4.5', `ступни ориентира масштаба ${r.who} не видны на земле в кадре`);
+  for (const t of m.tiny) line('4.5', t.bigShare, R.tiny_share, 'min', `крошка ${t.who} без большого предмета рядом (${Math.round(t.bigShare * 100)}% кадра)`);
   if (m.insideActor) add('5.7', `камера внутри актёра ${m.insideActor}`);
-  if (m.filled && m.filled.share > R.one_actor_max) add('5.6', `кадр закрыт актёром ${m.filled.who} (${Math.round(m.filled.share * 100)}%)`);
-  if ((m.fx?.onFace ?? 0) > R.fx_on_face_max) add('5.4', `эффект ${m.fx!.kind ?? ''} закрывает лицо героя (${Math.round(m.fx!.onFace! * 100)}%)`);
-  if ((m.fx?.onBody ?? 0) > R.fx_on_body_max) add('5.4', `эффект ${m.fx!.kind ?? ''} закрывает корпус героя (${Math.round(m.fx!.onBody! * 100)}%)`);
-  if (m.fx && m.fx.share > R.fx_max) add('5.6', `эффект ${m.fx.kind ?? ''} закрывает ${Math.round(m.fx.share * 100)}% кадра, предел ${Math.round(R.fx_max * 100)}%`);
+  if (m.filled) line('5.6', m.filled.share, R.one_actor_max, 'max', `кадр закрыт актёром ${m.filled.who} (${Math.round(m.filled.share * 100)}%)`);
+  line('5.4', m.fx?.onFace ?? 0, R.fx_on_face_max, 'max', `эффект ${m.fx?.kind ?? ''} закрывает лицо героя (${Math.round((m.fx?.onFace ?? 0) * 100)}%)`);
+  line('5.4', m.fx?.onBody ?? 0, R.fx_on_body_max, 'max', `эффект ${m.fx?.kind ?? ''} закрывает корпус героя (${Math.round((m.fx?.onBody ?? 0) * 100)}%)`);
+  if (m.fx) line('5.6', m.fx.share, R.fx_max, 'max', `эффект ${m.fx.kind ?? ''} закрывает ${Math.round(m.fx.share * 100)}% кадра, предел ${Math.round(R.fx_max * 100)}%`);
   for (const x of m.scale ?? []) {
     const who = x.kind === 'giant' ? `великан ${x.who}` : `крошка ${x.who}`;
     // a close-up of a giant or a tiny one whose size a shot of the last seconds showed (rules: shot._scale_known) needs no
@@ -598,7 +605,7 @@ export function judgeWorld(m: WorldMeasure, shot: ResolvedShot, R: WorldRules = 
     const known = ((shot as { _scale_known?: string[] })._scale_known ?? []).includes(x.who) && closeUp;
     if (!x.ref && known) continue;
     if (!x.ref) add('4.5', `масштаб не читается: ${who} без ориентира обычного размера в кадре (человека или предмета известного размера)`);
-    else if (x.ratio < R.scale_ratio) add('4.5', `масштаб не читается: ${who} на экране ${x.kind === 'giant' ? 'больше' : 'меньше'} ориентира ${x.ref} всего в ${String(x.ratio).replace('.', ',')} раза, нужно от ${String(R.scale_ratio).replace('.', ',')}`);
+    else line('4.5', x.ratio, R.scale_ratio, 'min', `масштаб не читается: ${who} на экране ${x.kind === 'giant' ? 'больше' : 'меньше'} ориентира ${x.ref} всего в ${String(x.ratio).replace('.', ',')} раза, нужно от ${String(R.scale_ratio).replace('.', ',')}`);
   }
   return out;
 }

@@ -147,6 +147,9 @@ export interface GateFinding {
   t?: number;
   text: string;            // Russian, for the app
   hint?: string;
+  /** how far past its line the measure went: a share of the frame for a head out of the zone (5.1), else a share of the
+   *  threshold; the gate report judges stretches and the noise band by it */
+  over?: number;
 }
 
 export interface Job {

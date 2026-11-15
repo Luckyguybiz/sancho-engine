@@ -54,20 +54,34 @@ export interface GateReport {
  *  15 Nov; the solver keeps its probes 0.35 s apart for speed) */
 export const GATE_STEP = 1 / 30;
 
+/** a head of a hero out of the zone is a stretch (coordinator, 15 Nov, B20): inside a shot it is an error when it lasts
+ *  longer than `mid` seconds or goes further than `far` of the frame past the line; on the entry into a shot the cut must
+ *  come onto a finished frame, so there it is an error past `entry` seconds; shorter or nearer it is a note */
+export const HEAD_STRETCH = { mid: 0.2, far: 0.03, entry: 0.05 };
+
 /** the same finding (requirement, severity and words without numbers) on consecutive probes of a shot is one finding of
- *  the stretch: its first text, «от a до b с, проб k» */
-export function mergeSpans<T extends GateFinding>(probes: (T & { t?: number })[], step = GATE_STEP): T[] {
+ *  the stretch: its first text, «от a до b с, проб k»; with the shot's start, a head of a hero out of the zone is judged
+ *  as a stretch (HEAD_STRETCH) */
+export function mergeSpans<T extends GateFinding>(probes: (T & { t?: number })[], step = GATE_STEP, shotStart?: number): T[] {
   const key = (f: GateFinding) => `${f.shot}|${f.requirement}|${f.severity}|${f.text.replace(/[\d.,]+/g, '#')}`;
-  const open = new Map<string, { f: T; a: number; b: number; k: number }>();
-  const out: { f: T; a: number; b: number; k: number }[] = [];
+  const open = new Map<string, { f: T; a: number; b: number; k: number; over: number }>();
+  const out: { f: T; a: number; b: number; k: number; over: number }[] = [];
   for (const p of [...probes].sort((x, y) => (x.t ?? 0) - (y.t ?? 0))) {
     const k = key(p), t = p.t ?? 0, cur = open.get(k);
-    if (cur && t - cur.b <= step * 2.5 + 1e-9) { cur.b = t; cur.k++; continue; }
-    const e = { f: p, a: t, b: t, k: 1 };
+    if (cur && t - cur.b <= step * 2.5 + 1e-9) { cur.b = t; cur.k++; cur.over = Math.max(cur.over, p.over ?? 0); continue; }
+    const e = { f: p, a: t, b: t, k: 1, over: p.over ?? 0 };
     open.set(k, e); out.push(e);
   }
   const s2 = (x: number) => x.toFixed(2).replace('.', ',');
-  return out.sort((x, y) => x.a - y.a).map((e) => (e.k > 1 ? { ...e.f, text: `${e.f.text} (от ${s2(e.a)} до ${s2(e.b)} с, проб ${e.k})` } : e.f));
+  return out.sort((x, y) => x.a - y.a).map((e) => {
+    let f: T = e.k > 1 ? { ...e.f, text: `${e.f.text} (от ${s2(e.a)} до ${s2(e.b)} с, проб ${e.k})` } : e.f;
+    if (shotStart !== undefined && f.requirement === '5.1' && f.severity === 'error' && e.f.over !== undefined) {
+      const dur = e.b - e.a + step, entry = e.a - shotStart <= step + 0.06;
+      const err = entry ? dur > HEAD_STRETCH.entry + 1e-9 : dur > HEAD_STRETCH.mid + 1e-9 || e.over > HEAD_STRETCH.far + 1e-9;
+      if (!err) f = { ...f, severity: 'warning', text: `${f.text}: ${entry ? 'на входе в план' : 'внутри плана'} ${Math.round(dur * 1000)} мс, за линией ${Math.round(e.over * 1000) / 10}% кадра` };
+    }
+    return f;
+  });
 }
 
 export function runGates(L: Loaded, o: { place?: string; step?: number } = {}): GateReport {
@@ -95,7 +109,7 @@ export function runGates(L: Loaded, o: { place?: string; step?: number } = {}): 
         ms.push(wm);
         for (const f of judgeWorld(wm, s)) probes.push({ ...f, t });
       }
-      findings.push(...mergeSpans(probes, o.step ?? GATE_STEP));
+      findings.push(...mergeSpans(probes, o.step ?? GATE_STEP, s.t0 + ((s.cam.whip_dur as number) ?? 0)));
       findings.push(...phraseCastFindings(ms, s, ep.cast));
     }
   }

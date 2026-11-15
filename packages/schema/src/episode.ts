@@ -71,6 +71,11 @@ export interface CamSpec {
   shake?: number; shake_w?: number; shake_dt?: number; shake_t?: number;
   whip_deg?: number; whip_dur?: number; whip_dir?: string;
   rig_locked?: boolean; az_free?: boolean;
+  /** the plan's partner on the key word (a hero: its face and action are judged) */
+  with?: string | string[];
+  /** a scale reference (a person of ordinary size a giant or a tiny one is read against): not a hero; judged by 4.5 only
+   *  (its figure seen, its feet on the ground in the picture, the captions over at most a third of it) */
+  scale_ref?: string | string[];
   [k: string]: unknown;
 }
 
