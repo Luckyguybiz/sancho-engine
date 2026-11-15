@@ -1,10 +1,13 @@
-// What frames ask of the asset library, checked without a render: every state names characters, outfits, faces and
-// props; each is looked up in the library the way the render page does it. Run over the states of a whole plan (the same
-// evaluate the build runs) it tells, before a build, what would stop it with 4.2. The caller makes the states (the
-// plan loader lives above this package); a pose the library lacks stops its evaluate and is the caller's to report.
+// What frames ask of the asset library, checked without a render: every state names characters, outfits, faces (with
+// a pair of eyes, when the state closes them) and props; each is looked up in the library the way the render page does
+// it. Run over the states of a whole plan (the same evaluate the build runs) it tells, before a build, what would stop
+// it with 4.2. The caller makes the states (the plan loader lives above this package); a pose the library lacks stops
+// its evaluate and is the caller's to report.
 import fs from 'node:fs';
 import path from 'node:path';
 import type { SceneState } from '@sancho/schema';
+import { eyeBoxes } from '@sancho/assets/face-eyes';
+import { decodePng } from '@sancho/assets/png';
 
 export interface AssetNeeds {
   /** "character/outfit", "character/face", prop asset ids the states use */
@@ -23,6 +26,11 @@ export function assetNeeds(states: Iterable<SceneState>, lib: string): AssetNeed
     if (!chars.has(c)) { const f = path.join(lib, 'characters', `${c}.json`); chars.set(c, /^[A-Za-z0-9_]+$/.test(c) && fs.existsSync(f) ? readJson(f) : null); }
     return chars.get(c)!;
   };
+  const eyed = new Map<string, boolean>();
+  const hasEyes = (file: string) => {
+    if (!eyed.has(file)) { let ok = false; try { const img = decodePng(fs.readFileSync(file)); ok = img.channels === 4 && eyeBoxes(img.data, img.width, img.height).length === 2; } catch { ok = false; } eyed.set(file, ok); }
+    return eyed.get(file)!;
+  };
   const used = { characters: new Set<string>(), faces: new Set<string>(), props: new Set<string>() };
   const missing = new Map<string, Set<string>>();
   const miss = (what: string, shot: string) => { if (!missing.has(what)) missing.set(what, new Set()); missing.get(what)!.add(shot); };
@@ -34,8 +42,11 @@ export function assetNeeds(states: Iterable<SceneState>, lib: string): AssetNeed
       if (!c.outfits[x.outfit]) miss(`наряд ${x.character}/${x.outfit}`, st.shot);
       used.faces.add(`${x.character}/${x.face}`);
       const id = c.faces[x.face] ?? table[x.face] ?? (x.face.startsWith('rbx') || /^\d+$/.test(x.face) ? x.face : null);
+      const file = id ? path.join(lib, 'images', `${id.replace(/^\D+/, '')}.png`) : '';
       if (!id) miss(`лицо ${x.character}/${x.face}`, st.shot);
-      else if (!fs.existsSync(path.join(lib, 'images', `${id.replace(/^\D+/, '')}.png`))) miss(`картинка лица ${x.character}/${x.face} (${id})`, st.shot);
+      else if (!fs.existsSync(file)) miss(`картинка лица ${x.character}/${x.face} (${id})`, st.shot);
+      // closed eyes or a blink need a face with a pair of eyes to draw the lids over (ADR 0008)
+      else if ((x.eyes ?? 0) > 0 && !hasEyes(file)) miss(`глаза лица ${x.character}/${x.face}: у этого лица нет пары глаз, веки рисовать не на чем`, st.shot);
     }
     for (const p of st.props) {
       if (p.asset === 'part') continue;

@@ -103,6 +103,38 @@ export interface BodyAction { do: string; t: number; dur: number; beats: number[
 
 export const ACTIONS = ['shout', 'snore', 'knocked', 'whisper'] as const;
 
+/** Eyelids (ADR 0008, eyes). An actor's eyes are open unless the plan closes them: `eyes: 'closed'` on the actor for
+ *  the start of the shot, `eyes` on an action from its word on, `do: 'blink'` for one short blink on a word, and a snoring
+ *  actor sleeps with its eyes shut. The lids take EYES_MOVE seconds to go down or up; a blink goes down, holds and comes
+ *  back in BLINK_LEN. Returns how far the lids are down, 0 open to 1 closed. */
+export const EYES_MOVE = 0.08, BLINK_DOWN = 0.07, BLINK_HOLD = 0.05, BLINK_UP = 0.09, BLINK_LEN = BLINK_DOWN + BLINK_HOLD + BLINK_UP;
+export function eyesAt(u: number, spec: { eyes?: unknown; act?: readonly { t?: number; eyes?: unknown; do?: unknown; ddur?: unknown }[] } | undefined, shotDur: number): number {
+  const acts = [...(spec?.act ?? [])].sort((a, b) => (a.t ?? 0) - (b.t ?? 0));
+  // the state the plan names: the shot's start, then every `eyes` and every snore as a closed stretch
+  let from = spec?.eyes === 'closed' ? 1 : 0, lid = from;
+  const to = (target: number, t: number) => { lid = from + (target - from) * Math.min(1, Math.max(0, (u - t) / EYES_MOVE)); from = target; };
+  const keys: { t: number; v: number }[] = [];
+  for (const a of acts) {
+    const t = a.t ?? 0;
+    if (a.eyes === 'closed' || a.eyes === 'open') keys.push({ t, v: a.eyes === 'closed' ? 1 : 0 });
+    if (a.do === 'snore') {
+      const end = t + (typeof a.ddur === 'number' && a.ddur > 0 ? a.ddur : Math.max(0, shotDur - t));
+      keys.push({ t, v: 1 });
+      if (end < shotDur - 1e-9) keys.push({ t: end, v: spec?.eyes === 'closed' ? 1 : 0 });
+    }
+  }
+  for (const k of keys.sort((a, b) => a.t - b.t)) { if (u < k.t) break; to(k.v, k.t); }
+  // a blink goes over whatever the lids are doing
+  for (const a of acts) {
+    if (a.do !== 'blink') continue;
+    const x = u - (a.t ?? 0);
+    if (x <= 0 || x >= BLINK_LEN) continue;
+    const b = x < BLINK_DOWN ? x / BLINK_DOWN : x < BLINK_DOWN + BLINK_HOLD ? 1 : 1 - (x - BLINK_DOWN - BLINK_HOLD) / BLINK_UP;
+    lid = Math.max(lid, b);
+  }
+  return Math.round(Math.min(1, Math.max(0, lid)) * 1e6) / 1e6;
+}
+
 /** A beat (x seconds after its word): a burst of 0.25 s, up to its peak in 0.08 s and back to nothing in 0.17 s; the
  *  body holds its pose between bursts (coordinator: a burst on the word, a held pose between them; the B15 gate counts
  *  the held stretches). */

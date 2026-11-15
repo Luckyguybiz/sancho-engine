@@ -4,7 +4,7 @@
 // part effects (cash, flash, dust, fire, poof, sparkles). Pure: everything it needs comes in as arguments.
 import type { CFrame, Vec3, RGB, Episode, Resolved, ResolvedShot, SceneState, ActorState, PropState, LabelState, FxState, LightState, PartRecord, R6Joint, R6Part } from '@sancho/schema';
 import { add, sub, scale, dot, cross, len, unit, UP, cf, at, mul, chain, inv, point, position, rotation, angles, rad, deg, lookAt, fromAxisAngle, vector } from './cframe.ts';
-import { actionOffsets, angleTo, beatPulse, bodyActions, cameraGrowth, ease, gaitOffsets, growKeys, growthAt, knockedAt, snoreZs, walkAt, walkKeys } from './motion.ts';
+import { actionOffsets, angleTo, beatPulse, bodyActions, cameraGrowth, ease, eyesAt, gaitOffsets, growKeys, growthAt, knockedAt, snoreZs, walkAt, walkKeys } from './motion.ts';
 
 // ---------------------------------------------------------------- inputs
 
@@ -537,8 +537,10 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     bodies[name] = body; placed[name] = placeCF; tagText[name] = tag ?? null; faces[name] = face;
     if (rig !== rigCam) camBodies[name] = applyPose(rigCam, pose, placeCF);
     facing[name] = chain(cf(p[0], y + lift, p[2]), angles(0, rad(yaw), 0)); // without the tip: where the actor faces on the ground
+    // eyelids: closed by the plan, a blink on its word, shut while snoring (ADR 0008); absent when open
+    const lids = ctx.compat ? 0 : eyesAt(u, spec, dur);
     actors.push({ id: name, character: c.role ?? name, outfit: String(c.outfit ?? 1), root: body.torso, scale: grown[name], joints: body.joints,
-      face: face ?? 'calm', visible: true, parts: body.parts });
+      face: face ?? 'calm', visible: true, parts: body.parts, ...(lids > 0 ? { eyes: Math.round(lids * 1000) / 1000 } : {}) });
   }
   const headPos = (n: string) => position(bodies[n].parts.Head);
 

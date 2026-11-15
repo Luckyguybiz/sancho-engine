@@ -574,7 +574,7 @@ export class World {
       const v = await this.actorView(a.id, a.character, a.outfit);
       if (!v) { if (a.visible) gaps.add(`character ${a.character}`); continue; }
       seen.add(`${a.id}|${a.character}|${a.outfit}`);
-      await v.setFace(a.face);
+      await v.setFace(a.face, a.eyes ?? 0);
       v.update(a);
       if (a.visible) for (const g of v.missing) gaps.add(g);
     }

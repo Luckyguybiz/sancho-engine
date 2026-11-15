@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { actionOffsets, angleTo, beatPulse, bodyActions, cameraGrowth, ease, GAIT, gaitOffsets, walkAt, walkKeys, KNOCK_BACK, KNOCK_TIP, knockedAt, snoreBreath, snoreZTimes, snoreZs, SNORE_PERIOD, evaluate, growKeys, growthAt, growthMax, importShots, popEase, resolveEpisode, type PoseLibrary, type RigMetrics, type Rules, type ShotsJson } from '../src/index.ts';
+import { actionOffsets, angleTo, beatPulse, bodyActions, cameraGrowth, ease, eyesAt, EYES_MOVE, BLINK_DOWN, BLINK_HOLD, BLINK_LEN, GAIT, gaitOffsets, walkAt, walkKeys, KNOCK_BACK, KNOCK_TIP, knockedAt, snoreBreath, snoreZTimes, snoreZs, SNORE_PERIOD, evaluate, growKeys, growthAt, growthMax, importShots, popEase, resolveEpisode, type PoseLibrary, type RigMetrics, type Rules, type ShotsJson } from '../src/index.ts';
 import type { Word } from '@sancho/schema';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -253,4 +253,46 @@ test('poof: a burst around the feet and behind the hero from the lens, below the
   const mx = cloud.reduce((s, p) => s + p.cf[0], 0) / cloud.length, mz = cloud.reduce((s, p) => s + p.cf[2], 0) / cloud.length;
   assert.ok(flat(mx, mz) > flat(torso[0], torso[2]), 'середина облака за героем от камеры');
   assert.equal(evaluate(ctx, shot.t0 + 0.1 + 0.6).fx.find((f) => f.id.startsWith('poof'))?.instances?.length ?? 0, 0, 'через 0,6 с облака нет');
+});
+
+test('eyelids: open unless the plan closes them; closed from a word, a blink on a word, shut while snoring', () => {
+  assert.equal(eyesAt(1, undefined, 3), 0);
+  assert.equal(eyesAt(1, { act: [{ t: 0.5 }] }, 3), 0, 'действия без глаз веки не трогают');
+  assert.equal(eyesAt(0, { eyes: 'closed' }, 3), 1, 'закрыты с начала плана');
+  // from a word on: the lids go down in EYES_MOVE and stay; `open` brings them back
+  const act = [{ t: 1, eyes: 'closed' }, { t: 2, eyes: 'open' }];
+  assert.equal(eyesAt(0.99, { act }, 3), 0);
+  assert.ok(Math.abs(eyesAt(1 + EYES_MOVE / 2, { act }, 3) - 0.5) < 1e-9, 'на полпути');
+  assert.equal(eyesAt(1.5, { act }, 3), 1);
+  assert.ok(Math.abs(eyesAt(2 + EYES_MOVE / 2, { act }, 3) - 0.5) < 1e-9);
+  assert.equal(eyesAt(2.5, { act }, 3), 0);
+  assert.equal(eyesAt(0.5, { eyes: 'closed', act: [{ t: 1, eyes: 'open' }] }, 3), 1);
+  assert.equal(eyesAt(1.5, { eyes: 'closed', act: [{ t: 1, eyes: 'open' }] }, 3), 0);
+  // a blink: down, a short hold, up, and nothing after it
+  const blink = { act: [{ t: 1, do: 'blink' }] };
+  assert.equal(eyesAt(1, blink, 3), 0);
+  assert.ok(Math.abs(eyesAt(1 + BLINK_DOWN / 2, blink, 3) - 0.5) < 1e-9);
+  assert.equal(eyesAt(1 + BLINK_DOWN + BLINK_HOLD / 2, blink, 3), 1);
+  assert.equal(eyesAt(1 + BLINK_LEN, blink, 3), 0);
+  assert.ok(BLINK_LEN < 0.25, 'моргание короткое');
+  assert.equal(eyesAt(1 + BLINK_DOWN, { eyes: 'closed', act: [{ t: 1, do: 'blink' }] }, 3), 1, 'моргание закрытых глаз их не открывает');
+  // a snoring actor sleeps with its eyes shut; when the snore ends inside the shot they open again
+  assert.equal(eyesAt(1.5, { act: [{ t: 1, do: 'snore' }] }, 3), 1);
+  assert.equal(eyesAt(0.5, { act: [{ t: 1, do: 'snore' }] }, 3), 0);
+  assert.equal(eyesAt(2.9, { act: [{ t: 1, do: 'snore', ddur: 1 }] }, 3), 0);
+  for (let u = 0; u < 3; u += 0.01) { const v = eyesAt(u, { act: [...act, { t: 0.3, do: 'blink' }] }, 3); assert.ok(v >= 0 && v <= 1); }
+});
+
+test('eyelids reach the frame: absent when open, 1 on closed eyes, a blink passes, the body stays as it was', () => {
+  const plain = context();
+  const closed = context({ keys: [{ t: 0.2, eyes: 'closed' } as never] });
+  const blink = context({ keys: [{ t: 0.2, do: 'blink' } as never] });
+  const actor = (c: ReturnType<typeof context>, u: number) => evaluate(c.ctx, c.shot.t0 + u).actors.find((a) => a.id === c.hero)!;
+  assert.equal(actor(plain, 0.5).eyes, undefined, 'открытые глаза в состоянии не пишутся');
+  assert.equal(actor(closed, 0.1).eyes, undefined);
+  assert.equal(actor(closed, 0.2 + 0.2).eyes, 1);
+  assert.equal(actor(blink, 0.2 + BLINK_DOWN + 0.01).eyes, 1);
+  assert.equal(actor(blink, 0.2 + BLINK_LEN + 0.01).eyes, undefined);
+  const { eyes: _e, ...withLids } = actor(closed, 0.4);
+  assert.deepEqual(withLids, actor(plain, 0.4), 'веки не меняют ни позу, ни лицо');
 });

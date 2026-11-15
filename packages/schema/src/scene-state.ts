@@ -42,6 +42,9 @@ export interface ActorState {
   joints: Partial<Record<R6Joint, CFrame>>; // Motor6D.Transform per joint; missing means rest pose
   parts?: Partial<Record<R6Part | 'Torso', CFrame>>; // world CFrames of the body parts (engine output; Studio bakes and gates use them)
   face: string;           // emotion name (fear, horror, anger, cry, joy, smirk, confusion, pride, calm) or face asset id
+  /** how far the eyelids are down over the eyes of the face: 0 or absent open, 1 closed, between them a blink on its way
+   *  (ADR 0008). The renderer draws the lids in the skin colour with a lash line; a face without a pair of eyes is a gap. */
+  eyes?: number;
   visible: boolean;
   opacity?: number;       // 1 by default
 }

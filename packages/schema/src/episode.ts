@@ -37,6 +37,8 @@ export interface ActSpec {
   do?: string; ddur?: number;
   /** the partner of a whisper (an actor of the shot) */
   to?: string;
+  /** the eyes from this word on: closed or open (ADR 0008, eyes); a short blink on a word is `do: 'blink'` */
+  eyes?: 'closed' | 'open';
   dur?: number; ease?: 'out' | 'snap' | 'smooth' | 'linear' | string;
   [k: string]: unknown;
 }
@@ -49,6 +51,8 @@ export interface ActorInShot {
   grow?: number;          // size at the start of the shot: factor on the cast scale (ADR 0008)
   pose?: string;
   face?: string;
+  /** the eyes at the start of the shot: closed (eyelids drawn over the eyes of the face) or open, the default (ADR 0008) */
+  eyes?: 'closed' | 'open';
   act?: ActSpec[];
   props?: PropSpec[];
   /** the actors this one carries or holds in the shot (on its hands, its shoulder, in its backpack): their touch is

@@ -38,6 +38,7 @@ const ACTION_NOTES: Record<string, string> = {
   shout: 'крик: рывок корпуса на слове и удары на ударных словах фразы', snore: 'храп лёжа: дыхание и буквы Z над головой',
   knocked: 'отброшен звуком: назад, вверх и на спину', whisper: 'шёпот: наклон к тому, кому шепчет (поле to)',
   walk: 'идёт или бежит к точке шагами по пути (gait: walk, run)', enter: 'входит в кадр из-за края', grow: 'растёт или уменьшается на слове, по ступеням',
+  blink: 'моргает один раз на слове', eyes: 'глаза закрыты или открыты с этого слова (eyes: closed, open); веки рисуются поверх лица',
 };
 const FX_NOTES: Record<string, string> = {
   cash: 'купюры из руки', fire: 'огонь', flash: 'вспышка лучами', dust: 'пыль у ног', poof: 'клуб пыли у ног и за героем', sparkles: 'искры и звёзды',
@@ -102,7 +103,7 @@ export function warehouse(lib: string): Warehouse {
   add('pose', [...poses.values()].sort((a, b) => a.id.localeCompare(b.id)));
 
   // what the engine itself can do: body actions of a phrase and effects
-  add('action', [...ACTIONS, 'walk', 'enter', 'grow'].map((a) => item('action', a, a, ACTION_NOTES[a] ?? 'действие тела')));
+  add('action', [...ACTIONS, 'walk', 'enter', 'grow', 'blink', 'eyes'].map((a) => item('action', a, a, ACTION_NOTES[a] ?? 'действие тела')));
   add('effect', FX_TYPES.map((f) => item('effect', f, f, FX_NOTES[f] ?? 'эффект')));
 
   // sounds and music of the licensed catalog

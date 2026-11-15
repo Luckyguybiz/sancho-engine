@@ -10,6 +10,7 @@ import { partCFrames, partSize, type Motors } from '@sancho/assets/r6';
 import { head as headGeometry, limb } from './geometry.ts';
 import { look } from './materials.ts';
 import { canvasTexture, type Library } from './library.ts';
+import { lidStep, lidTexture } from './eyelids.ts';
 
 export const HEAD_MESH = 'rbxasset://avatar/heads/head.mesh';
 const SRGB = THREE.SRGBColorSpace;
@@ -55,6 +56,8 @@ export class CharacterView {
   /** what this character lacks in the library (4.2): outfit, clothing images, head mesh, accessories; and the face */
   private gaps: string[] = [];
   private faceGap: string | null = null;
+  private lidLevel = 0;
+  private eyeGap: string | null = null;
   private headSize: [number, number, number] = [1.25, 1.25, 1.25];
   private headNorm = 1;
   private headPart: [number, number, number] = [1, 1, 1];
@@ -149,7 +152,8 @@ export class CharacterView {
     }
   }
 
-  async setFace(face: string): Promise<void> {
+  /** The face of the state, and how far its eyelids are down (ActorState.eyes; 0 open). */
+  async setFace(face: string, eyes = 0): Promise<void> {
     // the character's own face for an emotion, else any warehouse face by key (roar, tired, w_...), else its default
     const table = await this.lib.faces();
     const own = this.asset.faces[face] ?? table[face] ?? (face.startsWith('rbx') || /^\d+$/.test(face) ? face : null);
@@ -157,9 +161,14 @@ export class CharacterView {
     this.faceGap = own ? null : `face ${this.asset.id}/${face}`;
     const id = own ?? this.asset.faces[this.asset.defaultFace] ?? table[this.asset.defaultFace];
     if (!id) { this.faceGap ??= `face ${this.asset.id}/${this.asset.defaultFace}`; return; }
-    if (id !== this.faceId) {
+    const level = lidStep(eyes);
+    if (id !== this.faceId || level !== this.lidLevel) {
       this.faceId = id;
-      const t = await this.lib.texture(id);
+      this.lidLevel = level;
+      // lids down: the same picture with its eyes wiped down to the lash line; a face without a pair of eyes cannot close them
+      const lids = level > 0 ? await lidTexture(this.lib, id, level) : null;
+      const t = lids ?? await this.lib.texture(id);
+      this.eyeGap = level > 0 && !lids && t ? `eyes ${this.asset.id}/${face}` : null;
       this.faceMat.map = t;
       this.faceMat.needsUpdate = true;
       this.faceMesh.visible = !!t;
@@ -213,5 +222,5 @@ export class CharacterView {
   }
 
   /** What the character lacks for the current outfit and face (requirement 4.2). */
-  get missing(): string[] { return this.faceGap ? [...this.gaps, this.faceGap] : [...this.gaps]; }
+  get missing(): string[] { return [...this.gaps, ...(this.faceGap ? [this.faceGap] : []), ...(this.eyeGap ? [this.eyeGap] : [])]; }
 }
