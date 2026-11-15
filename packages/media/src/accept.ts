@@ -1,7 +1,10 @@
 // The acceptance next to the reference (requirement 1.2): the corridors and the checks on the numbers refkit.ts
 // measures. The corridors and the reference's numbers live in the data file of corridors.ts; nothing here measures, so
 // a change of a corridor does not change the measurer (its sources are hashed into the reference table).
+import fs from 'node:fs';
+import crypto from 'node:crypto';
 import { probe } from './probe.ts';
+import { REFERENCE_HOOK_S, referenceState } from './corridors-measure.ts';
 import type { MediaTools } from './tools.ts';
 import { loadReferenceCorridors, referenceNumbers, type Corridors, type ReferenceCorridors } from './corridors.ts';
 import { acceptNumbers, flatness, sceneMotion, type Summary, type SceneSummary } from './refkit.ts';
@@ -12,7 +15,9 @@ export function corridors(): Corridors { return loadReferenceCorridors().corrido
 export interface AcceptCheck { key: string; name: string; ref: number; ours: number; rule: string; pass: boolean; severity?: 'error' | 'warning' } // a warning never fails the result
 export interface AcceptResult { pass: boolean; checks: AcceptCheck[]; ref: Summary & Record<string, number>; ours: Summary & Record<string, number>; empty: [number, number][];
   /** heroes' motion without the camera (sceneMotion) of both, ours judged against the reference's (sceneChecks) */
-  scene?: { ref: SceneSummary; ours: SceneSummary } }
+  scene?: { ref: SceneSummary; ours: SceneSummary };
+  /** the first seconds of both, when the hook was judged on its own (fromTable: the reference's numbers came from the table) */
+  hook?: { ref: Record<string, number>; ours: Record<string, number>; fromTable: boolean } }
 
 /** the numbers the corridors of 1.2 judge, from a finished video (accept) or from the camera path before a render */
 export interface AcceptNumbers {
@@ -50,7 +55,23 @@ export function acceptChecks(a: Partial<AcceptNumbers>, b: Partial<AcceptNumbers
   return { pass: checks.every((c) => c.pass || c.severity === 'warning'), checks };
 }
 
-export async function accept(tools: MediaTools, video: string, ref: string, o: { refStart?: number; dur?: number; loudness?: number | null; scene?: boolean } = {}): Promise<AcceptResult> {
+/**
+ * The hook judged on its own (coordinator 15 Nov: a whole video is accepted against the whole reference and against
+ * its start): the numbers of our first seconds against the reference's first seconds, every check marked as the
+ * hook's (key "hook:…", name «начало: …»). Pure.
+ */
+export function hookChecks(ref: Record<string, number>, ours: Record<string, number>, C: Corridors = corridors()): AcceptCheck[] {
+  const all = [...acceptChecks(ref, ours, { corridors: C }).checks, ...sceneChecks(ours as unknown as SceneSummary, ref, C).checks];
+  return all.map((c) => ({ ...c, key: `hook:${c.key}`, name: `начало: ${c.name}` }));
+}
+
+/**
+ * shots.py cmd_accept on own code: both measured on the same length from the start (acceptNumbers, sceneMotion), ours
+ * judged by the corridors; empty frames; sound as long as picture; the loudness when given. `hook`: a video longer
+ * than the hook is judged a second time on its first REFERENCE_HOOK_S seconds against the reference's (taken from the
+ * table when the table was measured by this measurer on this very file, measured otherwise).
+ */
+export async function accept(tools: MediaTools, video: string, ref: string, o: { refStart?: number; dur?: number; loudness?: number | null; scene?: boolean; hook?: boolean } = {}): Promise<AcceptResult> {
   const info = probe(tools, video, false);
   const dur = o.dur ?? info.durationS, rs = o.refStart ?? 0;
   const a = await acceptNumbers(tools, ref, { start: rs, dur, label: 'Референс' });
@@ -74,7 +95,17 @@ export async function accept(tools: MediaTools, video: string, ref: string, o: {
     scene = { ref: sr.summary, ours: so.summary };
     checks.push(...sceneChecks(so.summary, sr.summary as unknown as Record<string, number>).checks);
   }
-  return { pass: checks.every((c) => c.pass || c.severity === 'warning'), checks, ref: a, ours: b, empty, scene };
+  let hook: AcceptResult['hook'];
+  if (o.hook && rs === 0 && dur > REFERENCE_HOOK_S + 5) {
+    const H = REFERENCE_HOOK_S, table = referenceState();
+    const fromTable = table.fresh && table.table.reference.file_sha256 === crypto.createHash('sha256').update(fs.readFileSync(ref)).digest('hex');
+    const merge = async (file: string) => ({ ...(await acceptNumbers(tools, file, { start: 0, dur: H })), ...((await sceneMotion(tools, file, { start: 0, dur: H })).summary as unknown as Record<string, number>) }) as Record<string, number>;
+    const hr = fromTable ? { ...table.table.spans.hook.numbers } : await merge(ref);
+    const ho = await merge(video);
+    hook = { ref: hr, ours: ho, fromTable };
+    checks.push(...hookChecks(hr, ho));
+  }
+  return { pass: checks.every((c) => c.pass || c.severity === 'warning'), checks, ref: a, ours: b, empty, scene, ...(hook ? { hook } : {}) };
 }
 
 /** the acceptance as a Russian markdown table */

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadReferenceCorridors, measurerSha256, referenceNumbers, type ReferenceCorridors } from '../src/corridors.ts';
-import { acceptChecks, sceneRanges, SCENE_RULES } from '../src/accept.ts';
+import { acceptChecks, hookChecks, sceneRanges, SCENE_RULES } from '../src/accept.ts';
 
 // until the table is measured for the first time (the measurement waits for the machine's heavy queue) there is nothing to compare
 const unmeasured = !loadReferenceCorridors().measurer.sha256 && 'таблица образца ещё не измерена: node packages/media/tools/reference-corridors.ts';
@@ -35,4 +35,13 @@ test('the reference at a length: a measured span as is, a straight line between 
   assert.equal(referenceNumbers(rc, 25).jumps_per_min, 54);
   assert.equal(referenceNumbers(rc, 5).jumps_per_min, 70);
   assert.equal(referenceNumbers(rc, 300).jumps_per_min, 20);
+});
+
+test('the hook judged on its own: the same corridors on the first seconds, every check marked as the hook\'s', () => {
+  const ref = { camera_smooth: 26, jumps_per_min: 70, cuts_per_min: 64, motion_mean: 1, frozen_share: 0.08, saturation: 53, contrast: 18, scene_median: 0.63, scene_p90: 5.2, still_share: 0.41, longest_still_s: 2.7, still_shot_share: 0.21, hook_cuts_10s: 12 };
+  const same = hookChecks(ref, { ...ref });
+  assert.ok(same.length >= 12 && same.every((c) => c.pass && c.key.startsWith('hook:') && c.name.startsWith('начало: ')));
+  // a camera at 54% of the reference's and heroes who never hold still: the hook's own findings
+  const ours = { ...ref, camera_smooth: 14, still_share: 0.05, longest_still_s: 0.3 };
+  assert.deepEqual(hookChecks(ref, ours).filter((c) => !c.pass).map((c) => c.key), ['hook:camera_smooth', 'hook:still_share', 'hook:longest_still_s']);
 });
