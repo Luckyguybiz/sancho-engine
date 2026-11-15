@@ -1,6 +1,6 @@
 // The reference's numbers measured again by the current measurer (app 15 Nov, audit K-1 and K-2):
 //   node packages/media/tools/reference-corridors.ts --ref <IbGoMtWk6-0.mp4> [--other <0qXh-DmUzYU.mp4> ...] [--out <file>]
-// Writes measurer, reference, spans (hook 0-18.8 s, 10, 20, 30 and 60 s from the start and the whole video) and the
+// Writes measurer, reference, spans (hook 0-18.8 s, 10 to 90 s from the start and the whole video) and the
 // other videos of the channel style (their hook and first minute); the hand-written corridors and their basis stay as
 // they are in the file. Heavy: run it through the machine's queue of heavy tasks.
 import crypto from 'node:crypto';
@@ -38,7 +38,7 @@ const durOf = (f: string) => Number(probe(tools, f, false).durationS.toFixed(3))
 const dur = durOf(ref);
 const hook = await span(tools, ref, 18.8);
 const by_length: ReferenceSpan[] = [];
-for (const d of [10, 20, 30, 60]) if (d < dur) by_length.push(await span(tools, ref, d));
+for (const d of [10, 15, 20, 30, 45, 60, 90]) if (d < dur) by_length.push(await span(tools, ref, d));
 const whole = await span(tools, ref, dur);
 const others: ReferenceCorridors['others'] = [];
 for (const f of all('other')) {

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadReferenceCorridors, measurerSha256, referenceNumbers, type ReferenceCorridors } from '../src/corridors.ts';
-import { ACCEPT, SCENE_RULES } from '../src/accept.ts';
+import { acceptChecks, sceneRanges, SCENE_RULES } from '../src/accept.ts';
 
 test('the reference table was measured by this measurer: a changed measurer needs reference-corridors.ts run again', () => {
   const rc = loadReferenceCorridors();
@@ -13,10 +13,15 @@ test('the reference table was measured by this measurer: a changed measurer need
   }
 });
 
-test('accept and the scene checks judge by the corridors of the table', () => {
-  const c = loadReferenceCorridors().corridors;
-  assert.deepEqual([ACCEPT.cameraMin, ACCEPT.cameraMax, ACCEPT.jumpsMin, ACCEPT.jumpsMax], [...c.camera_smooth.rel, ...c.jumps_per_min.rel]);
-  assert.deepEqual([SCENE_RULES.median, SCENE_RULES.p90, SCENE_RULES.stillShare, SCENE_RULES.hookCuts], [c.scene_median.abs, c.scene_p90.abs, c.still_share.abs, c.hook_cuts_10s.abs]);
+test('the corridors are the table\'s: a jump count is judged against the reference of the same span, the scene ranges follow the reference', () => {
+  const rc = loadReferenceCorridors(), c = rc.corridors, hook = rc.spans.hook.numbers, whole = rc.spans.whole.numbers;
+  // the whole reference has far fewer jumps a minute than its hook: ours at the whole's rate passes against the whole and fails against the hook
+  const ours = { camera_smooth: whole.camera_smooth, jumps_per_min: whole.jumps_per_min, cuts_per_min: whole.cuts_per_min };
+  assert.equal(acceptChecks(whole, ours).pass, true);
+  assert.equal(acceptChecks(hook, ours).checks.find((x) => x.key === 'jumps_per_min')!.pass, hook.jumps_per_min * c.jumps_per_min.rel[0] <= whole.jumps_per_min);
+  const r = sceneRanges(18.8);
+  assert.deepEqual(r.median, [Number((c.scene_median.rel[0] * hook.scene_median).toFixed(2)), Number((c.scene_median.rel[1] * hook.scene_median).toFixed(2))]);
+  assert.deepEqual(SCENE_RULES.hookCuts, [c.hook_cuts_10s.min, Math.floor(c.hook_cuts_10s.rel_max * hook.hook_cuts_10s)]);
 });
 
 test('the reference at a length: a measured span as is, a straight line between two lengths, the ends held', () => {

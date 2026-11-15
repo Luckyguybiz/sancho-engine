@@ -22,24 +22,24 @@ export const MEASURER_FILES = ['refkit.ts', 'fft.ts', 'frames.ts', 'probe.ts', '
 export interface ReferenceSpan { start: number; dur: number; numbers: Record<string, number> }
 
 type Range = [number, number];
+/** every corridor is ours against the reference of the same span (measured, or from the table at that length) */
 export interface Corridors {
-  /** ours against the reference of the same span: ratio ranges and tolerances */
-  camera_smooth: { rel: Range };
+  camera_smooth: { rel: Range };                 // ratio to the reference
   jumps_per_min: { rel: Range };
   motion_mean: { rel_min: number; rel_max_note: number };
-  frozen_share: { plus: number };
-  cuts_per_min: { rel_tol: number };
+  frozen_share: { plus: number };                // at most the reference plus this
+  cuts_per_min: { rel_tol: number };             // within this share of the reference
   saturation: { rel_tol: number };
   contrast: { rel_tol: number };
   empty_std: number;
   lufs: { target: number; tol: number };
-  /** the heroes without the camera: ranges of their own (from the three Gneef videos with a margin) */
-  scene_median: { abs: Range };
-  scene_p90: { abs: Range };
-  still_share: { abs: Range };
-  longest_still_s: { abs: Range };
-  still_shot_share: { max: number };
-  hook_cuts_10s: { abs: Range; ref_note: number };
+  /** the heroes without the camera */
+  scene_median: { rel: Range };
+  scene_p90: { rel: Range };
+  still_share: { around: number };               // the reference plus or minus this
+  longest_still_s: { rel: Range };
+  still_shot_share: { plus: number };
+  hook_cuts_10s: { min: number; rel_max: number }; // at least min (a refusal below), at most rel_max of the reference
 }
 
 export interface ReferenceCorridors {
@@ -47,7 +47,7 @@ export interface ReferenceCorridors {
   measurer: { sha256: string; files: string[]; ffmpeg?: string };
   reference: { id: string; file_sha256: string; dur: number };
   spans: { hook: ReferenceSpan; whole: ReferenceSpan; by_length: ReferenceSpan[] };
-  /** the other videos of the channel style the scene corridors come from (their hook and first minute) */
+  /** the other videos of the channel style, for the reader (their hook and first minute): not judged against */
   others: { id: string; file_sha256: string; spans: ReferenceSpan[] }[];
   corridors: Corridors;
   /** where each corridor comes from, in Russian (for the report and the reader) */
