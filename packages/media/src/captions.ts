@@ -11,60 +11,15 @@ import { encodePng } from '@sancho/assets/png';
 import { parseFont, layout, metrics, type Font } from './font.ts';
 import { Canvas, coverage, dilate, edgesOf, fillMask, gaussianBlur } from './raster.ts';
 import { roundHalfEven } from './stats.ts';
+import { captionBlocks, fitSize as coreFitSize, REFS_STYLE, type CaptionBlock, type CaptionFont, type CaptionStyle, type CapWord } from '@sancho/core';
 
-export interface CaptionStyle {
-  size: number; minSize: number; stroke: number; shadow: [number, number]; shadowAlpha: number; shadowBlur: number;
-  band: number; y: number; cx: number; inkMax: number; accent: [number, number, number]; pop: number[]; maxHold: number;
-}
-export const REFS_STYLE: CaptionStyle = {
-  size: 82, minSize: 60, stroke: 7, shadow: [3, 5], shadowAlpha: 150, shadowBlur: 3,
-  band: 260, y: 1344, cx: 540, inkMax: 900, accent: [242, 230, 0], pop: [0.88], maxHold: 0.6,
-};
+// the layout (which frames a word holds, its size, where it sits) is core's, shared with the gates (ADR 0011): here the
+// glyphs are drawn. The names are passed on so that callers of media keep theirs.
+export { REFS_STYLE, captionBlocks, cleanCaption, accentRanges, type CaptionStyle, type CapWord, type CaptionBlock } from '@sancho/core';
+
 export const WIDTH = 1080;
 /** the caption font shipped with the package (Montserrat Black, SIL OFL 1.1, the same file as library/fonts) */
 export const CAPTION_FONT = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fonts/Montserrat-Black.ttf');
-
-export interface CapWord { word: string; start: number; end: number }
-export interface CaptionBlock { k: number; text: string; start: number; end: number; f0: number; f1: number; size: number; accent: [number, number][] }
-
-const DASHES = /[\u2012\u2013\u2014\u2015\u2212]/g;
-/** make_captions.py clean(): no trailing . , ; : and quotes, no leading quote; plus no dashes anywhere (3.6) */
-export function cleanCaption(t: string): string {
-  let s = t.trim().replace(DASHES, '').replace(/[.,;:"\u201c\u201d]+$/u, '').replace(/^["\u201c]/u, '');
-  s = s.replace(/^-+|-+$/g, '');
-  return s.trim();
-}
-
-/** character ranges of the accent words in a caption text (case-insensitive whole words) */
-export function accentRanges(text: string, accent?: string): [number, number][] {
-  if (!accent) return [];
-  const re = new RegExp(`\\b(?:${accent})\\b`, 'gi');
-  const out: [number, number][] = [];
-  for (const m of text.matchAll(re)) if (m[0].length) out.push([m.index!, m.index! + m[0].length]);
-  return out;
-}
-
-/**
- * One caption per word with its frames [f0, f1): from the frame of the word's start (never before the previous caption
- * ends) to the next word's frame, or the word's end plus maxHold, at least 3 frames, never past the clip.
- * Words are relative to the clip start; Python's round (half to even) as in make_captions.py.
- */
-export function captionBlocks(words: CapWord[], fps: number, totalFrames: number, style: CaptionStyle = REFS_STYLE, accent?: string): CaptionBlock[] {
-  const out: CaptionBlock[] = [];
-  let cur = 0;
-  words.forEach((w, k) => {
-    const text = cleanCaption(w.word);
-    if (!text) return;
-    const f0 = Math.max(cur, roundHalfEven(w.start * fps));
-    const nxt = k + 1 < words.length ? roundHalfEven(words[k + 1].start * fps) : totalFrames;
-    const hold = roundHalfEven((w.end + style.maxHold) * fps);
-    const f1 = Math.min(nxt, Math.max(hold, f0 + 3), totalFrames);
-    if (f1 <= f0) return;
-    out.push({ k: k + 1, text, start: w.start, end: w.end, f0, f1, size: style.size, accent: accentRanges(text, accent) });
-    cur = f1;
-  });
-  return out;
-}
 
 let fontCache: { file: string; font: Font } | null = null;
 export function loadFont(file: string): Font {
@@ -72,13 +27,19 @@ export function loadFont(file: string): Font {
   return fontCache.font;
 }
 
+/** the metrics core's layout needs, from a parsed font file, for the characters of a text */
+function fontTable(font: Font, text: string): CaptionFont {
+  const advances: Record<string, number> = {};
+  for (const ch of text) advances[ch] = font.glyph(font.glyphIndex(ch.codePointAt(0)!)).advance;
+  return { font: '', sha256: '', unitsPerEm: font.unitsPerEm, ascender: font.ascender, descender: font.descender, missing: font.glyph(0).advance, advances };
+}
+
 /**
- * The size make_captions.py picks: the largest from size down to minSize whose 2x width / 2 + 2 strokes fits inkMax.
- * A word that does not fit even at minSize gets smaller still (make_captions.py drew it at full size and the frame cut it).
+ * The size of a caption: core's rule (the largest from size down whose width with two strokes fits inkMax; a word too
+ * wide even at minSize gets smaller still) on the numbers of the font file that is drawn.
  */
 export function fitSize(font: Font, text: string, style: CaptionStyle): number {
-  for (let s = style.size; s >= 12; s--) if (layout(font, text, s * 2).width / 2 + style.stroke * 2 <= style.inkMax) return s;
-  return 12;
+  return coreFitSize(text, style, fontTable(font, text));
 }
 
 const F = 4; // samples per pixel per axis
