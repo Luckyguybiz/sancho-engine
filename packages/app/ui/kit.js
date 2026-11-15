@@ -219,7 +219,13 @@ const Kit = {
         const f = el(it.onClick ? 'button' : 'figure', it.tall ? 'shot tall' : 'shot');
         if (it.onClick) { f.type = 'button'; f.onclick = it.onClick; }
         const pic = el('span', 'pic');
-        if (it.image) { const img = document.createElement('img'); img.loading = 'lazy'; img.alt = ''; img.src = it.image; pic.append(img); }
+        // a picture that does not come (not drawn yet, the machine busy) leaves the tile with a word, not a blank;
+        // the error still reaches the gallery for a screen that says why in its own line
+        if (it.image) {
+          const img = document.createElement('img'); img.loading = 'lazy'; img.alt = '';
+          img.addEventListener('error', () => { pic.classList.add('none'); pic.textContent = it.missing || 'картинки пока нет'; });
+          img.src = it.image; pic.append(img);
+        } else if (it.missing) { pic.classList.add('none'); pic.textContent = it.missing; }
         f.append(pic, el('span', 'cap', it.title));
         if (it.note) f.append(el('span', 'note', it.note));
         if (it.tip) f.title = it.tip;
