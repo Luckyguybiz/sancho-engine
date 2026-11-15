@@ -171,7 +171,12 @@
         <h2>Эпизоды</h2>
         <p id="ep-state" class="state"></p>
         <p class="hint">Импорт копирует документы и звук эпизодов (сценарий, планы, слова, озвучку, вид эпизода). Рендеры, захваты и сборки не копируются: они собираются заново. Папка источника только читается.</p>
-        <div class="actions"><button id="ep-import">Импортировать из папки production</button></div>
+        <div class="actions"><button id="ep-import">Выбрать папку с эпизодами</button></div>
+        <div id="ep-choose" class="mt14" hidden>
+          <p class="state" id="ep-choose-head"></p>
+          <ul class="choices" id="ep-choices"></ul>
+          <div class="actions mt12"><button class="primary" id="ep-import-go">Импортировать выбранные</button><button id="ep-import-cancel">Отмена</button><span class="sub" id="ep-choose-sum"></span></div>
+        </div>
         <p class="state mt10" id="ep-result" hidden></p>
         <p class="err" id="ep-err" hidden></p>
       </div>

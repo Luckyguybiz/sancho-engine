@@ -121,6 +121,28 @@ export interface ImportResult { episodes: string[]; files: number; bytes: number
 
 /** Copy episodes from a production folder into the working folder's episodes/, keeping their relative paths (the
  *  pipeline finds plans the same way). Idempotent: a file with the same size and time is not copied again. */
+export interface ImportChoice { episode: string; files: number; bytes: number; here: boolean }
+
+/** What an import of a folder would bring, episode by episode: the files it takes and their size, and whether the
+ *  episode is in the working folder already. A whole production folder is gigabytes of sound: the user picks. */
+export function importPreview(source: string, dir: string): ImportChoice[] {
+  const src = path.resolve(source);
+  return findEpisodes(src).map((ep) => {
+    let files = 0, bytes = 0;
+    const walk = (d: string) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const abs = path.join(d, e.name);
+        if (e.isDirectory()) { if (!IMPORT.skipDirs.test(e.name)) walk(abs); continue; }
+        if (!e.isFile() || !IMPORT.ext.has(path.extname(e.name).toLowerCase())) continue;
+        const size = fs.statSync(abs).size;
+        if (size <= IMPORT.maxFileBytes) { files++; bytes += size; }
+      }
+    };
+    walk(path.join(src, ep));
+    return { episode: ep, files, bytes, here: fs.existsSync(path.join(dir, 'episodes', ep)) };
+  });
+}
+
 export function importEpisodes(source: string, dir: string, only?: string[]): ImportResult {
   const src = path.resolve(source), dest = path.join(dir, 'episodes');
   if (dest === src || dest.startsWith(src + path.sep)) throw new Error('рабочая папка лежит внутри папки, из которой идёт импорт');

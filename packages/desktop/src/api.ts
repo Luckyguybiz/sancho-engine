@@ -15,7 +15,7 @@ import { studioApi, type StudioContext } from '@sancho/app';
 import { libraryDir } from '@sancho/assets/library-dir';
 import { reportText, writeReport, type Report } from './report.ts';
 import { buildData, buildSupport, currentJob, listPlans, startBuild } from './build-job.ts';
-import { findEpisodes, importEpisodes, initWorkspace, installLibrary, workspaceState } from './workspace.ts';
+import { findEpisodes, importEpisodes, importPreview, initWorkspace, installLibrary, workspaceState } from './workspace.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** the interface of the whole program lives in the app package */
@@ -166,9 +166,11 @@ async function desktopApi(req: Request, route: string, bridge: ShellBridge): Pro
   }
   if (route === 'import' && m === 'POST') {
     if (!ws) return fail(409, 'сначала выбери рабочую папку');
-    const b = await body<{ from?: string; pick?: boolean; only?: string[] }>(req);
-    const from = b.pick ? await bridge.pickFolder({ title: 'Папка production с эпизодами', defaultPath: b.from ?? productionGuess() ?? undefined }) : b.from ?? productionGuess();
+    const b = await body<{ from?: string; pick?: boolean; only?: string[]; list?: boolean }>(req);
+    const from = b.pick ? await bridge.pickFolder({ title: 'Папка с эпизодами (production или одна её часть)', defaultPath: b.from ?? productionGuess() ?? undefined }) : b.from ?? productionGuess();
     if (!from) return json(200, { cancelled: true });
+    // first what the folder holds, episode by episode (a whole production folder is gigabytes of sound); then the chosen ones
+    if (b.list) return json(200, { from, choices: importPreview(from, ws) });
     return json(200, { from, ...importEpisodes(from, ws, b.only) });
   }
   if (route === 'secrets' && m === 'GET') {

@@ -101,24 +101,71 @@ async function installLibrary() {
   showError('lib-err', null);
   const b = $('lib-install');
   b.disabled = true;
-  try { const r = await api('library', { method: 'POST', body: {} }); if (!r.cancelled) await loadWorkspace(); }
-  catch (e) { showError('lib-err', e); }
+  // unpacking and checking every file by its sha256 takes about twenty seconds: say so while it runs
+  const was = $('lib-state').textContent;
+  $('lib-state').textContent = 'Ставлю библиотеку из архива и сверяю каждый файл с манифестом: около 20 секунд…';
+  try { const r = await api('library', { method: 'POST', body: {} }); if (r.cancelled) $('lib-state').textContent = was; else await loadWorkspace(); }
+  catch (e) { $('lib-state').textContent = was; showError('lib-err', e); }
+  finally { b.disabled = false; }
+}
+
+let importFrom = null;
+const mb = (bytes) => (bytes >= 1073741824 ? `${num(bytes / 1073741824)} ГБ` : `${num(bytes / 1048576, 0)} МБ`);
+
+function sumChoices() {
+  const picked = [...$('ep-choices').querySelectorAll('input:checked')];
+  const bytes = picked.reduce((a, i) => a + Number(i.dataset.bytes), 0);
+  $('ep-choose-sum').textContent = picked.length ? `${plural(picked.length, 'эпизод', 'эпизода', 'эпизодов')} · ${mb(bytes)}` : 'ничего не выбрано';
+  $('ep-import-go').disabled = !picked.length;
+}
+
+/** pick the folder, then show what it holds: the user ticks the episodes to bring (a whole production is gigabytes) */
+async function chooseImport() {
+  showError('ep-err', null);
+  const b = $('ep-import');
+  b.disabled = true;
+  try {
+    const r = await api('import', { method: 'POST', body: { pick: true, list: true, from: status && status.production } });
+    if (r.cancelled) return;
+    importFrom = r.from;
+    const list = $('ep-choices');
+    list.textContent = '';
+    const few = r.choices.length <= 8;
+    for (const c of r.choices) {
+      const li = el('li'), label = el('label'), box = el('input');
+      box.type = 'checkbox'; box.value = c.episode; box.dataset.bytes = String(c.bytes);
+      box.checked = few || c.here;
+      box.onchange = sumChoices;
+      const name = el('span', 'n', c.episode);
+      if (c.here) name.append(el('small', '', 'уже в рабочей папке, обновится'));
+      label.append(box, name, el('span', 's', `${plural(c.files, 'файл', 'файла', 'файлов')} · ${mb(c.bytes)}`));
+      li.append(label);
+      list.append(li);
+    }
+    $('ep-choose-head').textContent = r.choices.length ? `В папке ${r.from} эпизодов: ${r.choices.length}. Отметь, какие перенести.` : `В папке ${r.from} эпизодов не нашлось: эпизод это папка со сценарием (script.json) или планами (shots).`;
+    $('ep-choose').hidden = false;
+    $('ep-result').hidden = true;
+    sumChoices();
+  } catch (e) { showError('ep-err', e); }
   finally { b.disabled = false; }
 }
 
 async function importEpisodes() {
   showError('ep-err', null);
-  const b = $('ep-import');
-  b.disabled = true;
+  const only = [...$('ep-choices').querySelectorAll('input:checked')].map((i) => i.value);
+  if (!only.length || !importFrom) return;
+  const go = $('ep-import-go');
+  go.disabled = true;
   const out = $('ep-result');
   try {
-    const r = await api('import', { method: 'POST', body: { pick: true, from: status && status.production } });
-    if (r.cancelled) return;
     out.hidden = false;
-    out.textContent = `Импортировано эпизодов: ${r.episodes.length} · файлов скопировано ${r.files} (${num(r.bytes / 1048576)} МБ), без изменений ${r.unchanged}, пропущено ${r.skipped} (${num(r.skippedBytes / 1073741824)} ГБ рендеров и сборок).`;
+    out.textContent = 'Копирую документы и звук эпизодов…';
+    const r = await api('import', { method: 'POST', body: { from: importFrom, only } });
+    $('ep-choose').hidden = true;
+    out.textContent = `Импортировано эпизодов: ${r.episodes.length} · файлов скопировано ${r.files} (${mb(r.bytes)}), без изменений ${r.unchanged}, пропущено ${r.skipped} (${mb(r.skippedBytes)} рендеров и сборок).`;
     await loadWorkspace();
-  } catch (e) { showError('ep-err', e); }
-  finally { b.disabled = false; }
+  } catch (e) { out.hidden = true; showError('ep-err', e); }
+  finally { go.disabled = false; }
 }
 
 // ---------------------------------------------------------------------------------------------------------------- keys
@@ -161,7 +208,7 @@ async function loadKeys() {
 
 const STATUS = { start: 'идёт', progress: 'идёт', done: 'готово', cached: 'из кэша', error: 'ошибка' };
 // pipeline's stages by their ids; a stage it adds later shows by its id until it gets a name here
-const STAGES = { solve: 'Решение планов', path: 'Путь камеры до рендера', picture: 'Кадры', finish: 'Финиш: голос, музыка, титры', asr: 'Распознавание речи', accept: 'Приёмка против образца', gates: 'Ворота', prune: 'Уборка старых сборок' };
+const STAGES = { solve: 'Решение планов', path: 'Путь камеры до рендера', assets: 'Ассеты отрезка', picture: 'Кадры', finish: 'Финиш: голос, музыка, титры', asr: 'Распознавание речи', accept: 'Приёмка против образца', gates: 'Ворота', prune: 'Уборка старых сборок' };
 let buildTimer = null;
 let buildWanted = null; // the video the address asked for
 
@@ -274,4 +321,6 @@ $('res-refresh').onclick = loadProfile;
 $('ws-open').onclick = () => api('open', { method: 'POST', body: { what: 'workspace' } }).catch((e) => alert(e.message));
 $('ws-change').onclick = async () => { const r = await api('workspace', { method: 'POST', body: { pick: true } }).catch((e) => alert(e.message)); if (r && !r.cancelled) loadWorkspace(); };
 $('lib-install').onclick = installLibrary;
-$('ep-import').onclick = importEpisodes;
+$('ep-import').onclick = chooseImport;
+$('ep-import-go').onclick = importEpisodes;
+$('ep-import-cancel').onclick = () => { $('ep-choose').hidden = true; };

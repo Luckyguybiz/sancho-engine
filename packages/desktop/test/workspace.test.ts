@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { zip } from '@sancho/assets/pack';
-import { findEpisodes, importEpisodes, initWorkspace, installLibrary, LAYOUT, workspaceState } from '../src/workspace.ts';
+import { findEpisodes, importEpisodes, importPreview, initWorkspace, installLibrary, LAYOUT, workspaceState } from '../src/workspace.ts';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-ws-test-'));
 const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
@@ -92,7 +92,10 @@ test('import takes documents and sound of episodes, not renders, keeps the sourc
     assert.deepEqual(findEpisodes(prod), ['price-009', 'scripts-2026-11-13/granny-loud']);
     const ws = path.join(d, 'ws');
     initWorkspace(ws);
+    // what the import would bring, before anything is copied: the user picks the episodes
+    assert.deepEqual(importPreview(prod, ws), [{ episode: 'price-009', files: 4, bytes: 2 + 12 + 1000 + Buffer.byteLength('# заметки'), here: false }, { episode: 'scripts-2026-11-13/granny-loud', files: 2, bytes: 2 + Buffer.byteLength('LUT_3D_SIZE 2'), here: false }]);
     const r = importEpisodes(prod, ws);
+    assert.deepEqual(importPreview(prod, ws).map((c) => c.here), [true, true]);
     assert.deepEqual(r.episodes, ['price-009', 'scripts-2026-11-13/granny-loud']);
     const e = path.join(ws, 'episodes');
     for (const f of ['price-009/episode.json', 'price-009/shots/full.json', 'price-009/audio/voice.wav', 'price-009/story/notes.md', 'scripts-2026-11-13/granny-loud/script.json', 'scripts-2026-11-13/granny-loud/engine/look/own-look-v2.cube'])

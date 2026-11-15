@@ -81,7 +81,7 @@ export function lastBuild(ws: string, id: string): LastBuild | null {
 
 const when = (iso: string | undefined) => (iso ? new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(iso)) : '');
 const rangeText = (r: BuildLog['range']) => (r?.shots ? `планы ${r.shots[0]}-${r.shots[1]}` : 'весь ролик');
-const STAGE: Record<string, string> = { solve: 'решение планов', path: 'путь камеры', picture: 'кадры', finish: 'финиш', asr: 'распознавание речи', accept: 'приёмка против образца', gates: 'ворота' };
+const STAGE: Record<string, string> = { solve: 'решение планов', path: 'путь камеры', assets: 'ассеты отрезка', picture: 'кадры', finish: 'финиш', asr: 'распознавание речи', accept: 'приёмка против образца', gates: 'ворота' };
 
 function variant(ws: string, id: string, label: string, o: { script: boolean; voice: boolean | null; plan: boolean; shots: number | null }): Variant {
   const dir = buildDirOf(ws, id);

@@ -136,6 +136,15 @@ main { flex: 1; padding: 20px 16px 48px; min-width: 0; }
 .tile .v { font-size: 18px; font-weight: 650; margin-top: 1px; font-variant-numeric: tabular-nums; }
 .tile .s { color: var(--dim); font-size: 13px; margin-top: 1px; }
 
+/* a list to pick from: episodes of an import */
+.choices { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); max-height: 46vh; overflow: auto; }
+.choices li { border-bottom: 1px solid var(--line); }
+.choices label { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 10px; align-items: baseline; padding: 8px 0; cursor: pointer; }
+.choices label:hover { background: var(--wash); }
+.choices .n { overflow-wrap: anywhere; }
+.choices .n small { color: var(--dim); margin-left: 8px; }
+.choices .s { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12.5px; }
+
 /* keys */
 .key { display: grid; grid-template-columns: 1fr auto; gap: 8px 10px; align-items: center; padding: 14px 0; border-bottom: 1px solid var(--line); }
 .key .t { font-weight: 600; }
