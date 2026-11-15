@@ -11,3 +11,5 @@ export * from './stage.ts';
 export * from './media.ts';
 export * from './reference.ts';
 export * from './doctor.ts';
+export * from './preflight.ts';
+export * from './report.ts';

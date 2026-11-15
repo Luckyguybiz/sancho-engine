@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluate, shotLabel } from '@sancho/core';
-import { loadEpisode, loadFaces, build, runGates, finishPicture, loadScriptEpisode, scriptStageGates, exportReference, loadConfig, doctor, solveEpisode, unitsPerShot, SOLVE_BUDGET, parseScriptId, initVariantPlan, type Loaded } from '@sancho/pipeline';
+import { loadEpisode, loadFaces, build, frameRange, assetsPreflight, buildReportText, runGates, finishPicture, loadScriptEpisode, scriptStageGates, exportReference, loadConfig, doctor, solveEpisode, unitsPerShot, SOLVE_BUDGET, parseScriptId, initVariantPlan, type Loaded } from '@sancho/pipeline';
 import type { FrameRules } from '@sancho/gates';
 import type { GateFinding } from '@sancho/schema';
 import { bake, type BakedHeader } from '@sancho/backend-studio';
@@ -113,9 +113,22 @@ async function main() {
         else if (e.status === 'error') process.stderr.write(`${e.stage}: ${e.error}\n`);
       },
     });
-    for (const l of r.log) console.log(`${l.stage.padEnd(8)} ${l.cached ? 'из кэша' : fmt(l.seconds, 1) + ' с'}  ${l.out}${l.note ? `  (${l.note})` : ''}`);
-    if (r.gates) console.log(r.gates.pass ? 'ворота пройдены' : `ворота не пройдены: ${Object.entries(r.gates.counts).map(([k, v]) => `${k}: ${v}`).join(', ')}`, `· титры против речи ${fmt(r.gates.wer * 100, 1)}% · ${r.gates.loudness ? `${r.gates.loudness.lufs} LUFS, пик ${r.gates.loudness.tp} dBTP` : 'звука нет'}`);
+    // the same report as beside the video (<video>.report.md): stages, acceptance, findings by plan
+    console.log(buildReportText(r, loadConfig().projectRoot));
     console.log(r.release ? `версия: ${r.release}` : `черновик: ${r.draft}; в выпуск не идёт${r.range.shots ? ` (планы ${r.range.shots[0]}-${r.range.shots[1]})` : ''}`);
+  } else if (cmd === 'assets') {
+    // the assets of a whole plan before any render: what the library lacks, by plan (4.2)
+    const opt = (n: string) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : undefined; };
+    const m = /^(\d+)(?:-(\d+))?$/.exec(opt('--shots') ?? '');
+    const L = load(a[0]);
+    await solveStage(L, { quiet: true });
+    const r = frameRange(L, m ? [Number(m[1]), Number(m[2] ?? m[1])] : null, 60);
+    const c = await assetsPreflight(L, r, { onProgress: (done, total) => process.stderr.write(`\rкадров ${done}/${total}${done === total ? '\n' : ''}`) });
+    if (a.includes('--json')) { console.log(JSON.stringify(c, null, 1)); return; }
+    console.log(`проверено кадров ${c.frames} в ${c.shots} планах за ${fmt(c.seconds, 1)} с`);
+    for (const g of c.gaps) console.log(`  план ${g.plan}: нет ${g.missing.length}: ${g.missing.join(', ')}`);
+    console.log(c.gaps.length ? `нет ассетов в ${c.gaps.length} планах: сборка остановится до рендера (4.2)` : 'все ассеты плана есть в библиотеке');
+    process.exitCode = c.gaps.length ? 1 : 0;
   } else if (cmd === 'doctor') {
     const rows = doctor({ cache: !a.includes('--no-cache') });
     const mark = { ok: '✓', warn: '·', fail: '×' } as const;

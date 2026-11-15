@@ -24,6 +24,8 @@ import { runStage, stageDone, writeManifest, tempPath, fileSha256 } from './stag
 import { probeMedia, loudness, finalFindings, type MediaInfo } from './media.ts';
 import { runGates, loadWorldFor } from './gates.ts';
 import { solveEpisode } from './solve.ts';
+import { assetsPreflight, assetFindings, type AssetsCheck } from './preflight.ts';
+import { buildReportText } from './report.ts';
 
 const sha = (x: string | Buffer) => crypto.createHash('sha256').update(x).digest('hex');
 
@@ -220,6 +222,25 @@ export async function build(id: string, o: BuildOptions = {}): Promise<BuildResu
   }
   emit({ stage: 'path', status: 'done', seconds: (Date.now() - tPath) / 1000, note: pathNote });
 
+  // 0b. the assets of the whole range before the picture (coordinator, 15 Nov): small previews of every shot say what the
+  //     library lacks; a gap stops the build here with the whole list, not on the first frame in the middle of the picture
+  {
+    const tA = Date.now();
+    emit({ stage: 'assets', status: 'start' });
+    let check: AssetsCheck;
+    try { check = await assetsPreflight(L, r, { cacheFile: path.join(dir, `assets-check-${tag}.json`), onProgress: (done, total) => emit({ stage: 'assets', status: 'progress', done, total }) }); }
+    catch (e) { return fail('assets', tA, dir, e); }
+    const note = check.gaps.length ? `нет ассетов в планах: ${check.gaps.map((g) => `${g.plan} (${g.missing.length})`).join(', ')}` : `кадров ${check.frames} в ${check.shots} планах, все ассеты на месте`;
+    log.push({ stage: 'assets', key: check.key.slice(0, 12), cached: check.cached, seconds: (Date.now() - tA) / 1000, out: '', note });
+    if (check.gaps.length) {
+      const error = `4.2 до рендера: ${assetFindings(check.gaps).map((f) => f.text).join('; ')}`;
+      emit({ stage: 'assets', status: 'error', error, note });
+      writeLog({ release: null, reason: error, assets: check.gaps });
+      throw new Error(error);
+    }
+    emit({ stage: 'assets', status: check.cached ? 'cached' : 'done', seconds: (Date.now() - tA) / 1000, note });
+  }
+
   // 1. picture: the own renderer draws the shots whose states changed and takes the rest from the segment cache; the
   //    joined picture is named by its segments (their names are the content keys of their pixels)
   const tPic = Date.now();
@@ -325,17 +346,19 @@ export async function build(id: string, o: BuildOptions = {}): Promise<BuildResu
   // few, and the known answers of the gates need the exact frames of a draft the coordinator decided on)
   // (written from memory: a solve whose fuse fired is not in that folder at all, K-3)
   const keepSolved = (kept: string) => { const v = (L as { solved?: { shots?: unknown } }).solved; if (v?.shots) fs.writeFileSync(kept.replace(/\.mp4$/, '.solved.json'), JSON.stringify(v)); };
+  // the report for a reader beside the video (stages, acceptance, findings by plan)
+  const keepReport = (res: BuildResult, video: string) => { fs.writeFileSync(video.replace(/\.mp4$/, '.report.md'), buildReportText(res, root)); return res; };
   if (why) {
     const kept = keepVersion(path.join(dir, 'drafts'), `${B.planName}-${tag}`, finalOut, finalSha);
     keepSolved(kept);
     writeLog({ release: null, draft: path.relative(root, kept), reason: why, gates: path.relative(root, reportOut) });
-    return { dir, release: null, log, draft: kept, gates: report, range: r, picture: pic };
+    return keepReport({ dir, release: null, log, draft: kept, gates: report, range: r, picture: pic }, kept);
   }
   const release = keepVersion(path.join(dir, 'release'), B.planName, finalOut, finalSha);
   releaseSidecars(release, reportOut, finalSha);
   keepSolved(release);
   writeLog({ release: path.relative(root, release), sha256: finalSha, gates: path.relative(root, reportOut) });
-  return { dir, release, log, gates: report, range: r, picture: pic };
+  return keepReport({ dir, release, log, gates: report, range: r, picture: pic }, release);
 }
 
 /** beside a release its sha256 (shasum's line) and the gate report that passed those very bytes (coordinator, 15 Nov:
