@@ -39,6 +39,10 @@ export interface Tune {
   materialTile: number;   // tile size multiplier over the captured 16 studs
   debug: '' | 'skymask'; // calibration views
   localLight: number;   // PointLight/SpotLight/SurfaceLight brightness scale
+  /** Inside a room of the warehouse (a zone whose light ends with '+warm-interior') the open sky reaches weakly, as in
+   *  Studio, where sky light is occluded indoors: factors on the sky's image light, the sky hemisphere, the even fill
+   *  and the room's own lamps. */
+  interiorEnv: number; interiorHemi: number; interiorAmbient: number; interiorLocal: number;
 }
 
 /** Calibrated on hook-v18 (hub-v003 city, day) against Studio captures of the same states: start from the WebGL2 proof
@@ -48,6 +52,7 @@ export const DEFAULT_TUNE: Tune = {
   // 8 nearest place lights and a 2048 shadow map: the classroom of granny-loud took 525 ms of GPU a frame with 16 and
   // 4096, 254 ms with these and the same picture (SSIM 1.000); the city did not change (70 ms)
   shadowRadius: 60, shadowMap: 2048, samples: 1, aa: 'fxaa', neon: 1.08, ccOrder: 'tint-first', maxLights: 8, localLight: 2, materialDetail: 1, materialTile: 1, debug: '',
+  interiorEnv: 1, interiorHemi: 1, interiorAmbient: 1, interiorLocal: 1,
 };
 
 const SRGB = THREE.SRGBColorSpace;
@@ -104,6 +109,8 @@ export class World {
   private pipelineKey = '';
   private hidden: string[] = [];
   private usesPlaceLight = false;
+  private envScale = 1;
+  private localScale = 1;
 
   /** Whether the camera stands inside a warehouse interior zone (its light ends with '+warm-interior'). */
   private interiorAtCamera(): boolean {
@@ -284,13 +291,13 @@ export class World {
     const p = this.camera.position;
     const near = all.map((l) => ({ l, d: (l.cf[0] - p.x) ** 2 + (l.cf[1] - p.y) ** 2 + (l.cf[2] - p.z) ** 2 }))
       .filter((x) => x.d < (x.l.range + 60) ** 2).sort((a, b) => a.d - b.d).slice(0, this.tune.maxLights).map((x) => x.l);
-    const key = near.map((l) => l.path).join('|');
+    const key = near.map((l) => l.path).join('|') + `|${this.localScale}`;
     if (key === this.lightsKey) return;
     this.lightsKey = key;
     this.localLights.clear();
     for (const l of near) {
       const color = new THREE.Color().setRGB(l.color[0] / 255, l.color[1] / 255, l.color[2] / 255, SRGB);
-      const intensity = l.brightness * this.tune.localLight;
+      const intensity = l.brightness * this.tune.localLight * this.localScale;
       const n = FACE_NORMAL[l.face ?? 'Front'];
       const [x, y, z] = [l.cf[0], l.cf[1], l.cf[2]];
       if (l.kind === 'point') {
@@ -614,6 +621,8 @@ export class World {
     for (const f of s.fx) if (f.instances) await add(`fx:${f.id}`, f.instances, f.kind === 'smoke' || f.kind === 'fire' ? 'soft' : undefined);
     this.dynamicGroup.add(transient);
     this.applyLight(s);
+    // the room's lamps once more: whether the camera is indoors (applyLight) scales them
+    this.placeLights();
     if (this.skyPending) await this.skyPending;
     for (const g of this.skyGaps) gaps.add(g);
     this.frameGaps = [...gaps].sort();
@@ -689,6 +698,12 @@ export class World {
     // an interior zone of the warehouse ('…+warm-interior' in the zone index) takes the interior grade instead of the
     // outdoor one, as Warehouse.light does in Studio: warmer tint, a little less contrast and saturation
     const interior = this.usesPlaceLight && this.interiorAtCamera();
+    // a room is lit by its lamps and the bounce of its walls, not by the open sky
+    this.envScale = interior ? t.interiorEnv : 1;
+    this.localScale = interior ? t.interiorLocal : 1;
+    this.hemi.intensity = t.hemi * (interior ? t.interiorHemi : 1);
+    this.ambient.intensity = t.ambient * (interior ? t.interiorAmbient : 1);
+    if (this.scene.environment) this.scene.environmentIntensity = L.envDiffuse * t.env * this.envScale;
     const grades = interior ? [...L.colorCorrection.slice(0, -1), INTERIOR_GRADE] : L.colorCorrection;
     const cc = grades.reduce((a, x) => ({
       brightness: a.brightness + x.brightness, contrast: a.contrast + x.contrast, saturation: a.saturation + x.saturation,
@@ -799,7 +814,7 @@ export class World {
       this.scene.background = cube;
       this.scene.backgroundIntensity = this.tune.bg;
       this.scene.environment = cube;
-      this.scene.environmentIntensity = this.envDiffuse * this.tune.env;
+      this.scene.environmentIntensity = this.envDiffuse * this.tune.env * this.envScale;
     })();
     return this.skyPending;
   }
