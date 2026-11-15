@@ -1,5 +1,6 @@
-// DEFECTS E11 · audit В6: packages import only downwards (docs/ARCHITECTURE.md: app -> server -> pipeline ->
-// {backends, gates, audio} -> {render, assets} -> platform -> core -> schema; inside a brace the package.json order,
+// DEFECTS E11 · audit В6: packages import only downwards (docs/ARCHITECTURE.md: app -> server -> pipeline -> media ->
+// {backends, gates, audio} -> {render, assets} -> platform -> core -> schema; media judges the finished file with the
+// gates, so it sits above them (second audit, 15 Nov: the test did not see media at all); inside a brace the package.json order,
 // render on assets; cli sits with app; desktop, the shell, on top of all), and schema and core touch no files,
 // network, processes, clock or randomness. A violation fails here; a known one is listed with its audit finding and must
 // leave the list when it is fixed.
@@ -9,9 +10,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
-const RANK: Record<string, number> = { schema: 0, core: 1, platform: 1.5, assets: 2, render: 2.5, 'backend-studio': 3, 'backend-own': 3, gates: 3, audio: 3, pipeline: 4, server: 5, cli: 6, app: 6, desktop: 7 };
+const RANK: Record<string, number> = { schema: 0, core: 1, platform: 1.5, assets: 2, render: 2.5, 'backend-studio': 3, 'backend-own': 3, gates: 3, audio: 3, media: 3.5, pipeline: 4, server: 5, cli: 6, app: 6, desktop: 7 };
 const DIR: Record<string, string> = { schema: 'packages/schema', core: 'packages/core', platform: 'packages/platform', render: 'packages/render', assets: 'packages/assets', 'backend-studio': 'packages/backends/studio',
-  'backend-own': 'packages/backends/own', gates: 'packages/gates', audio: 'packages/audio', pipeline: 'packages/pipeline', server: 'packages/server', cli: 'packages/cli', app: 'packages/app', desktop: 'packages/desktop' };
+  'backend-own': 'packages/backends/own', gates: 'packages/gates', audio: 'packages/audio', media: 'packages/media', pipeline: 'packages/pipeline', server: 'packages/server', cli: 'packages/cli', app: 'packages/app', desktop: 'packages/desktop' };
 // known violations: file -> imported package, with the finding that will remove them
 const KNOWN: Record<string, string> = {
   'packages/backends/own/tools/render-episode.ts -> pipeline': 'audit В6 (render)',

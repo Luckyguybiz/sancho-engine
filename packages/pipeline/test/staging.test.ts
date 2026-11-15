@@ -10,6 +10,7 @@ import type { Word, GateFinding } from '@sancho/schema';
 import { loadWorld, measure, judge, worldMeasure, judgeWorld, sampleTimes, actorBoxes, rigFor, type FrameRules } from '@sancho/gates';
 import { solveStaging } from '../src/staging.ts';
 import { solvePlan } from '../src/solve.ts';
+import { captionBoxAt } from '../src/gates.ts';
 
 const read = (p: string) => JSON.parse(fs.readFileSync(new URL(p, import.meta.url), 'utf8'));
 const fx = read('../../gates/test/fixtures/full-70s-frame-check.json');
@@ -27,7 +28,8 @@ const gates = (ctx: EvalContext) => {
   const out: GateFinding[] = [];
   for (const s of ctx.resolved.shots) for (const t of sampleTimes(s)) {
     const st = evaluate(ctx, t);
-    out.push(...judge(measure(st, s, rigs, ctx.episode.cast), s, F as unknown as FrameRules), ...judgeWorld(worldMeasure(st, s, world, rigs, ctx.episode.cast), s));
+    // the caption as drawn at that moment (ADR 0011), as the build's report judges it
+    out.push(...judge({ ...measure(st, s, rigs, ctx.episode.cast), caption: captionBoxAt(ctx, t) }, s, F as unknown as FrameRules), ...judgeWorld(worldMeasure(st, s, world, rigs, ctx.episode.cast), s));
   }
   return out.filter((f) => f.severity === 'error');
 };
@@ -40,16 +42,11 @@ test('the Price plan passes every frame and world gate after the solvers, withou
   const after = gates(ctx);
   assert.ok(before > 20, `before the solver: ${before} pass-through findings`);
   assert.ok(solved.staging.length > 0);
-  // shot 17 is the giant Lund with the boy Seven at his feet, both on the key word: since the caption gate looks at every
-  // key hero of the frame (coordinator 14 Nov), Seven's face sits under the caption band in every camera the solver
-  // reaches, and the solver trades it for Baker's head at the edge (DEFECTS A27: the staging has to lift the second hero
-  // of a giant shot). Its findings are only those two kinds; every other shot passes
-  const known17 = (f: GateFinding) => label(f) === '17' && (/^голова Baker вне зоны/.test(f.text) || /^(лицо|фигура) Seven под титром/.test(f.text));
-  for (const r of ['4.6', '5.1', '5.5', '5.6']) assert.deepEqual(after.filter((f) => f.requirement === r && !known17(f)).map((f) => `${label(f)} ${f.text}`), [], `requirement ${r}`);
-  // and nothing else of the frame and world gates either (5.2, 5.3, 5.4 with the cheat to the lens, 5.7), with no
-  // exception for group shots or hand cameras (coordinator, 14 Nov: shots 2, 18 and 22 were the open question); plan shot
-  // 40 of the snapshot is the wide shot that was re-planned after it (the live plan passes it)
-  assert.deepEqual(after.filter((f) => label(f) !== '40' && !known17(f)).map((f) => `${f.requirement} ${label(f)} ${f.text}`), []);
+  // every frame and world gate passes, as the build's report judges them (the caption as drawn, the plan's heroes): shot
+  // 17 (the giant Lund, the boy Seven at his feet) needed an exception while the gates took the caption band for the
+  // caption and every head for a hero's (second audit, 15 Nov: no exceptions by plan numbers or words); shot 40 of the
+  // snapshot is now the live plan's (re-planned as a medium on Lund), with no exception for group shots or hand cameras
+  assert.deepEqual(after.map((f) => `${f.requirement} ${label(f)} ${f.text}`), []);
 });
 
 test('one rule for group shots and hand cameras: the hero on the key word, a dolly, else establishing and medium', () => {
