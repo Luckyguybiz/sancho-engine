@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import type { GateFinding } from '@sancho/schema';
 import { evaluate, shotLabel, captionBlocks, captionAt, PROP_KINDS, FX_TYPES, type CaptionBlock, type EvalContext } from '@sancho/core';
 import { dataFile } from './data.ts';
-import { measure, judge, sampleTimes, loadWorld, worldMeasure, judgeWorld, phraseCastFindings, classOf, varietyFindings, motionGates, assetGates, planAudioGates, type FrameRules, type World, type AssetLibrary, type MotionStats } from '@sancho/gates';
+import { measure, judge, sampleTimes, loadWorld, worldMeasure, judgeWorld, phraseCastFindings, intentFindings, classOf, varietyFindings, motionGates, assetGates, planAudioGates, type FrameRules, type World, type AssetLibrary, type MotionStats } from '@sancho/gates';
 import { loadWarehouseFaces, type Loaded } from './load.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -115,17 +115,20 @@ export function runGates(L: Loaded, o: { place?: string; step?: number } = {}): 
   if (!assetErr) {
     for (const s of shots) {
       const ms = [];
+      const fms = [];
       const probes: (GateFinding & { t?: number })[] = [];
       for (const t of sampleTimes(s, o.step ?? GATE_STEP, true)) {
         const st = evaluate(ctx, t);
         samples++;
-        for (const f of [...judge({ ...measure(st, s, ctx.rigs, ep.cast), caption: captionBoxAt(ctx, t) }, s, F)]) probes.push({ ...f, t });
+        const fm = { ...measure(st, s, ctx.rigs, ep.cast), caption: captionBoxAt(ctx, t) };
+        fms.push(fm);
+        for (const f of judge(fm, s, F)) probes.push({ ...f, t });
         const wm = worldMeasure(st, s, world, ctx.rigs, ep.cast);
         ms.push(wm);
         for (const f of judgeWorld(wm, s)) probes.push({ ...f, t });
       }
       findings.push(...mergeSpans(probes, o.step ?? GATE_STEP, s.t0 + ((s.cam.whip_dur as number) ?? 0)));
-      findings.push(...phraseCastFindings(ms, s, ep.cast));
+      findings.push(...phraseCastFindings(ms, s, ep.cast), ...intentFindings(fms, ms, s));
     }
   }
   // 5.3 variety: the class of every shot on its middle frame (size, people in the picture, angle)

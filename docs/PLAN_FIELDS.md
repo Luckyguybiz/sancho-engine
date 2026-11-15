@@ -45,7 +45,7 @@ sancho stills    scripts-2026-11-13/granny-loud:director --shots 12,28 --preview
 | `w` | номер первого слова плана (глобальный); `check` это само слово для сверки |
 | `at` | `[x, y пола, z, yaw]` начала системы зоны в мире |
 | `key` | номер ключевого слова (иначе выбирают правила: акцент, слово эмоции, самое длинное) |
-| `emo` | эмоция ключевого слова (fear, horror, anger, cry, joy, smirk, confusion, pride, calm) |
+| `emo` | эмоция ключевого слова: правила знают shock, fear, sad, smug, anger, joy, money, power, sold, villain; эмоции сценария переводятся (horror и scared в fear, cry в sad, smirk в smug, confusion и surprise в shock, pride в power, calm в joy; core `EMO_ALIAS`) |
 | `actors` | кто в плане (ниже) |
 | `in_frame` | актёры, которые обязаны быть в кадре (ворота 2.1); автоплан пишет актёров фразы |
 | `fx` | эффекты (ниже) |

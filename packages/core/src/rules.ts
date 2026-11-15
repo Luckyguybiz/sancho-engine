@@ -69,8 +69,19 @@ const truthy = (v: unknown) => !(v === undefined || v === null || v === false ||
  * Applies the rules to every shot in place (callers pass a deep copy) and returns a note per shot.
  * Scale variants inherit role and tag from the actor they stand for before this runs (see importShots).
  */
+/**
+ * The emotions of the script and of the faces (docs/PLAN_FIELDS.md: horror, cry, smirk, confusion, pride, calm) as the
+ * emotions of the rules (shots-rules.json emo): the plan may write either (shots-scripts, 15 Nov: a plan with «confusion»
+ * stopped the episode with «unknown emotion»).
+ */
+export const EMO_ALIAS: Record<string, string> = { horror: 'fear', scared: 'fear', worry: 'fear', cry: 'sad', crying: 'sad', smirk: 'smug', confusion: 'shock', surprise: 'shock', pride: 'power', angry: 'anger', happy: 'joy', calm: 'joy' };
+
 export function applyRules(ep: Episode, R: Rules): string[] {
   const words = ep.words, end = ep.end;
+  // a plan whose words run past the voice map (the map of an older text, shots-scripts 15 Nov: words[k] was undefined)
+  ep.shots.forEach((s, i) => {
+    if (s.w >= words.length) throw new Error(`план ${i + 1}: его первое слово ${s.w} за концом карты голоса (${words.length} слов): карта голоса от другого текста, запиши голос заново или поправь w`);
+  });
   const acc = ep.accent ? re(String.raw`\b(` + ep.accent + String.raw`)\b`, 'i') : null;
   const starts = [...ep.shots.map((s) => s.w), words.length];
   const variants = new Map<string, string>();
@@ -87,7 +98,7 @@ export function applyRules(ep: Episode, R: Rules): string[] {
   let nMoves = 0;
   ep.shots.forEach((s: ShotSpec, i: number) => {
     const idx: number[] = [];
-    for (let k = starts[i]; k < starts[i + 1]; k++) if (words[k].start < end) idx.push(k);
+    for (let k = starts[i]; k < Math.min(starts[i + 1], words.length); k++) if (words[k].start < end) idx.push(k);
     const text = idx.map((k) => cleanWord(words[k].word));
     let key: number | null = s.key ?? null;
     if (key === null && acc) {
@@ -106,8 +117,9 @@ export function applyRules(ep: Episode, R: Rules): string[] {
     let emo = s.emo || wordRules.find((r) => r.re.test(kt))?.emo;
     if (!emo) { outer2: for (const r of wordRules) for (const t of text) if (r.re.test(t)) { emo = r.emo; break outer2; } }
     emo = emo || 'shock';
+    if (!R.emo[emo] && EMO_ALIAS[emo]) emo = EMO_ALIAS[emo];
     const E = R.emo[emo];
-    if (!E) throw new Error(`shot ${i + 1}: unknown emotion "${emo}"`);
+    if (!E) throw new Error(`план ${i + 1}: эмоции «${emo}» нет в правилах (есть ${Object.keys(R.emo).filter((k) => !k.startsWith('_')).join(', ')}; синонимы ${Object.keys(EMO_ALIAS).join(', ')})`);
     const c: CamSpec = s.cam;
     let subj = c.on;
     const note: string[] = [`key "${kt}"`, emo];

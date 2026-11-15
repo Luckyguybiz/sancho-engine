@@ -8,3 +8,4 @@ export * from './voice.ts';
 export * from './variety.ts';
 export * from './camera-path.ts';
 export * from './scene-motion.ts';
+export * from './intent.ts';

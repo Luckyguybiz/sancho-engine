@@ -6,7 +6,10 @@
 //
 // ID is an episode (a script id or a path to script.json, with :variant), SPEC a list of decisions:
 //   [{ "id": "v11 принят", "verdict": "accept" | "reject", "why": "...", "requirement": "4.6", "shots": ["1a", "8"],
-//      "times": "report" | "stills" }]
+//      "times": "report" | "stills", "patch": { "cam": { "with": "Jogger" } } }]
+// patch: the intent the director wrote after the frame was decided (cam.with, cam.things, a part of the scale reference,
+// the label of wish.size that matches the accepted frame),
+// put on the recorded plan only: the frames are drawn from the plan as it was, the gates judge them against the intent
 // "report" records the probes of the build's gate report (every 1/30 s over the whole path and the frames of both punch
 // cuts), "stills" the middle and the key word as `sancho stills` draws them.
 // --solved takes the shots (with their cameras) of a solved version a sheet was drawn from, in the episode's context.
@@ -32,7 +35,7 @@ if (solved) L.ctx.resolved.shots = JSON.parse(fs.readFileSync(solved, 'utf8')).s
 // draft or a sheet was made from is given (a build keeps it beside its draft: <draft>.solved.json)
 else await solveEpisode(L.ctx, L.rules.frame as unknown as FrameRules, L.solveDir, { force: true, fuse: false });
 const shots = L.ctx.resolved.shots;
-type Spec = { id: string; verdict: 'accept' | 'reject'; why: string; requirement?: string; shots: string[]; times?: 'report' | 'stills' };
+type Spec = { id: string; verdict: 'accept' | 'reject'; why: string; requirement?: string; shots: string[]; times?: 'report' | 'stills'; patch?: { cam?: Record<string, unknown>; wish?: Record<string, unknown> } };
 /** the probes of the gate report (gates sampleTimes(s, GATE_STEP, true)), written out so that the tool runs on the code of
  *  an older draft as well */
 const reportTimes = (s: (typeof shots)[number]): number[] => {
@@ -59,7 +62,8 @@ for (const c of JSON.parse(fs.readFileSync(specFile, 'utf8')) as Spec[]) {
     // differ from the episode's now) keeps none, and the case is judged with the band of the rules
     const ep = L.ctx.episode, e0 = ep.start ?? 0;
     const words = a.includes('--no-words') ? undefined : (ep.words ?? []).map((w) => ({ word: w.word, start: +(w.start - e0).toFixed(4), end: +(w.end - e0).toFixed(4) })).filter((w) => w.end > s.t0 - 2 && w.start < s.t1 + 1);
-    cases.push({ id: `${c.id} ${lab}`, verdict: c.verdict, why: c.why, requirement: c.requirement, times: c.times ?? 'report', shot: s, states, cast, rigs, ...(words ? { words } : {}) });
+    const shot = c.patch ? { ...s, ...(c.patch.wish ? { wish: c.patch.wish } : {}), cam: { ...s.cam, ...(c.patch.cam ?? {}) } } : s;
+    cases.push({ id: `${c.id} ${lab}`, verdict: c.verdict, why: c.why, requirement: c.requirement, times: c.times ?? 'report', shot, states, cast, rigs, ...(words ? { words } : {}) });
   });
 }
 const prev = fs.existsSync(out) ? JSON.parse(zlib.gunzipSync(fs.readFileSync(out)).toString()) as { cases: { id: string }[] } : { cases: [] };

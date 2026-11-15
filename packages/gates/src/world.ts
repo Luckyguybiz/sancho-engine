@@ -3,7 +3,7 @@
 // a bounding volume tree so a frame costs a few hundred box tests. Pure: no Studio, no renderer.
 import type { CFrame, Vec3, SceneState, GateFinding, ResolvedShot, ActorState } from '@sancho/schema';
 import { scaleRig, rigMetricsOf, point, inv, maxScale, type RigMetrics, type EvalContext, type ScaledRig } from '@sancho/core';
-import { project, boxOf, pastLine, scaleRefs, type Box } from './frame.ts';
+import { project, boxOf, pastLine, scaleRefs, scaleRefParts, REF_PARTS, REF_RULES, type Box } from './frame.ts';
 
 /** kind: only a block fills its box; mesh and union boxes are bounds (a couch, a tree), fine for what the lens sees, too rough for touching */
 export interface WorldPart { name: string; cf: CFrame; size: Vec3; tr: number; collide: boolean; kind: string; lo: Vec3; hi: Vec3 }
@@ -200,6 +200,10 @@ export interface WorldRules {
   /** 5.6 something right at the lens (closer than near_lens studs, or a third of the way to the hero) covers at most this
    *  share of the frame (A28: a runner passing the lens) */
   near_lens: number; near_max: number;
+  /** 5.6 the map in front of the hero (nearer than front_depth of the way to its head, not the ground) covers at most
+   *  front_max of the frame (mom-shrinks full v1, «Mom, wanna play?»: shelves with jars over the frame, the heroes'
+   *  heads above them) */
+  front_depth: number; front_max: number;
 }
 export const WORLD_RULES: WorldRules = {
   wall_radius: 0.6, pass_depth: 0.35, contact_depth: 0.6, floor_gap: 0.35, look_max: 60,
@@ -207,7 +211,7 @@ export const WORLD_RULES: WorldRules = {
   giant_min: 1.5, tiny_max: 0.6, tiny_big: 4, tiny_share: 0.1,
   // models of the map with a size everyone knows (a part counts when one of the names on its path is one of these)
   fx_max: 0.4, one_actor_max: 0.85, ref_whole: 0.1, fx_on_face_max: 0.25, fx_on_body_max: 0.5,
-  hidden_face_max: 0.4, hidden_figure_max: 0.35, hidden_near: 0.5, near_lens: 2.5, near_max: 0.25, closeup_head: 0.25, closeup_fill: 0.35,
+  hidden_face_max: 0.4, hidden_figure_max: 0.35, hidden_near: 0.5, near_lens: 2.5, near_max: 0.25, front_depth: 0.7, front_max: 0.5, closeup_head: 0.25, closeup_fill: 0.35,
   scale_ratio: 1.8, ref_share: 0.03, ref_kinds: '^(bus|school ?bus|car|van|truck|taxi|door|jail ?door|bench|park bench|picnic bench|desk|chair|rolling ?chair|table|coffee ?table|meeting ?table|bed|model sofa house|couch|sofa|fridge|street ?lamp|trash|bus ?stop|filing ?cabinet|hydrant|mailbox|shelf|counter|cash ?register|vending ?machine)$',
 };
 
@@ -241,6 +245,16 @@ export interface WorldMeasure {
   insideActor?: string | null; filled?: { who: string; share: number } | null;
   /** 5.6 the share of the frame the effects cover (their parts that are less than 60% transparent) */
   fx?: { share: number; kind: string | null; onFace?: number; onBody?: number };
+  /** 2.1 the share of the frame each thing of the phrase covers (cam.things: names on the path of the map's parts) */
+  things?: Record<string, number>;
+  /** 5.6 the map in front of the hero: the share of the frame and its biggest part */
+  front?: { by: string; share: number } | null;
+  /** 4.5 the scale references named by a part of the body: the share of the part seen, and whether it is near the tiny one */
+  refParts?: { who: string; part: string; seen: number; near: boolean }[];
+  /** 5.4 the partners of the plan (cam.with) whose head is in the frame: the share of the face a ray from the lens reaches */
+  withSeen?: { who: string; seen: number; by: string | null }[];
+  /** 5.6 the share of the lower half of the frame that is ground (an empty bottom under a hero up in the frame) */
+  lowFloor?: number;
 }
 
 const horizAngle = (look: Vec3, to: Vec3) => {
@@ -384,6 +398,11 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
   const heroHead = subj ? pos(subj.parts!.Head as CFrame) : null;
   const nearT = Math.min(R.near_lens, heroHead ? Math.hypot(...sub(heroHead, eye)) / 3 : R.near_lens);
   const nearBy = new Map<string, number>();
+  const thingNames = ((x: unknown) => (Array.isArray(x) ? x.map(String) : typeof x === 'string' && x ? [x] : []))((shot.cam as { things?: unknown }).things);
+  const thingHits = new Map<string, number>(thingNames.map((n) => [n, 0]));
+  const frontT = heroHead ? Math.hypot(...sub(heroHead, eye)) * R.front_depth : 0;
+  const frontBy = new Map<string, number>();
+  let lowFloorN = 0;
   for (let r = 0; r < V.rows; r++) for (let c = 0; c < V.cols; c++) {
     const u = (c + 0.5) / V.cols, v = (r + 0.5) / V.rows;
     const dc: Vec3 = [(u - 0.5) * 2 * tx, (0.5 - v) * 2 * ty, -1];
@@ -398,7 +417,13 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
       hits.set(key, (hits.get(key) ?? 0) + 1);
       if (part && key.startsWith('a:')) partHits.set(part, (partHits.get(part) ?? 0) + 1);
       // the top face of a part seen from above is ground; any other face is a wall, a thing, a building
-      if (key.startsWith('w:')) { if (d[1] < 0 && eye[1] + d[1] * best >= w.parts[hw!.i].hi[1] - 0.05) floor++; else upright++; }
+      if (key.startsWith('w:')) {
+        const wp = w.parts[hw!.i];
+        const ground = d[1] < 0 && eye[1] + d[1] * best >= wp.hi[1] - 0.05;
+        if (ground) { floor++; if (r >= V.rows / 2) lowFloorN++; } else upright++;
+        if (!ground && best < frontT) frontBy.set(wp.name, (frontBy.get(wp.name) ?? 0) + 1);
+        if (thingNames.length) { const segs = wp.name.toLowerCase().split('.'); for (const n of thingNames) if (segs.includes(n.toLowerCase())) thingHits.set(n, (thingHits.get(n) ?? 0) + 1); }
+      }
     }
   }
   const total = V.cols * V.rows;
@@ -407,6 +432,10 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
   const worldKeys = [...hits.entries()].filter(([k]) => k.startsWith('w:'));
   const topE = worldKeys.sort((a, b) => b[1] - a[1])[0];
   const r3 = (x: number) => +(x / total).toFixed(3);
+  const things = thingNames.length ? Object.fromEntries([...thingHits].map(([n, k]) => [n, r3(k)])) : undefined;
+  const frontN = [...frontBy.values()].reduce((m, x) => m + x, 0);
+  const frontTop = [...frontBy].sort((x, y) => y[1] - x[1])[0];
+  const front = frontN ? { by: frontTop[0], share: r3(frontN) } : null;
   const view = { others, upright: r3(upright), floor: r3(floor), sky: r3(sky), parts: worldKeys.length, top: topE ? w.parts[Number(topE[0].slice(2))].name : null, topShare: topE ? r3(topE[1]) : 0 };
 
   // 4.5 scale: a giant from below and above everyone; a tiny one next to something big
@@ -473,6 +502,65 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
     const k = rig[o.id].k, up: Vec3 = [c[4], c[7], c[10]];
     return seenAt(o, [c[0] - up[0] * k * 0.95, c[1] - up[1] * k * 0.95, c[2] - up[2] * k * 0.95]);
   });
+  const refNames = scaleRefs(shot), refPartOf = scaleRefParts(shot);
+  // a reference named by a part of its body: the share of the part seen (points over it inside the frame and reached by
+  // a ray), and its distance on the screen from the nearest tiny one in its heights
+  const tinies = vis.filter((a) => sizeOf(a.id) <= R.tiny_max && inPicture(a));
+  const ty2 = 2 * Math.tan((state.camera.fovY * Math.PI) / 360);
+  const refParts: NonNullable<WorldMeasure['refParts']> = [];
+  /** the share of a part of an actor seen (points over it inside the frame and reached by a ray) and its middle */
+  const partSeen = (o: ActorState, part: string): { seen: number; at: Vec3 | null } => {
+    const def = REF_PARTS[part];
+    let best = { seen: 0, at: null as Vec3 | null };
+    for (const limb of def.limbs) {
+      const b = boxes[o.id].find((x) => x.part === limb);
+      if (!b) continue;
+      // the hand and the foot are the lower third of the limb, down its own axis
+      const ys = def.end === 'low' ? [-0.45, -0.38, -0.3] : [-0.35, 0, 0.35];
+      const pts: Vec3[] = [];
+      for (const fy of ys) for (const fx of [-0.35, 0, 0.35]) for (const fz of [-0.35, 0.35]) pts.push(point(b.cf, [fx * b.size[0], fy * b.size[1], fz * b.size[2]]));
+      const k = pts.filter((q) => seenAt(o, q)).length / pts.length;
+      if (k > best.seen) best = { seen: k, at: point(b.cf, [0, (def.end === 'low' ? -0.38 : 0) * b.size[1], 0]) };
+    }
+    return best;
+  };
+  for (const o of vis) {
+    const named = refPartOf.get(o.id);
+    if (!named) continue;
+    // the part the plan names, or another part of the same person seen better at this moment (a crouching schoolgirl's
+    // palm and then her shoe beside the tiny mayor: the size reads by either)
+    let part = named, best = partSeen(o, named);
+    for (const p of ['hand', 'foot', 'head']) if (p !== named) { const x = partSeen(o, p); if (x.seen > best.seen + 0.05) { part = p; best = x; } }
+    let near = false;
+    if (best.at) {
+      const [px, py] = project(state, best.at);
+      for (const t of tinies) {
+        const z = depth(pos(t.parts!.Torso as CFrame));
+        if (z <= 0.1) continue;
+        const [tx2, ty3] = project(state, pos(t.parts!.Torso as CFrame));
+        const h = (rig[t.id].k * 5) / z / ty2;
+        if (Math.hypot((px - tx2) * (9 / 16), py - ty3) <= REF_RULES.part_near * h) near = true;
+      }
+    }
+    refParts.push({ who: o.id, part, seen: +best.seen.toFixed(3), near });
+  }
+  // the partners of the plan in the frame: what of the face a ray reaches (the experiment director-solved, 18a and 4a: the
+  // partner stood in the middle of the frame behind the hero, the projection said «in the frame», the picture did not)
+  const withNames = ((x: unknown) => (Array.isArray(x) ? x.map(String) : typeof x === 'string' && x ? [x] : []))((shot.cam as { with?: unknown }).with);
+  const withSeen: NonNullable<WorldMeasure['withSeen']> = [];
+  for (const o of vis.filter((a) => withNames.includes(a.id) && a.id !== who && !refNames.has(a.id))) {
+    const hc = o.parts!.Head as CFrame;
+    if (!inside(pos(hc))) continue;
+    const hs = rig[o.id].headSize;
+    const pts: Vec3[] = [[0, 0, 0], [0.3, 0.25, 0], [-0.3, 0.25, 0], [0.3, -0.3, 0], [-0.3, -0.3, 0]].map(([x, y, z]) => point(hc, [x * hs[0], y * hs[1], z]));
+    let by: string | null = null;
+    const k = pts.filter((q) => {
+      if (seenAt(o, q)) return true;
+      if (!by) { const v = sub(q, eye), n = Math.hypot(...v); const d: Vec3 = [v[0] / n, v[1] / n, v[2] / n]; let best = n; for (const a of vis) if (a.id !== o.id) for (const b of boxes[a.id]) { const t = rayBox(b.cf, b.size, eye, d, best); if (t !== null && t < best) { best = t; by = a.id; } } if (!by) { const hw = raycast(w, eye, d, n, solid); if (hw) by = w.parts[hw.i].name; } }
+      return false;
+    }).length;
+    withSeen.push({ who: o.id, seen: +(k / pts.length).toFixed(2), by });
+  }
   const scale: WorldMeasure['scale'] = [];
   for (const a of vis) {
     const s = sizeOf(a.id);
@@ -496,6 +584,8 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
       if (o.id === a.id || so >= R.giant_min || so <= R.tiny_max || !recognisable(o)) continue;
       take(o.id, screen(o), myFeet && feetSeen(o) ? s / so : undefined);
     }
+    // a part of an ordinary person's body named as the reference, seen and near the tiny one: its size is known
+    if (kind === 'tiny') for (const r of refParts) if (r.seen >= REF_RULES.part_seen && r.near) take(`${r.who}.${r.part}`, mine, s / sizeOf(r.who));
     // a thing of known size (a bus, a car, a door, a bench): read as a person-sized reference at its own depth
     for (const [k, n] of hits) {
       if (!k.startsWith('w:') || n / total < R.ref_share) continue;
@@ -510,8 +600,7 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
     scale.push({ who: a.id, kind, ref, ratio: +ratio.toFixed(2), ...(ground ? { ground } : {}) });
   }
   const seen = vis.filter(inPicture).map((a) => a.id);
-  const refNames = scaleRefs(shot);
-  const refFeet = vis.filter((a) => refNames.has(a.id)).map((a) => ({ who: a.id, seen: feetSeen(a) }));
+  const refFeet = vis.filter((a) => refNames.has(a.id) && !refPartOf.get(a.id)).map((a) => ({ who: a.id, seen: feetSeen(a) }));
   // 5.7 the lens inside an actor (a giant's leg in front of a worm camera: a black frame on the key word)
   const insideActor = vis.find((a) => boxes[a.id].some((b) => { const q = point(inv(b.cf), eye); return Math.abs(q[0]) < b.size[0] / 2 && Math.abs(q[1]) < b.size[1] / 2 && Math.abs(q[2]) < b.size[2] / 2; }))?.id ?? null;
   // 5.6 one actor over nearly the whole frame (a back or a sleeve at the lens)
@@ -563,7 +652,7 @@ export function worldMeasure(state: SceneState, shot: ResolvedShot, w: World, ri
   let heroHeadH: number | undefined;
   if (subj) { const z = depth(pos(subj.parts!.Head as CFrame)); if (z > 0.1) heroHeadH = +(rig[who].headSize[1] / (2 * z * Math.tan((state.camera.fovY * Math.PI) / 360))).toFixed(3); }
   const nearLens = nearTop ? { by: nearTop[0], share: +([...nearBy.values()].reduce((m, x) => m + x, 0) / (V.cols * V.rows)).toFixed(3) } : null;
-  return { t: state.t, shot: Number(state.shot), who, wall, blocked, hidden, nearLens, heroHead: heroHeadH, pass, overlap, look, view, giant, tiny, scale, seen, propsSeen, fx: { share: fxShare, kind: fxKind, onFace: fxOnFace, onBody: fxOnBody }, insideActor, filled, refFeet };
+  return { t: state.t, shot: Number(state.shot), who, wall, blocked, hidden, nearLens, heroHead: heroHeadH, pass, overlap, look, view, giant, tiny, scale, seen, propsSeen, fx: { share: fxShare, kind: fxKind, onFace: fxOnFace, onBody: fxOnBody }, insideActor, filled, refFeet, ...(things ? { things } : {}), front, ...(refParts.length ? { refParts } : {}), ...(withSeen.length ? { withSeen } : {}), lowFloor: +(lowFloorN / (V.cols * Math.ceil(V.rows / 2))).toFixed(3) };
 }
 
 /** findings for one world measure, worded for the app (Russian) */
@@ -591,6 +680,12 @@ export function judgeWorld(m: WorldMeasure, shot: ResolvedShot, R: WorldRules = 
     if (!g.highest && !byGround) add('4.5', `гигант ${g.who} в кадре не выше остальных`);
   }
   for (const r of m.refFeet ?? []) if (!r.seen) add('4.5', `ступни ориентира масштаба ${r.who} не видны на земле в кадре`);
+  const PART_RU: Record<string, string> = { hand: 'ладонь', palm: 'ладонь', arm: 'рука', foot: 'ступня', shoe: 'ботинок', leg: 'нога', head: 'голова', face: 'лицо' };
+  for (const r of m.refParts ?? []) {
+    line('4.5', r.seen, REF_RULES.part_seen, 'min', `${PART_RU[r.part] ?? r.part} ориентира масштаба ${r.who} видна на ${Math.round(r.seen * 100)}%, нужно от ${Math.round(REF_RULES.part_seen * 100)}%`);
+    if (r.seen > 0 && !r.near) add('4.5', `${PART_RU[r.part] ?? r.part} ориентира масштаба ${r.who} далеко от крошки: дальше ${REF_RULES.part_near} её ростов на экране`);
+  }
+  if (m.front) line('5.6', m.front.share, R.front_max, 'max', `передний план закрывает ${Math.round(m.front.share * 100)}% кадра перед героем (больше всего ${short(m.front.by)})`);
   for (const t of m.tiny) line('4.5', t.bigShare, R.tiny_share, 'min', `крошка ${t.who} без большого предмета рядом (${Math.round(t.bigShare * 100)}% кадра)`);
   if (m.insideActor) add('5.7', `камера внутри актёра ${m.insideActor}`);
   if (m.filled) line('5.6', m.filled.share, R.one_actor_max, 'max', `кадр закрыт актёром ${m.filled.who} (${Math.round(m.filled.share * 100)}%)`);

@@ -8,7 +8,7 @@
 // against the director's 53, five of eight «fixed» frames killed).
 import type { CFrame, Vec3, ResolvedShot } from '@sancho/schema';
 import { evaluate, shotLabel, mul, cf, angles, inv, point, type EvalContext } from '@sancho/core';
-import { rigFor, measure, planHeroes, scaleRefs, raycast, type World, type FrameRules } from '@sancho/gates';
+import { rigFor, measure, planHeroes, scaleRefs, scaleRefParts, REF_PARTS, raycast, type World, type FrameRules } from '@sancho/gates';
 import { shotFindings } from './camera.ts';
 
 export interface Wish { size?: 'close' | 'medium' | 'wide'; angle?: 'low' | 'eye' | 'high'; side?: number }
@@ -46,7 +46,7 @@ export interface FitTargets { faces: Vec3[]; all: Vec3[]; facing: Vec3; floor: n
  *  of an actor framed in part, the actors of the phrase, the things of the map) */
 export function fitTargets(ctx: EvalContext, s: ResolvedShot, world: World, wish: Wish): FitTargets {
   const cast = ctx.episode.cast;
-  const heroes = planHeroes(s), refs = scaleRefs(s);
+  const heroes = planHeroes(s), refs = scaleRefs(s), refParts = scaleRefParts(s);
   const size = wish.size ?? 'medium';
   const faces: Vec3[] = [], all: Vec3[] = [];
   const who = new Set<string>();
@@ -78,7 +78,13 @@ export function fitTargets(ctx: EvalContext, s: ResolvedShot, world: World, wish
         if (size === 'close') all.push(along(torso, 1, 0.3 * k));
         else if (size === 'medium') all.push(along(torso, 1, -0.6 * k), ...sides);
         else all.push(...feet, ...sides);
-      } else if (refs.has(a.id)) { all.push(top, ...feet); who.add(a.id); }
+      } else if (refs.has(a.id)) {
+        // a reference by a part of its body (a palm, a shoe beside the tiny one): that part in the frame, not the figure
+        const part = refParts.get(a.id);
+        if (part) { for (const limb of REF_PARTS[part].limbs.slice(0, 1)) { const c = a.parts![limb as 'Head'] as CFrame | undefined; if (c) all.push(REF_PARTS[part].end === 'low' ? along(c, 1, -0.8 * k) : posOf(c)); } }
+        else all.push(top, ...feet);
+        who.add(a.id);
+      }
       else if (heroes.has(a.id)) { faces.push(top, chin, ...headSides); all.push(posOf(torso)); who.add(a.id); }
       else if (phrase.has(a.id) || phrase.has(String((cast[a.id] as { variant_of?: string })?.variant_of ?? ''))) { all.push(posOf(head)); who.add(a.id); }
     }

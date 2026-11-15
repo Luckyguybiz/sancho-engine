@@ -67,7 +67,7 @@ export interface FrameMeasure { t: number; shot: number; who: string; head: Box;
    *  (do knocked): its small size there is the event, not a framing (the director, 15 Nov) */
   growing?: boolean; knocked?: boolean;
   /** the other actors in the frame; key: on the shot's key word (a key hero of the frame, as the camera subject) */
-  others: { who: string; head: Box; zone?: Box; tag: Box | null; body?: Box; key?: boolean; hero?: boolean; part?: boolean; ref?: boolean }[]; texts: Record<string, string>;
+  others: { who: string; head: Box; zone?: Box; tag: Box | null; body?: Box; key?: boolean; hero?: boolean; part?: boolean; ref?: boolean; refPart?: string }[]; texts: Record<string, string>;
   /** the camera subject is framed in part on purpose (actor.framed) */
   part?: boolean;
   /** the caption on the screen at this moment as drawn (core captionAt, ADR 0011), in frame shares; null between the
@@ -157,7 +157,7 @@ export function measure(state: SceneState, shot: ResolvedShot, rigs: Record<stri
   const dSubj = Math.hypot(hc[0] - eye[0], hc[1] - eye[1], hc[2] - eye[2]);
   let cover = 0, coverBy: string | null = null;
   const others: FrameMeasure['others'] = [];
-  const onKey = new Set(keyActors(shot)), heroes = planHeroes(shot), refs = scaleRefs(shot);
+  const onKey = new Set(keyActors(shot)), heroes = planHeroes(shot), refs = scaleRefs(shot), refParts = scaleRefParts(shot);
   for (const n of Object.keys(shot.actors)) {
     if (n === who || !actor(n)) continue;
     const ob = bodyBox(n);
@@ -166,7 +166,7 @@ export function measure(state: SceneState, shot: ResolvedShot, rigs: Record<stri
       const w = Math.max(0, Math.min(1, ob[2]) - Math.max(0, ob[0])), h = Math.max(0, Math.min(1, ob[3]) - Math.max(0, ob[1]));
       if (w * h > cover) { cover = w * h; coverBy = n; }
     }
-    others.push({ who: n, head: bareHead(n), zone: headBox(n), tag: tagBox(n), body: ob, key: onKey.has(n), hero: heroes.has(n), part: partFramed(shot, n), ref: refs.has(n) });
+    others.push({ who: n, head: bareHead(n), zone: headBox(n), tag: tagBox(n), body: ob, key: onKey.has(n), hero: heroes.has(n), part: partFramed(shot, n), ref: refs.has(n), ...(refParts.get(n) ? { refPart: refParts.get(n)! } : {}) });
   }
   const texts = Object.fromEntries(state.labels.filter((l) => l.visible).map((l) => [l.id.replace(/^Tag_/, ''), l.text]));
   const u = state.t - shot.t0;
@@ -195,10 +195,31 @@ export function planHeroes(shot: ResolvedShot): Set<string> {
  * the captions over at most REF_RULES.captioned of the figure.
  */
 export function scaleRefs(shot: ResolvedShot): Set<string> {
-  const r = (shot.cam as { scale_ref?: string | string[] }).scale_ref;
-  return new Set(Array.isArray(r) ? r : r ? [r] : []);
+  return new Set(scaleRefParts(shot).keys());
 }
-export const REF_RULES = { seen: 0.6, captioned: 1 / 3 };
+/**
+ * A scale reference may be a part of the body of an actor of ordinary size (coordinator 15 Nov, mom-shrinks 4, 5, 7 and 8:
+ * the tiny mayor among the feet and the palm of the crouching schoolgirl reads at once): `"Schoolgirl.hand"`,
+ * `"Kidinacap.foot"`. Then the part, not the figure, is judged (REF_RULES.part_seen of it seen, within part_near of the
+ * tiny one's heights from it on the screen). The parts and the limbs of the rig they are on.
+ */
+export const REF_PARTS: Record<string, { limbs: string[]; end: 'low' | 'all' }> = {
+  hand: { limbs: ['Left Arm', 'Right Arm'], end: 'low' }, palm: { limbs: ['Left Arm', 'Right Arm'], end: 'low' }, arm: { limbs: ['Left Arm', 'Right Arm'], end: 'all' },
+  foot: { limbs: ['Left Leg', 'Right Leg'], end: 'low' }, shoe: { limbs: ['Left Leg', 'Right Leg'], end: 'low' }, leg: { limbs: ['Left Leg', 'Right Leg'], end: 'all' },
+  head: { limbs: ['Head'], end: 'all' }, face: { limbs: ['Head'], end: 'all' },
+};
+/** the scale references of a plan, each with its part (null: the whole figure) */
+export function scaleRefParts(shot: ResolvedShot): Map<string, string | null> {
+  const r = (shot.cam as { scale_ref?: string | string[] }).scale_ref;
+  const out = new Map<string, string | null>();
+  for (const x of Array.isArray(r) ? r : r ? [r] : []) {
+    const k = x.lastIndexOf('.');
+    const part = k > 0 ? x.slice(k + 1).toLowerCase() : '';
+    if (part && REF_PARTS[part]) out.set(x.slice(0, k), part); else out.set(x, null);
+  }
+  return out;
+}
+export const REF_RULES = { seen: 0.6, captioned: 1 / 3, part_seen: 0.3, part_near: 2 };
 /** an actor the plan frames in part on purpose (actor.framed: 'waist' or 'legs', a giant's feet around a tiny hero): its
  *  head out of the frame is the shot, its head gates are silent */
 export const partFramed = (shot: ResolvedShot, who: string): boolean => ['waist', 'legs'].includes(String((shot.actors[who] as { framed?: string } | undefined)?.framed ?? ''));
@@ -263,7 +284,8 @@ export function judge(m: FrameMeasure, shot: ResolvedShot, F: FrameRules): GateF
     if (!withs.has(o.who) || o.part || o.ref) continue;
     const b = o.zone ?? o.head;
     if (!b[4]) add('5.1', `лицо ${o.who} (cam.with) за камерой`);
-    else if (!(b[2] > 0 && b[0] < 1 && b[3] > 0 && b[1] < 1)) add('5.1', `лицо ${o.who} (cam.with) не в кадре`);
+    // how far past the edge of the frame (a stretch at the entry into the shot is a note, as for the heads: B20)
+    else if (!(b[2] > 0 && b[0] < 1 && b[3] > 0 && b[1] < 1)) add('5.1', `лицо ${o.who} (cam.with) не в кадре`, 'error', +Math.max(-b[2], b[0] - 1, -b[3], b[1] - 1).toFixed(4));
   }
   if (m.tag) outside(m.tag, 'ценник');
   // the caption as drawn at this moment (ADR 0011), else the band of the rules (a whole-width stripe)
@@ -303,7 +325,8 @@ export function judge(m: FrameMeasure, shot: ResolvedShot, F: FrameRules): GateF
   const inframe = (b: Box | null) => !!b && b[4] && b[2] > 0 && b[0] < 1 && b[3] > 0 && b[1] < 1;
   // a scale reference: its figure seen, and the captions over a third of it at most (its feet: world 4.5)
   for (const o of m.others) {
-    if (!o.ref || !o.body || !o.body[4]) continue;
+    // a reference named by a part of its body is judged by the part (world gates), not by its figure
+    if (!o.ref || o.refPart || !o.body || !o.body[4]) continue;
     const b = o.body, area = Math.max(1e-9, (b[2] - b[0]) * (b[3] - b[1]));
     const seen = (Math.max(0, Math.min(1, b[2]) - Math.max(0, b[0])) * Math.max(0, Math.min(1, b[3]) - Math.max(0, b[1]))) / area;
     line('4.5', seen, REF_RULES.seen, 'min', `ориентир масштаба ${o.who} виден на ${Math.round(seen * 100)}%, нужно от ${Math.round(REF_RULES.seen * 100)}%`);

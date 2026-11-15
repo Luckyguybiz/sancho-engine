@@ -8,7 +8,7 @@
 import type { ResolvedShot, GateFinding } from '@sancho/schema';
 import { evaluate, heroesOf, isGroupShot, splitShot, splitTimes, type EvalContext } from '@sancho/core';
 import { captionBoxAt } from './gates.ts';
-import { measure, judge, worldMeasure, judgeWorld, phraseCastFindings, sampleTimes, WORLD_RULES, type World, type FrameRules, type WorldMeasure, type WorldRules } from '@sancho/gates';
+import { measure, judge, worldMeasure, judgeWorld, phraseCastFindings, intentFindings, sampleTimes, WORLD_RULES, type World, type FrameRules, type FrameMeasure, type WorldMeasure, type WorldRules } from '@sancho/gates';
 
 export interface CameraChoice {
   shot: number; part?: 'a' | 'b'; az: number; dist: number; rig: string; up?: number; orbit?: number; sweep?: number;
@@ -41,15 +41,18 @@ const fused = (c: Clock) => performance.now() > c.end;
 export function shotFindings(ctx: EvalContext, s: ResolvedShot, world: World, F: FrameRules, clock: Clock = NO_LIMIT): GateFinding[] {
   const out: GateFinding[] = [];
   const ms: WorldMeasure[] = [];
+  const fms: FrameMeasure[] = [];
   spend(clock, 3);
   for (const t of sampleTimes(s)) {
     if (fused(clock)) break; // the fuse: what was measured so far
     const st = evaluate(ctx, t);
     const wm = worldMeasure(st, s, world, ctx.rigs, ctx.episode.cast);
     ms.push(wm);
-    out.push(...judge({ ...measure(st, s, ctx.rigs, ctx.episode.cast), caption: captionBoxAt(ctx, t) }, s, F), ...judgeWorld(wm, s));
+    const fm = { ...measure(st, s, ctx.rigs, ctx.episode.cast), caption: captionBoxAt(ctx, t) };
+    fms.push(fm);
+    out.push(...judge(fm, s, F), ...judgeWorld(wm, s));
   }
-  out.push(...phraseCastFindings(ms, s, ctx.episode.cast));
+  out.push(...phraseCastFindings(ms, s, ctx.episode.cast), ...intentFindings(fms, ms, s));
   return out.filter((f) => f.severity === 'error' && f.requirement !== '4.6');
 }
 
