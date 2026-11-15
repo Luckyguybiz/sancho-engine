@@ -103,13 +103,18 @@ try {
   // /var is /private/var on a Mac: ps and lsof print the real path
   const realApp = fs.realpathSync(app);
   const realRoot = fs.realpathSync(root);
+  const realWs = fs.existsSync(ws) ? fs.realpathSync(ws) : ws;
   const transient = (p: string) => p.startsWith('(') || p === '<defunct>';
   const outside = (p: string) => !transient(p) && !p.startsWith(app + '/') && !p.startsWith(realApp + '/') && !/^\/(usr\/(bin|sbin|lib|libexec)|bin|sbin|System|Library\/Apple)\//.test(p);
   const short = (p: string) => p.replace(realApp, '<app>').replace(app, '<app>');
   /** forbidden paths a run touched, and the lines of its part of the report */
   const watchReport = (w: Watched): { bad: string[]; lines: string[] } => {
     const bad: string[] = [];
-    for (const p of [...w.seen.keys(), ...w.started.map((s) => s.path), ...w.opened]) for (const [re, what] of FORBIDDEN) if (re.test(p)) bad.push(`${what}: ${p}`);
+    // the working folder is the user's own place wherever it lies (a check may keep it in the repository's cache):
+    // what the program opens there is its work, not a path of the developer's machine; programs it runs are still judged
+    const inWorkspace = (p: string) => p.startsWith(ws + path.sep) || p.startsWith(realWs + path.sep);
+    for (const p of [...w.seen.keys(), ...w.started.map((s) => s.path)]) for (const [re, what] of FORBIDDEN) if (re.test(p)) bad.push(`${what}: ${p}`);
+    for (const p of w.opened) if (!inWorkspace(p)) for (const [re, what] of FORBIDDEN) if (re.test(p)) bad.push(`${what}: ${p}`);
     for (const s of w.started) if (outside(s.path)) bad.push(`программа не из комплекта и не из системы: ${s.name} ${s.path}`);
     const startedBy = new Map<string, number>();
     for (const s of w.started) startedBy.set(`${s.kind} ${s.name} ${s.path}`, (startedBy.get(`${s.kind} ${s.name} ${s.path}`) ?? 0) + 1);

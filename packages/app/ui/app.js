@@ -91,6 +91,10 @@ async function loadWorkspace() {
   $('lib-state').textContent = !l.installed ? `Не установлена. Нужен архив sancho-assets-${l.locked}.zip.`
     : `Установлена, хеш ${l.hash}${l.matchesCode ? ', совпадает с версией программы' : `; программа сделана с ${l.locked}, поставь этот архив`}${l.problems.length ? ` · ${plural(l.problems.length, 'файл не сходится', 'файла не сходятся', 'файлов не сходятся')} с манифестом` : ''}.`;
   $('ep-state').textContent = `В рабочей папке эпизодов: ${w.episodes}.${s.production ? ` Источник: ${s.production}.` : ''}`;
+  // one primary action: the library when it is missing or of another version, else the import while there are no episodes
+  const needLibrary = !l.installed || !l.matchesCode || l.problems.length > 0;
+  $('lib-install').className = needLibrary ? 'primary' : '';
+  $('ep-import').className = !needLibrary && !w.episodes ? 'primary' : '';
 }
 
 async function installLibrary() {
@@ -192,6 +196,30 @@ function renderJob(job) {
   }
 }
 
+/** the last build of the chosen video by its log, shown while no build of it runs in this window */
+async function renderLastBuild(job) {
+  const id = $('build-plan').value;
+  const box = $('build-last');
+  if (!id || (job && job.plan === id)) { box.hidden = true; return; }
+  const { last } = await studio(`build-log?id=${encodeURIComponent(id)}`);
+  box.hidden = !last;
+  if (!last) return;
+  const part = last.shots ? `планы ${last.shots[0]}-${last.shots[1]}` : 'весь ролик';
+  const stopped = last.stages.find((x) => x.state === 'error');
+  $('build-last-head').textContent = `Прошлая сборка · ${last.at ? shortDate(last.at) : ''} · ${part} · ${last.result === 'release' ? 'выпуск' : last.result === 'draft' ? 'черновик' : stopped ? `остановилась на шаге «${(STAGES[stopped.stage] || stopped.stage).toLowerCase()}»` : `остановилась: ${last.reason || 'причина не записана'}`}`;
+  $('build-last-head').className = last.result === 'stopped' ? 'state bad-text' : 'state';
+  const rows = $('build-last-stages');
+  rows.textContent = '';
+  for (const x of last.stages) {
+    const li = el('li', x.state === 'error' ? 'bad' : 'ok');
+    li.append(el('span', 'dot'));
+    const name = el('span', 'name', STAGES[x.stage] || x.stage);
+    name.append(el('span', 'req', x.state === 'error' ? 'ошибка' : x.state === 'cached' ? 'из кэша' : 'готово'));
+    li.append(name, el('span', 'detail', x.detail), el('span', 'ms', x.seconds ? `${num(x.seconds)} с` : ''));
+    rows.append(li);
+  }
+}
+
 async function loadBuild(arg) {
   if (arg && arg.id) buildWanted = arg.id;
   const b = await api('build');
@@ -211,6 +239,7 @@ async function loadBuild(arg) {
   const m = b.machine;
   $('build-machine').textContent = m ? `Память: свободно ${num(m.availableGB)} ГБ.${m.busy ? ` Машина сейчас занята задачей «${m.busy.name}» (с ${new Date(m.busy.since).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}): сборка встанет за ней в очередь.` : ''}` : '';
   renderJob(b.job);
+  renderLastBuild(b.job).catch(() => { $('build-last').hidden = true; });
   clearTimeout(buildTimer);
   if (b.job && b.job.state === 'running' && current === 'build') buildTimer = setTimeout(() => loadBuild().catch(() => {}), 1000);
 }
@@ -232,6 +261,7 @@ loaders.resources = loadProfile;
 loaders.workspace = loadWorkspace;
 loaders.keys = loadKeys;
 
+$('build-plan').onchange = () => { Sancho.setVideo($('build-plan').value); loadBuild().catch((e) => showError('build-err', e)); };
 $('build-run').onclick = () => runBuild(false);
 $('build-draft').onclick = () => runBuild(true);
 $('build-open-file').onclick = () => api('open', { method: 'POST', body: { what: 'release' } }).catch((e) => showError('build-err', e));

@@ -64,7 +64,7 @@ const SHOTS: EpisodeShots = {
 };
 const shots = async () => SHOTS;
 
-test('«Ролики»: every episode with its plans, five steps in words, the next step; rejected folders stay out', () => {
+test('«Ролики»: every episode with its plans, five steps in words, the next step; rejected folders stay out', async () => {
   const { ws } = workspace();
   try {
     const rows = listVideos(ws);
@@ -87,6 +87,10 @@ test('«Ролики»: every episode with its plans, five steps in words, the n
     // a build that stopped, and an episode without a voice
     put(path.join(ws, 'episodes', 'price-009', 'engine', 'full-70s', 'build-log.json'), { at: '2026-11-15T02:00:00Z', release: null, reason: 'picture: нет ассета', log: [{ stage: 'solve' }, { stage: 'picture', error: 'нет ассета Bench' }] });
     assert.match(listVideos(ws)[0].variants[0].steps[3].detail, /остановилась на шаге «кадры»: нет ассета Bench/);
+    // the build screen shows the same log stage by stage
+    const last = await (await call(context(ws), 'build-log?id=price-009/full-70s')).json() as { last: { result: string; stages: { stage: string; state: string; detail: string }[] } };
+    assert.deepEqual([last.last.result, last.last.stages.map((x) => `${x.stage}:${x.state}`), last.last.stages[1].detail], ['stopped', ['solve:done', 'picture:error'], 'нет ассета Bench']);
+    assert.equal(((await (await call(context(ws), 'build-log?id=nothing/here')).json()) as { last: unknown }).last, null);
     assert.equal(listVideos(ws)[0].variants[0].steps[3].state, 'bad');
     fs.rmSync(path.join(ws, 'episodes', EP, 'engine', 'voice-ep'), { recursive: true });
     assert.equal(listVideos(ws)[1].variants[0].next.action, 'voice');

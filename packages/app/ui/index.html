@@ -59,6 +59,10 @@
       <p class="err" id="build-err" hidden></p>
       <div class="verdict mt16" id="build-verdict" hidden></div>
       <ol class="checks" id="build-stages"></ol>
+      <div class="block mt16" id="build-last" hidden>
+        <p class="state" id="build-last-head"></p>
+        <ol class="checks" id="build-last-stages"></ol>
+      </div>
       <div class="actions mt14" id="build-open" hidden><button class="primary" id="build-watch">Смотреть</button><button id="build-open-file">Открыть файл</button><button id="build-open-dir">Папка сборки</button></div>
     </section>
 
@@ -160,14 +164,14 @@
       <div class="block">
         <h2>Библиотека ассетов</h2>
         <p id="lib-state" class="state"></p>
-        <div class="actions"><button class="primary" id="lib-install">Поставить из архива sancho-assets-…zip</button></div>
+        <div class="actions"><button id="lib-install">Поставить из архива sancho-assets-…zip</button></div>
         <p class="err" id="lib-err" hidden></p>
       </div>
       <div class="block">
         <h2>Эпизоды</h2>
         <p id="ep-state" class="state"></p>
         <p class="hint">Импорт копирует документы и звук эпизодов (сценарий, планы, слова, озвучку, вид эпизода). Рендеры, захваты и сборки не копируются: они собираются заново. Папка источника только читается.</p>
-        <div class="actions"><button class="primary" id="ep-import">Импортировать из папки production</button></div>
+        <div class="actions"><button id="ep-import">Импортировать из папки production</button></div>
         <p class="state mt10" id="ep-result" hidden></p>
         <p class="err" id="ep-err" hidden></p>
       </div>

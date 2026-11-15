@@ -52,7 +52,7 @@ export function videosOf(buildDir: string): VideoFile[] {
   return [...list('release', 'release'), ...list('drafts', 'draft')];
 }
 
-interface BuildLog { at?: string; range?: { from: number; to: number; total: number; fps: number; shots: [number, number] | null }; release?: string | null; draft?: string; reason?: string; gates?: string; log?: { stage: string; error?: string }[] }
+interface BuildLog { at?: string; range?: { from: number; to: number; total: number; fps: number; shots: [number, number] | null }; release?: string | null; draft?: string; reason?: string; gates?: string; log?: { stage: string; error?: string; cached?: boolean; seconds?: number; note?: string; out?: string }[] }
 
 /** the newest build log of a build folder (the whole clip's or a part's) */
 export function latestBuildLog(buildDir: string): (BuildLog & { file: string }) | null {
@@ -64,6 +64,19 @@ export function latestBuildLog(buildDir: string): (BuildLog & { file: string }) 
     if (j && (!best || (j.at ?? '') > (best.at ?? ''))) best = { ...j, file: path.join(buildDir, n) };
   }
   return best;
+}
+
+export interface LastBuild { at: string | null; shots: [number, number] | null; result: 'release' | 'draft' | 'stopped'; reason: string | null; stages: { stage: string; state: 'done' | 'cached' | 'error'; seconds: number | null; detail: string }[] }
+
+/** the last build of a video as its log tells it: every stage, what came from the cache, where and why it stopped */
+export function lastBuild(ws: string, id: string): LastBuild | null {
+  const dir = buildDirOf(ws, id);
+  const log = dir ? latestBuildLog(dir) : null;
+  if (!log) return null;
+  return {
+    at: log.at ?? null, shots: log.range?.shots ?? null, result: log.release ? 'release' : log.draft ? 'draft' : 'stopped', reason: log.reason ?? null,
+    stages: (log.log ?? []).map((x) => ({ stage: x.stage, state: x.error ? 'error' : x.cached ? 'cached' : 'done', seconds: typeof x.seconds === 'number' ? x.seconds : null, detail: x.error ?? x.note ?? '' })),
+  };
 }
 
 const when = (iso: string | undefined) => (iso ? new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(iso)) : '');

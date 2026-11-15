@@ -260,10 +260,11 @@ input.search { background: var(--paper); border: 1px solid var(--line-strong); b
 .days { border-top: 1px solid var(--line); }
 .day { display: grid; grid-template-columns: 1fr; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .day .date { color: var(--muted); }
-.day .cells { display: flex; flex-wrap: wrap; gap: 6px; }
+/* a column a slot: the slots of every day stand under each other */
+.day .cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(208px, 1fr)); gap: 6px; }
 .slot { display: flex; gap: 8px; align-items: baseline; border: 1px solid var(--line); border-radius: 6px; padding: 4px 9px; min-width: 0; max-width: 100%; }
 .slot .time { font-variant-numeric: tabular-nums; font-weight: 650; font-size: 12.5px; }
-.slot .id { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 34ch; }
+.slot .id { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
 .slot.free { border-style: dashed; }
 .slot.free .id, .slot.past .id, .slot.past .time { color: var(--dim); }
 .slot.past { border-color: transparent; background: var(--wash); }

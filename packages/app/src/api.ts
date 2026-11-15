@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Note } from '@sancho/schema';
 import { fileResponse, insideFile } from './files.ts';
 import { buildPublishPlan, publishState } from './publish-view.ts';
-import { buildDirOf, listVideos } from './videos.ts';
+import { buildDirOf, lastBuild, listVideos } from './videos.ts';
 import { decide, decisionOf, decisions, type Decision } from './review.ts';
 import { addNote, setNoteStatus, watchState, type ShotsLoader } from './watch.ts';
 
@@ -79,6 +79,7 @@ export async function studioApi(req: Request, route: string, ctx: StudioContext)
 
   if (!ws) return fail(409, 'сначала выбери рабочую папку');
   if (route === 'videos' && m === 'GET') return json(200, { episodes: listVideos(ws) });
+  if (route === 'build-log' && m === 'GET') return json(200, { last: q.get('id') ? lastBuild(ws, q.get('id')!) : null });
   if (route === 'watch' && m === 'GET') {
     const id = q.get('id');
     if (!id) return fail(400, 'какой ролик: нужен id');
