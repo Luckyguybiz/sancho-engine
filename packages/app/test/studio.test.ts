@@ -10,6 +10,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { studioApi, type StudioContext } from '../src/api.ts';
 import { fileResponse, insideFile } from '../src/files.ts';
+import { operationsFor, setPipeline } from '../src/ops.ts';
 import { buildDirOf, listVideos } from '../src/videos.ts';
 import { watchState, type EpisodeShots } from '../src/watch.ts';
 
@@ -243,6 +244,57 @@ test('the decision of the review belongs to the exact file: accepted or returned
     const rebuilt = await (await call(ctx, `watch?id=${encodeURIComponent(id)}`)).json() as W;
     assert.equal(rebuilt.decision, null);
   } finally { fs.rmSync(ws, { recursive: true, force: true }); }
+});
+
+test('a release is made on «Просмотр» by the product\'s operation: only an accepted whole clip with passed gates, only on the folder the operations act on', async () => {
+  const { ws } = workspace();
+  const calls: [string, unknown, string][] = [];
+  try {
+    const id = `${EP}:director`, ctx = context(ws);
+    const b = buildDirOf(ws, id)!;
+    const whole = Buffer.from('the whole clip');
+    const file = put(path.join(b, 'drafts', 'granny-loud-director-full-v1.mp4'), whole);
+    fs.utimesSync(file, new Date('2026-11-15T03:00:00Z'), new Date('2026-11-15T03:00:00Z'));
+    put(path.join(b, `gates-${sha(whole).slice(0, 12)}.json`), { sha256: sha(whole), range: { from: 0, to: 7004, total: 7004, fps: 60, shots: null }, pass: true, counts: {}, findings: [] });
+    put(path.join(b, 'build-log.json'), { at: '2026-11-15T03:00:00Z', range: { from: 0, to: 7004, total: 7004, fps: 60, shots: null }, release: null, draft: 'x', reason: 'ворота пройдены: ждёт решения приёмки', gates: `gates-${sha(whole).slice(0, 12)}.json`, log: [] });
+    const version = 'draft/granny-loud-director-full-v1.mp4';
+    type W = { release: { can: boolean; why: string | null }; decision: { decision: string } | null };
+    const watch = async () => await (await call(ctx, `watch?id=${encodeURIComponent(id)}&v=${encodeURIComponent(version)}`)).json() as W;
+    // the real pipeline of a source tree works on its own project folder, never on this one: the window keeps its own record
+    assert.equal(await operationsFor(ws), false);
+    assert.deepEqual((await watch()).release, { can: false, why: 'ролик ещё не принят' });
+    assert.equal(listVideos(ws).find((r) => r.episode === EP)!.variants[0].steps[4].detail, 'нет: ворота пройдены, ждёт приёмки');
+    await post(ctx, 'review', { id, version, decision: 'accepted' });
+    const row = listVideos(ws).find((r) => r.episode === EP)!.variants[0];
+    assert.deepEqual([row.next, row.steps[4].detail], [{ action: 'watch', text: 'Сделать выпуск' }, 'нет: принят, осталось сделать выпуск']);
+    assert.match((await watch()).release.why ?? '', /установленная программа/);
+    assert.equal((await post(ctx, 'release', { id, version })).status, 409);
+    // a pipeline whose operations act on this folder (the installed program): the window calls them by name
+    setPipeline({
+      loadConfig: () => ({ projectRoot: ws, productionDir: 'episodes' }),
+      runOperation: async (name, input, c) => {
+        calls.push([name, input, c.actor]);
+        if (name === 'release.make') return { ok: true, seconds: 0, output: { release: path.join(b, 'release', 'granny-loud-director-v1.mp4'), sha256: sha(whole) } };
+        if (name === 'review.decide') return (input as { decision: string }).decision === 'return' ? { ok: false, seconds: 0, error: 'чтобы вернуть версию, запиши хотя бы одно замечание' } : { ok: true, seconds: 0, output: { decision: 'accepted' } };
+        return { ok: true, seconds: 0, output: {} };
+      },
+    });
+    assert.equal(await operationsFor(ws), true);
+    assert.deepEqual((await watch()).release, { can: true, why: null });
+    assert.deepEqual(await (await post(ctx, 'release', { id, version })).json(), { release: 'release/granny-loud-director-v1.mp4', sha256: sha(whole) });
+    assert.deepEqual(calls.pop(), ['release.make', { id, video: 'granny-loud-director-full-v1.mp4' }, 'человек']);
+    // the decision and the state of a note go through the same registry; an operation's refusal is the screen's error
+    const refused = await post(ctx, 'review', { id, version, decision: 'returned' });
+    assert.deepEqual([refused.status, ((await refused.json()) as { error: string }).error], [400, 'чтобы вернуть версию, запиши хотя бы одно замечание']);
+    assert.deepEqual(calls.pop(), ['review.decide', { id, decision: 'return', video: 'granny-loud-director-full-v1.mp4' }, 'человек']);
+    assert.equal((await post(ctx, 'review', { id, version, decision: 'maybe' })).status, 400);
+    await post(ctx, 'notes/status', { id, note: 'n1', status: 'closed' });
+    assert.deepEqual(calls.pop(), ['review.note_status', { id, note: 'n1', status: 'closed' }, 'человек']);
+    // a part of the clip, failed gates and a release itself never offer the button
+    const part = await (await call(ctx, `watch?id=${encodeURIComponent(id)}&v=${encodeURIComponent('draft/granny-loud-director-shots-13-27-v2.mp4')}`)).json() as W;
+    assert.deepEqual(part.release, { can: false, why: 'это отрезок: выпуск даёт только целый ролик' });
+    assert.equal(await operationsFor(path.join(ws, 'other')), false);
+  } finally { setPipeline(null); fs.rmSync(ws, { recursive: true, force: true }); }
 });
 
 test('a video goes to the page by byte ranges; nothing but the videos of the episodes leaves the disk', async () => {

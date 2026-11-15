@@ -319,22 +319,41 @@ function renderAccept() {
 
 const reviewError = $('review-err');
 const decideButton = (text, decision, kind) => Kit.button(text, { kind, error: reviewError, onClick: async () => {
-  W.decision = (await studio('review', { method: 'POST', body: { id: W.id, version: W.current, decision } })).decision;
+  await studio('review', { method: 'POST', body: { id: W.id, version: W.current, decision } });
+  // the decision changes what the version can become (a release) and how the list of versions names it
+  const fresh = await studio(`watch?id=${encodeURIComponent(W.id)}&v=${encodeURIComponent(W.current)}`);
+  W.decision = fresh.decision; W.release = fresh.release;
   renderReview();
 } });
-$('review-actions').append(decideButton('Вернуть на доработку', 'returned', ''), decideButton('Принять', 'accepted', 'primary'));
+const acceptButton = decideButton('Принять', 'accepted', 'primary');
+// «Сделать выпуск»: the accepted draft of the whole clip with passed gates becomes the release the publish step takes
+const releaseButton = Kit.button('Сделать выпуск', { kind: 'primary', error: reviewError, onClick: async () => {
+  const r = await studio('release', { method: 'POST', body: { id: W.id, version: W.current } });
+  await loadWatch({ id: W.id, v: r.release });
+} });
+const toPublish = Kit.button('К выкладке', { kind: 'primary', onClick: () => go('publish') });
+$('review-actions').append(decideButton('Вернуть на доработку', 'returned', ''), acceptButton, releaseButton, toPublish);
 
 /** what the review said about this very file, and what an acceptance does not give by itself */
 function renderReview() {
   const d = W.decision, st = $('review-state');
   showError(reviewError, null);
   const open = W.notes.filter((n) => n.status !== 'closed').length;
+  const isRelease = !!W.current && W.current.startsWith('release/');
+  const rel = W.release || { can: false, why: null };
+  // one primary action at a time: accept, then make the release, then go to the publish step
+  releaseButton.hidden = !rel.can;
+  toPublish.hidden = !isRelease;
+  acceptButton.hidden = isRelease;
+  acceptButton.className = rel.can ? '' : 'primary';
+  if (isRelease) { st.className = 'state yes'; st.textContent = 'Это выпуск: файл с пройденными воротами, принятый приёмкой. Дальше его берёт «Выкладка».'; return; }
   if (!d) { st.className = 'state'; st.textContent = `Решения приёмки по этой версии ещё нет.${open ? ` Открытых замечаний: ${open}.` : ''}`; return; }
   const when = shortDate(d.at);
   if (d.decision === 'returned') { st.className = 'state no'; st.textContent = `Возвращено на доработку ${when}. Открытых замечаний: ${open}.`; return; }
-  const but = [!d.whole ? 'это отрезок, а выпуск даёт только целый ролик' : '', d.gates_pass === false ? 'ворота не пройдены, выпуска из этой версии не будет' : '', open ? `остались открытые замечания: ${open}` : ''].filter(Boolean);
   st.className = 'state yes';
-  st.textContent = `Принято ${when}.${but.length ? ` Учти: ${but.join('; ')}.` : ''}`;
+  // accepted: either the release can be made now, or the reason it cannot is said in the build's own terms
+  st.textContent = rel.can ? `Принято ${when}. Ворота пройдены, ролик целый: можно делать выпуск.${open ? ` Открытых замечаний: ${open}.` : ''}`
+    : `Принято ${when}. Выпуска из этой версии не будет: ${rel.why || 'причина не названа'}.${open ? ` Открытых замечаний: ${open}.` : ''}`;
 }
 
 function renderWatch() {

@@ -111,18 +111,19 @@ function variant(ws: string, id: string, label: string, o: { script: boolean; vo
       : !log.draft && !log.release
         ? { key: 'build', name: 'Сборка', state: 'bad', detail: `${when(log.at)} · ${(log.reason ?? 'остановилась без файла').slice(0, 180)}` }
         : { key: 'build', name: 'Сборка', state: gates?.pass ? 'ok' : 'part', detail: `${when(log.at)} · ${rangeText(log.range)} · ${gates ? (gates.pass ? 'ворота пройдены' : `ворота не пройдены, находок ${findings}`) : 'ворота не считались'}` };
+  // the review's last word on the newest video (by the version's name: every build gets a new one)
+  const newest = videos[0] ?? null;
+  const e = episodeDirOf(ws, id);
+  const said = newest && e ? (readJson<{ plan: string; version: string; decision: 'accepted' | 'returned' }[]>(path.join(e.dir, 'engine', 'review.json')) ?? []).filter((d) => d.plan === id && d.version === `${newest.kind}/${path.basename(newest.file)}`).pop()?.decision ?? null : null;
   const steps: Step[] = [
     { key: 'script', name: 'Сценарий', state: o.script ? 'ok' : 'none', detail: o.script ? 'есть' : 'эпизод из плана, без сценария' },
     { key: 'voice', name: 'Голос', state: o.voice ? 'ok' : 'none', detail: o.voice === null ? 'задан в плане' : o.voice ? 'записан' : 'не записан' },
     { key: 'plan', name: 'План', state: o.plan ? 'ok' : 'none', detail: o.plan ? (o.shots ? `планов: ${o.shots}` : 'есть') : 'нет плана' },
     build,
     // why there is no release yet, when a build was made: only the whole clip with passed gates becomes one
-    { key: 'release', name: 'Выпуск', state: release ? 'ok' : 'none', detail: release ? `${release.name} · ${when(release.at)}` : !log || build.state === 'bad' ? 'нет' : log.range?.shots ? 'нет: собраны части, выпуск даёт целый ролик' : gates && !gates.pass ? 'нет: ворота не пройдены' : 'нет' },
+    // a release is made on «Просмотр» from an accepted draft of the whole clip with passed gates (a build makes none)
+    { key: 'release', name: 'Выпуск', state: release ? 'ok' : 'none', detail: release ? `${release.name} · ${when(release.at)}` : !log || build.state === 'bad' ? 'нет' : log.range?.shots ? 'нет: собраны части, выпуск даёт целый ролик' : gates && !gates.pass ? 'нет: ворота не пройдены' : said === 'accepted' && gates?.pass ? 'нет: принят, осталось сделать выпуск' : gates?.pass ? 'нет: ворота пройдены, ждёт приёмки' : 'нет' },
   ];
-  // the review's last word on the newest video (by the version's name: every build gets a new one)
-  const newest = videos[0] ?? null;
-  const e = episodeDirOf(ws, id);
-  const said = newest && e ? (readJson<{ plan: string; version: string; decision: 'accepted' | 'returned' }[]>(path.join(e.dir, 'engine', 'review.json')) ?? []).filter((d) => d.plan === id && d.version === `${newest.kind}/${path.basename(newest.file)}`).pop()?.decision ?? null : null;
   if (said && build.state !== 'bad' && build.state !== 'none') build.detail += said === 'accepted' ? ' · принято приёмкой' : ' · возвращено приёмкой';
   const part = !!log?.range?.shots;
   const next: Variant['next'] = o.voice === false ? { action: 'voice', text: 'Записать голос' }
@@ -130,7 +131,7 @@ function variant(ws: string, id: string, label: string, o: { script: boolean; vo
     : release ? { action: 'publish', text: 'К выкладке' }
     : !videos.length || build.state === 'bad' ? { action: 'build', text: log ? 'Собрать заново' : 'Собрать' }
     : said === 'returned' ? { action: 'watch', text: 'Смотреть замечания' }
-    : said === 'accepted' ? { action: 'build', text: part ? 'Собрать весь ролик' : 'Собрать выпуск' }
+    : said === 'accepted' ? (part ? { action: 'build', text: 'Собрать весь ролик' } : gates?.pass ? { action: 'watch', text: 'Сделать выпуск' } : { action: 'build', text: 'Собрать заново' })
     : { action: 'watch', text: 'Смотреть и принимать' };
   const first = hookSource(videos);
   return { id, label, steps, latest: newest, videos: videos.length, next, review: said, built: log?.at ?? newest?.at ?? null, hook: first && { key: first.key, at: first.at } };

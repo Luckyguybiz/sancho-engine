@@ -9,10 +9,11 @@ import type { Note } from '@sancho/schema';
 import { fileResponse, insideFile } from './files.ts';
 import { buildPublishPlan, markPlanPosted, publishState, saveTexts, textProblems } from './publish-view.ts';
 import { loadRules } from '@sancho/publish';
+import { operate, operationsFor } from './ops.ts';
 import { hookFrame } from './thumbs.ts';
 import { buildDirOf, lastBuild, listVideos } from './videos.ts';
 import { decide, decisionOf, decisions, type Decision } from './review.ts';
-import { addNote, framePlaces, setNoteStatus, watchState, type ShotsLoader } from './watch.ts';
+import { addNote, framePlaces, loadNotes, setNoteStatus, watchState, type ShotsLoader } from './watch.ts';
 
 export interface StudioContext {
   /** the working folder, or null before it is chosen */
@@ -118,7 +119,12 @@ export async function studioApi(req: Request, route: string, ctx: StudioContext)
       // the review decision of this very file, and the last word on each version by its name
       const all = decisions(ws, id);
       const last = (key: string) => all.filter((d) => d.version === key).pop()?.decision ?? null;
-      return json(200, { ...w, decision: w.sha256 ? decisionOf(ws, id, w.sha256) : null, versions: w.versions.map((v) => ({ ...v, decision: v.key === w.current ? (w.sha256 ? decisionOf(ws, id, w.sha256)?.decision ?? null : null) : last(v.key) })) });
+      // a release is made from an accepted draft of the whole clip whose gates passed these very bytes (the operation
+      // release.make checks the same); a build never makes one by itself
+      const mine = w.sha256 ? decisionOf(ws, id, w.sha256) : null;
+      const kind = w.current?.startsWith('release/') ? 'release' : 'draft';
+      const blocked = !w.video ? 'нет видео' : kind === 'release' ? 'это уже выпуск' : w.range?.shots ? 'это отрезок: выпуск даёт только целый ролик' : !w.report ? 'у этого файла нет отчёта ворот' : !w.report.pass ? 'ворота не пройдены' : mine?.decision !== 'accepted' ? 'ролик ещё не принят' : !(await operationsFor(ws)) ? 'выпуск делает установленная программа: здесь операции работают с другой папкой' : null;
+      return json(200, { ...w, release: { can: blocked === null, why: blocked }, decision: mine, versions: w.versions.map((v) => ({ ...v, decision: v.key === w.current ? (w.sha256 ? decisionOf(ws, id, w.sha256)?.decision ?? null : null) : last(v.key) })) });
     } catch (e) { return fail(404, (e as Error).message); }
   }
   if (route === 'watch/frame' && m === 'GET') {
@@ -132,8 +138,25 @@ export async function studioApi(req: Request, route: string, ctx: StudioContext)
   if (route === 'review' && m === 'POST') {
     const b = await body<{ id?: string; version?: string; decision?: Decision['decision'] }>(req);
     if (!b.id || !buildDirOf(ws, b.id)) return fail(404, `нет такого ролика в рабочей папке: ${b.id ?? ''}`);
-    try { return json(200, { decision: decide(ws, b.id, b.version ?? '', b.decision as Decision['decision'], { now: new Date(ctx.now()).toISOString() }) }); }
-    catch (e) { return fail(400, (e as Error).message); }
+    try {
+      // the operation of the product when it acts on this folder (the same function as the command and an agent, with
+      // the journal); the same record by the same rules otherwise
+      if (await operationsFor(ws)) {
+        if (b.decision !== 'accepted' && b.decision !== 'returned') return fail(400, `решение приёмки: ${String(b.decision)}`);
+        return json(200, { decision: await operate<Decision>('review.decide', { id: b.id, decision: b.decision === 'accepted' ? 'accept' : 'return', video: path.basename(b.version ?? '') }) });
+      }
+      return json(200, { decision: decide(ws, b.id, b.version ?? '', b.decision as Decision['decision'], { now: new Date(ctx.now()).toISOString() }) });
+    } catch (e) { return fail(400, (e as Error).message); }
+  }
+  if (route === 'release' && m === 'POST') {
+    // «Сделать выпуск»: the accepted draft of the whole clip becomes a release with its sha256 and gate report beside it
+    const b = await body<{ id?: string; version?: string }>(req);
+    if (!b.id || !buildDirOf(ws, b.id)) return fail(404, `нет такого ролика в рабочей папке: ${b.id ?? ''}`);
+    if (!(await operationsFor(ws))) return fail(409, 'выпуск делает установленная программа: здесь операции работают с другой папкой');
+    try {
+      const r = await operate<{ release: string; sha256: string }>('release.make', { id: b.id, video: path.basename(b.version ?? '') });
+      return json(200, { release: `release/${path.basename(r.release)}`, sha256: r.sha256 });
+    } catch (e) { return fail(409, (e as Error).message); }
   }
   if (route === 'media' && (m === 'GET' || m === 'HEAD')) {
     if (q.get('ref')) { const f = ctx.reference(); return f && fs.existsSync(f) ? fileResponse(req, f) : fail(404, 'образца нет в библиотеке ассетов'); }
@@ -151,8 +174,10 @@ export async function studioApi(req: Request, route: string, ctx: StudioContext)
   if (route === 'notes/status' && m === 'POST') {
     const b = await body<{ id?: string; note?: string; status?: Note['status']; version?: string | null }>(req);
     if (!b.id || !buildDirOf(ws, b.id)) return fail(404, `нет такого ролика в рабочей папке: ${b.id ?? ''}`);
-    try { return json(200, { notes: setNoteStatus(ws, b.id, b.note ?? '', b.status as Note['status'], b.version ?? null) }); }
-    catch (e) { return fail(400, (e as Error).message); }
+    try {
+      if (await operationsFor(ws)) { await operate('review.note_status', { id: b.id, note: b.note ?? '', status: b.status }); return json(200, { notes: loadNotes(ws, b.id) }); }
+      return json(200, { notes: setNoteStatus(ws, b.id, b.note ?? '', b.status as Note['status'], b.version ?? null) });
+    } catch (e) { return fail(400, (e as Error).message); }
   }
   if (route === 'open' && m === 'POST') {
     const b = await body<{ what?: string; id?: string }>(req);

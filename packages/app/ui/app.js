@@ -243,7 +243,7 @@ function renderSummary(job) {
   const r = job.result, g = r.gates;
   const whole = !job.shots;
   fact(host, 'Получилось', r.release ? 'выпуск' : `черновик${whole ? '' : `, планы ${job.shots[0]}-${job.shots[1]}`}`);
-  if (!r.release) fact(host, 'Почему не выпуск', tidy(job.why) || (whole ? (g && !g.pass ? 'ворота не пройдены' : 'собирался черновик') : 'собрана часть планов, выпуск даёт только целый ролик'));
+  if (!r.release) fact(host, 'Почему не выпуск', tidy(job.why) || (whole ? (g && !g.pass ? 'ворота не пройдены' : 'ворота пройдены: ждёт решения приёмки на «Просмотре»') : 'собрана часть планов, выпуск даёт только целый ролик'));
   if (g) {
     const errors = Object.values(g.counts || {}).reduce((a, x) => a + x, 0);
     fact(host, 'Ворота', g.pass ? 'пройдены' : `не пройдены: ${plural(errors, 'ошибка', 'ошибки', 'ошибок')} (${Object.entries(g.counts).map(([k, n]) => `${k}: ${n}`).join(', ')})`, g.pass ? '' : 'bad-text');
