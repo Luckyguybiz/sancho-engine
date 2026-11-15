@@ -34,14 +34,21 @@ test('closing a renderer leaves no pipe of Chrome open in node', { skip: haveChr
 // without its profile is not trusted: its next frame is refused with a clear error, so nothing of it reaches a cache.
 test('a Chrome whose profile was removed says so', { skip: haveChrome ? false : 'нет Chrome', timeout: 120000 }, async () => {
   const p = await launch({ width: 64, height: 64 });
+  let gone = '';
   try {
     assert.equal(p.lost(), null, 'профиль на месте');
     // its own profile, from its own command line (other tests run their Chromes beside this one)
     const dir = p.proc.spawnargs.find((a) => a.startsWith('--user-data-dir='))!.slice('--user-data-dir='.length);
     assert.ok(path.basename(dir).startsWith('sancho-chrome-') && fs.existsSync(dir));
-    fs.rmSync(dir, { recursive: true, force: true });
+    // taken away in one step: a running Chrome still writes into its profile, and deleting it file by file failed now
+    // and then with ENOTEMPTY (desktop's landing, 15 Nov); the moved folder is removed once Chrome is gone
+    gone = `${dir}.gone-${process.pid}`;
+    fs.renameSync(dir, gone);
     assert.match(p.lost() ?? '', /профиль Chrome .* пропал во время работы/);
-  } finally { await p.close(); }
+  } finally {
+    await p.close();
+    if (gone) fs.rmSync(gone, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
 });
 
 test('a renderer whose page lost its profile refuses the next frame', { skip: haveChrome ? false : 'нет Chrome', timeout: 120000 }, async () => {
