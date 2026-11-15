@@ -14,6 +14,7 @@ import '@sancho/render/node/chrome'; // the default render host when the program
 import { renderHost } from '@sancho/render/node/host';
 import { Encoder, codecArgs, concat, countFrames, ffmpegVersion, type Quality } from '@sancho/render/node/encode';
 import { budget } from '@sancho/render/node/resources';
+import { pageModules } from '@sancho/render/node/server';
 import { heavySlot, webgpuFlags } from '@sancho/platform';
 import { REPO_ROOT } from '@sancho/assets/library-dir';
 
@@ -52,26 +53,18 @@ export interface VideoResult {
 }
 
 const RENDER_SRC = path.resolve(path.dirname(fileURLToPath(import.meta.resolve('@sancho/render/node/headless'))), '..');
-const KEYS_SRC = fileURLToPath(import.meta.resolve('@sancho/assets/keys'));
 
-/** The sources that make the pixels of a frame (DEFECTS К2, narrowed after the probes): the page and the scene
- *  (render/src/browser), how a frame gets out of the page and into the stream (headless, server, encode, chrome), the
- *  library's asset keys. Orchestration (own/src), sheets, comparisons and tools do not change a pixel, so an edit to
- *  them keeps the segments. */
+/** The sources that make the pixels of a frame (DEFECTS К2, audit К-5): every module the render page loads, followed
+ *  along its imports from the entry (pageModules: the page, the scene, and what it takes from assets and schema), and how
+ *  a frame gets out of the page and into the stream (headless, server, encode). Orchestration (own/src), sheets,
+ *  comparisons, tools and the Chrome process plumbing do not change a pixel, so an edit to them keeps the segments. */
 export function rendererSources(): string[] {
-  const out: string[] = [];
-  const walk = (d: string) => {
-    for (const f of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-      const p = path.join(d, f.name);
-      if (f.isDirectory()) walk(p); else if (f.name.endsWith('.ts')) out.push(p);
-    }
-  };
-  walk(path.join(RENDER_SRC, 'browser'));
-  // chrome.ts is the process plumbing: its switches that can change a pixel are hashed as CHROME_FLAGS instead
-  for (const f of ['headless.ts', 'server.ts', 'encode.ts']) out.push(path.join(RENDER_SRC, 'node', f));
-  out.push(KEYS_SRC);
-  return out;
+  const node = ['headless.ts', 'server.ts', 'encode.ts'].map((f) => path.join(RENDER_SRC, 'node', f));
+  return [...new Set([...pageModules(), ...node])];
 }
+
+/** the fonts a frame is drawn with unless the job names its own (family -> path inside the library); in the shot key */
+export const DEFAULT_FONTS: Readonly<Record<string, string>> = { SanchoBlack: 'fonts/Montserrat-Black.ttf', SanchoBold: 'fonts/Montserrat-Bold.ttf' };
 
 /** three's version from its package.json (the module entry sits under build/). */
 function threeVersion(): string {
@@ -85,9 +78,10 @@ function threeVersion(): string {
 /** Hash of everything that changes pixels or the stream besides the states: the sources that make the pixels
  *  (rendererSources), the GPU switches Chrome starts with, the library manifest and index, three, Chrome, ffmpeg and the
  *  encoder settings (audit К2). */
-export function rendererKey(library: string, v: { browser: string; ffmpeg: string; encoder: string; three?: string }): string {
+export function rendererKey(library: string, v: { browser: string; ffmpeg: string; encoder: string; three?: string }, read: (file: string) => Buffer = (f) => fs.readFileSync(f)): string {
   const h = createHash('sha256');
-  for (const p of rendererSources()) h.update(path.relative(path.dirname(RENDER_SRC), p)).update(fs.readFileSync(p));
+  const pkgs = path.resolve(RENDER_SRC, '..', '..');
+  for (const p of rendererSources()) h.update(path.relative(pkgs, p)).update(read(p));
   h.update(webgpuFlags().join(' ')).update((renderHost().flags?.() ?? []).join(' '));
   const m = path.join(library, 'manifest.json');
   if (!fs.existsSync(m)) throw new Error(`4.2: у библиотеки ${library} нет manifest.json, рендер без него не кэшируется`);
@@ -109,12 +103,13 @@ export async function renderVideo(job: VideoJob): Promise<VideoResult> {
   fs.mkdirSync(job.cacheDir, { recursive: true });
   const mode = job.mode ?? 'final';
   const encoder = codecArgs({ quality, hardware: true }).join(' ');
+  const fonts = job.fonts ?? DEFAULT_FONTS;
   const base = rendererKey(job.library, { browser: await renderHost().version(), ffmpeg: ffmpegVersion(), encoder });
   const covered = job.shots.reduce((s, x) => s + (x.end - x.start), 0);
   if (covered !== job.frames || job.shots.some((s, i) => i && s.start !== job.shots[i - 1].end)) throw new Error('планы не покрывают ролик подряд');
   const plan = job.shots.map((s) => {
     const states = Array.from({ length: s.end - s.start }, (_, k) => job.state(s.start + k));
-    const key = shotKey(states, base, `${width}x${height}|${job.fps}|${quality}|${mode}|${(job.hide ?? []).join(',')}`);
+    const key = shotKey(states, base, `${width}x${height}|${job.fps}|${quality}|${mode}|${(job.hide ?? []).join(',')}|${JSON.stringify(fonts)}`);
     const file = path.join(job.cacheDir, `${key}.mp4`);
     let cached = false;
     if (fs.existsSync(file)) { try { cached = countFrames(file) === states.length; } catch { cached = false; } }
@@ -131,7 +126,7 @@ export async function renderVideo(job: VideoJob): Promise<VideoResult> {
   const queue = [...todo];
   const worker = async () => {
     if (!queue.length) return;
-    const r = await HeadlessRenderer.start({ library: job.library, width, height, hide: job.hide, mode, fonts: job.fonts ?? { SanchoBlack: 'fonts/Montserrat-Black.ttf', SanchoBold: 'fonts/Montserrat-Bold.ttf' } });
+    const r = await HeadlessRenderer.start({ library: job.library, width, height, hide: job.hide, mode, fonts });
     try {
       for (let p = queue.shift(); p; p = queue.shift()) {
         const ts = performance.now();

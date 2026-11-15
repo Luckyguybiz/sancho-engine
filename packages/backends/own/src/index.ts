@@ -5,6 +5,7 @@
 import type { CharacterAsset, SceneState, ZoneChunk } from '@sancho/schema';
 import { HeadlessRenderer, type Frame } from '@sancho/render/node/headless';
 import type { Tune } from '@sancho/render/browser/world';
+import { DEFAULT_FONTS } from './video.ts';
 
 export interface BackendCapabilities {
   id: string;
@@ -38,7 +39,7 @@ export class OwnBackend implements RenderBackend {
   private readonly opts: OwnOptions;
 
   constructor(opts: OwnOptions) {
-    this.opts = { fonts: { SanchoBlack: 'fonts/Montserrat-Black.ttf', SanchoBold: 'fonts/Montserrat-Bold.ttf' }, ...opts };
+    this.opts = { fonts: { ...DEFAULT_FONTS }, ...opts };
   }
 
   private async renderer(): Promise<HeadlessRenderer> {

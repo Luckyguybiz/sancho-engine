@@ -40,6 +40,31 @@ function page(): string {
 <body><script type="module" src="/src/browser/main.ts"></script></body></html>`;
 }
 
+/** Every module of our own code the render page loads: from its entry along the imports the browser receives (types
+ *  stripped as serveTs strips them, resolved by the import map above), so the segment key hashes exactly the sources
+ *  whose edit can change a pixel (audit К-5: a list of folders missed assets/r6 and assets/cframe). three is versioned
+ *  apart; an import the map does not know is an error, never a module the key silently leaves out. */
+export function pageModules(entry = path.join(RENDER_SRC, 'browser', 'main.ts')): string[] {
+  const roots: [string, string][] = [['@sancho/assets/', ASSETS_SRC], ['@sancho/schema/', SCHEMA_SRC], ['@sancho/render/', RENDER_SRC]];
+  const file = (p: string) => (fs.existsSync(p) && fs.statSync(p).isFile() ? p : fs.existsSync(p + '.ts') ? p + '.ts' : null);
+  const seen = new Set<string>();
+  const todo = [entry];
+  for (let f = todo.pop(); f; f = todo.pop()) {
+    if (seen.has(f)) continue;
+    seen.add(f);
+    const code = stripTypeScriptTypes(fs.readFileSync(f, 'utf8'), { mode: 'strip' });
+    for (const m of code.matchAll(/(?:^|[;\s])(?:import|export)\s*(?:[\w*{}\s,$]+?\s*from\s*)?['"]([^'"\n]+)['"]|\bimport\(\s*['"]([^'"\n]+)['"]\s*\)/g)) {
+      const spec = m[1] ?? m[2];
+      if (spec === 'three' || spec.startsWith('three/')) continue;
+      const root = roots.find(([p]) => spec.startsWith(p));
+      const target = spec.startsWith('.') ? file(path.resolve(path.dirname(f), spec)) : root ? file(path.join(root[1], spec.slice(root[0].length))) : null;
+      if (!target) throw new Error(`страница рендера импортирует ${spec} (${path.relative(RENDER_SRC, f)}), а карта импортов его не знает`);
+      todo.push(target);
+    }
+  }
+  return [...seen].sort();
+}
+
 const stripped = new Map<string, { mtime: number; code: string }>();
 
 function serveTs(file: string): string {

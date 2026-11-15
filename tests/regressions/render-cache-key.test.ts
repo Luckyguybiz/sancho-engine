@@ -1,5 +1,6 @@
-// Audit К2, DEFECTS E13 · the own renderer's segment cache: the key changes with Chrome, ffmpeg, the encoder settings and
-// the library manifest, a library without a manifest is refused, and segments of different encoders never join by
+// Audit К2 and К-5, DEFECTS E13 · the own renderer's segment cache: the key changes with Chrome, ffmpeg, the encoder settings and
+// the library manifest and every module the render page loads (followed along its imports, assets/r6 included), a library
+// without a manifest is refused, and segments of different encoders never join by
 // stream copy (VideoToolbox next to NVENC used to be possible).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { rendererKey, rendererSources } from '@sancho/backend-own/video';
+import { pageModules } from '@sancho/render/node/server';
 import { concat } from '@sancho/render/node/encode';
 import { hasProgram, programPath } from '@sancho/platform';
 
@@ -34,10 +36,33 @@ test('the segment key follows Chrome, ffmpeg, the encoder and the library manife
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
 
+test('an edit to a module the page imports from assets changes the key (К-5: assets/r6 was outside the folder list)', () => {
+  const d = lib();
+  try {
+    const v = { browser: 'HeadlessChrome/157.0.1', ffmpeg: 'ffmpeg version 8.0', encoder: '-c:v libx264', three: '0.187.0' };
+    const k = rendererKey(d, v);
+    for (const mod of ['assets/src/r6.ts', 'assets/src/cframe.ts', 'schema/src/scene-state.ts']) {
+      const edited = rendererKey(d, v, (f) => (f.endsWith(mod) ? Buffer.concat([fs.readFileSync(f), Buffer.from('\n// edit')]) : fs.readFileSync(f)));
+      assert.notEqual(edited, k, mod);
+    }
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test('the page graph refuses an import the import map does not know', () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-graph-'));
+  try {
+    fs.writeFileSync(path.join(d, 'main.ts'), "import { a } from './b.ts';\nexport const x = a;\n");
+    fs.writeFileSync(path.join(d, 'b.ts'), "import type { Vec3 } from '@sancho/schema/geometry';\nimport { sh } from '@sancho/platform';\nexport const a: Vec3 = [0, 0, sh];\n");
+    assert.throws(() => pageModules(path.join(d, 'main.ts')), /@sancho\/platform.*карта импортов его не знает/);
+    fs.writeFileSync(path.join(d, 'b.ts'), "import type { Vec3 } from '@sancho/schema/geometry';\nexport const a: Vec3 = [0, 0, 0];\n");
+    assert.deepEqual(pageModules(path.join(d, 'main.ts')).map((f) => path.basename(f)), ['b.ts', 'main.ts'], 'импорт типа в граф не входит: браузер его не получает');
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
 const haveFfmpeg = hasProgram('ffmpeg') && hasProgram('ffprobe');
 test('the segment key takes the sources that make pixels, not the tools around them', () => {
   const rel = rendererSources().map((p) => p.split('packages/')[1]);
-  for (const f of ['render/src/browser/world.ts', 'render/src/browser/materials.ts', 'render/src/node/headless.ts', 'render/src/node/encode.ts', 'render/src/node/server.ts', 'assets/src/keys.ts']) assert.ok(rel.includes(f), `в ключе ${f}`);
+  for (const f of ['render/src/browser/world.ts', 'render/src/browser/materials.ts', 'render/src/node/headless.ts', 'render/src/node/encode.ts', 'render/src/node/server.ts', 'assets/src/keys.ts', 'assets/src/r6.ts', 'assets/src/cframe.ts', 'assets/src/contract.ts', 'schema/src/records.ts']) assert.ok(rel.includes(f), `в ключе ${f}`);
   for (const f of ['render/src/node/compare-videos.ts', 'render/src/node/motion-strip.ts', 'render/src/node/runs.ts', 'render/src/node/chrome.ts', 'backends/own/src/video.ts', 'backends/own/src/stills.ts']) assert.ok(!rel.includes(f), `не в ключе ${f}`);
 });
 

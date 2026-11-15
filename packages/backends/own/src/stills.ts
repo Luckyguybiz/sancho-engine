@@ -14,6 +14,7 @@ import type { FrameBoxes } from '@sancho/render/node/boxes';
 import { HeadlessRenderer, MissingAssetsError } from '@sancho/render/node/headless';
 import type { Tune } from '@sancho/render/browser/world';
 import { startServer } from '@sancho/render/node/server';
+import { DEFAULT_FONTS } from './video.ts';
 
 export interface StillPick { name: string; label: string; state: SceneState }
 
@@ -39,7 +40,6 @@ export interface StillsOptions {
 
 export interface StillsResult { files: string[]; sheet?: string; missing: Record<string, string[]>; boxes?: Record<string, FrameBoxes> }
 
-const FONTS = { SanchoBlack: 'fonts/Montserrat-Black.ttf', SanchoBold: 'fonts/Montserrat-Bold.ttf' };
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 export async function renderStills(picks: StillPick[], outDir: string, o: StillsOptions = {}): Promise<StillsResult> {
@@ -47,7 +47,7 @@ export async function renderStills(picks: StillPick[], outDir: string, o: Stills
   if (new Set(picks.map((p) => p.name)).size !== picks.length) throw new Error('имена кадров повторяются');
   const library = o.library ? path.resolve(o.library) : requireLibrary();
   fs.mkdirSync(outDir, { recursive: true });
-  const r = await HeadlessRenderer.start({ library, width: o.width, height: o.height, hide: o.hide, accept: o.accept, mode: o.preview ? 'preview' : 'final', fonts: o.fonts ?? FONTS, tune: o.tune });
+  const r = await HeadlessRenderer.start({ library, width: o.width, height: o.height, hide: o.hide, accept: o.accept, mode: o.preview ? 'preview' : 'final', fonts: o.fonts ?? { ...DEFAULT_FONTS }, tune: o.tune });
   const files: string[] = [];
   const missing: Record<string, string[]> = {};
   let boxes: Record<string, FrameBoxes> | undefined;
