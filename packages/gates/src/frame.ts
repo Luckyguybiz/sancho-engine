@@ -256,6 +256,15 @@ export function judge(m: FrameMeasure, shot: ResolvedShot, F: FrameRules): GateF
     if (o.length) add(name.startsWith('ценник') ? '5.5' : '5.1', `${name} вне зоны (${o.join(', ')})`, severity, +over.toFixed(4));
   };
   if (face) outside(m.zone ?? m.head, 'голова');
+  // the partner the plan names (cam.with) whole out of the frame (the experiment director-solved, 18a and 4a: the second
+  // actor of the phrase left the frame or hid behind the hero; a head partly in the frame is judged with the others below)
+  const withs = new Set(((c) => (Array.isArray(c) ? c : c ? [c] : []))((shot.cam as { with?: string | string[] }).with));
+  for (const o of m.others) {
+    if (!withs.has(o.who) || o.part || o.ref) continue;
+    const b = o.zone ?? o.head;
+    if (!b[4]) add('5.1', `лицо ${o.who} (cam.with) за камерой`);
+    else if (!(b[2] > 0 && b[0] < 1 && b[3] > 0 && b[1] < 1)) add('5.1', `лицо ${o.who} (cam.with) не в кадре`);
+  }
   if (m.tag) outside(m.tag, 'ценник');
   // the caption as drawn at this moment (ADR 0011), else the band of the rules (a whole-width stripe)
   const cb = F.caption_band;

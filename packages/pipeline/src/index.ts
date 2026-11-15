@@ -15,3 +15,6 @@ export * from './preflight.ts';
 export * from './report.ts';
 export * from './episodes.ts';
 export * from './ops.ts';
+export * from './fit.ts';
+export * from './plan-ops.ts';
+export * from './script-ops.ts';

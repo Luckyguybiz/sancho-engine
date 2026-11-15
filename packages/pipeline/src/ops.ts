@@ -10,6 +10,8 @@ import { build, releaseSidecars, keepVersion, type BuildResult, type StageEvent 
 import { findingsByPlan } from './report.ts';
 import { listEpisodes, episodeDir, buildDirs, readDecisions, readNotes, reviewFile, notesFile, writeList, type EpisodeInfo, type ReviewDecision } from './episodes.ts';
 import type { GateFinding, Note } from '@sancho/schema';
+import { PLAN_OPERATIONS } from './plan-ops.ts';
+import { SCRIPT_OPERATIONS } from './script-ops.ts';
 
 export interface OpContext { actor: string; onProgress?: (e: StageEvent) => void }
 export interface Operation<I = unknown, O = unknown> {
@@ -240,6 +242,9 @@ op<{ id: string; limit: number }, JournalEntry[]>({
   check: (x) => { const o = obj(x, 'journal.read'); const n = o.limit === undefined ? 100 : Number(o.limit); if (!(n > 0)) throw new Error('journal.read: limit больше нуля'); return { id: str(o, 'id', 'journal.read')!, limit: Math.floor(n) }; },
   run: (i) => readJournal(i.id).slice(-i.limit),
 });
+
+// the steps «Сценарий» and «План» keep their operations in files of their own
+for (const o of [...SCRIPT_OPERATIONS, ...PLAN_OPERATIONS]) op(o as Operation<unknown, unknown>);
 
 /** the operations of the product by name */
 export const OPERATIONS: Record<string, Operation<never, unknown>> = Object.fromEntries(OPS.map((o) => [o.name, o]));
