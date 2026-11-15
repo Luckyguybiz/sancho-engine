@@ -13,3 +13,5 @@ export * from './reference.ts';
 export * from './doctor.ts';
 export * from './preflight.ts';
 export * from './report.ts';
+export * from './episodes.ts';
+export * from './ops.ts';

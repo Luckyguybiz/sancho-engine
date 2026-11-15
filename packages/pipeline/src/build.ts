@@ -190,7 +190,16 @@ export function finishInput(L: Loaded, r: FrameRange, picture: string, root: str
   };
 }
 
+/** A build with the marker of a build under way in its folder (build-running.json with the process id: the list of
+ *  episodes shows «идёт» while that process lives), removed when the build ends either way. */
 export async function build(id: string, o: BuildOptions = {}): Promise<BuildResult> {
+  let marker: string | null = null;
+  try {
+    return await buildNow(id, o, (dir, range) => { marker = path.join(dir, 'build-running.json'); fs.writeFileSync(marker, JSON.stringify({ pid: process.pid, at: new Date().toISOString(), id, range })); });
+  } finally { if (marker) fs.rmSync(marker, { force: true }); }
+}
+
+async function buildNow(id: string, o: BuildOptions, started: (dir: string, range: string) => void): Promise<BuildResult> {
   const emit = (e: StageEvent) => { try { o.onStage?.(e); } catch { /* a screen never stops a build */ } };
   emit({ stage: 'solve', status: 'start' });
   const B = await openBuild(id);
@@ -200,6 +209,7 @@ export async function build(id: string, o: BuildOptions = {}): Promise<BuildResu
   const r = frameRange(L, o.shots, o.fps);
   const draft = draftOf(o, r);
   const tag = r.shots ? `shots-${r.shots[0]}-${r.shots[1]}` : 'full';
+  started(dir, r.shots ? `планы ${r.shots[0]}-${r.shots[1]}` : 'целиком');
   const log: BuildLog[] = [B.solve];
   const writeLog = (extra: Record<string, unknown>) => fs.writeFileSync(path.join(dir, `build-log${r.shots ? `-${tag}` : ''}.json`), JSON.stringify({ id, at: new Date().toISOString(), range: r, ...extra, log }, null, 1));
   const fail = (stage: string, t0: number, out: string, e: unknown): never => {
@@ -374,12 +384,17 @@ export async function build(id: string, o: BuildOptions = {}): Promise<BuildResu
     writeLog({ release: null, draft: path.relative(root, kept), reason: why, gates: path.relative(root, reportOut) });
     return keepReport({ dir, release: null, log, draft: kept, gates: report, range: r, picture: pic }, kept);
   }
-  const release = keepVersion(path.join(dir, 'release'), B.planName, finalOut, finalSha);
-  releaseSidecars(release, reportOut, finalSha);
-  keepSolved(release);
-  writeLog({ release: path.relative(root, release), sha256: finalSha, gates: path.relative(root, reportOut) });
-  return keepReport({ dir, release, log, gates: report, range: r, picture: pic }, release);
+  // every gate passed for the whole clip: the video is a candidate, kept as a draft. The release appears only with the
+  // decision «принять» of the review (docs/APP.md, Nikita 15 Nov): the operation release.make copies these very bytes
+  // into release/ with their sha256 and the gate report that passed them
+  const kept = keepVersion(path.join(dir, 'drafts'), `${B.planName}-${tag}`, finalOut, finalSha);
+  keepSolved(kept);
+  writeLog({ release: null, draft: path.relative(root, kept), candidate: true, sha256: finalSha, reason: RELEASE_WAITS, gates: path.relative(root, reportOut) });
+  return keepReport({ dir, release: null, log, draft: kept, gates: report, range: r, picture: pic }, kept);
 }
+
+/** why a build whose gates all passed is still not a release */
+export const RELEASE_WAITS = 'ворота пройдены: ждёт решения приёмки (выпуск делает операция release.make после «принять»)';
 
 /** beside a release its sha256 (shasum's line) and the gate report that passed those very bytes (coordinator, 15 Nov:
  *  only a release with passed gates goes to the publish plan, and what passed it lies next to it) */
@@ -394,7 +409,7 @@ export function releaseSidecars(release: string, reportFile: string, sha: string
 }
 
 /** a copy of the final as the next version in a folder (the same bytes already there: that version); checked by sha256 */
-function keepVersion(dir: string, stem: string, file: string, fileHash: string): string {
+export function keepVersion(dir: string, stem: string, file: string, fileHash: string): string {
   fs.mkdirSync(dir, { recursive: true });
   const same = fs.readdirSync(dir).find((f) => f.endsWith('.mp4') && f.startsWith(`${stem}-v`) && fileSha256(path.join(dir, f)) === fileHash);
   if (same) return path.join(dir, same);

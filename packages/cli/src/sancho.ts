@@ -23,7 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluate, shotLabel } from '@sancho/core';
-import { loadEpisode, loadFaces, build, frameRange, assetsPreflight, buildReportText, runGates, finishPicture, loadScriptEpisode, scriptStageGates, exportReference, loadConfig, doctor, solveEpisode, unitsPerShot, SOLVE_BUDGET, parseScriptId, initVariantPlan, type Loaded } from '@sancho/pipeline';
+import { loadEpisode, loadFaces, build, frameRange, assetsPreflight, buildReportText, listOperations, runOperation, runGates, finishPicture, loadScriptEpisode, scriptStageGates, exportReference, loadConfig, doctor, solveEpisode, unitsPerShot, SOLVE_BUDGET, parseScriptId, initVariantPlan, type Loaded } from '@sancho/pipeline';
 import type { FrameRules } from '@sancho/gates';
 import type { GateFinding } from '@sancho/schema';
 import { bake, type BakedHeader } from '@sancho/backend-studio';
@@ -122,6 +122,16 @@ async function main() {
     // the same report as beside the video (<video>.report.md): stages, acceptance, findings by plan
     console.log(buildReportText(r, loadConfig().projectRoot));
     console.log(r.release ? `версия: ${r.release}` : `черновик: ${r.draft}; в выпуск не идёт${r.range.shots ? ` (планы ${r.range.shots[0]}-${r.range.shots[1]})` : ''}`);
+  } else if (cmd === 'ops') {
+    // the operations of the product: the same functions the window and an agent call (docs/APP.md)
+    for (const o of listOperations()) console.log(`${o.name.padEnd(16)} ${o.title}${o.writes ? '' : ' (чтение)'}\n${' '.repeat(17)}${o.input}`);
+  } else if (cmd === 'op') {
+    // sancho op NAME '{"id": "..."}': one operation by name, its result as JSON; a change goes to the episode's journal
+    let input: unknown = {};
+    try { input = a[1] ? JSON.parse(a[1]) : {}; } catch { console.log(`вход операции это JSON: ${a[1]}`); process.exit(2); }
+    const r = await runOperation(a[0], input, { actor: process.env.SANCHO_ACTOR ?? 'команда', onProgress: (e) => { if (e.status === 'start') process.stderr.write(`${e.stage}...\n`); } });
+    console.log(JSON.stringify(r.ok ? r.output : { error: r.error }, null, 1));
+    process.exitCode = r.ok ? 0 : 1;
   } else if (cmd === 'assets') {
     // the assets of a whole plan before any render: what the library lacks, by plan (4.2)
     const opt = (n: string) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : undefined; };
@@ -189,7 +199,7 @@ async function main() {
     const { publishMain } = await import('@sancho/publish');
     process.exitCode = await publishMain(a);
   } else {
-    console.log('sancho plan ID | state ID T | bake ID OUT.json | plan-init ID:director [--force] | solve ID [--force] | build ID [--shots 1-12] [--draft] | gates ID [--json] | stills ID [--out DIR] [--shots 2,18] [--preview] | publish check|plan|apply|posted');
+    console.log('sancho ops | op NAME JSON | assets ID [--shots 1-12] | plan ID | state ID T | bake ID OUT.json | plan-init ID:director [--force] | solve ID [--force] | build ID [--shots 1-12] [--draft] | gates ID [--json] | stills ID [--out DIR] [--shots 2,18] [--preview] | publish check|plan|apply|posted');
     process.exitCode = 2;
   }
 }
