@@ -86,27 +86,25 @@
           <p class="err" id="review-err" hidden></p>
         </div>
         <div class="stage">
-          <div class="main">
-            <div id="watch-player"></div>
-            <div id="watch-strip" class="mt10"></div>
-            <div class="now mt10"><div class="who" id="now-who"></div><div class="line" id="now-line"></div></div>
-            <p class="hint" id="strip-hint"></p>
-          </div>
+          <div id="watch-stage"></div>
           <div class="side">
-            <div id="watch-tabs"></div>
+            <div id="watch-transport"></div>
+            <div class="now mt10"><div class="who" id="now-who"></div><div class="line" id="now-line"></div></div>
+            <div id="watch-tabs" class="mt10"></div>
             <div id="tab-findings">
-              <div class="filter"><label><input type="checkbox" id="f-shot"> только текущий план</label><label><input type="checkbox" id="f-errors" checked> только ошибки</label></div>
+              <div class="filter"><label><input type="checkbox" id="f-shot"> только текущий план</label><label><input type="checkbox" id="f-errors" checked> только ошибки</label><select id="f-req" aria-label="Требование"></select></div>
               <ul class="list" id="findings"></ul>
               <p class="empty" id="findings-empty" hidden></p>
             </div>
             <div id="tab-notes" hidden>
               <form class="note-form" id="note-form">
-                <textarea id="note-text" placeholder="Что не так в этом кадре" aria-label="Замечание"></textarea>
+                <textarea id="note-text" placeholder="Что не так в этом кадре" aria-label="Что не так"></textarea>
+                <textarea id="note-todo" placeholder="Что сделать" aria-label="Что сделать"></textarea>
                 <div class="actions"><button class="primary" id="note-add">Записать к кадру</button><span class="sub" id="note-where"></span></div>
                 <p class="err" id="note-err" hidden></p>
               </form>
               <ul class="list" id="notes"></ul>
-              <p class="empty" id="notes-empty" hidden>Замечаний к этому ролику пока нет. Останови на нужном кадре и запиши, что не так.</p>
+              <p class="empty" id="notes-empty" hidden>Замечаний к этому ролику пока нет. Останови на нужном кадре, запиши, что не так и что сделать.</p>
             </div>
             <div id="tab-accept" hidden>
               <div id="accept-box"></div>
@@ -115,6 +113,8 @@
             </div>
           </div>
         </div>
+        <div id="watch-strip" class="mt12"></div>
+        <p class="hint" id="strip-hint"></p>
       </div>
     </section>
 

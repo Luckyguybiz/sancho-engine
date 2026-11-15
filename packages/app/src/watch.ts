@@ -94,14 +94,16 @@ function saveNotes(ws: string, id: string, f: (all: Note[]) => Note[]): Note[] {
 }
 
 /** a note on a moment: t is the episode's time in seconds, frame the episode's frame, shot the plan's number */
-export function addNote(ws: string, id: string, o: { text: string; version: string | null; t: number | null; frame: number | null; shot: number | null; author?: string; now: string }): Note[] {
+export function addNote(ws: string, id: string, o: { text: string; todo?: string; version: string | null; t: number | null; frame: number | null; shot: number | null; author?: string; now: string }): Note[] {
   const text = String(o.text ?? '').trim();
-  if (!text) throw new Error('замечание пустое');
-  if (text.length > 2000) throw new Error('замечание длиннее 2000 символов');
+  // what is wrong, and what to do about it: the second is the task the plan step will get (docs/APP.md)
+  const todo = String(o.todo ?? '').trim();
+  if (!text) throw new Error('замечание пустое: напиши, что не так');
+  if (text.length > 2000 || todo.length > 2000) throw new Error('замечание длиннее 2000 символов');
   const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : null);
   return saveNotes(ws, id, (all) => {
     const n = all.reduce((m, x) => Math.max(m, Number(/^n(\d+)$/.exec(x.id)?.[1] ?? 0)), 0) + 1;
-    return [...all, { id: `n${n}`, plan: id, version: o.version, t: num(o.t), frame: num(o.frame), shot: num(o.shot), text, status: 'open', author: o.author ?? 'приёмка', created_at: o.now }];
+    return [...all, { id: `n${n}`, plan: id, version: o.version, t: num(o.t), frame: num(o.frame), shot: num(o.shot), text, ...(todo ? { todo } : {}), status: 'open', author: o.author ?? 'приёмка', created_at: o.now } as Note];
   });
 }
 
@@ -129,13 +131,32 @@ export type ShotsLoader = (ws: string, id: string) => Promise<EpisodeShots | nul
 
 /** the resolved shots and the words of an episode by pipeline's own loader (the one a build uses), or null when the
  *  episode cannot be loaded here (no library, no voice): the screen then shows the shot starts of the report alone */
+type Ctx = {
+  episode: { title?: string; cast: unknown; words: { i: number; word: string; start: number; end: number }[] };
+  resolved: { shots: { n?: number; t0: number; t1: number; key?: number; cam?: { on?: string }; _note?: string }[] };
+  rigs: unknown;
+};
+type LoadedEpisode = { ctx: Ctx; rules: { frame?: { safe?: { top: number; bottom: number; left: number; right: number }; caption_band?: number[] } } };
+const loaded = new Map<string, { stamp: string; L: LoadedEpisode }>();
+
+/** the episode as a build loads it (pipeline's own loader on the working folder), kept until its files change */
+async function loadEpisodeOf(ws: string, id: string): Promise<LoadedEpisode> {
+  const stamp = episodeStamp(ws, id);
+  const hit = loaded.get(`${ws}|${id}`);
+  if (hit && hit.stamp === stamp) return hit.L;
+  const p = (await import('@sancho/pipeline')) as unknown as { loadScriptEpisode(id: string, cfg: unknown): LoadedEpisode; loadEpisode(id: string, cfg: unknown): LoadedEpisode };
+  const cfg = { projectRoot: ws, productionDir: 'episodes', libraryDir: process.env.SANCHO_LIBRARY ?? '', referenceVideo: '', appPort: 0 };
+  const L = episodeDirOf(ws, id)?.script ? p.loadScriptEpisode(id, cfg) : p.loadEpisode(id, cfg);
+  loaded.set(`${ws}|${id}`, { stamp, L });
+  return L;
+}
+
+/** the resolved shots and the words of an episode by pipeline's own loader (the one a build uses), or null when the
+ *  episode cannot be loaded here (no library, no voice): the screen then shows the shot starts of the report alone */
 export const pipelineShots: ShotsLoader = async (ws, id) => {
   try {
-    type Ctx = { episode: { title?: string; words: { i: number; word: string; start: number; end: number }[] }; resolved: { shots: { n?: number; t0: number; t1: number; key?: number; cam?: { on?: string }; _note?: string }[] } };
-    const p = (await import('@sancho/pipeline')) as unknown as { loadScriptEpisode(id: string, cfg: unknown): { ctx: Ctx }; loadEpisode(id: string, cfg: unknown): { ctx: Ctx } };
+    const L = await loadEpisodeOf(ws, id);
     const { shotLabel } = (await import('@sancho/core')) as unknown as { shotLabel(s: unknown, i: number): string };
-    const cfg = { projectRoot: ws, productionDir: 'episodes', libraryDir: process.env.SANCHO_LIBRARY ?? '', referenceVideo: '', appPort: 0 };
-    const L = episodeDirOf(ws, id)?.script ? p.loadScriptEpisode(id, cfg) : p.loadEpisode(id, cfg);
     const words = L.ctx.episode.words;
     return {
       title: L.ctx.episode.title, words,
@@ -143,6 +164,37 @@ export const pipelineShots: ShotsLoader = async (ws, id) => {
     };
   } catch { return null; }
 };
+
+export interface FrameBox { who: string; x0: number; y0: number; x1: number; y1: number }
+export interface FramePlaces {
+  /** the head with what it wears, and the whole body, of every actor in the frame; the camera's hero first */
+  heads: FrameBox[]; bodies: FrameBox[]; hero: string | null;
+  /** the zone a head must stay in (shares of the frame from each edge) and the band of the captions */
+  safe: { top: number; bottom: number; left: number; right: number } | null; band: [number, number] | null;
+}
+
+/**
+ * Where the actors stand in the frame at a moment of the episode: the very measure the gates judge (gates measure on
+ * core's evaluate), so a frame drawn over the picture shows what a finding is about. t is the episode's time.
+ */
+export async function framePlaces(ws: string, id: string, t: number): Promise<FramePlaces> {
+  const L = await loadEpisodeOf(ws, id);
+  const core = (await import('@sancho/core')) as unknown as { evaluate(ctx: unknown, t: number): unknown };
+  type Box = [number, number, number, number, boolean];
+  const gates = (await import('@sancho/gates')) as unknown as { measure(state: unknown, shot: unknown, rigs: unknown, cast: unknown): { who: string; head: Box; zone?: Box; body: Box; others: { who: string; head: Box; zone?: Box; body?: Box }[] } };
+  const shots = L.ctx.resolved.shots;
+  const shot = shots.find((s) => t >= s.t0 - 1e-6 && t < s.t1 - 1e-6) ?? shots[shots.length - 1];
+  if (!shot) return { heads: [], bodies: [], hero: null, safe: null, band: null };
+  const m = gates.measure(core.evaluate(L.ctx, t), shot, L.ctx.rigs, L.ctx.episode.cast);
+  const box = (who: string, b: Box | undefined): FrameBox[] => (b && b[4] && b.slice(0, 4).every((x) => Number.isFinite(x)) ? [{ who, x0: round(b[0] as number), y0: round(b[1] as number), x1: round(b[2] as number), y1: round(b[3] as number) }] : []);
+  const band = L.rules.frame?.caption_band;
+  return {
+    hero: m.who,
+    heads: [...box(m.who, m.zone ?? m.head), ...m.others.flatMap((o) => box(o.who, o.zone ?? o.head))],
+    bodies: [...box(m.who, m.body), ...m.others.flatMap((o) => box(o.who, o.body))],
+    safe: L.rules.frame?.safe ?? null, band: band && band.length === 2 ? [band[0], band[1]] : null,
+  };
+}
 
 const cache = new Map<string, { stamp: string; value: EpisodeShots | null }>();
 
@@ -182,7 +234,7 @@ export async function watchState(ws: string, id: string, pick: string | null, o:
   const fps = r?.range?.fps ?? r?.media?.fps ?? 30;
   let offset = 0, duration = 0;
   let range: WatchState['range'] = null;
-  if (r?.range) {
+  if (r?.range && Number.isFinite(r.range.from) && Number.isFinite(r.range.to)) {
     offset = r.range.from / fps; duration = (r.range.to - r.range.from) / fps;
     range = { from: r.range.from, to: r.range.to, total: r.range.total, shots: r.range.shots };
   } else if (E?.shots.length) {

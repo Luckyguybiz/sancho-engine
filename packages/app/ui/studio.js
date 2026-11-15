@@ -86,7 +86,9 @@ const refButton = Kit.button('Образец рядом', { onClick: () => {
 } });
 player.stage.append(refBox);
 player.extra.append(refButton);
-$('watch-player').append(player);
+// the picture on the left as tall as the window lets it, its buttons with the lists on the right, the strip below both
+$('watch-stage').append(player.stage);
+$('watch-transport').append(player.transport);
 $('watch-strip').append(strip);
 const sideTabs = Kit.tabs([{ id: 'findings', title: 'Находки' }, { id: 'notes', title: 'Замечания' }, { id: 'accept', title: 'Против образца' }], (id) => { for (const n of ['findings', 'notes', 'accept']) $(`tab-${n}`).hidden = n !== id; });
 $('watch-tabs').append(sideTabs);
@@ -112,7 +114,7 @@ function buildStrip() {
     ticks: [...W.findings.filter((f) => f.severity === 'error').map((f) => ({ t: f.t, kind: '' })), ...W.notes.filter((n) => n.status !== 'closed').map((n) => ({ t: noteTime(n), kind: 'note' }))],
   });
   $('strip-hint').textContent = !d ? '' : !W.shots.length ? 'У этой версии нет ни отчёта ворот, ни плана: ленты планов нет.'
-    : `Лента: ${plural(W.shots.length, 'план', 'плана', 'планов')}${W.detailed ? '' : ' (без слов: эпизод не загрузился, показаны начала планов из отчёта ворот)'}. Красная засечка это ошибка ворот, чёрная это замечание. Щелчок переносит к кадру.`;
+    : `Лента: ${plural(W.shots.length, 'план', 'плана', 'планов')}${W.detailed ? '' : ' (без слов: эпизод не загрузился, показаны начала планов из отчёта ворот)'}. Красная засечка это ошибка ворот, синяя это замечание. Щелчок переносит к кадру.`;
   curShot = -1;
   paint(player.time(), true);
 }
@@ -165,26 +167,68 @@ function markHere() {
   for (const li of $('findings').children) li.classList.toggle('here', !!s && li.dataset.plan === s.label);
 }
 
+let pickedFinding = 0; // the latest click on a finding: a slower answer of an earlier click draws nothing
+
+/**
+ * A finding is clicked: the picture goes to its frame and shows what it is about. The actors it names get a frame (the
+ * head for the gates of the head's place and size, the body otherwise; the camera's hero when it names nobody), a
+ * finding about the zone or the captions gets the zone or the band. The places are the gates' own measure of that frame.
+ */
+async function showFinding(f, li) {
+  const mine = ++pickedFinding;
+  for (const x of $('findings').children) x.classList.toggle('picked', x === li);
+  player.seek(f.t);
+  try {
+    const p = await studio(`watch/frame?id=${encodeURIComponent(W.id)}&t=${player.time() + W.offset}`);
+    if (mine !== pickedFinding) return;
+    const head = /^5\./.test(f.requirement) || /голов|лиц/i.test(f.text);
+    const named = (head ? p.heads : p.bodies).filter((b) => f.text.includes(b.who));
+    const boxes = named.length ? named : (head ? p.heads : p.bodies).filter((b) => b.who === p.hero);
+    const marks = boxes.map((b) => ({ ...b, label: b.who }));
+    if (p.safe && /вне зоны|зон/i.test(f.text)) marks.push({ x0: p.safe.left, y0: p.safe.top, x1: 1 - p.safe.right, y1: 1 - p.safe.bottom, kind: 'zone' });
+    if (p.band && /титр/i.test(f.text)) marks.push({ x0: 0, y0: p.band[0], x1: 1, y1: p.band[1], kind: 'band' });
+    player.mark(marks);
+  } catch { player.mark(); /* the episode cannot be measured here: the frame alone */ }
+}
+
 function renderFindings() {
   const list = $('findings');
   list.textContent = '';
   const s = W.shots[curShot];
   let rows = W.findings;
   if ($('f-errors').checked) rows = rows.filter((f) => f.severity === 'error');
+  if ($('f-req').value) rows = rows.filter((f) => f.requirement === $('f-req').value);
   if ($('f-shot').checked && s) rows = rows.filter((f) => f.plan === s.label || (f.plan === null && f.t !== null && f.t >= s.t0 && f.t < s.t1));
   rows = foldFindings(rows);
-  for (const f of rows.slice(0, 400)) {
-    const li = el('li', f.t !== null ? 'go' : '');
-    li.dataset.plan = f.plan ?? '';
-    const tx = el('span', 'tx', f.text);
-    tx.append(el('small', '', [f.plan ? `план ${f.plan}` : 'весь ролик', f.n > 1 ? `${plural(f.n, 'проба', 'пробы', 'проб')} до ${tc(f.last ?? 0)}` : '', f.severity === 'error' ? '' : 'для сведения'].filter(Boolean).join(' · ')));
-    li.append(el('span', 'tc', f.t !== null ? tc(f.t) : ''), el('span', `rq ${f.severity}`, f.requirement), tx);
-    if (f.t !== null) li.onclick = () => player.seek(f.t);
-    list.append(li);
+  // by shot in the order of the video, then what concerns the whole clip; inside a shot by requirement
+  const groups = new Map();
+  for (const f of rows) { const k = f.plan ?? ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(f); }
+  const order = [...groups.keys()].sort((a, b) => { const i = W.shots.findIndex((x) => x.label === a), j = W.shots.findIndex((x) => x.label === b); return (i < 0 ? 1e9 : i) - (j < 0 ? 1e9 : j); });
+  let shown = 0;
+  for (const k of order) {
+    const g = groups.get(k).sort((x, y) => x.requirement.localeCompare(y.requirement, 'ru', { numeric: true }) || (x.t ?? 0) - (y.t ?? 0));
+    const shot = W.shots.find((x) => x.label === k);
+    const head = el('li', 'group');
+    head.dataset.plan = k;
+    const errors = g.filter((f) => f.severity === 'error').length;
+    head.append(el('span', '', k ? `План ${k}${shot && shot.hero ? ` · ${shot.hero}` : ''}` : 'Весь ролик'), el('span', errors ? 'n' : 'n calm', errors ? plural(errors, 'ошибка', 'ошибки', 'ошибок') : plural(g.length, 'заметка', 'заметки', 'заметок')));
+    if (shot) head.onclick = () => { player.mark(); player.seek(shot.t0); };
+    list.append(head);
+    for (const f of g) {
+      if (++shown > 400) break;
+      const li = el('li', f.t !== null ? 'go' : '');
+      li.dataset.plan = k;
+      const tx = el('span', 'tx', f.text);
+      const more = [f.n > 1 ? `${plural(f.n, 'проба', 'пробы', 'проб')} до ${tc(f.last ?? 0)}` : '', f.severity === 'error' ? '' : 'для сведения'].filter(Boolean).join(' · ');
+      if (more) tx.append(el('small', '', more));
+      li.append(el('span', 'tc', f.t !== null ? tc(f.t) : ''), el('span', `rq ${f.severity}`, f.requirement), tx);
+      if (f.t !== null) li.onclick = () => showFinding(f, li);
+      list.append(li);
+    }
   }
   const none = $('findings-empty');
   none.hidden = rows.length > 0;
-  if (!rows.length) none.textContent = !W.report ? `Находок нет: ${W.reportMissing}.` : $('f-shot').checked && s ? `В плане ${s.label} находок нет.` : W.findings.length ? 'Ошибок нет, остались только заметки: сними галочку «только ошибки».' : 'Ворота ничего не нашли.';
+  if (!rows.length) none.textContent = !W.report ? `Находок нет: ${W.reportMissing}.` : $('f-shot').checked && s ? `В плане ${s.label} таких находок нет.` : W.findings.length ? 'Таких находок нет: сними галочку «только ошибки» или выбери все требования.' : 'Ворота ничего не нашли.';
   markHere();
 }
 
@@ -199,10 +243,11 @@ function renderNotes() {
     const t = noteTime(n);
     const li = el('li', t !== null ? 'go' : '');
     const tx = el('span', 'tx', n.text);
+    if (n.todo) tx.append(el('span', 'todo', n.todo));
     const where = [n.shot ? `план ${n.shot}` : '', n.version && n.version !== W.current ? `записано на ${versionName(n.version)}` : '', t === null && n.t !== null ? 'вне этого отрезка' : '',
       n.status === 'closed' && n.closed_version ? `закрыто в ${versionName(n.closed_version)}` : ''].filter(Boolean).join(' · ');
     if (where) tx.append(el('small', '', where));
-    li.append(el('span', 'tc', t !== null ? tc(t) : ''), el('span', 'rq', n.id), tx);
+    li.append(el('span', 'tc', t !== null ? tc(t) : ''), el('span', 'rq note', n.id), tx);
     const ctl = el('span', 'ctl');
     const sel = Kit.select(Object.entries(NOTE_STATUS).map(([value, text]) => ({ value, text })), { label: 'Состояние замечания', onChange: async (status) => {
       sel.disabled = true;
@@ -213,7 +258,7 @@ function renderNotes() {
     sel.onclick = (ev) => ev.stopPropagation();
     ctl.append(sel);
     li.append(ctl);
-    if (t !== null) li.onclick = () => player.seek(t);
+    if (t !== null) li.onclick = () => { player.mark(); player.seek(t); };
     list.append(li);
   }
   $('notes-empty').hidden = W.notes.length > 0;
@@ -297,6 +342,12 @@ function renderWatch() {
   else if (W.report.pass) { v.className = 'verdict ok'; v.textContent = `Ворота пройдены · ${facts}`; }
   else { v.className = 'verdict bad'; v.textContent = `Ворота не пройдены: ${Object.entries(W.report.counts).sort((a, b) => a[0].localeCompare(b[0], 'ru', { numeric: true })).map(([k, n]) => `${k} (${n})`).join(', ')} · ${facts}`; }
   sideTabs.count('findings', W.findings.filter((f) => f.severity === 'error').length, true);
+  const reqs = [...new Set(W.findings.map((f) => f.requirement))].sort((a, b) => a.localeCompare(b, 'ru', { numeric: true }));
+  const req = $('f-req');
+  req.textContent = '';
+  for (const [value, text] of [['', 'все требования'], ...reqs.map((r) => [r, `требование ${r} (${W.findings.filter((f) => f.requirement === r).length})`])]) { const o = el('option', '', text); o.value = value; req.append(o); }
+  req.hidden = reqs.length < 2;
+  player.mark();
   refButton.hidden = !W.reference;
   if (!W.reference) refBox.hidden = true;
   curShot = -1; curWord = -2;
@@ -328,6 +379,7 @@ $('watch-to-videos').onclick = () => go('videos');
 $('watch-to-build').onclick = () => go('build', W ? { id: W.id } : {});
 $('f-shot').onchange = renderFindings;
 $('f-errors').onchange = renderFindings;
+$('f-req').onchange = renderFindings;
 
 let noteSaving = false;
 $('note-form').onsubmit = async (ev) => {
@@ -341,8 +393,8 @@ $('note-form').onsubmit = async (ev) => {
   try {
     const t = player.time();
     const s = W.shots[curShot];
-    W.notes = (await studio('notes', { method: 'POST', body: { id: W.id, text, version: W.current, t: Math.round((t + W.offset) * 1000) / 1000, frame: player.frame() + (W.range ? W.range.from : 0), shot: s ? s.n : null } })).notes;
-    $('note-text').value = '';
+    W.notes = (await studio('notes', { method: 'POST', body: { id: W.id, text, todo: $('note-todo').value.trim(), version: W.current, t: Math.round((t + W.offset) * 1000) / 1000, frame: player.frame() + (W.range ? W.range.from : 0), shot: s ? s.n : null } })).notes;
+    $('note-text').value = ''; $('note-todo').value = '';
     afterNotes();
   } catch (e) { showError('note-err', e); }
   finally { noteSaving = false; $('note-add').disabled = false; }

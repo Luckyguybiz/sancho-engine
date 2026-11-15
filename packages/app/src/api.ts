@@ -11,7 +11,7 @@ import { buildPublishPlan, markPlanPosted, publishState, saveTexts, textProblems
 import { loadRules } from '@sancho/publish';
 import { buildDirOf, lastBuild, listVideos } from './videos.ts';
 import { decide, decisionOf, decisions, type Decision } from './review.ts';
-import { addNote, setNoteStatus, watchState, type ShotsLoader } from './watch.ts';
+import { addNote, framePlaces, setNoteStatus, watchState, type ShotsLoader } from './watch.ts';
 
 export interface StudioContext {
   /** the working folder, or null before it is chosen */
@@ -106,6 +106,14 @@ export async function studioApi(req: Request, route: string, ctx: StudioContext)
       return json(200, { ...w, decision: w.sha256 ? decisionOf(ws, id, w.sha256) : null, versions: w.versions.map((v) => ({ ...v, decision: v.key === w.current ? (w.sha256 ? decisionOf(ws, id, w.sha256)?.decision ?? null : null) : last(v.key) })) });
     } catch (e) { return fail(404, (e as Error).message); }
   }
+  if (route === 'watch/frame' && m === 'GET') {
+    // where the actors are in the frame at a moment of the episode: what a finding is about, drawn over the picture
+    // no time is not the time zero: Number(null) is 0
+    const id = q.get('id'), t = q.get('t') ? Number(q.get('t')) : NaN;
+    if (!id || !buildDirOf(ws, id) || !Number.isFinite(t) || t < 0) return fail(400, 'какой кадр: нужны id и время эпизода');
+    try { return json(200, await framePlaces(ws, id, t)); }
+    catch (e) { return fail(409, `места героев в кадре не посчитать: ${(e as Error).message}`); }
+  }
   if (route === 'review' && m === 'POST') {
     const b = await body<{ id?: string; version?: string; decision?: Decision['decision'] }>(req);
     if (!b.id || !buildDirOf(ws, b.id)) return fail(404, `нет такого ролика в рабочей папке: ${b.id ?? ''}`);
@@ -120,9 +128,9 @@ export async function studioApi(req: Request, route: string, ctx: StudioContext)
     return f ? fileResponse(req, f) : fail(404, 'нет такого файла в рабочей папке');
   }
   if (route === 'notes' && m === 'POST') {
-    const b = await body<{ id?: string; text?: string; version?: string | null; t?: number | null; frame?: number | null; shot?: number | null }>(req);
+    const b = await body<{ id?: string; text?: string; todo?: string; version?: string | null; t?: number | null; frame?: number | null; shot?: number | null }>(req);
     if (!b.id || !buildDirOf(ws, b.id)) return fail(404, `нет такого ролика в рабочей папке: ${b.id ?? ''}`);
-    try { return json(200, { notes: addNote(ws, b.id, { text: b.text ?? '', version: b.version ?? null, t: b.t ?? null, frame: b.frame ?? null, shot: b.shot ?? null, now: new Date(ctx.now()).toISOString() }) }); }
+    try { return json(200, { notes: addNote(ws, b.id, { text: b.text ?? '', todo: b.todo, version: b.version ?? null, t: b.t ?? null, frame: b.frame ?? null, shot: b.shot ?? null, now: new Date(ctx.now()).toISOString() }) }); }
     catch (e) { return fail(400, (e as Error).message); }
   }
   if (route === 'notes/status' && m === 'POST') {

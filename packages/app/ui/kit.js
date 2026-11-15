@@ -254,7 +254,9 @@ const Kit = {
 
   /**
    * The player: a video (9:16) or a sound with stepping by frame and by stretch, the time, the speed. Keys while the
-   * screen is open: space, the arrows, Shift and an arrow for a stretch.
+   * screen is open: space, the arrows by frame, comma and period by stretch (Shift and an arrow too). The picture
+   * (stage) and the buttons (transport) are two elements: a screen may put them in different places.
+   *   mark([{ x0, y0, x1, y1, label, kind }])  frames over the picture in shares of the frame; mark() clears them
    *   set({ src, fps, frames, duration, marks: [t0 of each stretch], tag })   what plays; marks are for the «план» steps
    *   seek(t)  pause and go to the frame of t;  time()  seconds now;  frame()  the frame now
    *   o.onTime(t, force)  on every frame while it plays and after every seek
@@ -270,8 +272,23 @@ const Kit = {
     const stage = el('div', audio ? 'players sound' : 'players');
     const box = el('div', 'player');
     const tag = el('span', 'tag');
-    box.append(media, tag);
+    // the picture with a layer over it for marks (the hero or the zone a finding is about)
+    const frame = el('span', 'frame');
+    const over = el('span', 'over');
+    frame.append(media, over);
+    box.append(frame, tag);
     stage.append(box);
+    /** frames over the picture, in shares of the frame: [{ x0, y0, x1, y1, label, kind: '' | 'zone' }]; none clears them */
+    function mark(list = []) {
+      over.textContent = '';
+      for (const m of list) {
+        const r = el('i', `spot ${m.kind || ''}`.trim());
+        const c = (v) => `${Math.min(100, Math.max(0, v * 100))}%`;
+        r.style.left = c(m.x0); r.style.top = c(m.y0); r.style.width = `${Math.max(0, Math.min(1, m.x1) - Math.max(0, m.x0)) * 100}%`; r.style.height = `${Math.max(0, Math.min(1, m.y1) - Math.max(0, m.y0)) * 100}%`;
+        if (m.label) r.append(el('b', '', m.label));
+        over.append(r);
+      }
+    }
     const S = { fps: 0, frames: 0, duration: 0, marks: [] };
     const dur = () => S.duration || media.duration || 0;
     const frameOf = (t) => (S.fps ? Math.min(Math.max(0, (S.frames || Math.round(dur() * S.fps)) - 1), Math.floor(t * S.fps + 1e-4)) : 0);
@@ -281,11 +298,11 @@ const Kit = {
     const speed = Kit.select([{ value: '0.25', text: '0,25×' }, { value: '0.5', text: '0,5×' }, { value: '1', text: '1×' }], { label: 'Скорость', onChange: (v) => { media.playbackRate = Number(v); if (o.onRate) o.onRate(Number(v)); } });
     speed.value = '1';
     const b = {
-      prevMark: Kit.button(`‹‹ ${word}`, { title: `К началу: ${word} (Shift и стрелка влево)`, onClick: () => { const i = at(media.currentTime); if (i < 0) return seek(0); seek(media.currentTime - S.marks[i] > 0.3 || i === 0 ? S.marks[i] : S.marks[i - 1]); } }),
+      prevMark: Kit.button(`‹‹ ${word}`, { title: `К началу: ${word} (запятая)`, onClick: () => { const i = at(media.currentTime); if (i < 0) return seek(0); seek(media.currentTime - S.marks[i] > 0.3 || i === 0 ? S.marks[i] : S.marks[i - 1]); } }),
       prev: Kit.button('‹ кадр', { title: 'Кадр назад (стрелка влево)', onClick: () => seek((frameOf(media.currentTime) - 1 + 0.5) / S.fps) }),
       play: Kit.button('Пуск', { kind: 'primary', title: 'Пробел', onClick: () => { if (media.paused) return media.play(); media.pause(); } }),
       next: Kit.button('кадр ›', { title: 'Кадр вперёд (стрелка вправо)', onClick: () => seek((frameOf(media.currentTime) + 1 + 0.5) / S.fps) }),
-      nextMark: Kit.button(`${word} ››`, { title: `Дальше: ${word} (Shift и стрелка вправо)`, onClick: () => { const i = at(media.currentTime); if (i + 1 < S.marks.length) seek(S.marks[i + 1]); } }),
+      nextMark: Kit.button(`${word} ››`, { title: `Дальше: ${word} (точка)`, onClick: () => { const i = at(media.currentTime); if (i + 1 < S.marks.length) seek(S.marks[i + 1]); } }),
     };
     const extra = el('span', 'extra');
     const transport = el('div', 'transport mt10');
@@ -322,19 +339,21 @@ const Kit = {
       paint(true);
     }
     media.addEventListener('loadedmetadata', () => { if (o.onReady) o.onReady(); paint(true); });
-    media.addEventListener('play', () => { if (o.onPlay) o.onPlay(); if (!raf) raf = requestAnimationFrame(loop); });
+    media.addEventListener('play', () => { mark(); if (o.onPlay) o.onPlay(); if (!raf) raf = requestAnimationFrame(loop); });
     media.addEventListener('pause', () => { if (o.onPause) o.onPause(); paint(false); });
     media.addEventListener('seeked', () => paint(false));
     media.addEventListener('ended', () => paint(false));
     media.addEventListener('error', () => { if (media.getAttribute('src') && o.onError) o.onError(); });
     document.addEventListener('keydown', (ev) => {
-      if (!root.offsetParent || !media.getAttribute('src') || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+      if (!transport.offsetParent || !media.getAttribute('src') || ev.metaKey || ev.ctrlKey || ev.altKey) return;
       const k = ev.target.tagName;
       if (k === 'INPUT' || k === 'TEXTAREA' || k === 'SELECT') return;
       if (ev.key === ' ' && k !== 'BUTTON') { ev.preventDefault(); b.play.click(); }
       else if (ev.key === 'ArrowLeft') { ev.preventDefault(); (ev.shiftKey ? b.prevMark : b.prev).click(); }
       else if (ev.key === 'ArrowRight') { ev.preventDefault(); (ev.shiftKey ? b.nextMark : b.next).click(); }
+      else if (ev.key === ',' || ev.key === 'б') { ev.preventDefault(); b.prevMark.click(); }
+      else if (ev.key === '.' || ev.key === 'ю') { ev.preventDefault(); b.nextMark.click(); }
     });
-    return Object.assign(root, { media, stage, extra, set, seek, paint, time: () => media.currentTime || 0, frame: () => frameOf(media.currentTime || 0), frameOf, duration: dur, rate: () => Number(speed.value), stop: () => media.pause() });
+    return Object.assign(root, { media, stage, transport, extra, mark, set, seek, paint, time: () => media.currentTime || 0, frame: () => frameOf(media.currentTime || 0), frameOf, duration: dur, rate: () => Number(speed.value), stop: () => media.pause() });
   },
 };

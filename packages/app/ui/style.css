@@ -7,7 +7,7 @@
   --paper: #ffffff; --wash: #f4f5f7; --line: #e3e5e9; --line-strong: #c9ced6;
   --ink: #15171c; --muted: #5a616d; --dim: #8a909b;
   --signal: #ffc400; --signal-soft: #fff3c4;
-  --ok: #17794a; --bad: #c2362c; --warn: #8f5b00;
+  --ok: #17794a; --bad: #c2362c; --warn: #8f5b00; --note: #2456c8;
   --radius: 8px;
   --ui: -apple-system, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --title: "Sancho Caption", var(--ui);
@@ -33,7 +33,7 @@ button.quiet:hover { color: var(--ink); border-color: transparent; background: v
 select, input.num, input[type="text"], input[type="password"], textarea { background: var(--paper); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 7px 10px; }
 select { max-width: 100%; }
 input.num { width: 84px; }
-textarea { width: 100%; min-height: 64px; resize: vertical; display: block; }
+textarea { width: 100%; min-height: 56px; resize: vertical; display: block; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
 /* frame: a top bar on a narrow window, a side rail on a wide one */
@@ -202,10 +202,19 @@ input.search { background: var(--paper); border: 1px solid var(--line-strong); b
 .review .err { flex: 0 0 100%; margin: 0; }
 .stage { display: grid; gap: 18px; }
 .stage .main { min-width: 0; }
-.players { display: flex; gap: 12px; justify-content: center; background: var(--ink); border-radius: var(--radius); padding: 10px; }
-.player { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; }
-/* the video takes what the window leaves after the title, the strip, the transport and the words of the shot */
-.player video { display: block; height: clamp(260px, calc(100vh - 572px), 760px); max-width: 100%; aspect-ratio: 9 / 16; background: #000; border-radius: 4px; }
+.players { display: flex; gap: 10px; justify-content: center; background: var(--ink); border-radius: var(--radius); padding: 10px; width: fit-content; max-width: 100%; margin: 0 auto; }
+/* as wide as its picture: a long name of the version wraps under it */
+.player { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; width: min-content; }
+/* the picture stands as tall as the window lets it: the title above, the strip of shots below; the dark box is only
+   as wide as the pictures in it (ours, and the reference beside it at the same height) */
+.player video { display: block; height: clamp(300px, calc(100vh - 424px), 920px); max-width: 100%; aspect-ratio: 9 / 16; background: #000; border-radius: 4px; }
+.player .frame { position: relative; display: block; line-height: 0; }
+.player .over { position: absolute; inset: 0; pointer-events: none; overflow: hidden; border-radius: 4px; }
+/* what a finding is about: a frame around the hero, the zone its head must keep to, the band of the captions */
+.player .spot { position: absolute; border: 2px solid var(--signal); border-radius: 3px; box-shadow: 0 0 0 1px rgba(21, 23, 28, .7), inset 0 0 0 1px rgba(21, 23, 28, .7); }
+.player .spot b { position: absolute; left: -2px; bottom: 100%; font: 600 11px/1.6 var(--ui); background: var(--signal); color: var(--ink); padding: 0 5px; border-radius: 3px 3px 3px 0; white-space: nowrap; }
+.player .spot.zone { border: 1px dashed rgba(255, 255, 255, .8); box-shadow: none; border-radius: 0; }
+.player .spot.band { border: 0; border-radius: 0; box-shadow: none; background: rgba(255, 196, 0, .16); border-top: 1px dashed rgba(255, 255, 255, .8); border-bottom: 1px dashed rgba(255, 255, 255, .8); }
 .player .tag { color: #c9ced6; font-size: 12.5px; overflow-wrap: anywhere; text-align: center; }
 .transport { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
 .transport .break { flex: 0 0 100%; height: 0; }
@@ -235,9 +244,9 @@ input.search { background: var(--paper); border: 1px solid var(--line-strong); b
 .strip .cell .t { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
 .strip .cell .marks { position: absolute; left: 6px; bottom: 6px; display: flex; gap: 6px; font-size: 11.5px; font-variant-numeric: tabular-nums; line-height: 1; }
 .strip .cell .marks .e { color: var(--bad); font-weight: 650; }
-.strip .cell .marks .m { color: var(--ink); }
 .strip .tick { position: absolute; bottom: 0; width: 2px; height: 5px; background: var(--bad); pointer-events: none; }
-.strip .tick.note { background: var(--ink); height: 9px; }
+.strip .tick.note { background: var(--note); height: 10px; width: 3px; }
+.strip .cell .marks .m { color: var(--note); font-weight: 650; }
 .strip .head-line { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--signal); box-shadow: 0 0 0 1px rgba(21, 23, 28, .6); pointer-events: none; }
 
 .list { list-style: none; margin: 0; padding: 0; }
@@ -245,6 +254,13 @@ input.search { background: var(--paper); border: 1px solid var(--line-strong); b
 .list li.go { cursor: pointer; }
 .list li.go:hover { background: var(--wash); }
 .list li.here { box-shadow: inset 2px 0 0 var(--signal); }
+.list li.group { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 0 5px 8px; font-weight: 650; cursor: pointer; }
+.list li.group .n { color: var(--bad); font-weight: 650; font-variant-numeric: tabular-nums; }
+.list li.group .n.calm { color: var(--dim); font-weight: 400; }
+.list li.picked { background: var(--signal-soft); }
+.list .rq.note { color: var(--note); }
+.list .tx .todo { display: block; color: var(--ink); margin-top: 2px; }
+.list .tx .todo::before { content: "Сделать: "; color: var(--muted); }
 .list .tc { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12.5px; }
 .list .rq { font-variant-numeric: tabular-nums; font-weight: 650; font-size: 12.5px; }
 .list .rq.error { color: var(--bad); }
@@ -254,6 +270,7 @@ input.search { background: var(--paper); border: 1px solid var(--line-strong); b
 .list .ctl select { padding: 3px 6px; font-size: 12.5px; }
 .filter { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; color: var(--muted); font-size: 13px; padding: 8px 0; }
 .filter label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.filter select { padding: 3px 8px; font-size: 13px; }
 .note-form { display: grid; gap: 8px; padding: 10px 0 14px; border-bottom: 1px solid var(--line); }
 .table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .table th { text-align: left; font-weight: 400; color: var(--muted); padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line); }
@@ -261,8 +278,8 @@ input.search { background: var(--paper); border: 1px solid var(--line-strong); b
 .table td.no { color: var(--bad); font-weight: 650; }
 .table td.yes { color: var(--ok); }
 @media (min-width: 1100px) {
-  .stage { grid-template-columns: minmax(0, 1.2fr) minmax(330px, 1fr); align-items: start; }
-  .stage .side { max-height: calc(100vh - 212px); overflow: auto; padding-right: 4px; }
+  .stage { grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 22px; }
+  .stage .side { max-height: calc(clamp(300px, calc(100vh - 424px), 920px) + 52px); overflow: auto; padding-right: 4px; }
 }
 
 /* «Выкладка»: a video with its texts; what the rules say stands under the field it is about */

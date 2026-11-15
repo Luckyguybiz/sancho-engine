@@ -161,8 +161,8 @@ test('notes keep the episode\'s clock: made on a draft of some shots, they stand
     const version = 'draft/granny-loud-director-shots-13-27-v2.mp4';
     assert.equal((await post(ctx, 'notes', { id, text: '   ', version, t: 20, frame: 1200, shot: 14 })).status, 400);
     assert.equal((await post(ctx, 'notes', { id: 'no/such', text: 'x' })).status, 404);
-    const r = await (await post(ctx, 'notes', { id, text: 'мальчик закрыт скамейкой', version, t: 20.0, frame: 1200, shot: 14 })).json() as { notes: { id: string; status: string; t: number; created_at: string }[] };
-    assert.deepEqual(r.notes.map((n) => [n.id, n.status, n.t, n.created_at]), [['n1', 'open', 20, '2026-11-15T12:00:00.000Z']]);
+    const r = await (await post(ctx, 'notes', { id, text: 'мальчик закрыт скамейкой', todo: 'сдвинуть камеру левее', version, t: 20.0, frame: 1200, shot: 14 })).json() as { notes: { id: string; status: string; t: number; created_at: string; todo?: string }[] };
+    assert.deepEqual(r.notes.map((n) => [n.id, n.status, n.t, n.created_at, n.todo]), [['n1', 'open', 20, '2026-11-15T12:00:00.000Z', 'сдвинуть камеру левее']]);
     await post(ctx, 'notes', { id, text: 'второе', version, t: 19, frame: 1140, shot: 13 });
     // the note of 20.0 s of the episode falls in shot 14 of this file (1.02..2.56 s of the file)
     const w = await (await call(ctx, `watch?id=${encodeURIComponent(id)}`)).json() as { shots: { label: string; notes: number }[]; notes: unknown[] };
@@ -240,6 +240,10 @@ test('a video goes to the page by byte ranges; nothing but the videos of the epi
     const ref = put(path.join(ws, 'library', 'refs', 'reference.mp4'), 'reference');
     assert.equal(await (await call(context(ws, { reference: () => ref }), 'media?ref=1')).text(), 'reference');
     assert.equal(fileResponse(new Request('sancho://app/x', { headers: { range: 'lines=1-2' } }), ref).status, 416);
+    // the places of the heroes in a frame need a video and a moment
+    assert.equal((await call(ctx, 'watch/frame?id=no/such&t=1')).status, 400);
+    assert.equal((await call(ctx, `watch/frame?id=${encodeURIComponent(EP)}&t=-1`)).status, 400);
+    assert.equal((await call(ctx, `watch/frame?id=${encodeURIComponent(EP)}`)).status, 400);
     // before a working folder is chosen nothing is served
     assert.equal((await call(context(null), 'videos')).status, 409);
     assert.equal((await call(ctx, 'nothing')).status, 404);
