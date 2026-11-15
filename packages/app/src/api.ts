@@ -4,6 +4,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Note } from '@sancho/schema';
 import { fileResponse, insideFile } from './files.ts';
 import { buildPublishPlan, publishState } from './publish-view.ts';
@@ -25,9 +26,28 @@ export interface StudioContext {
   shots?: ShotsLoader;
 }
 
-const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
-const fail = (status: number, message: string) => json(status, { error: message });
-async function body<T>(req: Request): Promise<T> { const t = await req.text(); return (t ? JSON.parse(t) : {}) as T; }
+/** the answers of a screen's requests: json(200, value), fail(409, 'что не так по-русски'), body<T>(req) */
+export const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+export const fail = (status: number, message: string) => json(status, { error: message });
+export async function body<T>(req: Request): Promise<T> { const t = await req.text(); return (t ? JSON.parse(t) : {}) as T; }
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+/** the screens other owners added: ui/screens/<step>.js (the page) and src/screens/<step>.ts (its requests) */
+export const SCREEN_STEPS = ['script', 'voice', 'plan', 'warehouse', 'samples'] as const;
+export function screenScripts(): string[] {
+  const dir = path.join(HERE, '..', 'ui', 'screens');
+  return fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => (SCREEN_STEPS as readonly string[]).includes(n.replace(/\.js$/, '')) && n.endsWith('.js')).sort() : [];
+}
+type ScreenHandle = (req: Request, route: string, ctx: StudioContext) => Promise<Response>;
+const handlers = new Map<string, ScreenHandle | null>();
+async function screenHandle(step: string): Promise<ScreenHandle | null> {
+  if (!(SCREEN_STEPS as readonly string[]).includes(step)) return null;
+  if (!handlers.has(step)) {
+    const file = path.join(HERE, 'screens', `${step}.ts`);
+    handlers.set(step, fs.existsSync(file) ? ((await import(pathToFileURL(file).href)) as { handle?: ScreenHandle }).handle ?? null : null);
+  }
+  return handlers.get(step) ?? null;
+}
 
 /** route is the path after /api/app/ */
 export async function studioApi(req: Request, route: string, ctx: StudioContext): Promise<Response> {
@@ -35,6 +55,12 @@ export async function studioApi(req: Request, route: string, ctx: StudioContext)
   const q = new URL(req.url).searchParams;
   const ws = ctx.workspace();
   const pubDir = () => ctx.publishingDir() ?? (ws ? path.join(ws, 'publishing') : null);
+
+  if (route === 'screens' && m === 'GET') return json(200, { scripts: screenScripts() });
+  // a screen of another owner: /api/app/<step>/<its route> goes to src/screens/<step>.ts
+  const [step, ...rest] = route.split('/');
+  const screen = await screenHandle(step);
+  if (screen) return screen(req, rest.join('/'), ctx);
 
   if (route === 'publish' && m === 'GET') return json(200, publishState(pubDir(), ctx.now()));
   if (route === 'publish/folder' && m === 'POST') {

@@ -13,7 +13,7 @@ const scripts = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) 
 const ids = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
 
 test('every id the scripts use is in the page, each id once, every script of the page exists', () => {
-  assert.deepEqual(scripts, ['app.js', 'studio.js', 'publish.js', 'start.js']);
+  assert.deepEqual(scripts, ['kit.js', 'frame.js', 'app.js', 'studio.js', 'publish.js', 'start.js']);
   const all = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(all.filter((x, i) => all.indexOf(x) !== i), [], 'an id twice');
   const missing: string[] = [];
@@ -27,14 +27,37 @@ test('every id the scripts use is in the page, each id once, every script of the
   assert.deepEqual(missing, []);
 });
 
-test('every section of the menu is a view of the page, and every view can be reached', () => {
+const frame = fs.readFileSync(path.join(UI, 'frame.js'), 'utf8');
+const STEPS = [...frame.slice(frame.indexOf('const STEPS'), frame.indexOf('];', frame.indexOf('const STEPS'))).matchAll(/id: '([a-z]+)'/g)].map((m) => m[1]);
+const SYSTEM = [...frame.slice(frame.indexOf('const SYSTEM')).split('\n')[0].matchAll(/'([a-z]+)'/g)].map((m) => m[1]);
+
+test('the menu is the ten steps of docs/APP.md in order; every screen the scripts open or load is a step', () => {
+  assert.deepEqual(STEPS, ['videos', 'script', 'voice', 'plan', 'build', 'watch', 'publish', 'warehouse', 'samples', 'system']);
   const views = new Set([...html.matchAll(/<section id="([^"]+)" class="view/g)].map((m) => m[1]));
-  const menu = [...html.matchAll(/<button data-view="([^"]+)"/g)].map((m) => m[1]);
-  for (const v of menu) assert.ok(v === 'system' || views.has(v), `в меню есть ${v}, а экрана нет`);
-  const app = fs.readFileSync(path.join(UI, 'app.js'), 'utf8') + fs.readFileSync(path.join(UI, 'studio.js'), 'utf8') + fs.readFileSync(path.join(UI, 'publish.js'), 'utf8');
-  for (const v of views) assert.ok(v === 'first' || menu.includes(v), `экран ${v} не открыть из меню`);
-  for (const m of app.matchAll(/\bgo\('([a-z]+)'/g)) assert.ok(views.has(m[1]) || m[1] === 'system', `переход на экран ${m[1]}, которого нет`);
-  for (const m of app.matchAll(/loaders\.([a-z]+) =/g)) assert.ok(views.has(m[1]), `загрузчик экрана ${m[1]}, которого нет`);
+  const known = new Set([...STEPS, ...SYSTEM]);
+  for (const v of views) assert.ok(v === 'first' || known.has(v), `экран ${v} не открыть из меню`);
+  for (const v of SYSTEM) assert.ok(views.has(v), `в «Системе» есть ${v}, а экрана нет`);
+  const own = ['app.js', 'studio.js', 'publish.js'].map((f) => fs.readFileSync(path.join(UI, f), 'utf8')).join('\n');
+  for (const m of own.matchAll(/\bgo\('([a-z]+)'/g)) assert.ok(known.has(m[1]), `переход на экран ${m[1]}, которого нет`);
+  for (const m of own.matchAll(/loaders\.([a-z]+) =/g)) assert.ok(views.has(m[1]), `загрузчик экрана ${m[1]}, у которого нет разметки`);
+});
+
+test('a screen of another owner is a step of the list: ui/screens/<step>.js that joins by Sancho.screen with that id', () => {
+  const steps = new Set(['script', 'voice', 'plan', 'warehouse', 'samples']);
+  const dir = path.join(UI, 'screens');
+  for (const f of fs.readdirSync(dir)) {
+    if (f.startsWith('.')) continue;
+    const id = f.replace(/\.js$/, '');
+    assert.ok(f.endsWith('.js') && steps.has(id), `${f}: экран называется шагом из списка (script, voice, plan, warehouse, samples)`);
+    const src = fs.readFileSync(path.join(dir, f), 'utf8');
+    assert.match(src, new RegExp(`Sancho\\.screen\\(\\{\\s*id: '${id}'`), `${f} подключается как Sancho.screen({ id: '${id}', … })`);
+    assert.doesNotMatch(src, /\.innerHTML\b|\.style\.cssText|document\.write/, `${f}: данные только через textContent, стили только из деталей`);
+  }
+  for (const f of fs.readdirSync(path.join(APP, 'src', 'screens'))) {
+    if (f.startsWith('.')) continue;
+    assert.ok(steps.has(f.replace(/\.ts$/, '')), `${f}: запросы экрана лежат под именем шага`);
+    assert.match(fs.readFileSync(path.join(APP, 'src', 'screens', f), 'utf8'), /export async function handle\(/, `${f} отдаёт handle(req, route, ctx)`);
+  }
 });
 
 test('the page works under the shell\'s content policy: no inline styles, scripts or handlers, no outside addresses', () => {
@@ -42,6 +65,7 @@ test('the page works under the shell\'s content policy: no inline styles, script
   assert.doesNotMatch(html, /<script(?![^>]*\ssrc=)[^>]*>/, 'inline script');
   assert.doesNotMatch(html, /\son[a-z]+="/, 'inline handler');
   for (const f of fs.readdirSync(UI)) {
+    if (!/\.(js|css|html)$/.test(f)) continue;
     const s = fs.readFileSync(path.join(UI, f), 'utf8');
     assert.doesNotMatch(s, /https?:\/\//, `${f}: an address outside the program`);
     assert.doesNotMatch(s, /\binnerHTML\b(?! *:)(?!.*everything is built)/, `${f}: innerHTML`);

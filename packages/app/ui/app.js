@@ -1,72 +1,15 @@
-// The window of Sancho Engine: the frame (sections, addresses after #), the build screen and the system section
-// (self-test, machine, working folder, keys). The studio screens are in studio.js and publish.js. The page talks only
-// to its own program over sancho://app (no port): /api/desktop/* is the shell, /api/app/* the studio. No data goes into
-// innerHTML: everything is built with textContent.
+// The screens of the shell itself: the first start, the build of a video, and the «Система» step (self-test, machine,
+// working folder, keys). The parts are in kit.js, the frame in frame.js, the studio screens in studio.js and
+// publish.js. The page talks only to its own program over sancho://app (no port).
 'use strict';
 
-const $ = (id) => document.getElementById(id);
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-const num = (x, d = 1) => (x === null || x === undefined ? '?' : Number(x).toFixed(d).replace('.', ','));
-const plural = (n, one, few, many) => { const a = Math.abs(n) % 100, b = a % 10; return `${n} ${a > 10 && a < 20 ? many : b === 1 ? one : b >= 2 && b <= 4 ? few : many}`; };
-const remember = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { /* no storage: nothing is remembered */ } return null; };
-
-async function request(base, path, opts = {}) {
-  const res = await fetch(base + path, { method: opts.method ?? 'GET', headers: opts.body ? { 'content-type': 'application/json' } : undefined, body: opts.body ? JSON.stringify(opts.body) : undefined });
-  const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error((data && data.error) || `ошибка ${res.status}`);
-  return data;
-}
-/** the shell: self-test, machine, working folder, keys, the build job */
-const api = (path, opts) => request('/api/desktop/', path, opts);
-/** the studio: videos, the viewer, notes, the publish schedule */
-const studio = (path, opts) => request('/api/app/', path, opts);
-
-function showError(id, e) { const p = $(id); p.textContent = e ? String(e.message || e) : ''; p.hidden = !e; }
-
-// ------------------------------------------------------------------------------------------------ sections and addresses
-
-const SYSTEM = ['selftest', 'resources', 'workspace', 'keys'];
-const loaders = {}; // section -> what to do when it opens (given the address's parameters)
-const leavers = {}; // section -> what to stop when it closes
-let current = null;
-
-function go(id, arg) {
-  const qs = arg && Object.keys(arg).length ? '?' + new URLSearchParams(arg).toString() : '';
-  if (location.hash === `#${id}${qs}`) route(); else location.hash = `#${id}${qs}`;
-}
-
-function show(id, arg) {
-  if (current && current !== id && leavers[current]) leavers[current]();
-  current = id;
-  for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== id;
-  const sys = SYSTEM.includes(id);
-  $('system-tabs').hidden = !sys;
-  if (sys) remember('system.tab', id);
-  for (const b of document.querySelectorAll('.nav nav button')) b.classList.toggle('on', b.dataset.view === (sys ? 'system' : id));
-  for (const b of $('system-tabs').children) b.classList.toggle('on', b.dataset.view === id);
-  if (loaders[id]) Promise.resolve(loaders[id](arg || {})).catch((e) => console.error(e));
-}
-
-function route() {
-  if (!status || !status.workspace) return;
-  const [name, qs] = location.hash.slice(1).split('?');
-  let id = name === 'system' ? remember('system.tab') || 'selftest' : name;
-  if (!id || id === 'first' || !document.getElementById(id) || !document.getElementById(id).classList.contains('view')) id = 'videos';
-  show(id, Object.fromEntries(new URLSearchParams(qs || '')));
-}
-
-window.addEventListener('hashchange', route);
-for (const b of document.querySelectorAll('.nav nav button, #system-tabs button')) b.onclick = () => go(b.dataset.view);
-
 // ------------------------------------------------------------------------------------------------------- first start
-
-let status = null;
 
 async function loadStatus() {
   status = await api('status');
   $('suggested').textContent = status.suggested;
   const first = !status.workspace;
-  document.querySelector('.nav nav').style.visibility = first ? 'hidden' : 'visible';
+  $('steps').style.visibility = first ? 'hidden' : 'visible';
   if (first) { for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== 'first'; $('system-tabs').hidden = true; }
   return status;
 }
@@ -233,6 +176,7 @@ function renderJob(job) {
     v.className = 'verdict ' + (g && !g.pass ? 'bad' : 'ok');
     v.textContent = `Сборка ${job.plan}${part} готова${g ? ` · ворота ${g.pass ? 'пройдены' : 'не пройдены'}` : ''} · ${job.result.release ? 'выпуск' : 'черновик'}`;
     $('build-watch').onclick = () => go('watch', { id: job.plan });
+    Sancho.setVideo(job.plan);
   }
   // the last event of each stage
   const last = new Map();
@@ -249,7 +193,7 @@ function renderJob(job) {
 }
 
 async function loadBuild(arg) {
-  if (arg && arg.plan) buildWanted = arg.plan;
+  if (arg && arg.id) buildWanted = arg.id;
   const b = await api('build');
   $('build-support').textContent = b.support.ok ? 'Свой рендер в скрытых окнах программы, комплектные ffmpeg и распознавание речи.' : b.support.why.charAt(0).toUpperCase() + b.support.why.slice(1);
   const sel = $('build-plan');

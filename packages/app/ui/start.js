@@ -6,6 +6,7 @@
 (async () => {
   const s = await loadStatus();
   if (!s.workspace) return;
+  await loadScreens();
   route();
   let last = await api('selftest');
   for (let i = 0; !last && i < 120; i++) {

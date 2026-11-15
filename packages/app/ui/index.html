@@ -10,14 +10,8 @@
 <div class="shell">
   <aside class="nav">
     <div class="brand"><span class="mark" aria-hidden="true"></span><span>Sancho Engine</span></div>
-    <nav aria-label="Разделы">
-      <button data-view="videos">Ролики</button>
-      <button data-view="build">Сборка</button>
-      <button data-view="watch">Просмотр</button>
-      <button data-view="publish">Выкладка</button>
-      <span class="gap" aria-hidden="true"></span>
-      <button data-view="system">Система</button>
-    </nav>
+    <div class="rail-video" id="rail-video" hidden></div>
+    <nav id="steps" aria-label="Шаги ролика"></nav>
     <div class="ver" id="ver"></div>
   </aside>
 
@@ -83,31 +77,13 @@
         <div class="verdict" id="watch-verdict"></div>
         <div class="stage">
           <div class="main">
-            <div class="players">
-              <div class="player"><video id="v-ours" playsinline preload="auto"></video><span class="tag" id="v-ours-tag"></span></div>
-              <div class="player" id="ref-box" hidden><video id="v-ref" playsinline preload="metadata" muted></video><span class="tag">образец · без звука</span></div>
-            </div>
-            <div class="strip-wrap mt10"><div class="strip" id="strip"></div></div>
-            <div class="transport mt10">
-              <button id="t-prev-shot" title="К началу плана (Shift и стрелка влево)">‹‹ план</button>
-              <button id="t-prev" title="Кадр назад (стрелка влево)">‹ кадр</button>
-              <button class="primary" id="t-play" title="Пробел">Пуск</button>
-              <button id="t-next" title="Кадр вперёд (стрелка вправо)">кадр ›</button>
-              <button id="t-next-shot" title="К следующему плану (Shift и стрелка вправо)">план ››</button>
-              <span class="time" id="t-time"></span>
-              <span class="spacer"></span>
-              <select id="t-speed" aria-label="Скорость"><option value="0.25">0,25×</option><option value="0.5">0,5×</option><option value="1" selected>1×</option></select>
-              <button id="t-ref" hidden>Образец рядом</button>
-            </div>
+            <div id="watch-player"></div>
+            <div id="watch-strip" class="mt10"></div>
             <div class="now mt10"><div class="who" id="now-who"></div><div class="line" id="now-line"></div></div>
             <p class="hint" id="strip-hint"></p>
           </div>
           <div class="side">
-            <div class="tabs">
-              <button data-tab="findings" class="on">Находки<span class="count" id="c-findings"></span></button>
-              <button data-tab="notes">Замечания<span class="count" id="c-notes"></span></button>
-              <button data-tab="accept">Против образца<span class="count" id="c-accept"></span></button>
-            </div>
+            <div id="watch-tabs"></div>
             <div id="tab-findings">
               <div class="filter"><label><input type="checkbox" id="f-shot"> только текущий план</label><label><input type="checkbox" id="f-errors" checked> только ошибки</label></div>
               <ul class="list" id="findings"></ul>
@@ -123,7 +99,7 @@
               <p class="empty" id="notes-empty" hidden>Замечаний к этому ролику пока нет. Останови на нужном кадре и запиши, что не так.</p>
             </div>
             <div id="tab-accept" hidden>
-              <table class="table" id="accept"><thead><tr><th>Мера</th><th>У нас</th><th>Образец</th><th>Правило</th></tr></thead><tbody></tbody></table>
+              <div id="accept-box"></div>
               <p class="empty" id="accept-empty" hidden></p>
               <p class="hint" id="accept-sound"></p>
             </div>
@@ -198,6 +174,8 @@
     </section>
   </main>
 </div>
+<script src="kit.js"></script>
+<script src="frame.js"></script>
 <script src="app.js"></script>
 <script src="studio.js"></script>
 <script src="publish.js"></script>
