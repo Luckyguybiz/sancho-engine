@@ -10,7 +10,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { studioApi, type StudioContext } from '../src/api.ts';
 import { fileResponse, insideFile } from '../src/files.ts';
-import { operationsFor, setPipeline } from '../src/ops.ts';
+import { setPipeline } from '../src/ops.ts';
 import { buildDirOf, listVideos } from '../src/videos.ts';
 import { watchState, type EpisodeShots } from '../src/watch.ts';
 
@@ -196,14 +196,17 @@ test('notes keep the episode\'s clock: made on a draft of some shots, they stand
     assert.equal((await post(ctx, 'notes', { id, text: '   ', version, t: 20, frame: 1200, shot: 14 })).status, 400);
     assert.equal((await post(ctx, 'notes', { id: 'no/such', text: 'x' })).status, 404);
     const r = await (await post(ctx, 'notes', { id, text: 'мальчик закрыт скамейкой', todo: 'сдвинуть камеру левее', version, t: 20.0, frame: 1200, shot: 14 })).json() as { notes: { id: string; status: string; t: number; created_at: string; todo?: string }[] };
-    assert.deepEqual(r.notes.map((n) => [n.id, n.status, n.t, n.created_at, n.todo]), [['n1', 'open', 20, '2026-11-15T12:00:00.000Z', 'сдвинуть камеру левее']]);
+    assert.deepEqual(r.notes.map((n) => [n.id, n.status, n.t, n.todo]), [['n1', 'open', 20, 'сдвинуть камеру левее']]);
+    assert.match(r.notes[0].created_at, /^\d{4}-\d\d-\d\dT/);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(ws, 'episodes', EP, 'engine', 'notes.json'), 'utf8')).map((n: { frame: number; shot: number; author: string; version: string }) => [n.frame, n.shot, n.author, n.version]), [[1200, 14, 'человек', version]], 'the operation review.note keeps the frame, the shot, who and on what version');
     await post(ctx, 'notes', { id, text: 'второе', version, t: 19, frame: 1140, shot: 13 });
     // the note of 20.0 s of the episode falls in shot 14 of this file (1.02..2.56 s of the file)
     const w = await (await call(ctx, `watch?id=${encodeURIComponent(id)}`)).json() as { shots: { label: string; notes: number }[]; notes: unknown[] };
     assert.deepEqual(w.shots.map((s) => [s.label, s.notes]), [['13', 1], ['14', 1], ['15', 0]]);
     // closed in a version: it stays in the list, no longer counted on the strip; the autoplan has its own notes
     const closed = await (await post(ctx, 'notes/status', { id, note: 'n1', status: 'closed', version })).json() as { notes: { id: string; status: string; closed_version: string | null }[] };
-    assert.deepEqual(closed.notes.map((n) => [n.id, n.status, n.closed_version]), [['n1', 'closed', version], ['n2', 'open', undefined]]);
+    // closed in the version of the newest build (none here: the build folder has no log)
+    assert.deepEqual(closed.notes.map((n) => [n.id, n.status, n.closed_version]), [['n1', 'closed', null], ['n2', 'open', undefined]]);
     assert.equal((await post(ctx, 'notes/status', { id, note: 'n9', status: 'closed' })).status, 400);
     assert.equal((await post(ctx, 'notes/status', { id, note: 'n2', status: 'done' })).status, 400);
     const again = await (await call(ctx, `watch?id=${encodeURIComponent(id)}`)).json() as { shots: { notes: number }[] };
@@ -232,7 +235,8 @@ test('the decision of the review belongs to the exact file: accepted or returned
     // the newest decision stands; the history stays in the file
     await post(ctx, 'review', { id, version, decision: 'accepted' });
     const after = await (await call(ctx, `watch?id=${encodeURIComponent(id)}`)).json() as W;
-    assert.deepEqual([after.decision?.decision, after.decision?.at], ['accepted', '2026-11-15T12:00:00.000Z']);
+    assert.equal(after.decision?.decision, 'accepted');
+    assert.match(after.decision?.at ?? '', /^\d{4}-\d\d-\d\dT/);
     // «Ролики» carries the word of the review: an accepted part asks for the whole clip next
     const row = listVideos(ws).find((r) => r.episode === EP)!.variants[0];
     assert.deepEqual([row.review, row.next], ['accepted', { action: 'build', text: 'Собрать весь ролик' }]);
@@ -246,9 +250,8 @@ test('the decision of the review belongs to the exact file: accepted or returned
   } finally { fs.rmSync(ws, { recursive: true, force: true }); }
 });
 
-test('a release is made on «Просмотр» by the product\'s operation: only an accepted whole clip with passed gates, only on the folder the operations act on', async () => {
+test('a release is made on «Просмотр» by the product\'s operation: only an accepted whole clip with passed gates; every write of the review is an operation on the working folder', async () => {
   const { ws } = workspace();
-  const calls: [string, unknown, string][] = [];
   try {
     const id = `${EP}:director`, ctx = context(ws);
     const b = buildDirOf(ws, id)!;
@@ -258,49 +261,40 @@ test('a release is made on «Просмотр» by the product\'s operation: onl
     put(path.join(b, `gates-${sha(whole).slice(0, 12)}.json`), { sha256: sha(whole), range: { from: 0, to: 7004, total: 7004, fps: 60, shots: null }, pass: true, counts: {}, findings: [] });
     put(path.join(b, 'build-log.json'), { at: '2026-11-15T03:00:00Z', range: { from: 0, to: 7004, total: 7004, fps: 60, shots: null }, release: null, draft: 'x', reason: 'ворота пройдены: ждёт решения приёмки', gates: `gates-${sha(whole).slice(0, 12)}.json`, log: [] });
     const version = 'draft/granny-loud-director-full-v1.mp4';
-    type W = { release: { can: boolean; why: string | null }; decision: { decision: string } | null };
-    const watch = async () => await (await call(ctx, `watch?id=${encodeURIComponent(id)}&v=${encodeURIComponent(version)}`)).json() as W;
-    // the real pipeline of a source tree works on its own project folder, never on this one: the window keeps its own record
-    assert.equal(await operationsFor(ws), false);
+    type W = { release: { can: boolean; why: string | null }; decision: { decision: string; by: string } | null; current: string };
+    const watch = async (v = version) => await (await call(ctx, `watch?id=${encodeURIComponent(id)}&v=${encodeURIComponent(v)}`)).json() as W;
     assert.deepEqual((await watch()).release, { can: false, why: 'ролик ещё не принят' });
     assert.equal(listVideos(ws).find((r) => r.episode === EP)!.variants[0].steps[4].detail, 'нет: ворота пройдены, ждёт приёмки');
-    await post(ctx, 'review', { id, version, decision: 'accepted' });
+    assert.deepEqual([(await post(ctx, 'release', { id, version })).status], [409]);
+    // accepted by the operation, as the person at the window
+    const ok = await (await post(ctx, 'review', { id, version, decision: 'accepted' })).json() as { decision: { decision: string; by: string; whole: boolean; gates_pass: boolean } };
+    assert.deepEqual([ok.decision.decision, ok.decision.by, ok.decision.whole, ok.decision.gates_pass], ['accepted', 'человек', true, true]);
     const row = listVideos(ws).find((r) => r.episode === EP)!.variants[0];
     assert.deepEqual([row.next, row.steps[4].detail], [{ action: 'watch', text: 'Сделать выпуск' }, 'нет: принят, осталось сделать выпуск']);
-    assert.match((await watch()).release.why ?? '', /установленная программа/);
-    assert.equal((await post(ctx, 'release', { id, version })).status, 409);
-    // a failed gate report says so before anything else, even when the clip is accepted
-    const fails = await post(ctx, 'release', { id, version: 'draft/granny-loud-director-shots-13-27-v2.mp4' });
-    assert.deepEqual([fails.status, ((await fails.json()) as { error: string }).error], [409, 'выпуска не будет: это отрезок: выпуск даёт только целый ролик']);
-    assert.equal((await post(ctx, 'release', { id, version: 'draft/none.mp4' })).status, 404);
-    // a pipeline whose operations act on this folder (the installed program): the window calls them by name
-    setPipeline({
-      loadConfig: () => ({ projectRoot: ws, productionDir: 'episodes' }),
-      runOperation: async (name, input, c) => {
-        calls.push([name, input, c.actor]);
-        if (name === 'release.make') return { ok: true, seconds: 0, output: { release: path.join(b, 'release', 'granny-loud-director-v1.mp4'), sha256: sha(whole) } };
-        if (name === 'review.decide') return (input as { decision: string }).decision === 'return' ? { ok: false, seconds: 0, error: 'чтобы вернуть версию, запиши хотя бы одно замечание' } : { ok: true, seconds: 0, output: { decision: 'accepted' } };
-        return { ok: true, seconds: 0, output: {} };
-      },
-    });
-    assert.equal(await operationsFor(ws), true);
     assert.deepEqual((await watch()).release, { can: true, why: null });
-    assert.deepEqual(await (await post(ctx, 'release', { id, version })).json(), { release: 'release/granny-loud-director-v1.mp4', sha256: sha(whole) });
-    assert.deepEqual(calls.pop(), ['release.make', { id, video: 'granny-loud-director-full-v1.mp4' }, 'человек']);
-    // the decision and the state of a note go through the same registry; an operation's refusal is the screen's error
-    const refused = await post(ctx, 'review', { id, version, decision: 'returned' });
-    assert.deepEqual([refused.status, ((await refused.json()) as { error: string }).error], [400, 'чтобы вернуть версию, запиши хотя бы одно замечание']);
-    assert.deepEqual(calls.pop(), ['review.decide', { id, decision: 'return', video: 'granny-loud-director-full-v1.mp4' }, 'человек']);
-    assert.equal((await post(ctx, 'review', { id, version, decision: 'maybe' })).status, 400);
-    await post(ctx, 'notes/status', { id, note: 'n1', status: 'closed' });
-    assert.deepEqual(calls.pop(), ['review.note_status', { id, note: 'n1', status: 'closed' }, 'человек']);
-    // a part of the clip, failed gates and a release itself never offer the button
-    const part = await (await call(ctx, `watch?id=${encodeURIComponent(id)}&v=${encodeURIComponent('draft/granny-loud-director-shots-13-27-v2.mp4')}`)).json() as W;
-    assert.deepEqual(part.release, { can: false, why: 'это отрезок: выпуск даёт только целый ролик' });
-    assert.equal(await operationsFor(path.join(ws, 'other')), false);
+    // a part of the clip never offers the button, and the request says why before the operation is asked
+    assert.deepEqual((await watch('draft/granny-loud-director-shots-13-27-v2.mp4')).release, { can: false, why: 'это отрезок: выпуск даёт только целый ролик' });
+    const part = await post(ctx, 'release', { id, version: 'draft/granny-loud-director-shots-13-27-v2.mp4' });
+    assert.deepEqual([part.status, ((await part.json()) as { error: string }).error], [409, 'выпуска не будет: это отрезок: выпуск даёт только целый ролик']);
+    assert.equal((await post(ctx, 'release', { id, version: 'draft/none.mp4' })).status, 404);
+    // the release: the same bytes, its sha256 and gate report beside it, and the viewer opens it
+    const made = await (await post(ctx, 'release', { id, version })).json() as { release: string; sha256: string };
+    assert.equal(made.sha256, sha(whole));
+    const rel = path.join(b, made.release);
+    assert.deepEqual(fs.readFileSync(rel), whole);
+    assert.ok(fs.existsSync(`${rel}.sha256`) && fs.existsSync(rel.replace(/\.mp4$/, '.gates.json')));
+    const shown = await watch(made.release);
+    assert.deepEqual([shown.current, shown.release.why], [made.release, 'это уже выпуск']);
+    // every change went into the episode's journal, by the person at the window
+    const journal = fs.readFileSync(path.join(ws, 'episodes', EP, 'engine', 'operations.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { op: string; actor: string; ok: boolean });
+    assert.deepEqual(journal.map((j) => [j.op, j.actor, j.ok]), [['review.decide', 'человек', true], ['release.make', 'человек', true]]);
+    // a pipeline without the root of an operation would act on another folder: refused, never run
+    let ran = 0;
+    setPipeline({ runOperation: async () => { ran++; return { ok: true, seconds: 0 }; } });
+    const refused = await post(ctx, 'review', { id, version, decision: 'accepted' });
+    assert.deepEqual([refused.status, ((await refused.json()) as { error: string }).error, ran], [400, 'в этой сборке программы нет операций приёмки на рабочей папке', 0]);
   } finally { setPipeline(null); fs.rmSync(ws, { recursive: true, force: true }); }
 });
-
 test('a video goes to the page by byte ranges; nothing but the videos of the episodes leaves the disk', async () => {
   const { ws, v2 } = workspace();
   try {

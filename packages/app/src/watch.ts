@@ -67,8 +67,8 @@ export function reportOf(video: string, buildDir: string): { report: Report; fil
 }
 
 // ------------------------------------------------------------------------------------------------------------ notes
-// Until pipeline has its review operations (docs/APP.md: they are sancho-engine-app's), the notes are kept here behind
-// these three functions: a list of schema Notes with the episode, <episode>/engine/notes.json.
+// The notes are written by the review operations (pipeline: review.note, review.note_status) into the episode's
+// engine/notes.json, a list of schema Notes; the viewer reads them here.
 
 export function notesFile(ws: string, id: string): string {
   const e = episodeDirOf(ws, id);
@@ -80,44 +80,6 @@ export function loadNotes(ws: string, id: string): Note[] {
   const f = notesFile(ws, id);
   if (!fs.existsSync(f)) return [];
   return (JSON.parse(fs.readFileSync(f, 'utf8')) as Note[]).filter((n) => n.plan === id);
-}
-
-function saveNotes(ws: string, id: string, f: (all: Note[]) => Note[]): Note[] {
-  const file = notesFile(ws, id);
-  const all = fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf8')) as Note[]) : [];
-  const next = f(all);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(next, null, 1) + '\n');
-  fs.renameSync(tmp, file);
-  return next.filter((n) => n.plan === id);
-}
-
-/** a note on a moment: t is the episode's time in seconds, frame the episode's frame, shot the plan's number */
-export function addNote(ws: string, id: string, o: { text: string; todo?: string; version: string | null; t: number | null; frame: number | null; shot: number | null; author?: string; now: string }): Note[] {
-  const text = String(o.text ?? '').trim();
-  // what is wrong, and what to do about it: the second is the task the plan step will get (docs/APP.md)
-  const todo = String(o.todo ?? '').trim();
-  if (!text) throw new Error('замечание пустое: напиши, что не так');
-  if (text.length > 2000 || todo.length > 2000) throw new Error('замечание длиннее 2000 символов');
-  const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : null);
-  return saveNotes(ws, id, (all) => {
-    const n = all.reduce((m, x) => Math.max(m, Number(/^n(\d+)$/.exec(x.id)?.[1] ?? 0)), 0) + 1;
-    return [...all, { id: `n${n}`, plan: id, version: o.version, t: num(o.t), frame: num(o.frame), shot: num(o.shot), text, ...(todo ? { todo } : {}), status: 'open', author: o.author ?? 'приёмка', created_at: o.now } as Note];
-  });
-}
-
-/** open, in work, or closed in a version (7.3: a note is closed in the version that fixed it) */
-export function setNoteStatus(ws: string, id: string, noteId: string, status: Note['status'], version: string | null): Note[] {
-  if (!['open', 'in_progress', 'closed'].includes(status)) throw new Error(`статус замечания: ${String(status)}`);
-  let found = false;
-  const out = saveNotes(ws, id, (all) => all.map((n) => {
-    if (n.plan !== id || n.id !== noteId) return n;
-    found = true;
-    return { ...n, status, closed_version: status === 'closed' ? version : null };
-  }));
-  if (!found) throw new Error(`нет замечания ${noteId}`);
-  return out;
 }
 
 // ----------------------------------------------------------------------------------------------- shots of the episode

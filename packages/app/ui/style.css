@@ -203,7 +203,9 @@ input.search { background: var(--paper); border: 1px solid var(--line-strong); b
 .step.bad .detail { color: var(--bad); }
 .video .actions { align-self: start; }
 @media (min-width: 1100px) {
-  .video { grid-template-columns: 72px minmax(180px, 240px) minmax(0, 1fr) 176px; gap: 20px; align-items: start; }
+  /* the last column as wide as its longest button («Смотреть и принимать»), never wider than 220 px */
+  .video { grid-template-columns: 72px minmax(180px, 240px) minmax(0, 1fr) minmax(176px, max-content); gap: 20px; align-items: start; }
+  .video .actions { max-width: 220px; }
   .video > :nth-child(n+3) { grid-column: auto; }
   /* fixed columns: the steps of every row stand under each other */
   .steps { grid-template-columns: 104px 112px 120px minmax(0, 1.5fr) minmax(0, 1.2fr); column-gap: 20px; }
