@@ -12,7 +12,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { evaluate, shotIndexAt, shotLabel } from '@sancho/core';
 import { dataFile, CAPTION_FONT, REF_LIBRARY } from './data.ts';
-import { captionGates, cameraPath, pathGates, pathRefFor, pictureMotion, sceneMotion, sceneGates, videoModel, NEEDS_WORD, type FrameRules, type PathMeasure, type VideoModel } from '@sancho/gates';
+import { captionGates, cameraPath, pathGates, pathRefFrom, pathRulesFrom, pictureMotion, sceneMotion, sceneGates, videoModel, NEEDS_WORD, type FrameRules, type PathMeasure, type VideoModel } from '@sancho/gates';
 import { finish, finishKey, mediaTools, readCues, recognize, recognizerId, accept, probe, type FinishInput, type AcceptResult } from '@sancho/media';
 import type { GateFinding } from '@sancho/schema';
 import type { ShotRange } from '@sancho/backend-own/video';
@@ -26,6 +26,7 @@ import { runGates, loadWorldFor } from './gates.ts';
 import { solveEpisode } from './solve.ts';
 import { assetsPreflight, assetFindings, type AssetsCheck } from './preflight.ts';
 import { buildReportText } from './report.ts';
+import { referenceTable } from './reference.ts';
 
 const sha = (x: string | Buffer) => crypto.createHash('sha256').update(x).digest('hex');
 
@@ -249,11 +250,15 @@ async function buildNow(id: string, o: BuildOptions, started: (dir: string, rang
   // camera's shift out, and the heroes alone for their pauses
   const motion = pictureMotion(L.ctx, loadWorldFor(), r.from / r.fps, r.to / r.fps, 30);
   const heroes = sceneMotion(L.ctx, r.from / r.fps, r.to / r.fps, 30);
-  const pathFindings: GateFinding[] = [...pathGates(path0), ...sceneGates(motion, heroes)];
-  // the model of media's measures on the video (camera, jumps, cuts, frozen, heroes standing): written beside the accept
-  // of this draft, so every build is one more check of the model (coordinator 15 Nov: off by over 15% is its defect)
+  // the model of media's measures on the video (the measurer of 15 Nov: pan and zoom, jumps, cuts, frozen, heroes
+  // standing) judged against the table of the reference of the same span; written beside the accept of this draft, so
+  // every build is one more check of the model (coordinator 15 Nov: off by over 15% is its defect)
   const model = videoModel(L.ctx, r.from / r.fps, r.to / r.fps);
-  const pathNote = `модель видео: камера ${model.smooth} %/с, рывков ${model.jumpsPerMin} и склеек ${model.cutsPerMin} в минуту, замерло ${Math.round(model.frozen * 100)}%, герой стоит ${Math.round(model.stillShare * 100)}% (до ${model.longestStill} с); движение картинки ${motion.median} (события ${motion.p90}), герои стоят ${Math.round(heroes.standShare * 100)}%, плавная камера ${path0.smooth} %/с, рывков ${path0.jumpsPerMin} и склеек ${path0.cutsPerMin} в минуту, замерло ${Math.round(path0.frozen * 100)}%${path0.hookShots !== null ? `, планов за первые 10 с ${path0.hookShots}` : ''} (образец: ${pathRefFor(path0).name})`;
+  const rc = referenceTable();
+  const asPath = { ...path0, smooth: model.smooth, jumpsPerMin: model.jumpsPerMin, cutsPerMin: model.cutsPerMin, frozen: model.frozen, hookShots: model.hookCuts, perShot: model.perShot };
+  const pathFindings: GateFinding[] = [...pathGates(asPath, pathRefFrom(rc, asPath), pathRulesFrom(rc)), ...sceneGates(motion, heroes)];
+  const pref = pathRefFrom(rc, asPath);
+  const pathNote = `модель видео: камера ${model.smooth} %/с (панорама ${model.pan}, наезд ${model.zoom}; у образца ${pref.smooth}, наезд ${pref.zoom ?? '?'}), рывков ${model.jumpsPerMin} и склеек ${model.cutsPerMin} в минуту, замерло ${Math.round(model.frozen * 100)}%, герой стоит ${Math.round(model.stillShare * 100)}% (до ${model.longestStill} с); движение картинки ${motion.median} (события ${motion.p90}), герои стоят ${Math.round(heroes.standShare * 100)}%${model.hookCuts !== null ? `, планов за первые 10 с ${model.hookCuts}` : ''} (образец: ${pref.name})`;
   log.push({ stage: 'path', key: '', cached: false, seconds: (Date.now() - tPath) / 1000, out: '', note: pathNote, model });
   const dead = pathFindings.filter((f) => f.severity === 'error');
   if (dead.length) {

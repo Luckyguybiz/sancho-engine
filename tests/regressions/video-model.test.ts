@@ -1,6 +1,7 @@
 // Coordinator, 15 Nov: the layer of the camera is chosen on a model of media's measures of the finished video (camera,
 // jumps, cuts, frozen, heroes standing), checked against each draft; a measure off by more than 15% is a defect of the
-// model. Fitted frame by frame on granny-loud 1-12 v10 and v11 (all seven measures within 15%, tools/estimate-vs-video.ts).
+// model. Fitted first on granny-loud 1-12 v10 and v11 (the old measurer), again on the full drafts v1 of mom-shrinks and
+// granny-loud against media's measurer of 15 Nov (pan and zoom over a third of a second, sub-pixel shifts).
 // These checks keep what the fit found about the measures themselves.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -36,14 +37,16 @@ test('a still plan: hardly any camera or jumps, a frozen picture where nobody mo
   assert.ok(m.frozen > 0.05, `замерло ${m.frozen}`);
 });
 
-test('phase correlation finds whole pixels: a turn of half a pixel a frame reads as a pixel (28% of the width a second)', () => {
-  // a plain sideways turn, about 0.6 px of 108 a frame at 30 fps: refkit and the model read 1 px, 28%/s
+test('the measurer of 15 Nov finds a slow turn to a fraction of a pixel: about 0.6 px a frame reads as itself, the camera about 17% of the width a second', () => {
+  // a plain sideways turn, about 0.6 px of 108 a frame at 30 fps (the old measurer rounded it to a whole pixel, 28%/s)
   const tr = {} as VideoModelTrace;
   const s0 = price({ still: true }).resolved.shots[2];
   const ctx = price({ still: true, sweep: +(0.17 * (s0.t1 - s0.t0)).toFixed(3), hold: 0 });
   const s = ctx.resolved.shots[2];
-  videoModel(ctx, s.t0, s.t1, undefined, tr);
+  const m = videoModel(ctx, s.t0, s.t1, undefined, tr);
   const inner = tr.px.slice(2, -2);
-  assert.ok(inner.length > 10 && inner.every((p) => p === 0 || p === 1), JSON.stringify(inner));
-  assert.ok(inner.filter((p) => p === 1).length > inner.length / 2, JSON.stringify(inner));
+  assert.ok(inner.length > 10 && inner.every((p) => p > 0.5 && p < 0.75), JSON.stringify(inner.slice(0, 5)));
+  // a turn has no zoom; the pan over a third of a second is the shift a frame
+  assert.ok(m.zoom < 0.5, `наезд ${m.zoom}`);
+  assert.ok(m.pan > 12 && m.pan < 20, `панорама ${m.pan}`);
 });

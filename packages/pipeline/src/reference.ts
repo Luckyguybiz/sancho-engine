@@ -9,6 +9,7 @@ import { codeVersion, systemTool } from '@sancho/platform';
 import { fileURLToPath } from 'node:url';
 import { evaluate } from '@sancho/core';
 import type { Loaded } from './load.ts';
+import { checkReferenceCorridors, REFERENCE_CORRIDORS_DATA, type ReferenceCorridors } from '@sancho/schema';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -32,4 +33,15 @@ export function exportReference(L: Loaded, outDir: string, picture?: string): { 
     picture ? `Studio picture of the same frames: ${path.basename(picture)} (frame n of the video is time n / fps).` : '', '',
   ].join('\n'));
   return { states: states.length, dir: outDir };
+}
+
+let table: ReferenceCorridors | null = null;
+/** the table of the reference and the corridors of 1.2 (packages/schema/data, written by media's measurer; the gates
+ *  judge the model of the video against it before the render, media's accept the video after it) */
+export function referenceTable(): ReferenceCorridors {
+  if (!table) {
+    const f = path.join(path.dirname(fileURLToPath(import.meta.resolve('@sancho/schema'))), '..', REFERENCE_CORRIDORS_DATA);
+    table = checkReferenceCorridors(JSON.parse(fs.readFileSync(f, 'utf8')), f);
+  }
+  return table;
 }
