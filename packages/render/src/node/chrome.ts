@@ -15,6 +15,8 @@ export interface Page {
   evaluate<T = unknown>(expr: string, timeoutMs?: number): Promise<T>;
   close(): Promise<void>;
   proc: ReturnType<typeof spawnProgram>;
+  /** why the page can no longer be trusted, or null: its throwaway profile was removed under the running Chrome */
+  lost(): string | null;
   console: string[];
   /** product and version, e.g. "HeadlessChrome/157.0.7465.12" */
   browser: string;
@@ -104,7 +106,10 @@ export async function launch(opts: { headless?: boolean; args?: string[]; width?
   };
   await send('Page.enable');
   await send('Runtime.enable');
-  return { send, on, evaluate, close, proc, console: consoleLines, browser };
+  // a cleaner that wipes the temporary folder takes the profile from under a running Chrome (15 Nov: frames drawn after
+  // that are not to be trusted); close() removes the profile itself, so the check is only for a page still in use
+  const lost = () => (fs.existsSync(dir) ? null : `профиль Chrome ${dir} пропал во время работы: его удалили снаружи (чистка временной папки). Кадры этой страницы не приняты, запусти рендер заново`);
+  return { send, on, evaluate, close, proc, lost, console: consoleLines, browser };
 }
 
 /** Every Chrome this process started and has not seen exit: killed when the process ends, so a test stopped by its
@@ -147,6 +152,7 @@ export function chromeHost(): RenderHost {
           return Buffer.from(shot.data, 'base64');
         },
         close: () => p.close(),
+        lost: () => p.lost(),
         console: p.console,
         browser: p.browser,
       };

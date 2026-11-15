@@ -31,6 +31,9 @@ export class MissingAssetsError extends Error {
   }
 }
 
+/** The render page can no longer be trusted (its browser profile was removed under it): its frames are refused. */
+export class RenderHostLostError extends Error {}
+
 export interface FrameTiming { setupMs: number; gpuMs: number; renderMs: number; postMs: number; totalMs: number }
 export interface Frame { rgba: Uint8Array; width: number; height: number; timing: FrameTiming; missing: string[] }
 
@@ -88,6 +91,7 @@ export class HeadlessRenderer {
     const arrived = new Promise<{ data: Buffer; w: number; h: number }>((r) => this.waiting.set(id, r));
     const t = await this.page.evaluate<{ legend: string[] }>(`window.sancho.ids(${JSON.stringify(state)}, ${JSON.stringify(id)}, '/frame', ${JSON.stringify(this.server.token)})`);
     const f = await this.received(id, arrived);
+    this.trusted();
     if (f.data.length !== f.w * f.h * 4) throw new Error(`ID-кадр ${id}: ${f.data.length} байт вместо ${f.w * f.h * 4}`);
     const ids = new Uint32Array(f.w * f.h);
     for (let i = 0, j = 0; i < ids.length; i++, j += 4) {
@@ -109,11 +113,13 @@ export class HeadlessRenderer {
   }
 
   async render(state: SceneState): Promise<Frame> {
+    this.trusted();
     const id = `f${++this.seq}`;
     const t0 = performance.now();
     const arrived = new Promise<{ data: Buffer; w: number; h: number }>((r) => this.waiting.set(id, r));
     const t = await this.page.evaluate<Omit<FrameTiming, 'totalMs'> & { missing: string[] }>(`window.sancho.frame(${JSON.stringify(state)}, ${JSON.stringify(id)}, '/frame', ${JSON.stringify(this.server.token)})`);
     const f = await this.received(id, arrived);
+    this.trusted();
     if (f.data.length !== f.w * f.h * 4) throw new Error(`кадр ${id}: ${f.data.length} байт вместо ${f.w * f.h * 4}`);
     const { missing, ...timing } = t;
     if (this.mode === 'final') {
@@ -125,6 +131,13 @@ export class HeadlessRenderer {
 
   /** The page sends the pixels before its call returns; a frame that has not come 30 s later is an error, not a wait
    *  forever. */
+  /** A frame of a page whose browser lost its profile is refused (RenderHostLostError): the caller drops what it was
+   *  writing, nothing of that page reaches a cache. */
+  private trusted(): void {
+    const why = this.page.lost?.();
+    if (why) throw new RenderHostLostError(why);
+  }
+
   private async received<T>(id: string, arrived: Promise<T>): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_, rej) => { timer = setTimeout(() => { this.waiting.delete(id); rej(new Error(`кадр ${id} не пришёл от страницы рендера за 30 с: ${this.page.console.slice(-3).join(' | ')}`)); }, 30000); });

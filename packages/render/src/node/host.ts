@@ -10,6 +10,9 @@ export interface RenderPage {
   /** the whole page laid out at this CSS width and height, as an image */
   capture(o: { width: number; height: number; format: 'jpeg' | 'png'; quality?: number }): Promise<Buffer>;
   close(): Promise<void>;
+  /** why the page can no longer be trusted, or null (its browser profile was removed under it): a frame taken from
+   *  such a page is refused, so no segment or still of it reaches a cache */
+  lost?(): string | null;
   /** console lines of the page, kept for error messages */
   readonly console: string[];
   /** product and version of the browser engine, e.g. "HeadlessChrome/157.0.8103.51" */
