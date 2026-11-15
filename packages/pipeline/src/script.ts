@@ -8,7 +8,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { GateFinding, Word } from '@sancho/schema';
 import { autoplan, estimateWords, importShots, resolveEpisode, wordsFromVoiceMap, evaluate, type Rules, type ScriptJson, type ZoneInfo, type EvalContext, type VoiceMap, type ShotsJson } from '@sancho/core';
-import { dataFile, SHOT_RULES_FILE } from './data.ts';
+import { dataFile, SHOT_RULES_FILE, REF_LIBRARY } from './data.ts';
+import { libraryDir } from '@sancho/assets/library-dir';
 import { withEngineRules } from './engine-rules.ts';
 import { scriptGates, voiceGates, voiceSettingsGates, similarityGates, rigFor, VOICE_RULES, type Catalogs, type RefTranscript, type FrameRules, type VoiceSettings } from '@sancho/gates';
 import { loadConfig, loadPoses, loadRigs, loadWhProps, type Loaded } from './load.ts';
@@ -181,11 +182,20 @@ export function loadCatalogs(root: string): Catalogs {
   return { zones: ids('zones'), roles: ids('roles'), poses: Object.keys(loadPoses(root)), props: ids('props'), effects: [...ids('effects'), 'sparkles'], marks, ...loadAudioCatalog(root) };
 }
 
-/** reference transcripts made by gates/tools/ref_transcripts.py, if any */
+/** the transcripts of the reference videos (gates/tools/ref_transcripts.py): the asset library's first (refs/transcripts),
+ *  else .cache/refs of a source tree (audit K-4: the installed program had none and 2.5 went silent) */
 export function loadRefTranscripts(): RefTranscript[] {
-  const d = path.join(REPO, '.cache/refs');
-  if (!fs.existsSync(d)) return [];
-  return fs.readdirSync(d).filter((f) => f.endsWith('.json')).map((f) => readJson<RefTranscript>(path.join(d, f)));
+  for (const d of [path.join(libraryDir(), REF_LIBRARY.transcripts), path.join(REPO, '.cache/refs')]) {
+    if (!fs.existsSync(d)) continue;
+    const files = fs.readdirSync(d).filter((f) => f.endsWith('.json')).sort();
+    if (files.length) return files.map((f) => readJson<RefTranscript>(path.join(d, f)));
+  }
+  return [];
+}
+
+/** no transcripts of the reference videos: the originality check 2.5 cannot run; a release is refused, a draft noted */
+export function transcriptsFinding(release: boolean): GateFinding {
+  return { gate: 'script', requirement: '2.5', severity: release ? 'error' : 'warning', text: `нет транскриптов образцов (ни ${REF_LIBRARY.transcripts} в библиотеке ассетов, ни .cache/refs): оригинальность 2.5 не проверена${release ? ', выпуск без неё не делается' : ''}` };
 }
 
 export interface LockedScript { file: string; sha256: string; phrases: { n: number; text: string }[]; text: string }
@@ -207,7 +217,7 @@ export function loadLocked(dir: string): LockedScript | { error: string } | null
 
 /** gates of the script stage (2.1 to 2.8) and of the voice request (3.1: the locked text as it would be sent, against the
  *  phrases of script.json the plan is built from) */
-export function scriptStageGates(S: ScriptLoaded): { findings: GateFinding[]; voiceText: string; refs: number; locked: LockedScript | null } {
+export function scriptStageGates(S: ScriptLoaded, o: { release?: boolean } = {}): { findings: GateFinding[]; voiceText: string; refs: number; locked: LockedScript | null } {
   const findings = scriptGates(S.staged, loadCatalogs(S.root)); // with the approved staging actions
   const lk = loadLocked(path.dirname(S.scriptPath));
   const locked = lk && 'text' in lk ? lk : null;
@@ -226,5 +236,6 @@ export function scriptStageGates(S: ScriptLoaded): { findings: GateFinding[]; vo
   findings.push(...voiceSettingsGates(take, doc.voice_settings ?? null, { word: !!doc.voice_word?.by }));
   const refs = loadRefTranscripts();
   if (refs.length) findings.push(...similarityGates(S.script, refs).findings);
+  else findings.push(transcriptsFinding(!!o.release));
   return { findings, voiceText, refs: refs.length, locked };
 }

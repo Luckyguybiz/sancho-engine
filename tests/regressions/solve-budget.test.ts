@@ -71,3 +71,22 @@ test('a shot whose units run out keeps its best camera and is listed as out of b
   assert.ok(v.unsolved.some((u) => u.timedOut), 'some shot ran out of its units');
   for (const u of v.unsolved) assert.ok(u.findings > 0, `shot ${u.shot} is listed with its findings`);
 });
+
+// Audit K-3 (15 Nov): a version solved while the wall-clock fuse fired depends on the machine and its load; written under
+// the key of the inputs it would stay there for good, and Mac and Windows would keep different plans for one key. Such a
+// version is not written (and an old one is not read): the next solve on a free machine solves again.
+test('a solve whose fuse fired writes nothing: a 1 ms fuse leaves the version folder empty', async () => {
+  const ctx = grannyLoud();
+  const dir = tmp();
+  try {
+    const v = await solveEpisode(ctx, F, dir, { force: true, fuseMs: 1, only: [1, 2, 3, 4] });
+    assert.ok(v.fuse > 0, `предохранитель сработал в ${v.fuse} планах`);
+    const w = await solveEpisode(grannyLoud(), F, dir, { force: true, fuseMs: 1 });
+    assert.ok(w.fuse > 0 && /не записано: сработал предохранитель/.test(w.file), w.file);
+    assert.deepEqual(fs.readdirSync(dir), [], 'nothing under the key of the inputs');
+    // an old version written with a fired fuse is not taken from the cache
+    const key = solveKey(ctx, F);
+    fs.writeFileSync(path.join(dir, `solved-${key.slice(0, 16)}.json`), JSON.stringify({ ...w, key, fuse: 3 }));
+    assert.equal(readSolved(grannyLoud(), F, dir), null);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

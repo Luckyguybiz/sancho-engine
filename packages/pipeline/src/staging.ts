@@ -70,11 +70,12 @@ function writeMove(s: ResolvedShot, n: string, d: Vec3) {
   s.actors[n].place = [+(pl[0] + lx).toFixed(3), +((pl[1] ?? 0) + lz).toFixed(3), pl[2] ?? 0, +((pl[3] ?? 0) + d[1]).toFixed(3)];
 }
 
-/** the time a shot may take (performance.now() ms): the ring search stops at it with the best step so far */
-export interface StagingClock { end: number }
+/** the fuse of a shot (performance.now() ms): the ring search stops at it with the best step so far and says so (fused:
+ *  the layout then depends on the machine, and the solve is not written) */
+export interface StagingClock { end: number; fused?: boolean }
 
 export function solveStaging(ctx: EvalContext, world: World, R: StagingRules = STAGING_RULES, only?: Set<ResolvedShot>, clock: StagingClock = { end: Infinity }): StagingMove[] {
-  const late = () => performance.now() > clock.end;
+  const late = () => { if (performance.now() > clock.end) { clock.fused = true; return true; } return false; };
   const ep = ctx.episode;
   const moves: StagingMove[] = [];
   const solidNear = (lo: Vec3, hi: Vec3, ground: number): Box[] => queryBox(world, lo, hi).map((i) => world.parts[i])

@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { evaluate, shotIndexAt, shotLabel } from '@sancho/core';
-import { dataFile, CAPTION_FONT } from './data.ts';
+import { dataFile, CAPTION_FONT, REF_LIBRARY } from './data.ts';
 import { captionGates, cameraPath, pathGates, pathRefFor, pictureMotion, sceneMotion, sceneGates, videoModel, NEEDS_WORD, type FrameRules, type PathMeasure, type VideoModel } from '@sancho/gates';
 import { finish, finishKey, mediaTools, readCues, recognize, accept, probe, type FinishInput, type AcceptResult } from '@sancho/media';
 import type { GateFinding } from '@sancho/schema';
@@ -290,7 +290,7 @@ export async function build(id: string, o: BuildOptions = {}): Promise<BuildResu
     return { words: heard.words.length, model: heard.model };
   }));
   emit({ stage: 'gates', status: 'start' });
-  const report = gateReport(L, B.isScript, finalOut, asrOut, r);
+  const report = gateReport(L, B.isScript, finalOut, asrOut, r, { release: !draft });
   // the camera path's corridors (before the render) and the acceptance of the finished file next to the reference
   report.path = path0;
   report.findings.push(...pathFindings);
@@ -304,7 +304,7 @@ export async function build(id: string, o: BuildOptions = {}): Promise<BuildResu
     report.findings.push(...acceptFindings(acc));
     log.push({ stage: 'accept', key: '', cached: false, seconds: (Date.now() - tAcc) / 1000, out: path.relative(root, refVideo), note: acc.pass ? 'в коридорах' : `вне коридоров: ${acc.checks.filter((c) => !c.pass).map((c) => c.key).join(', ')}` });
     emit({ stage: 'accept', status: 'done', seconds: (Date.now() - tAcc) / 1000 });
-  } else report.findings.push({ gate: 'accept', requirement: '1.2', severity: 'warning', text: 'нет референса для приёмки (referenceVideo): коридоры готового файла не проверены' });
+  } else report.findings.push(referenceFinding(!draft));
   report.counts = {};
   for (const f of report.findings) if (f.severity === 'error') report.counts[f.requirement] = (report.counts[f.requirement] ?? 0) + 1;
   report.pass = !report.findings.some((f) => f.severity === 'error');
@@ -327,8 +327,21 @@ export async function build(id: string, o: BuildOptions = {}): Promise<BuildResu
     return { dir, release: null, log, draft: kept, gates: report, range: r, picture: pic };
   }
   const release = keepVersion(path.join(dir, 'release'), B.planName, finalOut, finalSha);
+  releaseSidecars(release, reportOut, finalSha);
   writeLog({ release: path.relative(root, release), sha256: finalSha, gates: path.relative(root, reportOut) });
   return { dir, release, log, gates: report, range: r, picture: pic };
+}
+
+/** beside a release its sha256 (shasum's line) and the gate report that passed those very bytes (coordinator, 15 Nov:
+ *  only a release with passed gates goes to the publish plan, and what passed it lies next to it) */
+export function releaseSidecars(release: string, reportFile: string, sha: string): { sha256: string; gates: string } {
+  const report = JSON.parse(fs.readFileSync(reportFile, 'utf8')) as { sha256?: string; pass?: boolean; range?: { shots?: unknown } };
+  if (report.sha256 !== sha || report.pass !== true || report.range?.shots) throw new Error(`выпуск: отчёт ворот ${path.basename(reportFile)} не пропускает этот файл целиком`);
+  if (fileSha256(release) !== sha) throw new Error('выпуск: файл отличается от проверенного');
+  const shaFile = `${release}.sha256`, gates = release.replace(/\.mp4$/, '.gates.json');
+  fs.writeFileSync(shaFile, `${sha}  ${path.basename(release)}\n`);
+  fs.copyFileSync(reportFile, gates);
+  return { sha256: shaFile, gates };
 }
 
 /** a copy of the final as the next version in a folder (the same bytes already there: that version); checked by sha256 */
@@ -383,10 +396,18 @@ export interface BuildGateReport { pass: boolean; counts: Record<string, number>
 
 /** the reference video of the acceptance (config referenceVideo, from the project folder), when it is there */
 export function referenceVideo(root: string): string | null {
+  // the asset library's first (the installed program has nothing else), then the project's (config referenceVideo)
+  const lib = path.join(libraryDir(), REF_LIBRARY.video);
+  if (fs.existsSync(lib)) return lib;
   const rel = loadConfig().referenceVideo;
   if (!rel) return null;
   const p = path.isAbsolute(rel) ? rel : path.join(root, rel);
   return fs.existsSync(p) ? p : null;
+}
+
+/** no reference for the acceptance: a release is refused (audit K-4), a draft carries a note */
+export function referenceFinding(release: boolean): GateFinding {
+  return { gate: 'accept', requirement: '1.2', severity: release ? 'error' : 'warning', text: `нет референса для приёмки (ни ${REF_LIBRARY.video} в библиотеке ассетов, ни referenceVideo проекта): коридоры готового файла не проверены${release ? ', выпуск без приёмки не делается' : ''}` };
 }
 
 /** 1.2 after the finish: every corridor the finished file misses next to the reference is a finding (a release waits) */
@@ -395,13 +416,13 @@ export function acceptFindings(a: Pick<AcceptResult, 'checks'>): GateFinding[] {
 }
 
 /** every gate of a finished build, with requirement numbers; a range is judged on its own shots and words */
-export function gateReport(L: Loaded, isScript: boolean, finalOut: string, asrFile: string, r: FrameRange): BuildGateReport {
+export function gateReport(L: Loaded, isScript: boolean, finalOut: string, asrFile: string, r: FrameRange, o: { release?: boolean } = {}): BuildGateReport {
   const t0 = Date.now();
   const ep = L.ctx.episode, shots = L.ctx.resolved.shots;
   const plan = runGates(L);
   const inRange = (f: GateFinding) => !r.shots || !f.shot || !shots[f.shot - 1] || ((shots[f.shot - 1].n as number) >= r.shots[0] && (shots[f.shot - 1].n as number) <= r.shots[1]);
   const findings: GateFinding[] = plan.findings.filter(inRange);
-  if (isScript) findings.push(...scriptStageGates(L as ScriptLoaded).findings);
+  if (isScript) findings.push(...scriptStageGates(L as ScriptLoaded, { release: o.release }).findings);
   const media = probeMedia(finalOut);
   const loud = loudness(finalOut);
   findings.push(...finalFindings(media, { frames: r.to - r.from, fps: r.fps }, loud));

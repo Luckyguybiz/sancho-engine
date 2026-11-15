@@ -108,7 +108,8 @@ export function fitLayer(ctx: EvalContext, world: World, F: FrameRules, s: Resol
 export function solveShot(ctx: EvalContext, world: World, F: FrameRules, si: number, clock: Clock): ShotSolution {
   const t0 = performance.now();
   const units0 = clock.left ?? 0;
-  const done = () => ({ units: units0 - (clock.left ?? 0), fused: performance.now() > clock.end, ms: Math.round(performance.now() - t0) });
+  let stagingFused = false;
+  const done = () => ({ units: units0 - (clock.left ?? 0), fused: stagingFused || performance.now() > clock.end, ms: Math.round(performance.now() - t0) });
   const shots = ctx.resolved.shots;
   const s = shots[si];
   const n = (s.n ??= si + 1);
@@ -128,9 +129,11 @@ export function solveShot(ctx: EvalContext, world: World, F: FrameRules, si: num
     const h = heroOf(s, evaluate(ctx, (s.t0 + s.t1) / 2));
     if (h !== s.cam.on) { heroes.push({ shot: n, from: s.cam.on, to: h }); s.cam = { ...s.cam, on: h }; }
   }
-  // the staging takes at most a third of the shot's time, the camera the rest
-  const t1 = performance.now();
-  let staging = solveStaging(ctx, world, undefined, new Set([s]), { end: Math.min(clock.end, t1 + (clock.end - t1) / 3) });
+  // the staging's work is bounded by its rings and directions (the same on any machine); the wall clock is its fuse only,
+  // and a fired fuse marks the shot (audit K-3: a third of the shot's time made the layout depend on the machine)
+  const stagingClock = { end: clock.end, fused: false };
+  let staging = solveStaging(ctx, world, undefined, new Set([s]), stagingClock);
+  stagingFused = stagingClock.fused;
   // the camera solver reports the findings its camera keeps (no second full measure after the clock)
   let left = -1;
   let cameras = solveCameras(ctx, world, F, new Set([s]), clock, (_, f) => { left = f; });
@@ -138,7 +141,7 @@ export function solveShot(ctx: EvalContext, world: World, F: FrameRules, si: num
   const anchors: Solved['anchors'] = [];
   // another layout costs a staging and a full measure before its search: only with a third of the shot's units left
   // (and the fuse far)
-  const roomy = () => (clock.left === undefined || clock.left > units0 / 3) && clock.end - performance.now() > 330;
+  const roomy = () => clock.left === undefined || clock.left > units0 / 3;
   if (left && shots.includes(s) && isGroupShot({ ...s, cam: p.cam } as ResolvedShot) && roomy()) {
     // the hero's own layout, kept unless another passes
     const first = { actors: structuredClone(s.actors), cam: structuredClone(s.cam), staging, cameras };
@@ -157,6 +160,7 @@ export function solveShot(ctx: EvalContext, world: World, F: FrameRules, si: num
       // a split leaves its parts only when both pass, so a failed try left the shot whole
     }
     if (!passed) { s.actors = first.actors; s.cam = first.cam; staging = first.staging; cameras = first.cameras; }
+    if ((clock as { fused?: boolean }).fused) stagingFused = true;
   }
   if (reserve) clock.left! += reserve;
   // the motion layer of every part, fitted to the solved camera
@@ -220,7 +224,8 @@ export function readSolved(ctx: EvalContext, F: FrameRules, dir: string): Solved
   if (!fs.existsSync(file)) return null;
   try {
     const v = JSON.parse(fs.readFileSync(file, 'utf8')) as SolvedVersion;
-    if (v.key !== key) return null;
+    // a version written before K-3 with a fired fuse is the machine's, not the inputs': solved again
+    if (v.key !== key || (v.fuse ?? 0) > 0) return null;
     ctx.resolved.shots = v.shots;
     return v;
   } catch { return null; }
@@ -242,6 +247,8 @@ export interface SolveOptions {
   only?: number[];
   /** false: no wall clock at all (tests, a version that must not depend on the machine); the units still bound the work */
   fuse?: boolean;
+  /** the shot's fuse in wall milliseconds instead of SOLVE_FUSE times its second (a test of a fired fuse) */
+  fuseMs?: number;
   /** units a shot instead of the budget's (a test of the listing): no version is read or written */
   units?: number;
   onShot?: (r: { n: number; ms: number; units: number; fused: boolean; findings: number; timedOut: boolean; done: number; of: number }) => void;
@@ -265,7 +272,7 @@ export async function solveEpisode(ctx: EvalContext, F: FrameRules, dir: string,
   // the shots stop being taken at 85% of the episode's time: the threads still finish the ones under way
   const fuse = o.fuse !== false;
   const deadline = fuse ? Date.now() + SOLVE_BUDGET.totalMs * SOLVE_EPISODE_FUSE : Infinity;
-  const payload = { ctx: { episode: ctx.episode, resolved: { ...ctx.resolved, shots: base }, poses: ctx.poses, rigs: ctx.rigs, frame: ctx.frame, light: ctx.light, whProps: ctx.whProps }, F, place: o.place ?? 'hub-v003', shotMs: fuse ? SOLVE_BUDGET.shotMs : Infinity, deadline, units: o.units ?? unitsPerShot(n) };
+  const payload = { ctx: { episode: ctx.episode, resolved: { ...ctx.resolved, shots: base }, poses: ctx.poses, rigs: ctx.rigs, frame: ctx.frame, light: ctx.light, whProps: ctx.whProps }, F, place: o.place ?? 'hub-v003', shotMs: fuse ? (o.fuseMs !== undefined ? o.fuseMs / SOLVE_FUSE : SOLVE_BUDGET.shotMs) : Infinity, deadline, units: o.units ?? unitsPerShot(n) };
   const results: (ShotSolution | null)[] = new Array(n).fill(null);
   let next = 0, done = 0;
   await new Promise<void>((resolve, reject) => {
@@ -290,7 +297,9 @@ export async function solveEpisode(ctx: EvalContext, F: FrameRules, dir: string,
   const v: SolvedVersion = { key, at: new Date().toISOString(), seconds: +((performance.now() - t0) / 1000).toFixed(2), workers: W, shots: ctx.resolved.shots, ...merge(all),
     unsolved: all.filter((r) => r.findings).map((r) => ({ shot: r.n, findings: r.findings, timedOut: r.timedOut, ms: r.ms, units: r.units })), ms: all.map((r) => ({ shot: r.n, ms: r.ms, units: r.units })),
     fuse: all.filter((r) => r.fused).length };
-  // a look at a few shots (or another budget) is not a version of the episode
-  const partial = o.only?.length ? '(не записано: решены только выбранные планы)' : o.units !== undefined ? '(не записано: другой бюджет)' : '';
+  // a look at a few shots (or another budget) is not a version of the episode; nor is a solve whose wall-clock fuse fired
+  // (audit K-3: it depends on the machine and its load, and under the key of the inputs it would stay for good)
+  const partial = o.only?.length ? '(не записано: решены только выбранные планы)' : o.units !== undefined ? '(не записано: другой бюджет)'
+    : v.fuse ? `(не записано: сработал предохранитель в ${v.fuse} планах, решение зависит от машины; следующее решение повторит его)` : '';
   return { ...v, cached: false, file: partial || writeSolved(dir, v) };
 }

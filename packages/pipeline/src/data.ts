@@ -36,3 +36,7 @@ export const SHOT_RULES_FILE = path.join(HERE, '..', 'data', 'shots-rules.json')
 
 /** the caption font: the file media carries in its package (the same Montserrat Black as the project's library/fonts) */
 export const CAPTION_FONT = fileURLToPath(new URL('../../media/fonts/Montserrat-Black.ttf', import.meta.url));
+
+/** the reference of the acceptance 1.2 and the transcripts of the reference videos (2.5) in the asset library (audit K-4:
+ *  the installed program had neither and both checks went silent) */
+export const REF_LIBRARY = { video: 'refs/reference.mp4', transcripts: 'refs/transcripts' } as const;
