@@ -34,6 +34,11 @@ export function isPackaged(): boolean {
   return buildStamp() !== null;
 }
 
+/** The user's home folder: the screens write it as «~» so no path of this machine is shown in full. */
+export function homeDir(): string {
+  return os.homedir();
+}
+
 /** Bundled programs (bin/), models (models/) and their list with hashes (vendor.json). */
 export function vendorDir(): string {
   if (process.env.SANCHO_VENDOR) return path.resolve(process.env.SANCHO_VENDOR);
