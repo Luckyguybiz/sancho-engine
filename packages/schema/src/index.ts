@@ -8,3 +8,4 @@ export * from './scene-state.ts';
 export * from './records.ts';
 
 export const SCHEMA_VERSION = 1;
+export * from './corridors.ts';
