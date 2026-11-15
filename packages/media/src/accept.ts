@@ -3,7 +3,7 @@
 // a change of a corridor does not change the measurer (its sources are hashed into the reference table).
 import { probe } from './probe.ts';
 import type { MediaTools } from './tools.ts';
-import { loadReferenceCorridors, referenceNumbers, type Corridors } from './corridors.ts';
+import { loadReferenceCorridors, referenceNumbers, type Corridors, type ReferenceCorridors } from './corridors.ts';
 import { acceptNumbers, flatness, sceneMotion, type Summary, type SceneSummary } from './refkit.ts';
 
 /** the corridors of the table (data/reference-corridors.json of schema, next to the reference's numbers) */
@@ -136,3 +136,33 @@ export const SCENE_RULES = {
   get longestStillS() { return sceneRanges().longestStillS; }, get stillShotShareMax() { return sceneRanges().stillShotShareMax; },
   get hookCuts() { return sceneRanges().hookCuts; }, get hookCutsRef() { return sceneRanges().hookCutsRef; },
 };
+
+/**
+ * The rows of the reference table for the reader (the samples screen): every measured number with its Russian name
+ * and the corridor ours is judged by at the hook's length, in the units of the number.
+ */
+export function corridorRows(rc: ReferenceCorridors = loadReferenceCorridors()): { key: string; name: string; corridor: string }[] {
+  const C = rc.corridors, R = rc.spans.hook.numbers;
+  const f = (x: number) => String(Number(x.toFixed(2))).replace('.', ',');
+  const pct = (x: number) => `${Math.round(x * 100)}%`;
+  const has = (k: string) => Number.isFinite(R[k]);
+  const rel = (k: string, [lo, hi]: [number, number]) => (has(k) ? `от ${f(lo * R[k])} до ${f(hi * R[k])}` : `от ${pct(lo)} до ${pct(hi)} образца`);
+  const tol = (k: string, t: number) => (has(k) ? `от ${f((1 - t) * R[k])} до ${f((1 + t) * R[k])}` : `в пределах ${pct(t)}`);
+  return [
+    { key: 'camera_smooth', name: 'плавная камера, %/с', corridor: rel('camera_smooth', C.camera_smooth.rel) },
+    { key: 'camera_pan', name: 'из неё панорама, %/с', corridor: '' },
+    { key: 'camera_zoom', name: 'из неё наезд, %/с', corridor: '' },
+    { key: 'jumps_per_min', name: 'рывки камеры в минуту', corridor: rel('jumps_per_min', C.jumps_per_min.rel) },
+    { key: 'cuts_per_min', name: 'склеек в минуту', corridor: tol('cuts_per_min', C.cuts_per_min.rel_tol) },
+    { key: 'motion_mean', name: 'движение в кадре', corridor: has('motion_mean') ? `не ниже ${f(C.motion_mean.rel_min * R.motion_mean)}` : `не ниже ${pct(C.motion_mean.rel_min)}` },
+    { key: 'frozen_share', name: 'замерло, доля', corridor: has('frozen_share') ? `не выше ${pct(R.frozen_share + C.frozen_share.plus)}` : `образец + ${Math.round(C.frozen_share.plus * 100)} п.` },
+    { key: 'saturation', name: 'насыщенность', corridor: tol('saturation', C.saturation.rel_tol) },
+    { key: 'contrast', name: 'контраст', corridor: tol('contrast', C.contrast.rel_tol) },
+    { key: 'scene_median', name: 'движение героев без камеры, медиана', corridor: rel('scene_median', C.scene_median.rel) },
+    { key: 'scene_p90', name: 'события героев, 90-й перцентиль', corridor: rel('scene_p90', C.scene_p90.rel) },
+    { key: 'still_share', name: 'герой стоит, доля времени', corridor: has('still_share') ? `от ${pct(Math.max(0, R.still_share - C.still_share.around))} до ${pct(R.still_share + C.still_share.around)}` : `образец ± ${Math.round(C.still_share.around * 100)} п.` },
+    { key: 'longest_still_s', name: 'самый долгий стоп героя, с', corridor: rel('longest_still_s', C.longest_still_s.rel) },
+    { key: 'still_shot_share', name: 'планов, где герой стоит больше половины', corridor: has('still_shot_share') ? `не больше ${pct(R.still_shot_share + C.still_shot_share.plus)}` : `образец + ${Math.round(C.still_shot_share.plus * 100)} п.` },
+    { key: 'hook_cuts_10s', name: 'смен кадра за первые 10 с', corridor: has('hook_cuts_10s') ? `от ${C.hook_cuts_10s.min} до ${Math.floor(C.hook_cuts_10s.rel_max * R.hook_cuts_10s)}` : `не меньше ${C.hook_cuts_10s.min}` },
+  ];
+}

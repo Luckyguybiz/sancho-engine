@@ -22,6 +22,7 @@ export * from './pace.ts';
 export * from './asr.ts';
 export * from './frames.ts';
 export * from './corridors.ts';
+export * from './corridors-measure.ts';
 export * from './refkit.ts';
 export * from './accept.ts';
 export * from './sheet.ts';

@@ -132,7 +132,7 @@ export async function voiceState(dir: string, o: { keys?: KeyStore; voiceDir?: s
     step, next, locked: { file: E.lockedFile, sha256: E.prepared.sha256 },
     voice: { voiceId: plan.voice_id, model: plan.model, stability: plan.settings.stability, similarity: plan.settings.similarity_boost, speed: plan.settings.speed },
     blocks, chars: { all: blocks.reduce((a, b) => a + b.chars, 0), todo: dry.chars }, findings: dry.findings,
-    spend: { total: s.total, budget: s.budget, requests: s.sent.length, retakes: s.sent.length - new Set(s.sent.map((x) => x.block)).size },
+    spend: { total: s.total, budget: s.budget, requests: s.sent.length, retakes: s.sent.length - new Set(s.sent.map((x) => x.file)).size },
     key: o.keys ? !!(await o.keys.get('elevenlabs-api-key')) : null, track, lines, check, approved,
   };
 }
@@ -267,7 +267,7 @@ function report(E: ReturnType<typeof open>, check: VoiceCheck, heard: { engine: 
     source: { locked: E.lockedFile, sha256: E.prepared.sha256 },
     voice: { voice_id: E.plan.voice_id, model: E.plan.model, settings: E.plan.settings, narrator_tag: E.plan.narrator_tag },
     delivery_tags: E.tags, blocks: E.names.length, tool: 'sancho-media voice',
-    elevenlabs_chars: { total: s.total, budget: s.budget, requests: s.sent.length, retakes: s.sent.length - new Set(s.sent.map((x) => x.block)).size },
+    elevenlabs_chars: { total: s.total, budget: s.budget, requests: s.sent.length, retakes: s.sent.length - new Set(s.sent.map((x) => x.file)).size },
     asr_check: { engine: heard.engine, model: heard.model, wer: check.wer, mismatches: check.mismatches, word_times_off: check.word_times_off },
     duration_s: { assembled: asm.duration, paced: map.duration },
     wpm: { assembled: pm.assembled.wpm, paced: pm.paced.wpm },
