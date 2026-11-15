@@ -1,0 +1,13 @@
+{
+ "_doc": "Синонимы имён эмоций в поле face плана: синоним берёт лицо той эмоции у персонажа, иначе общее лицо склада с таким ключом. Имя, которое у персонажа или у склада уже есть, не заменяется. Сборка 13-27 granny-loud 15.11 встала на face max/shock.",
+ "shock": "horror",
+ "shocked": "horror",
+ "sad": "cry",
+ "crying": "cry",
+ "surprise": "surprised",
+ "proud": "pride",
+ "confused": "confusion",
+ "afraid": "fear",
+ "mad": "anger",
+ "smiling": "joy"
+}
