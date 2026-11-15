@@ -17,6 +17,7 @@ export * from './grade.ts';
 export * from './probe.ts';
 export * from './finish.ts';
 export * from './voice.ts';
+export * from './voice-ops.ts';
 export * from './pace.ts';
 export * from './asr.ts';
 export * from './frames.ts';
