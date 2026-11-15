@@ -9,7 +9,8 @@
 //   node scripts/land.mjs --check    rebase + typecheck + tests, do not move main
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -42,35 +43,61 @@ if (git(['-C', mainTree, 'rev-parse', '--abbrev-ref', 'HEAD']) !== 'main') fail(
 const rebase = spawnSync('git', ['rebase', 'main'], { cwd: here, stdio: 'inherit' });
 if (rebase.status !== 0) fail('Перенос на main остановился на конфликте: разреши, `git rebase --continue`, затем запусти посадку снова.');
 
-// The checks wait their turn on the machine: run next to a render build they starved each other, and sessions
-// stopped with "waiting for a free queue" until someone woke them (14 Nov). The landing does not hold the heavy
-// slot itself: tests that render take it on their own. `--no-wait` skips the wait.
-async function waitForQuietMachine() {
-  if (process.argv.includes('--no-wait')) return;
-  let slotHolder, availableGB;
-  try {
-    ({ slotHolder } = await import(pathToFileURL(join(here, 'packages/platform/src/slot.ts')).href));
-    ({ availableGB } = await import(pathToFileURL(join(here, 'packages/platform/src/machine.ts')).href));
-  } catch { return; } // a tree without the platform package has nothing to wait for
-  const NEED_GB = 2;
+// One landing at a time, and never behind a render build.
+// 15 Nov: with builds running all night the landings queued behind the heavy slot (and behind run-heavy) and eleven
+// commits of three sessions waited for hours. A landing needs memory, not the render slot: its tests get a lock
+// folder of their own (SANCHO_LOCK_DIR), so a test that renders does not wait for a real build, and a lock file in
+// the main checkout keeps two landings from racing for main. `--no-wait` skips both waits.
+const landLock = join(git(['-C', mainTree, 'rev-parse', '--absolute-git-dir']), 'sancho-land.lock');
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+function releaseLandLock() {
+  try { if (Number(readFileSync(landLock, 'utf8').split(' ')[0]) === process.pid) rmSync(landLock, { force: true }); } catch { /* gone */ }
+}
+async function takeLandLock() {
   const deadline = Date.now() + 60 * 60_000;
   let told = '';
   for (;;) {
-    const h = slotHolder();
+    try {
+      writeFileSync(landLock, `${process.pid} ${branch} ${new Date().toISOString()}\n`, { flag: 'wx' });
+      process.once('exit', releaseLandLock);
+      return;
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      let holder = '';
+      try { holder = readFileSync(landLock, 'utf8').trim(); } catch { continue; }
+      const pid = Number(holder.split(' ')[0]);
+      if (!pid || !alive(pid)) { try { rmSync(landLock, { force: true }); } catch { /* raced */ } continue; }
+      if (Date.now() > deadline) fail(`Посадка не дождалась своей очереди за час: сажает ${holder}. main не тронут.`);
+      if (holder !== told) { told = holder; console.log(`Посадка ждёт другую посадку: ${holder}.`); }
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+  }
+}
+async function waitForMemory() {
+  let availableGB;
+  try { ({ availableGB } = await import(pathToFileURL(join(here, 'packages/platform/src/machine.ts')).href)); } catch { return; }
+  const NEED_GB = 2;
+  const deadline = Date.now() + 30 * 60_000;
+  let told = false;
+  for (;;) {
     const free = availableGB();
-    const why = h ? `идёт тяжёлая задача «${h.name}» (процесс ${h.pid})`
-      : free < NEED_GB ? `свободной памяти ${free.toFixed(1)} ГБ, нужно ${NEED_GB}` : '';
-    if (!why) return;
-    if (Date.now() > deadline) fail(`Посадка не дождалась своей очереди за час: ${why}. main не тронут.`);
-    if (why !== told) { told = why; console.log(`Посадка ждёт: ${why}.`); }
+    if (free >= NEED_GB) return;
+    if (Date.now() > deadline) fail(`Посадка не дождалась памяти за полчаса: свободно ${free.toFixed(1)} ГБ, нужно ${NEED_GB}. main не тронут.`);
+    if (!told) { told = true; console.log(`Посадка ждёт память: свободно ${free.toFixed(1)} ГБ, нужно ${NEED_GB}.`); }
     await new Promise((r) => setTimeout(r, 5000));
   }
 }
 
+const wait = !process.argv.includes('--no-wait');
+if (wait) await takeLandLock();
+// main may have moved while this landing waited for the one before it
+const again = spawnSync('git', ['rebase', 'main'], { cwd: here, stdio: 'inherit' });
+if (again.status !== 0) fail('Перенос на main остановился на конфликте: разреши, `git rebase --continue`, затем запусти посадку снова.');
 ensureDeps(here);
-await waitForQuietMachine();
+if (wait) await waitForMemory();
+const testEnv = { ...process.env, SANCHO_LOCK_DIR: mkdtempSync(join(tmpdir(), 'sancho-land-locks-')) };
 for (const [name, cmd] of [['проверка типов', ['run', 'typecheck']], ['тесты', ['test']]]) {
-  const r = spawnSync('npm', cmd, { cwd: here, stdio: 'inherit' });
+  const r = spawnSync('npm', cmd, { cwd: here, stdio: 'inherit', env: testEnv });
   if (r.status !== 0) fail(`Посадка отменена: ${name} не прошли. main не тронут.`);
 }
 if (check) { console.log('Проверка пройдена, main не тронут (--check).'); process.exit(0); }
