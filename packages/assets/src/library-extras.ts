@@ -25,7 +25,8 @@ const own = (o: Record<string, unknown>) => Object.entries(o).filter(([k]) => !k
 /** project path of the acceptance reference (Gneef IbGoMtWk6-0) */
 export const REFERENCE_VIDEO = 'research/refs-video/IbGoMtWk6-0.mp4';
 
-export interface ZoneOverride { zone: string; path: string; size?: number[]; material?: string; color?: number[]; why: string }
+/** one part by its path (and size), or with `match` every part of that material and colour, `count` of them */
+export interface ZoneOverride { zone: string; path?: string; size?: number[]; match?: { material: string; color: number[] }; count?: number; material?: string; color?: number[]; why: string }
 /** an accessory of a character moved in the frame of the part it is attached to, studs at scale 1 */
 export interface AccessoryOverride { character: string; accessory: string; move: number[]; why: string }
 
@@ -92,12 +93,16 @@ export function addLibraryExtras(lib: string, o: ExtrasOptions): ExtrasReport {
       if (!files.length) throw new Error(`правка зоны ${ov.zone}: такой зоны в библиотеке нет`);
       for (const f of files) {
         const z = readJson<{ parts: { path: string; size: number[]; material: string; color: number[] }[] }>(path.join(lib, 'zones', f));
-        const hit = z.parts.filter((p) => p.path.endsWith(ov.path) && (!ov.size || ov.size.every((v, i) => Math.abs(v - p.size[i]) < 0.01)));
-        if (hit.length !== 1) throw new Error(`правка зоны ${ov.zone}: деталь ${ov.path} нашлась ${hit.length} раз вместо одного`);
-        if (ov.material) hit[0].material = ov.material;
-        if (ov.color) hit[0].color = ov.color;
+        const m = ov.match;
+        const hit = m
+          ? z.parts.filter((p) => p.material === m.material && p.color.length === 3 && p.color.every((v, i) => v === m.color[i]))
+          : z.parts.filter((p) => !!ov.path && p.path.endsWith(ov.path) && (!ov.size || ov.size.every((v, i) => Math.abs(v - p.size[i]) < 0.01)));
+        const want = m ? ov.count : 1;
+        if (want === undefined) throw new Error(`правка зоны ${ov.zone}: у правки по материалу и цвету нужен count`);
+        if (hit.length !== want) throw new Error(`правка зоны ${ov.zone}: ${m ? `деталей ${m.material} ${m.color.join(',')}` : `деталь ${ov.path}`} нашлась ${hit.length} раз вместо ${want}`);
+        for (const p of hit) { if (ov.material) p.material = ov.material; if (ov.color) p.color = ov.color; }
         fs.writeFileSync(path.join(lib, 'zones', f), JSON.stringify(z));
-        r.parts.push(`${f}: ${ov.path}`);
+        r.parts.push(`${f}: ${m ? `${m.material} ${m.color.join(',')} ×${hit.length}` : ov.path}`);
       }
     }
   }

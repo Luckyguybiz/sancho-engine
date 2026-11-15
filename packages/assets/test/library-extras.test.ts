@@ -24,7 +24,7 @@ function setup() {
   w(path.join(data, 'tune.json'), { _doc: 'x', Grass: { gain: [1.2, 1.2, 1.3], contrast: 1.4 } });
   w(path.join(data, 'poses.json'), { _doc: 'x', clap_hands: { rshoulder: [78, 0, 44] }, wave: { rshoulder: [9, 9, 9] }, stand_neutral: { neck: [1, 0, 0] } });
   w(path.join(data, 'aliases.json'), { _doc: 'x', shock: 'horror', sad: 'cry', surprise: 'surprised' });
-  w(path.join(data, 'zones.json'), { overrides: [{ zone: 'city', path: 'City.Part', size: [350, 1, 283], material: 'Asphalt', color: [60, 62, 66], why: 'test' }] });
+  w(path.join(data, 'zones.json'), { overrides: [{ zone: 'city', path: 'City.Part', size: [350, 1, 283], material: 'Asphalt', color: [60, 62, 66], why: 'test' }, { zone: 'city', match: { material: 'SmoothPlastic', color: [231, 231, 236] }, count: 1, color: [240, 220, 190], why: 'test' }] });
   w(path.join(data, 'acc.json'), { overrides: [{ character: 'max', accessory: 'Glasses', move: [0, 0.2, 0], why: 'test' }] });
   const files = { materialTune: path.join(data, 'tune.json'), poses: path.join(data, 'poses.json'), faceAliases: path.join(data, 'aliases.json'), zoneOverrides: path.join(data, 'zones.json'), accessoryOverrides: path.join(data, 'acc.json') };
   return { root, lib, project, tr, files, read: (p: string) => JSON.parse(fs.readFileSync(path.join(lib, p), 'utf8')) };
@@ -48,7 +48,7 @@ test('library extras: materials, poses, synonyms, a part override and the refere
     assert.equal(s.read('faces.json').surprise, 'rbxassetid://1');
     const city = s.read('zones/hub-v003-city.json').parts;
     assert.deepEqual([city[0].material, city[0].color], ['Asphalt', [60, 62, 66]]);
-    assert.deepEqual([city[1].material, city[1].color], ['SmoothPlastic', [231, 231, 236]], 'разметка с тем же путём не тронута');
+    assert.deepEqual([city[1].material, city[1].color], ['SmoothPlastic', [240, 220, 190]], 'правка по материалу и цвету');
     assert.ok(fs.existsSync(path.join(s.lib, 'refs', 'reference.mp4')) && fs.existsSync(path.join(s.lib, 'refs', 'transcripts', 'abc.json')));
     const acc = s.read('characters/max.json').outfits;
     assert.deepEqual([acc['1'].accessories[0].offset.slice(0, 3), acc['2'].accessories[0].offset.slice(0, 3), acc['1'].accessories[1].offset.slice(0, 3)], [[0, 0.2, -0.2], [0, 0.2, -0.2], [0, 0.6, 0]], 'очки подняты во всех нарядах, шапка на месте');
@@ -61,6 +61,8 @@ test('library extras stop on what does not fit: an override that misses, no refe
   try {
     fs.writeFileSync(s.files.zoneOverrides, JSON.stringify({ overrides: [{ zone: 'city', path: 'City.Part', material: 'Asphalt', why: 'без размера: две детали' }] }));
     assert.throws(() => addLibraryExtras(s.lib, { project: s.project, data: s.files }), /нашлась 2 раз/);
+    fs.writeFileSync(s.files.zoneOverrides, JSON.stringify({ overrides: [{ zone: 'city', match: { material: 'SmoothPlastic', color: [40, 37, 52] }, count: 3, color: [1, 2, 3], why: 'не столько' }] }));
+    assert.throws(() => addLibraryExtras(s.lib, { project: s.project, data: s.files }), /нашлась 1 раз вместо 3/);
     fs.writeFileSync(s.files.zoneOverrides, JSON.stringify({ overrides: [] }));
     fs.rmSync(path.join(s.project, REFERENCE_VIDEO));
     assert.throws(() => addLibraryExtras(s.lib, { project: s.project, data: s.files }), /нет эталона приёмки/);

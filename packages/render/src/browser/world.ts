@@ -14,6 +14,7 @@ import { drawLabel, labelTexture } from './label.ts';
 import { Library } from './library.ts';
 import { look, makeMaterial, softCover } from './materials.ts';
 import { hiddenPrefixes, isHiddenPath } from './hidden.ts';
+import { groundBoxes, standsOnNothing, type GroundBox } from '@sancho/assets/ground';
 
 /** Look constants that bring three.js lighting to Roblox Future lighting; fitted against Studio frames. */
 export interface Tune {
@@ -52,7 +53,8 @@ export const DEFAULT_TUNE: Tune = {
   // 8 nearest place lights and a 2048 shadow map: the classroom of granny-loud took 525 ms of GPU a frame with 16 and
   // 4096, 254 ms with these and the same picture (SSIM 1.000); the city did not change (70 ms)
   shadowRadius: 60, shadowMap: 2048, samples: 1, aa: 'fxaa', neon: 1.08, ccOrder: 'tint-first', maxLights: 8, localLight: 2, materialDetail: 1, materialTile: 1, debug: '',
-  interiorEnv: 1, interiorHemi: 1, interiorAmbient: 1, interiorLocal: 1,
+  // rooms (probe on mom-shrinks 19, 25, 28, 41 and granny-loud 7, 10, 15 Nov): less open sky, more warm fill and lamps
+  interiorEnv: 0.45, interiorHemi: 0.8, interiorAmbient: 2.0, interiorLocal: 1.6,
 };
 
 const SRGB = THREE.SRGBColorSpace;
@@ -92,7 +94,7 @@ export class World {
     tint: uniform(new THREE.Color(1, 1, 1)), brightness: uniform(0), contrast: uniform(0), saturation: uniform(0), flash: uniform(0), exposure: uniform(0.725),
   };
   private bloomNode: ReturnType<typeof bloom> | null = null;
-  private chunks = new Map<string, { group: THREE.Group; bounds: ZoneChunk['bounds']; lights: ZoneLight[]; gaps: string[] }>();
+  private chunks = new Map<string, { group: THREE.Group; bounds: ZoneChunk['bounds']; lights: ZoneLight[]; gaps: string[]; ground: GroundBox[] }>();
   private libraryGaps = new Set<string>();
   private frameGaps: string[] = [];
   private skyGaps: string[] = [];
@@ -231,8 +233,9 @@ export class World {
     if (this.chunks.has(zone.id)) return;
     const g = new THREE.Group();
     g.name = zone.id;
-    const gaps = await this.addParts(this.hidden.length ? zone.parts.filter((p) => !this.isHidden(p.path)) : zone.parts, g);
-    this.chunks.set(zone.id, { group: g, bounds: zone.bounds, lights: [], gaps });
+    const parts = this.hidden.length ? zone.parts.filter((p) => !this.isHidden(p.path)) : zone.parts;
+    const gaps = await this.addParts(parts, g);
+    this.chunks.set(zone.id, { group: g, bounds: zone.bounds, lights: [], gaps, ground: groundBoxes(parts) });
     this.zoneGroup.add(g);
     try {
       const ls = await this.lib.json<ZoneLight[]>(`zones/${encodeURIComponent(zone.id)}.lights.json`);
@@ -589,6 +592,10 @@ export class World {
       if (a.visible) for (const g of v.missing) gaps.add(g);
     }
     for (const [k, v] of this.actors) v.group.visible = seen.has(k) && v.group.visible;
+    // an actor over nothing (terrain the renderer does not draw: the beach, the mountains) is a gap of the frame, so the
+    // assets stage stops a build before its picture (coordinator, 15 Nov)
+    const ground = [...this.chunks.values()].flatMap((c) => c.ground);
+    for (const id of standsOnNothing(ground, s.actors as never)) gaps.add(`ground ${id}`);
     // labels
     for (const l of s.labels) await this.setLabel(l);
     for (const [id, l] of this.labels) if (!s.labels.some((x) => x.id === id && x.visible)) l.mesh.visible = false;
