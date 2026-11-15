@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { Worker } from 'node:worker_threads';
 import type { GateFinding } from '@sancho/schema';
 import { captionGates } from '@sancho/gates';
 import {
@@ -341,6 +342,20 @@ export async function voiceApprove(dir: string, o: { by: string; voiceDir?: stri
   E.journal('утвердить', o.by, { result: 'утверждён', seconds: s.track.pacedS, wer: s.check.wer });
   return approved;
 }
+
+function inThread<T>(op: 'pace' | 'check', dir: string, o: Record<string, unknown>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const w = new Worker(new URL('./voice-worker.ts', import.meta.url), { workerData: { op, dir, o } });
+    let settled = false;
+    w.on('message', (m: { result?: T; error?: string }) => { settled = true; if (m.error) reject(new Error(m.error)); else resolve(m.result as T); });
+    w.on('error', (e) => { settled = true; reject(e); });
+    w.on('exit', (code) => { if (!settled) reject(new Error(`операция голоса оборвалась (код ${code})`)); });
+  });
+}
+/** «выровнять темп» in a thread of its own: the calling process (the window) stays free */
+export function voicePaceInThread(dir: string, o: { by?: string; voiceDir?: string } = {}): Promise<PaceOpResult> { return inThread('pace', dir, o); }
+/** «сверить слова» in a thread of its own (the recogniser runs for about a minute) */
+export function voiceCheckInThread(dir: string, o: { by?: string; again?: boolean; against?: string; voiceDir?: string } = {}): Promise<VoiceCheck> { return inThread('check', dir, o); }
 
 /** the journal of the voice step, newest last */
 export function voiceJournal(dir: string, voiceDir = path.join(dir, VOICE_DIR)): { at: string; op: string; by: string; result?: string }[] {

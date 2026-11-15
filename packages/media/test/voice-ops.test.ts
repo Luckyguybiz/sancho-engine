@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { StubVoice, type VoiceMap } from '../src/voice.ts';
-import { voiceState, voiceRecord, voiceRetake, voicePace, voiceCheck, voiceApprove, voiceJournal, VOICE_DIR } from '../src/voice-ops.ts';
+import { voiceState, voiceRecord, voiceRetake, voicePace, voicePaceInThread, voiceCheck, voiceApprove, voiceJournal, VOICE_DIR } from '../src/voice-ops.ts';
 import { systemTools } from '../src/tools.ts';
 
 const LINES = ['Mom yelled at the bus.', 'Then she shrank, fast.', 'I put her in my pocket.', 'She kept on yelling.', 'Nobody heard a thing.', 'Dad looked for her all day.', 'I said nothing.', 'She was mad for a week.'];
@@ -51,8 +51,11 @@ test('the voice step by its operations: record within the budget, pace, check, a
     assert.equal(stub.calls.length, s0.blocks.length);
     await assert.rejects(voiceApprove(dir, { by: 'тест' }), /выровнять темп/);
 
+    // in a thread of its own (the window calls it so), then again in this one: the same track
+    const pt = await voicePaceInThread(dir, { by: 'тест' });
     const p = voicePace(dir, { by: 'тест' });
     assert.equal(p.words, LINES.join(' ').split(' ').length);
+    assert.equal(pt.pacedS, p.pacedS);
     const s2 = await voiceState(dir);
     assert.equal(s2.step, 'paced'); assert.equal(s2.lines.length, LINES.length);
     assert.equal(s2.lines[3].text, 'She kept on yelling.'); // the delivery tag is not a word
@@ -82,7 +85,7 @@ test('the voice step by its operations: record within the budget, pace, check, a
     const s4 = await voiceState(dir);
     assert.equal(s4.step, 'recorded'); assert.equal(s4.approved, null); assert.equal(s4.blocks[0].attempts, 2); assert.equal(s4.spend.retakes, 1);
     await assert.rejects(voiceRetake(dir, ['ZZ'], { provider: stub }), /нет в плане/);
-    assert.deepEqual(voiceJournal(dir).map((j) => j.op), ['записать', 'записать', 'записать', 'выровнять темп', 'сверить слова', 'сверить слова', 'утвердить', 'повторить блок']);
+    assert.deepEqual(voiceJournal(dir).map((j) => j.op), ['записать', 'записать', 'записать', 'выровнять темп', 'выровнять темп', 'сверить слова', 'сверить слова', 'утвердить', 'повторить блок']);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
