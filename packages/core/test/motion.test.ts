@@ -239,3 +239,18 @@ test('a whisper: the head turns to the partner, the body leans in, the hand on i
   assert.ok(right.neck![1] < -30 && right.rshoulder![0] > 100 && !right.lshoulder, 'собеседник справа: правая рука');
   assert.ok(actionOffsets(0.69, [left]).neck![0] > actionOffsets(0.5, [left]).neck![0], 'кивок на слове');
 });
+
+test('poof: a burst around the feet and behind the hero from the lens, below the waist, gone in about half a second', () => {
+  const { ctx, shot, hero } = context();
+  (shot as { fx?: unknown[] }).fx = [{ type: 'poof', on: hero, t: 0.1 }];
+  const st = evaluate(ctx, shot.t0 + 0.1 + 0.3);
+  const cloud = st.fx.find((f) => f.id.startsWith('poof'))!.instances!;
+  assert.ok(cloud.length >= 10, 'клуб, а не пара шаров');
+  const torso = st.actors.find((a) => a.id === hero)!.parts!.Torso!;
+  assert.ok(cloud.every((p) => p.cf[1] < torso[1]), 'ниже середины торса: не диск на груди');
+  const eye = st.camera.cf;
+  const flat = (x: number, z: number) => Math.hypot(x - eye[0], z - eye[2]);
+  const mx = cloud.reduce((s, p) => s + p.cf[0], 0) / cloud.length, mz = cloud.reduce((s, p) => s + p.cf[2], 0) / cloud.length;
+  assert.ok(flat(mx, mz) > flat(torso[0], torso[2]), 'середина облака за героем от камеры');
+  assert.equal(evaluate(ctx, shot.t0 + 0.1 + 0.6).fx.find((f) => f.id.startsWith('poof'))?.instances?.length ?? 0, 0, 'через 0,6 с облака нет');
+});

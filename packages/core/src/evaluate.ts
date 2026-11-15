@@ -250,6 +250,23 @@ function fxPuff(center: Vec3, u: number, hh: number): PartRecord[] {
   }
   return out;
 }
+/** poof off ShotRig mode: a burst of dust around the hero's feet and behind it, away from the lens, that billows out
+ *  and up to the knees and fades in about half a second. It frames the legs and the silhouette instead of lying on the
+ *  torso (coordinator 15 Nov: the cloud read as a translucent disc on the chest). `away` is the horizontal direction from
+ *  the lens to the hero. */
+function fxPoofCloud(ground: Vec3, u: number, hh: number, away: Vec3): PartRecord[] {
+  if (u < 0 || u > 0.55) return [];
+  const e = u / 0.55, grow = 1 - (1 - e) ** 3, out: PartRecord[] = [];
+  const c = add(ground, scale(away, 0.45 * hh));
+  for (let i = 1; i <= 12; i++) {
+    const a = (i / 12) * 6.283 + rnd(i) * 0.5;
+    const r = (0.9 + 1.2 * grow) * hh * (0.8 + rnd(i * 2) * 0.3);
+    const y = (0.15 + rnd(i * 5) * 0.6) * hh + grow * 0.4 * hh;
+    const s = (0.5 + rnd(i * 3) * 0.35) * hh * (0.6 + 0.7 * grow);
+    out.push(part('ball', at(add(c, [Math.cos(a) * r, y, Math.sin(a) * r * 0.75])), [s, s, s], [245, 244, 238], 'SmoothPlastic', clamp(0.2 + 0.8 * e ** 1.6, 0, 1)));
+  }
+  return out;
+}
 function fxStars(center: Vec3, u: number, hh: number): PartRecord[] {
   if (u < 0 || u > 0.7) return [];
   const out: PartRecord[] = [];
@@ -994,7 +1011,11 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       else if (e.type === 'sparkles') { inst = fxSparkles(sub(atp, [0, 2.6 * ek, 0]), eu, (e.grow as number) ?? 0.5, col, ((e.r as number) ?? 1.4) * ek); kind = 'sparks'; }
     } else if (e.type === 'flash') { inst = fxRays(atp, eu, hh, e.color ? col : [255, 250, 225]); kind = 'flash'; }
     else if (e.type === 'dust') { inst = fxPuff(e.on ? position(placed[e.on]) : atp, eu, hh).map((p) => ({ ...p, color: [196, 186, 170] as RGB })); kind = 'smoke'; }
-    else if (e.type === 'poof') { inst = fxPuff(e.on && e.h === undefined ? position(placed[e.on]) : atp, eu, hh); kind = 'smoke'; }
+    else if (e.type === 'poof') {
+      const base = e.on && e.h === undefined ? position(placed[e.on]) : atp;
+      const fl = [base[0] - eye[0], 0, base[2] - eye[2]] as Vec3;
+      inst = fxPoofCloud(base, eu, hh, len(fl) > 1e-6 ? unit(fl) : [0, 0, -1]); kind = 'smoke';
+    }
     else if (e.type === 'sparkles') { inst = fxStars(sub(atp, [0, 2.6 * ek, 0]), eu, hh); kind = 'sparks'; }
     fx.push({ id: `${e.type}${si + 1}_${n + 1}`, kind, cf: at(atp), age: eu, seed: si * 100 + n, params: { u: eu }, instances: inst });
   });
