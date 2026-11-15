@@ -81,6 +81,9 @@ export class StubVoice implements VoiceProvider {
     const pcm = new Float32Array(n);
     // a tone while a character is spoken, silence at spaces: the assembly finds words and pauses in it
     chars.forEach((c, i) => { if (c.trim()) for (let k = Math.round(i * per * SR); k < Math.round((i + 1) * per * SR); k++) pcm[k] = 0.2 * Math.sin((2 * Math.PI * 220 * k) / SR); });
+    // a word decays over 30 ms as a voice does (a tone that stops at once reads as a word cut off)
+    const d = Math.round(0.03 * SR);
+    for (let k = 1; k < n; k++) if (pcm[k - 1] !== 0 && pcm[k] === 0 && (k + 1 >= n || pcm[k + 1] === 0)) for (let j = 1; j <= d && k - j >= 0; j++) pcm[k - j] *= (j - 1) / d;
     return { pcm, rate: SR, alignment: { characters: chars, character_start_times_seconds: chars.map((_, i) => i * per), character_end_times_seconds: chars.map((_, i) => (i + 1) * per) } };
   }
 }
@@ -398,7 +401,7 @@ export function prepLine(y: Float32Array, words: LineWord[], maxgap = 0.3): { c:
   return { c, o0, o1, words: words.map((w) => ({ word: w.word, start: clamp(srcToOut(map, src(w.start))), end: clamp(srcToOut(map, src(w.end))) })) };
 }
 
-/** voice.py gain_fade: line RMS (speech frames) to -23 dB within +-4 dB, peak at most 0.89, 3 ms fades */
+/** voice.py gain_fade: line RMS (speech frames) to -23 dB within +-4 dB, peak at most 0.89, fades at the edges (3 ms, longer where the edge is loud) */
 export function gainFade(c: Float32Array): Float32Array {
   const e = env5(c);
   let s = 0, n = 0;
@@ -409,8 +412,16 @@ export function gainFade(c: Float32Array): Float32Array {
   let pk = 0;
   for (const v of y) pk = Math.max(pk, Math.abs(v));
   if (pk > 0.89) for (let i = 0; i < y.length; i++) y[i] *= 0.89 / pk;
-  const f = Math.trunc(0.003 * SR);
-  for (let i = 0; i < f && i < y.length; i++) { const w = f > 1 ? i / (f - 1) : 0; y[i] *= w; y[y.length - 1 - i] *= w; }
+  // the edges fade out in 3 ms where they are quiet; where a line was cut out of fluent speech (a sentence split
+  // across two phrases: "Monday, she was | shorter") the edge is still loud, and 3 ms is a word cut off: there the
+  // fade is 25 ms at the end and 10 ms at the start, a decay instead of a stop (times of the words do not move)
+  const edgeDb = (a: number, b: number) => { let s2 = 0; for (let i = a; i < b; i++) s2 += y[i] * y[i]; return 10 * Math.log10(s2 / Math.max(1, b - a) + 1e-12); };
+  const w10 = Math.trunc(0.01 * SR);
+  const loudEnd = y.length > 4 * w10 && edgeDb(y.length - w10, y.length) > -35, loudStart = y.length > 4 * w10 && edgeDb(0, w10) > -35;
+  const fOut = Math.min(y.length >> 1, Math.trunc((loudEnd ? 0.025 : 0.003) * SR)), fIn = Math.min(y.length >> 1, Math.trunc((loudStart ? 0.01 : 0.003) * SR));
+  const ramp = (i: number, f: number, smooth: boolean) => { const w = f > 1 ? i / (f - 1) : 0; return smooth ? 0.5 - 0.5 * Math.cos(Math.PI * w) : w; };
+  for (let i = 0; i < fIn; i++) y[i] *= ramp(i, fIn, loudStart);
+  for (let i = 0; i < fOut; i++) y[y.length - 1 - i] *= ramp(i, fOut, loudEnd);
   return y;
 }
 

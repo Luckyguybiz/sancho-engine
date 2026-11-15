@@ -9,8 +9,10 @@ import { json, fail, body } from '../api.ts';
 import { fileResponse, insideFile } from '../files.ts';
 import { episodeDirOf } from '../videos.ts';
 
-/** the key store of the machine: the login Keychain on the Mac; elsewhere the shell holds the keys and none is here yet */
-function keys(): KeyStore | null {
+/** the key store: the shell's (ctx.secret, both systems), else the login Keychain on the Mac, else none */
+function keys(ctx: StudioContext): KeyStore | null {
+  const secret = (ctx as StudioContext & { secret?: (name: string) => Promise<string | null> }).secret;
+  if (secret) return { get: (name) => secret(name) };
   if (currentOs() !== 'mac') return null;
   const store = keychainStore();
   return { get: async (name) => store.get(name) };
@@ -37,7 +39,7 @@ export async function handle(req: Request, route: string, ctx: StudioContext): P
   const id = (get ? q.get('id') : b.id) ?? '';
   const ep = id ? episodeDirOf(ws, id) : null;
   if (!ep || !ep.script) return fail(404, id ? `нет ролика со сценарием: ${id}` : 'ролик не выбран');
-  const dir = ep.dir, k = keys();
+  const dir = ep.dir, k = keys(ctx);
   try {
     if (route === 'state' && get) {
       const s = await voiceState(dir, k ? { keys: k } : {});
@@ -49,7 +51,7 @@ export async function handle(req: Request, route: string, ctx: StudioContext): P
     }
     if (!post) return fail(404, `нет такого запроса: ${route}`);
     const by = (b.by ?? '').trim() || 'окно программы';
-    const voice = () => { if (!provider && !k) throw new Error('ключ ElevenLabs на этой системе хранит оболочка, а экран его пока не получает: запись доступна на macOS'); return provider ? { provider } : { keys: k! }; };
+    const voice = () => { if (!provider && !k) throw new Error('ключа ElevenLabs нет в хранилище программы: добавь его на экране «Система»'); return provider ? { provider } : { keys: k! }; };
     if (route === 'record') return json(200, await once(dir, 'записать', () => voiceRecord(dir, { ...voice(), by })));
     if (route === 'retake') { if (!b.block) return fail(400, 'не назван блок'); return json(200, await once(dir, `повторить блок ${b.block}`, () => voiceRetake(dir, [b.block!], { ...voice(), by }))); }
     if (route === 'pace') return json(200, await once(dir, 'выровнять темп', () => voicePaceInThread(dir, { by })));

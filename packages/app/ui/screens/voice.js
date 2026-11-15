@@ -16,7 +16,7 @@ Sancho.screen({
     const body = el('div');
     const head = Kit.head('Голос', arg.id, []);
     root.append(head, error, verdict, body);
-    const STEP = { none: 'не записан', part: 'записан не весь', recorded: 'записан, темп не выровнен', paced: 'темп выровнен, слова не сверены', checked: 'сверен, ждёт утверждения', approved: 'утверждён' };
+    const STEP = { none: 'не записан', part: 'записан не весь', recorded: 'записан, темп не выровнен', paced: 'темп выровнен, слова не сверены', checked: 'сверен, ждёт утверждения', approved: 'утверждён', orphan: 'дорожка есть, сырых дублей нет' };
     const OPS = { record: 'Записать', pace: 'Выровнять темп', check: 'Сверить слова', approve: 'Утвердить' };
     const NEXT = { none: 'record', part: 'record', recorded: 'pace', paced: 'check', checked: 'approve' };
     let picked = null, busy = '', shown = '';
@@ -42,7 +42,12 @@ Sancho.screen({
         { name: 'Дорожка', value: `${num(s.track.pacedS, 2)} с после темпа (до него ${num(s.track.assembledS, 2)} с) · ${num(s.track.wpm, 0)} слов в минуту${s.track.fresh ? '' : ' · старше дублей'}`, bad: !s.track.fresh },
         { name: 'Паузы', value: `тишины ${num(s.track.silenceShare * 100, 1)}% · самая долгая ${s.track.silenceMaxMs} мс · разрезов между фразами перенесено в тишину: ${s.track.movedCuts.length}` });
       if (s.check) rows.push({ name: 'Сверка слов', value: `слов ${s.check.words}, услышано ${s.check.heard} · расхождение ${num(s.check.wer * 100, 2)}%${s.check.fresh ? '' : ' · сверялась прежняя дорожка'}`, bad: !s.check.fresh });
-      if (s.approved) rows.push({ name: 'Утверждён', value: `${s.approved.by} · ${shortDate(s.approved.at)}` });
+      if (s.ear) {
+        rows.push({ name: 'Громкость блоков', value: s.ear.loudOff.length ? `громче или тише соседей больше 2 дБ: ${s.ear.loudOff.map((b) => `${b.name} (${num(b.step, 1)} дБ)`).join(', ')}` : `ровная: от ${num(Math.min(...s.ear.blocks.map((b) => b.db)), 1)} до ${num(Math.max(...s.ear.blocks.map((b) => b.db)), 1)} дБ, соседи не расходятся больше 2 дБ`, bad: s.ear.loudOff.length > 0 });
+        rows.push({ name: 'Стыки фраз', value: s.ear.joins.length ? s.ear.joins.map((j) => `после фразы ${j.after}: ${j.kind}`).join(', ') : 'обрывов слов и щелчков нет', bad: s.ear.joins.length > 0 });
+        rows.push({ name: 'Самые долгие паузы', value: s.ear.longest.map((p) => `${p.ms} мс после «${p.after}» (${tc(p.t)})`).join(' · ') });
+      }
+      if (s.approved) rows.push({ name: 'Утверждён', value: `${s.approved.by} · ${shortDate(s.approved.at)}${s.approved.basis ? ` · ${s.approved.basis}` : ''}` });
       return Kit.table([{ title: 'Что', value: (r) => r.name }, { title: 'Сейчас', value: (r) => r.value, cls: (r) => (r.bad ? 'no' : '') }], rows);
     }
 
@@ -92,6 +97,7 @@ Sancho.screen({
       const running = busy || s.running;
       if (running) verdict.set('run', `${running}… записано блоков ${s.blocks.filter((b) => b.recorded).length} из ${s.blocks.length}`);
       else if (s.step === 'approved') verdict.set('ok', `Голос утверждён: ${num(s.track.pacedS, 2)} с. Дальше план.`);
+      else if (s.step === 'orphan') verdict.set('bad', `Дорожка есть, а сырых дублей в папке нет: повторная запись потратит ${s.chars.todo} символов. Если дубли где-то лежат, верни их в audio/voice/raw.`);
       else if (errors) verdict.set('bad', `Ворота с ошибкой: ${errors}. Смотри находки ниже.`);
       else verdict.set('', `Дальше: ${s.next}.`);
       if (light && blockList && shown === s.step) { blocks(s, blockList, blockBar); return; }
@@ -103,7 +109,8 @@ Sancho.screen({
       actions.textContent = '';
       const next = NEXT[s.step];
       if (!running) {
-        if (next === 'approve') actions.append(op('approve', 'primary', 'Утвердить', { by: 'координатор' }));
+        if (s.step === 'orphan') actions.append(op('record', 'quiet', `Записать заново · ${plural(s.chars.todo, 'символ', 'символа', 'символов')}`));
+        else if (next === 'approve') actions.append(op('approve', 'primary', 'Утвердить', { by: 'координатор' }));
         else if (next) actions.append(op(next, 'primary'));
         if (s.track && next !== 'pace') actions.append(op('pace', 'quiet'));
         if (s.track && s.track.fresh && next !== 'check') actions.append(op('check', 'quiet'));

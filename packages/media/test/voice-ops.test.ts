@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { StubVoice, type VoiceMap } from '../src/voice.ts';
-import { voiceState, voiceRecord, voiceRetake, voicePace, voicePaceInThread, voiceCheck, voiceApprove, voiceJournal, VOICE_DIR } from '../src/voice-ops.ts';
+import { voiceState, voiceRecord, voiceRetake, voicePace, voicePaceInThread, voiceCheck, voiceApprove, voiceJournal, earCheck, VOICE_DIR } from '../src/voice-ops.ts';
 import { systemTools } from '../src/tools.ts';
 
 const LINES = ['Mom yelled at the bus.', 'Then she shrank, fast.', 'I put her in my pocket.', 'She kept on yelling.', 'Nobody heard a thing.', 'Dad looked for her all day.', 'I said nothing.', 'She was mad for a week.'];
@@ -71,10 +71,15 @@ test('the voice step by its operations: record within the budget, pace, check, a
     assert.equal(ok.wer, 0);
     assert.equal((await voiceState(dir)).step, 'checked');
     await assert.rejects(voiceApprove(dir, { by: ' ' }), /кто/);
-    const a = await voiceApprove(dir, { by: 'координатор' });
+    // what an ear would catch: every block's level, no cut word, no click, the longest pauses
+    const ear = earCheck(dir);
+    assert.equal(ear.blocks.length, s0.blocks.length); assert.deepEqual(ear.joins, []); assert.ok(ear.longest.length >= 1);
+    const a = await voiceApprove(dir, { by: 'координатор', basis: 'сверка слов и ворота; на слух не прослушан' });
+    assert.equal(a.basis, 'сверка слов и ворота; на слух не прослушан');
     assert.equal(a.by, 'координатор');
     const s3 = await voiceState(dir);
-    assert.equal(s3.step, 'approved'); assert.equal(s3.approved?.by, 'координатор');
+    assert.equal(s3.step, 'approved'); assert.equal(s3.approved?.by, 'координатор'); assert.match(s3.approved?.basis ?? '', /не прослушан/);
+    assert.ok(s3.ear && s3.ear.joins.length === 0);
     const rep = JSON.parse(fs.readFileSync(path.join(dir, VOICE_DIR, 'VOICE-REPORT.json'), 'utf8'));
     assert.equal(rep.voice.settings.stability, 0.5); assert.equal(rep.voice.settings.speed, 1); assert.equal(rep.approved.by, 'координатор');
 
@@ -85,6 +90,11 @@ test('the voice step by its operations: record within the budget, pace, check, a
     const s4 = await voiceState(dir);
     assert.equal(s4.step, 'recorded'); assert.equal(s4.approved, null); assert.equal(s4.blocks[0].attempts, 2); assert.equal(s4.spend.retakes, 1);
     await assert.rejects(voiceRetake(dir, ['ZZ'], { provider: stub }), /нет в плане/);
+    // a folder copied without its takes: the track is there, recording again would spend characters, and it says so
+    fs.rmSync(path.join(dir, VOICE_DIR, 'audio', 'voice', 'raw'), { recursive: true, force: true });
+    const orphan = await voiceState(dir);
+    assert.equal(orphan.step, 'orphan'); assert.match(orphan.next, new RegExp(`потратит ${orphan.chars.all} символов`));
+    assert.ok(orphan.track && !orphan.track.fresh && orphan.lines.length === LINES.length);
     assert.deepEqual(voiceJournal(dir).map((j) => j.op), ['записать', 'записать', 'записать', 'выровнять темп', 'выровнять темп', 'сверить слова', 'сверить слова', 'утвердить', 'повторить блок']);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

@@ -1,6 +1,6 @@
 // The voice step of an episode from the command line: the operations of src/voice-ops.ts (the same ones the window's
 // «Голос» screen and an agent call), one per stage.
-//   node packages/media/tools/voice-episode.ts --episode <episode dir> --stage state|plan|gen|build|check|report|approve
+//   node packages/media/tools/voice-episode.ts --episode <episode dir> --stage state|plan|gen|build|check|report|ear|approve
 //     [--out <voice dir>] [--budget <characters>] [--retake Q,L] [--old <previous voice dir>] [--by <name>]
 // state:   what the voice has (blocks, track, check, spend, what to do next). Nothing is spent.
 // plan:    the same with the text's gate 3.1 and what the account has left. Nothing is generated.
@@ -8,12 +8,13 @@
 //          budget of characters kept in spend.json.
 // build:   «выровнять темп»: the track and word map from the takes, the pauses trimmed, gate 3.2.
 // check:   «сверить слова»: the recogniser against the words of the map, the report; report: the report again.
-// approve: «утвердить» by --by.
+// ear:     what an ear would catch: loudness by block, joins of lines, the longest pauses.
+// approve: «утвердить» by --by, with --basis (why: what was checked and how).
 // The key is read from the system key store at the moment of a request and is never printed or written.
 import path from 'node:path';
 import { keychainStore } from '@sancho/platform';
 import { ElevenLabs } from '../src/voice.ts';
-import { voiceState, voiceRecord, voicePace, voiceCheck, voiceApprove, VOICE_DIR } from '../src/voice-ops.ts';
+import { voiceState, voiceRecord, voicePace, voiceCheck, voiceApprove, earCheck, VOICE_DIR } from '../src/voice-ops.ts';
 
 const argv = process.argv.slice(2);
 const opt = (k: string, d?: string) => { const i = argv.indexOf(`--${k}`); return i >= 0 ? argv[i + 1] : d; };
@@ -67,9 +68,17 @@ try {
     for (const m of c.word_times_off) console.log(`  ${m.t} с, строка ${m.line}, блок ${m.block}: «${m.word}» в карте ${m.map_minus_heard_s > 0 ? 'позже' : 'раньше'} на ${Math.abs(m.map_minus_heard_s)} с`);
     process.exit(0);
   }
+  if (stage === 'ear') {
+    const r = earCheck(episode, { voiceDir });
+    console.log(`громкость речи по блокам, дБ: ${r.blocks.map((b) => `${b.name} ${b.db}`).join(', ')}`);
+    console.log(r.loudOff.length ? `блоки громче или тише соседей больше чем на 2 дБ: ${r.loudOff.map((b) => `${b.name} (${b.step > 0 ? '+' : ''}${b.step})`).join(', ')}` : 'блоков громче или тише соседей больше чем на 2 дБ нет');
+    console.log(r.joins.length ? `стыки фраз со звуком: ${r.joins.map((j) => `после фразы ${j.after} на ${j.t} с: ${j.kind}, ${j.detail}`).join('; ')}` : 'стыки фраз чистые: обрывов слов и щелчков нет');
+    console.log(`самые долгие паузы: ${r.longest.map((p) => `${p.ms} мс после «${p.after}» на ${p.t} с`).join('; ')}`);
+    process.exit(0);
+  }
   if (stage === 'approve') {
-    const a = await voiceApprove(episode, { by, voiceDir });
-    console.log(`голос утверждён: ${a.by}, ${a.at}`);
+    const a = await voiceApprove(episode, { by, basis: opt('basis'), voiceDir });
+    console.log(`голос утверждён: ${a.by}, ${a.at}${a.basis ? `; основание: ${a.basis}` : ''}`);
     process.exit(0);
   }
   console.error(`неизвестный этап ${stage}`);

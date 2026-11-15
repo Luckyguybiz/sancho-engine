@@ -77,8 +77,9 @@ function lastCheck(voiceDir: string): { k: number; check: VoiceCheck } | null {
 
 export interface VoiceBlockState { name: string; lines: number[]; text: string; chars: number; recorded: boolean; seconds: number | null; attempts: number }
 export interface VoiceState {
-  /** none: nothing recorded; part: some blocks; recorded: every block, no track; paced: a track, not checked; checked; approved */
-  step: 'none' | 'part' | 'recorded' | 'paced' | 'checked' | 'approved';
+  /** none: nothing recorded; part: some blocks; recorded: every block, no track; paced: a track, not checked; checked; approved;
+   *  orphan: a track and its map without the takes it was made of (a copied folder): recording again would spend characters */
+  step: 'none' | 'part' | 'recorded' | 'paced' | 'checked' | 'approved' | 'orphan';
   /** what to do next, in Russian (the name of the operation) */
   next: string;
   locked: { file: string; sha256: string };
@@ -92,7 +93,9 @@ export interface VoiceState {
   track: { assembledS: number; pacedS: number; wpm: number; silenceShare: number; silenceMaxMs: number; gates: GateFinding[]; movedCuts: LineCutFault[]; fresh: boolean; file: string } | null;
   lines: { id: number; block: string; text: string; start: number; end: number }[];
   check: (VoiceCheck & { fresh: boolean }) | null;
-  approved: { by: string; at: string } | null;
+  /** what an ear would catch on this track (from the report of its check) */
+  ear: EarCheck | null;
+  approved: { by: string; at: string; basis?: string } | null;
 }
 
 /** «состояние»: what the voice of the episode has, read from its files; nothing is generated and nothing is spent */
@@ -107,33 +110,35 @@ export async function voiceState(dir: string, o: { keys?: KeyStore; voiceDir?: s
   const dry = await generateTakes(new StubVoice(), { ...E.request, have: (n) => E.have(n), save: () => {} });
   const s = E.spend();
   const all = blocks.every((b) => b.recorded), any = blocks.some((b) => b.recorded);
-  let track: VoiceState['track'] = null, lines: VoiceState['lines'] = [], check: VoiceState['check'] = null, approved: VoiceState['approved'] = null;
+  let track: VoiceState['track'] = null, lines: VoiceState['lines'] = [], check: VoiceState['check'] = null, approved: VoiceState['approved'] = null, ear: EarCheck | null = null;
   const measure = path.join(E.voiceDir, 'pace-measure.json');
-  if (all && fs.existsSync(E.pacedWav) && fs.existsSync(E.pacedMap) && fs.existsSync(measure)) {
+  const trackFiles = fs.existsSync(E.pacedWav) && fs.existsSync(E.pacedMap) && fs.existsSync(measure);
+  if (trackFiles) {
     const pm = readJson<{ assembled: PauseStats; paced: PauseStats; gates_3_2: GateFinding[]; takes?: string[] }>(measure);
     const asm = readJson<VoiceMap>(E.mapFile), map = readJson<VoiceMap>(E.pacedMap);
     const cuts = fs.existsSync(path.join(E.voiceDir, 'line-cuts.json')) ? readJson<{ moved: LineCutFault[] }>(path.join(E.voiceDir, 'line-cuts.json')).moved ?? [] : [];
     // fresh: built from the takes that are kept now (a retake after the build makes the track stale)
-    const fresh = pm.takes ? JSON.stringify(pm.takes) === JSON.stringify(names.map(E.stem)) && names.every((n) => fs.statSync(path.join(E.rawDir, `${E.stem(n)}.pcm`)).mtimeMs <= fs.statSync(E.pacedWav).mtimeMs + 1) : names.every((n) => fs.statSync(path.join(E.rawDir, `${E.stem(n)}.pcm`)).mtimeMs <= fs.statSync(E.pacedWav).mtimeMs + 1);
+    const fresh = all && (pm.takes ? JSON.stringify(pm.takes) === JSON.stringify(names.map(E.stem)) && names.every((n) => fs.statSync(path.join(E.rawDir, `${E.stem(n)}.pcm`)).mtimeMs <= fs.statSync(E.pacedWav).mtimeMs + 1) : names.every((n) => fs.statSync(path.join(E.rawDir, `${E.stem(n)}.pcm`)).mtimeMs <= fs.statSync(E.pacedWav).mtimeMs + 1));
     track = { assembledS: asm.duration, pacedS: map.duration, wpm: pm.paced.wpm, silenceShare: pm.paced.silenceShare, silenceMaxMs: pm.paced.silenceMaxMs, gates: pm.gates_3_2 ?? [], movedCuts: cuts, fresh, file: path.relative(dir, E.pacedWav).split(path.sep).join('/') };
     lines = map.lines.map((l) => ({ id: l.id, block: E.blockOfLine(l.id), text: l.text.replace(/\s*\[[^\]]*\]\s*/g, ' ').trim(), start: l.start, end: l.end }));
     const lc = lastCheck(E.voiceDir);
     if (lc) {
       const sha = shaFile(E.pacedWav);
-      const rep = fs.existsSync(path.join(E.voiceDir, 'VOICE-REPORT.json')) ? readJson<{ sha256_paced_voice?: string; approved?: { by: string; at: string; sha256: string } }>(path.join(E.voiceDir, 'VOICE-REPORT.json')) : {};
+      const rep = fs.existsSync(path.join(E.voiceDir, 'VOICE-REPORT.json')) ? readJson<{ sha256_paced_voice?: string; approved?: { by: string; at: string; sha256: string; basis?: string } }>(path.join(E.voiceDir, 'VOICE-REPORT.json')) : {};
       const freshCheck = fresh && (lc.check.track_sha256 ?? rep.sha256_paced_voice) === sha;
       check = { ...lc.check, word_times_off: lc.check.word_times_off ?? [], fresh: freshCheck };
-      if (freshCheck && rep.approved?.sha256 === sha) approved = { by: rep.approved.by, at: rep.approved.at };
+      if (freshCheck && (rep as { ear_check?: EarCheck }).ear_check) ear = (rep as { ear_check?: EarCheck }).ear_check!;
+      if (freshCheck && rep.approved?.sha256 === sha) approved = { by: rep.approved.by, at: rep.approved.at, ...(rep.approved.basis ? { basis: rep.approved.basis } : {}) };
     }
   }
-  const step: VoiceState['step'] = approved ? 'approved' : check?.fresh ? 'checked' : track?.fresh ? 'paced' : all ? 'recorded' : any ? 'part' : 'none';
-  const next = { none: 'записать', part: 'записать', recorded: 'выровнять темп', paced: 'сверить слова', checked: 'утвердить', approved: 'голос утверждён, дальше план' }[step];
+  const step: VoiceState['step'] = approved ? 'approved' : check?.fresh ? 'checked' : track?.fresh ? 'paced' : trackFiles && !all ? 'orphan' : all ? 'recorded' : any ? 'part' : 'none';
+  const next = { none: 'записать', part: 'записать', recorded: 'выровнять темп', paced: 'сверить слова', checked: 'утвердить', approved: 'голос утверждён, дальше план', orphan: `дорожка есть, сырых дублей нет: повторная запись потратит ${dry.chars} символов` }[step];
   return {
     step, next, locked: { file: E.lockedFile, sha256: E.prepared.sha256 },
     voice: { voiceId: plan.voice_id, model: plan.model, stability: plan.settings.stability, similarity: plan.settings.similarity_boost, speed: plan.settings.speed },
     blocks, chars: { all: blocks.reduce((a, b) => a + b.chars, 0), todo: dry.chars }, findings: dry.findings,
     spend: { total: s.total, budget: s.budget, requests: s.sent.length, retakes: s.sent.length - new Set(s.sent.map((x) => x.file)).size },
-    key: o.keys ? !!(await o.keys.get('elevenlabs-api-key')) : null, track, lines, check, approved,
+    key: o.keys ? !!(await o.keys.get('elevenlabs-api-key')) : null, track, lines, check, ear, approved,
   };
 }
 
@@ -258,9 +263,80 @@ export function voicePace(dir: string, o: { tools?: MediaTools; by?: string; voi
   return { assembledS: a.map.duration, pacedS: p.map.duration, edits: p.report.n, words: a.map.words_total, stats: after, gates, movedCuts: moved };
 }
 
+// ---------------------------------------------------------------- what an ear would hear
+
+export interface EarCheck {
+  /** the level of speech of every block in the paced track, dB (frames of speech only), and its step from the blocks around */
+  blocks: { name: string; db: number; step: number }[];
+  /** blocks louder or quieter than both neighbours by more than 2 dB, or than the one neighbour at an end */
+  loudOff: { name: string; db: number; step: number }[];
+  /** joins of lines (where two takes or two lines of a take meet): a word cut off (sound ends at once, no decay) or a click */
+  joins: { after: number; t: number; kind: 'обрыв' | 'щелчок'; detail: string }[];
+  /** the three longest silences, ms, with the word before them */
+  longest: { after: string; t: number; ms: number }[];
+}
+
+const EAR = { blockStepDb: 2, cutFromDb: -30, cutToDb: -60, cutMs: 5, clickJump: 0.25, clickQuietDb: -50 };
+
+/**
+ * What an ear would catch, measured on the paced track (coordinator 15 Nov: nobody listens at night, so the numbers stand in
+ * for the ear): a block louder or quieter than its neighbours by more than 2 dB, a join of lines where a word is cut
+ * off (the level falls from speech to silence within 5 ms, a word decays over tens of ms) or a click (one sample jumps
+ * by a quarter of the scale where it is quiet), and the three longest silences.
+ */
+export function earCheck(dir: string, o: { voiceDir?: string } = {}): EarCheck {
+  const E = open(dir, o.voiceDir);
+  if (!fs.existsSync(E.pacedWav)) throw new Error('дорожки нет: сначала «выровнять темп»');
+  const x = readPcm16Wav(E.pacedWav), map = readJson<VoiceMap>(E.pacedMap);
+  const H = Math.round(0.0025 * SR), n = Math.floor(x.length / H), e = new Float64Array(n);
+  for (let k = 0; k < n; k++) { let s2 = 0; for (let i = k * H; i < (k + 1) * H; i++) s2 += x[i] * x[i]; e[k] = 10 * Math.log10(s2 / H + 1e-12); }
+  const fr = (t: number) => Math.max(0, Math.min(n - 1, Math.floor((t * SR) / H)));
+  // loudness of speech by block: the energy of the frames of speech of its lines
+  const byBlock = new Map<string, { s: number; k: number }>();
+  for (const l of map.lines) {
+    const b = E.blockOfLine(l.id), acc = byBlock.get(b) ?? { s: 0, k: 0 };
+    for (let k = fr(l.start); k <= fr(l.end); k++) if (e[k] > -45) { acc.s += 10 ** (e[k] / 10); acc.k++; }
+    byBlock.set(b, acc);
+  }
+  const blocks = E.names.filter((b) => byBlock.get(b)?.k).map((b) => ({ name: b, db: Number((10 * Math.log10(byBlock.get(b)!.s / byBlock.get(b)!.k)).toFixed(1)), step: 0 }));
+  blocks.forEach((b, i) => {
+    const nb = [blocks[i - 1], blocks[i + 1]].filter(Boolean);
+    const d = nb.map((q) => b.db - q.db);
+    // the step is the smaller of the two (a block between a louder and a quieter one is not off)
+    b.step = Number((d.every((v) => v > 0) ? Math.min(...d) : d.every((v) => v < 0) ? Math.max(...d) : 0).toFixed(1));
+  });
+  const loudOff = blocks.filter((b) => Math.abs(b.step) > EAR.blockStepDb);
+  // the joins: from the end of a line's last word to the start of the next line's first word
+  const joins: EarCheck['joins'] = [];
+  const cut = Math.max(1, Math.round(EAR.cutMs / 2.5));
+  for (let i = 0; i + 1 < map.lines.length; i++) {
+    const a = map.lines[i], b = map.lines[i + 1];
+    const k0 = fr(a.end - 0.06), k1 = fr(b.start + 0.02);
+    for (let k = k0; k + cut < k1; k++) {
+      if (e[k] > EAR.cutFromDb && e[k + cut] < EAR.cutToDb) { joins.push({ after: a.id, t: Number(((k * H) / SR).toFixed(3)), kind: 'обрыв', detail: `звук ${Math.round(e[k])} дБ обрывается до ${Math.round(e[k + cut])} дБ за ${EAR.cutMs} мс` }); break; }
+    }
+    const s0 = Math.floor(a.end * SR), s1 = Math.min(x.length - 1, Math.ceil(b.start * SR));
+    for (let j = s0 + 1; j < s1; j++) {
+      if (Math.abs(x[j] - x[j - 1]) > EAR.clickJump && e[fr(j / SR)] < EAR.clickQuietDb + 20) { joins.push({ after: a.id, t: Number((j / SR).toFixed(3)), kind: 'щелчок', detail: `скачок отсчёта ${Math.abs(x[j] - x[j - 1]).toFixed(2)} в тишине` }); break; }
+    }
+  }
+  const pm = readJson<{ paced: PauseStats }>(path.join(E.voiceDir, 'pace-measure.json'));
+  return { blocks, loudOff, joins, longest: pm.paced.longest.slice(0, 3) };
+}
+
+/** a 16-bit mono WAV of the voice folder as samples */
+function readPcm16Wav(file: string): Float32Array {
+  const b = fs.readFileSync(file);
+  let o = 12;
+  while (o + 8 <= b.length && b.toString('latin1', o, o + 4) !== 'data') o += 8 + b.readUInt32LE(o + 4);
+  const start = o + 8, len = Math.min(b.readUInt32LE(o + 4), b.length - start) >> 1, x = new Float32Array(len);
+  for (let i = 0; i < len; i++) x[i] = b.readInt16LE(start + i * 2) / 32768;
+  return x;
+}
+
 // ---------------------------------------------------------------- check, report, approve
 
-function report(E: ReturnType<typeof open>, check: VoiceCheck, heard: { engine: string; model: string }, against?: string, approved?: { by: string; at: string; sha256: string }): Record<string, unknown> {
+function report(E: ReturnType<typeof open>, check: VoiceCheck, heard: { engine: string; model: string }, against?: string, approved?: { by: string; at: string; sha256: string; basis?: string }): Record<string, unknown> {
   const pm = readJson<{ assembled: PauseStats; paced: PauseStats; gates_3_2: unknown[] }>(path.join(E.voiceDir, 'pace-measure.json'));
   const asm = readJson<VoiceMap>(E.mapFile), map = readJson<VoiceMap>(E.pacedMap), s = E.spend();
   const rep: Record<string, unknown> = {
@@ -273,6 +349,7 @@ function report(E: ReturnType<typeof open>, check: VoiceCheck, heard: { engine: 
     wpm: { assembled: pm.assembled.wpm, paced: pm.paced.wpm },
     silence_share: { assembled: pm.assembled.silenceShare, paced: pm.paced.silenceShare },
     gates_3_2: pm.gates_3_2,
+    ear_check: earCheck(E.dir, { voiceDir: E.voiceDir }),
     longest_silence_ms: { assembled: pm.assembled.silenceMaxMs, paced: pm.paced.silenceMaxMs },
     files: { paced_voice: 'paced/voice-paced.wav', paced_map: 'paced/voice-map-paced.json', assembled: 'audio/voice/voice-en.wav', raw_takes: 'audio/voice/raw' },
     sha256_paced_voice: shaFile(E.pacedWav),
@@ -326,20 +403,22 @@ export function voiceCheck(dir: string, o: { tools?: MediaTools; by?: string; ag
  * «утвердить»: the voice as it is checked now becomes the episode's voice by somebody's word. Refused while a gate has
  * an error (3.1 on the text, 3.2 on the pauses), while the track is older than its takes or is not checked.
  */
-export async function voiceApprove(dir: string, o: { by: string; voiceDir?: string }): Promise<{ by: string; at: string; sha256: string }> {
+export async function voiceApprove(dir: string, o: { by: string; basis?: string; voiceDir?: string }): Promise<{ by: string; at: string; sha256: string; basis?: string }> {
   if (!o.by?.trim()) throw new Error('утверждает кто-то: назови, кто');
   const E = open(dir, o.voiceDir), s = await voiceState(dir, { voiceDir: o.voiceDir });
   if (s.findings.some((f) => f.severity === 'error')) throw new Error('ворота 3.1 с ошибкой: утверждать нечего');
   if (!s.track?.fresh) throw new Error('дорожка старше дублей или её нет: сначала «выровнять темп»');
   if (s.track.gates.some((f) => f.severity === 'error')) throw new Error('ворота 3.2 с ошибкой (паузы): утверждать нельзя');
   if (!s.check?.fresh) throw new Error('эта дорожка не сверена: сначала «сверить слова»');
+  const ear = earCheck(dir, { voiceDir: o.voiceDir });
+  if (ear.joins.length) throw new Error(`стык фраз со звуком: ${ear.joins.map((j) => `после фразы ${j.after} ${j.kind}`).join(', ')}: перепиши блок`);
   const last = lastCheck(E.voiceDir)!;
   const heard = readJson<AsrResult>(path.join(E.voiceDir, `asr-${last.k}.json`));
-  const approved = { by: o.by.trim(), at: new Date().toISOString(), sha256: shaFile(E.pacedWav) };
+  const approved = { by: o.by.trim(), at: new Date().toISOString(), sha256: shaFile(E.pacedWav), ...(o.basis?.trim() ? { basis: o.basis.trim() } : {}) };
   const prev = fs.existsSync(path.join(E.voiceDir, 'VOICE-REPORT.json')) ? readJson<{ shift_vs_old?: unknown }>(path.join(E.voiceDir, 'VOICE-REPORT.json')) : {};
   const rep = report(E, last.check, heard, undefined, approved);
   if (prev.shift_vs_old) writeJson(path.join(E.voiceDir, 'VOICE-REPORT.json'), { ...rep, shift_vs_old: prev.shift_vs_old });
-  E.journal('утвердить', o.by, { result: 'утверждён', seconds: s.track.pacedS, wer: s.check.wer });
+  E.journal('утвердить', o.by, { result: `утверждён${approved.basis ? `: ${approved.basis}` : ''}`, seconds: s.track.pacedS, wer: s.check.wer, loud_off: ear.loudOff.length });
   return approved;
 }
 
