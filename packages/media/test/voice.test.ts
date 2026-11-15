@@ -8,7 +8,8 @@ import { pace, pauseGates, pauseStats, classify } from '../src/pace.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { vendorDir } from '@sancho/platform';
-import { recognize, wordsFromWhisperJson } from '../src/asr.ts';
+import { recognize, recognizerId, wordsFromWhisperJson } from '../src/asr.ts';
+import os from 'node:os';
 import { systemTools } from '../src/tools.ts';
 import { SR } from '../src/audio.ts';
 
@@ -202,4 +203,23 @@ test('two lines are split in the silence between them when the service times the
   const fl = linesOf({ ...take, pcm: fluent }, { ids: [1, 2], tag: '' }, { 1: t1, 2: t2 });
   assert.ok(fl[0].y.length / SR >= 1.3 && fl[0].y.length / SR <= 1.39, `fluent split at ${fl[0].y.length / SR}`);
   assert.equal(lineCutFaults({ ...take, pcm: fluent }, { ids: [1, 2], tag: '' }, { 1: t1, 2: t2 }).length, 0);
+});
+
+test('the recogniser is known by content: another model under the same name, or another program, is another recogniser', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rec-'));
+  try {
+    const model = path.join(dir, 'ggml-small.bin'), prog = path.join(dir, 'whisper-cli');
+    fs.writeFileSync(model, 'model one'); fs.writeFileSync(prog, 'program one');
+    const tools = { ...systemTools(), has: () => true, whisperModel: model, programFile: () => prog };
+    const a = recognizerId(tools)!;
+    assert.match(a, /^[0-9a-f]{64}$/);
+    assert.equal(recognizerId(tools), a);
+    assert.notEqual(recognizerId(tools, 'ru'), a);
+    fs.writeFileSync(model, 'model two, the same name');
+    const b = recognizerId(tools)!;
+    assert.notEqual(b, a);
+    fs.writeFileSync(prog, 'program two!');
+    assert.notEqual(recognizerId(tools), b);
+    assert.equal(recognizerId({ ...tools, whisperModel: null }), null);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

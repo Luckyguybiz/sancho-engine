@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { hasProgram, runProgram, spawnProgram, vendorDir, ffmpegVersion } from '@sancho/platform';
+import { hasProgram, programPath, runProgram, spawnProgram, vendorDir, ffmpegVersion } from '@sancho/platform';
 
 export type MediaProgram = 'ffmpeg' | 'ffprobe' | 'whisper';
 export type Spawned = ReturnType<typeof spawnProgram>;
@@ -20,6 +20,8 @@ export interface MediaTools {
   whisperModel: string | null;
   /** first line of ffmpeg -version: part of every cache key that ffmpeg output feeds */
   ffmpegVersion(): string;
+  /** the file of a bundled program, when the tools know it (the recogniser's identity is its content, asr.ts) */
+  programFile?(p: MediaProgram): string | null;
 }
 
 /** the whisper.cpp model: SANCHO_WHISPER_MODEL, else the bundled ggml-small-q5_1.bin */
@@ -37,6 +39,7 @@ export function systemTools(): MediaTools {
     has: (p) => hasProgram(p),
     whisperModel: whisperModelPath(),
     ffmpegVersion: () => ffmpegVersion(),
+    programFile: (p) => (hasProgram(p) ? programPath(p) : null),
   };
 }
 

@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import crypto from 'node:crypto';
 import { decodeAudio, wavBytes } from './audio.ts';
 import type { MediaTools } from './tools.ts';
 
@@ -45,6 +46,28 @@ export function wordsFromWhisperJson(j: { transcription: WSegment[] }): HeardWor
   }
   if (cur) out.push(cur);
   return out.map((w) => ({ ...w, ...(w.p !== undefined ? { p: Number(w.p.toFixed(3)) } : {}) }));
+}
+
+const fileShas = new Map<string, string>();
+function fileSha(file: string): string {
+  const st = fs.statSync(file), k = `${file}:${st.size}:${st.mtimeMs}`;
+  let h = fileShas.get(k);
+  if (!h) { h = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'); fileShas.set(k, h); }
+  return h;
+}
+
+/** the settings recognize() runs whisper.cpp with: a change here changes what is heard */
+const RECOGNIZE_SETTINGS = 'beam 5, one word a segment, split on word, full json';
+
+/**
+ * What the recogniser is, by content: the program file, the model file and the settings of recognize(). The cache key
+ * of anything it hears takes this (audit K2, 15 Nov: the key took the model's file name, so another model under the
+ * same name, or a new whisper.cpp, kept the old words). null without a recogniser.
+ */
+export function recognizerId(tools: MediaTools, language = 'en'): string | null {
+  if (!tools.has('whisper') || !tools.whisperModel) return null;
+  const prog = tools.programFile?.('whisper') ?? null;
+  return crypto.createHash('sha256').update([prog ? fileSha(prog) : 'program unknown', fileSha(tools.whisperModel), RECOGNIZE_SETTINGS, language].join('\n')).digest('hex');
 }
 
 /** recognise the speech of a video or sound file; English, beam 5, one word per segment */
