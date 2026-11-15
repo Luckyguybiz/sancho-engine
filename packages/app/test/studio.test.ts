@@ -269,6 +269,10 @@ test('a release is made on «Просмотр» by the product\'s operation: onl
     assert.deepEqual([row.next, row.steps[4].detail], [{ action: 'watch', text: 'Сделать выпуск' }, 'нет: принят, осталось сделать выпуск']);
     assert.match((await watch()).release.why ?? '', /установленная программа/);
     assert.equal((await post(ctx, 'release', { id, version })).status, 409);
+    // a failed gate report says so before anything else, even when the clip is accepted
+    const fails = await post(ctx, 'release', { id, version: 'draft/granny-loud-director-shots-13-27-v2.mp4' });
+    assert.deepEqual([fails.status, ((await fails.json()) as { error: string }).error], [409, 'выпуска не будет: это отрезок: выпуск даёт только целый ролик']);
+    assert.equal((await post(ctx, 'release', { id, version: 'draft/none.mp4' })).status, 404);
     // a pipeline whose operations act on this folder (the installed program): the window calls them by name
     setPipeline({
       loadConfig: () => ({ projectRoot: ws, productionDir: 'episodes' }),
