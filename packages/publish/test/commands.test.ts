@@ -31,6 +31,11 @@ test('a video is ready only as a release of a build whose gate report passed tha
     assert.match(releaseVerdict(build(d, 'draft', { pass: true }, 'drafts')).ready as string, /черновик нет/);
     assert.match(releaseVerdict(path.join(d, 'nothing.mp4')).ready as string, /нет файла/);
     assert.match(releaseVerdict(undefined).ready as string, /нет файла выпуска/);
+    // the copy of the report beside the release counts too (pipeline keeps <name>-vN.gates.json with the release)
+    const body = Buffer.from('video beside');
+    const beside = put(path.join(d, 'beside', 'engine', 'build', 'release', 'beside-v2.mp4'), body);
+    put(beside.replace(/\.mp4$/, '.gates.json'), JSON.stringify({ sha256: sha(body), pass: true, range: { shots: null }, counts: {} }));
+    assert.equal(releaseVerdict(beside).ready, true);
     // a report of another file (an older final) does not count for this one
     const other = build(d, 'other', { pass: true });
     fs.writeFileSync(other, 'changed after the gates');

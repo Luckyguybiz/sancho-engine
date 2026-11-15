@@ -11,6 +11,8 @@ export interface PublishTextRules {
   required_hashtags?: string[];
   /** words or phrases the text must not carry, case aside */
   forbidden?: string[];
+  /** at most this many hashtags in the text */
+  max_hashtags?: number;
 }
 
 /** library/publishing/rules.json, written by the operator */

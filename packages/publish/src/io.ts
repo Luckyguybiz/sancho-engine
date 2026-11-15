@@ -56,11 +56,13 @@ export function releaseVerdict(file: string | undefined): { ready: true | string
   if (parts.includes('drafts') || parts[parts.length - 2] !== 'release') return { ready: 'это не выпуск сборки: в план идёт только файл из папки release/ сборки, черновик нет', release: f };
   const sha = sha256File(f);
   const buildDir = path.dirname(path.dirname(f));
-  const reports = fs.readdirSync(buildDir).filter((n) => /^gates-.*\.json$/.test(n)).sort();
+  // the copy of the gate report kept beside the release (<name>-vN.gates.json, pipeline 8bf780d), then the build's own
+  const reports = [f.replace(/\.mp4$/i, '.gates.json'), ...fs.readdirSync(buildDir).filter((n) => /^gates-.*\.json$/.test(n)).sort().map((n) => path.join(buildDir, n))];
   let judged: { pass?: boolean; counts?: Record<string, number>; range?: { shots?: unknown } } | null = null;
   for (const n of reports) {
+    if (!fs.existsSync(n)) continue;
     try {
-      const j = JSON.parse(fs.readFileSync(path.join(buildDir, n), 'utf8')) as { sha256?: string; pass?: boolean };
+      const j = JSON.parse(fs.readFileSync(n, 'utf8')) as { sha256?: string; pass?: boolean };
       if (j.sha256 === sha) { judged = j; if (j.pass === true) break; }
     } catch { /* a report being written */ }
   }

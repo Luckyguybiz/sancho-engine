@@ -12,6 +12,11 @@
 //   sancho reference ID OUT_DIR          the episode with its solved shots and SceneStates per shot, for another backend
 //   sancho doctor [--no-cache]           environment, bundled programs, library, free resources, keys, cache against manifests
 //   sancho gates ID [--json]             every gate computed from the plan and SceneState, with requirement numbers
+//   sancho publish check --schedule FILE [--rules FILE] [--now ISO] [--json]
+//   sancho publish plan --schedule FILE --videos FILE [--rules FILE] [--now ISO] [--out FILE] [--json]
+//   sancho publish apply --plan FILE --schedule FRESH_FILE [--rules FILE] [--now ISO] [--json]
+//                                        the publish schedule: no two videos at one time, none twice; the operator posts
+//                                        on Lucky Team by the plan (ADR 0010); exit 0 clean, 1 findings or refusal, 2 input
 import { exitWhenDone } from './exit.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -178,8 +183,12 @@ async function main() {
     process.exitCode = r.pass ? 0 : 1;
   } else if (cmd === 'stills') {
     await stills();
+  } else if (cmd === 'publish') {
+    // the publish schedule (packages/publish, ADR 0010): findings, a plan of free slots, a plan against a fresh export
+    const { publishMain } = await import('@sancho/publish');
+    process.exitCode = await publishMain(a);
   } else {
-    console.log('sancho plan ID | state ID T | bake ID OUT.json | plan-init ID:director [--force] | solve ID [--force] | build ID [--shots 1-12] [--draft] | gates ID [--json] | stills ID [--out DIR] [--shots 2,18] [--preview]');
+    console.log('sancho plan ID | state ID T | bake ID OUT.json | plan-init ID:director [--force] | solve ID [--force] | build ID [--shots 1-12] [--draft] | gates ID [--json] | stills ID [--out DIR] [--shots 2,18] [--preview] | publish check|plan|apply');
     process.exitCode = 2;
   }
 }

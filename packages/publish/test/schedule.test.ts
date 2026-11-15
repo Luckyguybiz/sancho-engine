@@ -62,6 +62,8 @@ test('titles and descriptions by the rules: length, emoji at the end, hashtags, 
   assert.deepEqual(checkText('description', 'One line. #Roblox', RULES.description), []);
   assert.deepEqual(checkText('description', 'One line. #robloxstory', RULES.description), ['в описании нет хэштега #roblox'], 'a hashtag is a whole word');
   assert.deepEqual(checkText('description', 'Free robux! #roblox', { forbidden: ['free robux'] }), ['описание содержит запрещённое «free robux»']);
+  assert.deepEqual(checkText('description', 'One line. #shorts #roblox #robloxstories #story', { max_hashtags: 3 }), ['в описании 4 хэштега, можно не больше 3']);
+  assert.deepEqual(checkText('description', 'One line. #shorts #roblox #robloxstories', { max_hashtags: 3 }), []);
   assert.equal(normTitle('Two Jumps Left 😱 #shorts'), normTitle('two jumps, LEFT!!'));
   assert.deepEqual([1, 2, 5, 11, 21, 104, 112].map((n) => plural(n, 'запись', 'записи', 'записей')), ['1 запись', '2 записи', '5 записей', '11 записей', '21 запись', '104 записи', '112 записей']);
 });
