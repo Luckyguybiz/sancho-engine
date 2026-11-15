@@ -1,0 +1,17 @@
+{
+  "name": "@sancho/staging",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Staging by recipes: a plan from a one-page intent (recipes relative to the hero, scene spots per place, the search checked by the plan gates)",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@sancho/schema": "0.1.0",
+    "@sancho/core": "0.1.0",
+    "@sancho/gates": "0.1.0",
+    "@sancho/pipeline": "0.1.0"
+  }
+}

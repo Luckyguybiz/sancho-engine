@@ -1,0 +1,26 @@
+{
+ "_doc": "замысел планов 1-12 granny-loud по фразам сценария (script.json): место, рецепт, роли, действие; ни одного числа камеры. Слова начала как у ручного плана, чтобы планы сравнивались один к одному",
+ "episode": "scripts-2026-11-13/granny-loud",
+ "base": "director",
+ "variant": "recipes",
+ "phrases": [
+  { "w": 0, "place": "city", "recipe": "face_close", "roles": { "hero": "OfficerDuke" }, "action": { "do": "shout", "pose": "angry_shout_point", "face": "roar" }, "emotion": "anger", "note": "коп обычного роста начинает орать" },
+  { "w": 4, "place": "city", "recipe": "growth", "roles": { "hero": "OfficerDukeGiant", "partner": "Jogger", "ref": "Baker" }, "action": { "do": "grow", "from": 0.4 }, "emotion": "anger", "note": "коп вырастает на louder" },
+  { "w": 5, "place": "city", "recipe": "face_close", "roles": { "hero": "Kidinacap" }, "action": { "do": "shout", "pose": "angry_shout_point", "face": "roar" }, "emotion": "anger", "note": "мальчик орёт" },
+  { "w": 8, "place": "city", "recipe": "growth", "roles": { "hero": "KidinacapGiant", "partner": "Schoolgirl", "ref": "Townswoman" }, "action": { "do": "grow", "from": 0.5 }, "emotion": "anger", "note": "мальчик вырастает на bigger" },
+  { "w": 11, "place": "city", "recipe": "giant_low", "roles": { "hero": "OfficerDukeGiant", "partner": "Jogger", "ref": "Baker" }, "action": "shout", "emotion": "anger", "note": "Дюк орёт снизу, люди у сапога" },
+  { "w": 13, "place": "city", "recipe": "two", "roles": { "hero": "Townswoman", "partner": "Baker", "ref": "OfficerDukeGiant" }, "action": { "pose": "flinch_cover", "face": "horror" }, "emotion": "fear", "note": "сжимаются, великан за ними" },
+  { "w": 16, "place": "city", "recipe": "face_close", "roles": { "hero": "OfficerDukeGiant" }, "action": "shout", "emotion": "anger", "note": "крик великана крупно" },
+  { "w": 19, "place": "city", "recipe": "crowd", "roles": { "hero": "Townswoman", "partner": "Jogger", "ref": "OfficerDukeGiant" }, "action": "knocked", "emotion": "fear", "note": "людей отбрасывает криком" },
+  { "w": 21, "place": "yard", "recipe": "establish", "roles": { "hero": "GrandpaJoe" }, "pose": "lying_back", "action": "snore", "pace": "calm", "note": "дед спит на траве" },
+  { "w": 23, "place": "yard", "recipe": "sleep", "roles": { "hero": "GrandpaJoe" }, "action": "snore", "note": "храп крупно" },
+  { "w": 27, "place": "yard", "recipe": "sleep", "roles": { "hero": "GrandpaJoeGiant", "partner": "Schoolgirl" }, "action": { "do": "grow", "from": 0.5, "to": 0.78 }, "emotion": "shock", "pace": "event", "note": "храп, дед растёт" },
+  { "w": 29, "place": "yard", "recipe": "establish", "roles": { "hero": "GrandpaJoeGiant", "partner": "Schoolgirl" }, "pose": "lying_back", "action": { "do": "grow", "from": 0.78, "partnerPose": "hand_to_mouth_gasp" }, "emotion": "shock", "pace": "event", "note": "дед вдвое длиннее, школьница ахает" },
+  { "w": 32, "place": "classroom", "recipe": "whisper", "roles": { "hero": "Kidwithhomework", "partner": "MrsBloomTiny" }, "emotion": "calm", "note": "учительница шепчет с плеча ученика" },
+  { "w": 36, "place": "classroom", "recipe": "tiny_surface", "roles": { "hero": "MrsBloomTiny", "partner": "Kidwithhomework", "ref": "Schoolgirl" }, "action": { "pose": "open_palms_explain", "face": "joy" }, "note": "учительница во весь рост на парте" },
+  { "w": 41, "place": "classroom", "recipe": "two", "roles": { "hero": "Max", "partner": "Schoolgirl" }, "action": { "pose": "lean_in", "face": "confusion", "partnerPose": "lean_in" }, "emotion": "confusion", "pace": "calm", "note": "дети склоняются, чтобы услышать" },
+  { "w": 46, "place": "kitchen", "recipe": "tiny_surface", "roles": { "hero": "GrannyRoseTiny", "partner": "Max" }, "action": { "pose": "cheer_arms_up", "face": "joy" }, "emotion": "joy", "pace": "event", "note": "бабушка Роуз на столе" },
+  { "w": 49, "place": "kitchen", "recipe": "whisper", "roles": { "hero": "Max", "partner": "GrannyRoseTiny" }, "note": "шёпот на плече" },
+  { "w": 52, "place": "yard", "recipe": "face_close", "roles": { "hero": "Max", "partner": "GrannyRoseTiny", "thing": "backpack" }, "action": { "pose": "hold_item_forward", "face": "joy", "partnerPose": "hide_peek" }, "emotion": "joy", "note": "бабушка помещается в рюкзак" }
+ ]
+}
