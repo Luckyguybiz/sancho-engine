@@ -12,6 +12,7 @@ import '@sancho/render/node/chrome';
 import { renderHost } from '@sancho/render/node/host';
 import type { FrameBoxes } from '@sancho/render/node/boxes';
 import { HeadlessRenderer, MissingAssetsError } from '@sancho/render/node/headless';
+import type { Tune } from '@sancho/render/browser/world';
 import { startServer } from '@sancho/render/node/server';
 
 export interface StillPick { name: string; label: string; state: SceneState }
@@ -32,6 +33,8 @@ export interface StillsOptions {
   boxes?: boolean;
   /** contact sheet with the label under every still */
   sheet?: { cols: number; title?: string };
+  /** look constants over DEFAULT_TUNE, for calibration probes */
+  tune?: Partial<Tune>;
 }
 
 export interface StillsResult { files: string[]; sheet?: string; missing: Record<string, string[]>; boxes?: Record<string, FrameBoxes> }
@@ -44,7 +47,7 @@ export async function renderStills(picks: StillPick[], outDir: string, o: Stills
   if (new Set(picks.map((p) => p.name)).size !== picks.length) throw new Error('имена кадров повторяются');
   const library = o.library ? path.resolve(o.library) : requireLibrary();
   fs.mkdirSync(outDir, { recursive: true });
-  const r = await HeadlessRenderer.start({ library, width: o.width, height: o.height, hide: o.hide, accept: o.accept, mode: o.preview ? 'preview' : 'final', fonts: o.fonts ?? FONTS });
+  const r = await HeadlessRenderer.start({ library, width: o.width, height: o.height, hide: o.hide, accept: o.accept, mode: o.preview ? 'preview' : 'final', fonts: o.fonts ?? FONTS, tune: o.tune });
   const files: string[] = [];
   const missing: Record<string, string[]> = {};
   let boxes: Record<string, FrameBoxes> | undefined;
