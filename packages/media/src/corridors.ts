@@ -44,7 +44,7 @@ export interface Corridors {
 
 export interface ReferenceCorridors {
   version: 1;
-  measurer: { sha256: string; files: string[]; ffmpeg?: string };
+  measurer: { sha256: string; files: string[]; ffmpeg?: string; params?: Record<string, number | number[]> };
   reference: { id: string; file_sha256: string; dur: number };
   spans: { hook: ReferenceSpan; whole: ReferenceSpan; by_length: ReferenceSpan[] };
   /** the other videos of the channel style, for the reader (their hook and first minute): not judged against */
