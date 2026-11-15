@@ -44,6 +44,8 @@ const Sancho = {
 function section(id) {
   let s = $(id);
   if (!s) { s = el('section', 'view'); s.id = id; s.hidden = true; document.querySelector('main').append(s); }
+  // a step of a check finds a part of one screen by it: [data-screen="warehouse"] .tabs button
+  s.dataset.screen = id;
   return s;
 }
 
@@ -73,7 +75,7 @@ function show(id, arg = {}) {
   const step = STEPS.find((s) => s.id === (sys ? 'system' : id));
   if (step && step.video) { if (arg.id) Sancho.setVideo(arg.id); else if (Sancho.video()) arg = { ...arg, id: Sancho.video() }; }
   if (!loaders[id] && step && !sys) notBuilt(step);
-  for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== id;
+  for (const v of document.querySelectorAll('.view')) { v.hidden = v.id !== id; v.dataset.screen = v.id; }
   $('system-tabs').hidden = !sys;
   if (sys) remember('system.tab', id);
   for (const b of $('steps').children) b.classList.toggle('on', b.dataset.view === (sys ? 'system' : id));
