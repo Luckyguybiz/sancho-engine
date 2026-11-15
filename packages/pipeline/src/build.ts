@@ -35,6 +35,8 @@ export interface BuildResult { dir: string; release: string | null; log: BuildLo
 /** the backends a video is built with: the own renderer only (Studio is the asset factory's reference tool,
  *  packages/pipeline/tools/studio-picture.ts, never a step of a video) */
 export const BACKENDS = ['own'] as const;
+/** a build stops on BuildOptions.signal (the screen «Сборка» shows «Остановить» only with this mark) */
+export const BUILD_STOPS = true;
 
 /** a stage's progress for a screen (the desktop shell's build view): start, done or taken from the cache, an error;
  *  done and total count frames while the picture is drawn */
@@ -48,6 +50,9 @@ export interface BuildOptions {
   /** encoder of the segments: final for a full build, draft for some shots or a draft (the segments the render session
    *  draws for a look are draft too, so a draft build takes them from the cache) */
   quality?: 'draft' | 'final';
+  /** stop the build: when aborted, the build rejects at the nearest point (before a stage, in a wait, in the picture);
+   *  finished stages and segments stay in the cache */
+  signal?: AbortSignal;
   /** render pages (default: what the resource budget allows) */
   workers?: number;
   /** frames a second of the video (default: the plan's); the motion is a function of time, so any rate samples it */
@@ -210,6 +215,9 @@ async function buildNow(id: string, o: BuildOptions, started: (dir: string, rang
   const draft = draftOf(o, r);
   const tag = r.shots ? `shots-${r.shots[0]}-${r.shots[1]}` : 'full';
   started(dir, r.shots ? `планы ${r.shots[0]}-${r.shots[1]}` : 'целиком');
+  // the stop signal goes into every wait and into the picture (the heavy slot and the renderer end their waits on it)
+  const stopWith: object = o.signal ? { signal: o.signal } : {};
+  o.signal?.throwIfAborted();
   const log: BuildLog[] = [B.solve];
   const writeLog = (extra: Record<string, unknown>) => fs.writeFileSync(path.join(dir, `build-log${r.shots ? `-${tag}` : ''}.json`), JSON.stringify({ id, at: new Date().toISOString(), range: r, ...extra, log }, null, 1));
   const fail = (stage: string, t0: number, out: string, e: unknown): never => {
@@ -254,6 +262,7 @@ async function buildNow(id: string, o: BuildOptions, started: (dir: string, rang
   }
   emit({ stage: 'path', status: 'done', seconds: (Date.now() - tPath) / 1000, note: pathNote });
 
+  o.signal?.throwIfAborted();
   // 0b. the assets of the whole range before the picture (coordinator, 15 Nov): small previews of every shot say what the
   //     library lacks; a gap stops the build here with the whole list, not on the first frame in the middle of the picture
   {
@@ -285,18 +294,22 @@ async function buildNow(id: string, o: BuildOptions, started: (dir: string, rang
     // render-episode, so segments either draws are the same entries
     const { renderVideo, segmentsDir } = await import('@sancho/backend-own/video');
     const tmp = path.join(dir, `picture-${tag}.tmp-${process.pid}.mp4`);
-    const draw = () => renderVideo({
+    const draw = () => { o.signal?.throwIfAborted(); return renderVideo({
       library: requireLibrary(), hide: ep.hide, frames: job.frames, fps: job.fps, state: job.state, shots: job.shots, out: tmp,
       cacheDir: segmentsDir(), quality: o.quality ?? (draft ? 'draft' : 'final'), workers: o.workers, mode: 'final',
       onProgress: (p) => emit({ stage: 'picture', status: 'progress', done: p.done, total: p.total }),
-    });
+      // the renderer's own wait for memory is shown as it says it («жду память: свободно X ГБ…»)
+      onWait: (why) => emit({ stage: 'picture', status: 'progress', note: why }),
+      ...stopWith,
+    }); };
     // not enough free memory for one render page (render's budget) is a wait, not an error: the heavy slot waits for the
     // memory of the reserve and a page (desktop, 14 Nov), then the picture is drawn; a cached picture never waits. The
     // memory of a busy machine comes and goes, so the wait is repeated until the picture is drawn or PICTURE_WAIT_MS pass
     // (the first full episode, 15 Nov, stopped here after one wait: «память 2.0 из 16 ГБ»)
-    const { RESERVE_GB, WORKER_GB } = await import('@sancho/render/node/resources');
-    const res = await drawWhenMemory(draw, (waitMs) => heavySlot('sancho build picture', { gb: RESERVE_GB + WORKER_GB, waitMs, onWait: (why) => emit({ stage: 'picture', status: 'progress', note: `ждёт память: ${why}` }) }),
-      { onWait: (why) => emit({ stage: 'picture', status: 'progress', note: `ждёт память: ${why}` }) });
+    // one page runs from ONE_PAGE_GB of free memory (render, E28); how many pages after that is the renderer's budget
+    const { ONE_PAGE_GB } = await import('@sancho/render/node/resources');
+    const res = await drawWhenMemory(draw, (waitMs) => heavySlot('sancho build picture', { gb: ONE_PAGE_GB, waitMs, onWait: (why) => emit({ stage: 'picture', status: 'progress', note: why }), ...stopWith }),
+      { onWait: (why) => emit({ stage: 'picture', status: 'progress', note: /^жд/.test(why) ? why : `ждёт память: ${why}` }) });
     drawn = res.shots.filter((s) => !s.cached).map((s) => s.id);
     cachedShots = res.shots.filter((s) => s.cached).map((s) => s.id);
     const key = sha(JSON.stringify({ segments: res.shots.map((s) => path.basename(s.file)), from: r.from, to: r.to, fps: r.fps }));
@@ -314,10 +327,12 @@ async function buildNow(id: string, o: BuildOptions, started: (dir: string, rang
   // worktrees and the installed program); a stage taken from the cache does not wait for it
   const inSlot = async <T>(stage: string, needed: boolean, run: () => T): Promise<T> => {
     if (!needed) return run();
-    const slot = await heavySlot(`sancho build ${stage}`, { gb: 2, onWait: (why) => emit({ stage, status: 'progress', note: `ждёт очереди тяжёлых задач: ${why}` }) });
+    o.signal?.throwIfAborted();
+    const slot = await heavySlot(`sancho build ${stage}`, { gb: 2, onWait: (why) => emit({ stage, status: 'progress', note: why }), ...stopWith });
     try { return await run(); } finally { slot.release(); }
   };
 
+  o.signal?.throwIfAborted();
   // 2. finish on own code: captions by words, the voice of the clip, one music, catalog sounds, flashes, LUT, one encode
   const inp = finishInput(L, r, picture, root, { draft });
   const kFin = finishKey({ ...inp, out: '', work: '' });

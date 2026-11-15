@@ -235,14 +235,18 @@ async function stills() {
   });
   const tLoad = performance.now();
   const { renderStills } = await import('@sancho/backend-own');
+  // the library by the lock, as a build takes it (15 Nov: the command drew from the import's working folder .cache/library,
+  // a library of the day before, and the street came out dark blue); its name is printed with the result
+  const { requireLibrary } = await import('@sancho/assets/library-dir');
+  const library = requireLibrary();
   const res = await renderStills(picks.map((p) => ({ name: p.name, label: p.label, state: evaluate(L.ctx, p.t) })), out, {
-    library: path.join(REPO, '.cache/library'), hide: L.ctx.episode.hide, preview: a.includes('--preview'),
+    library, hide: L.ctx.episode.hide, preview: a.includes('--preview'),
     sheet: { cols: 9, title: `${id} · ${shots.length} планов · свой рендер` },
   });
   const gaps = Object.entries(res.missing).filter(([, m]) => m.length);
   console.log(`${picks.length} кадров: загрузка и решатели ${fmt((tLoad - t0) / 1000, 1)} с, рендер ${fmt((performance.now() - tLoad) / 1000, 1)} с`);
   if (gaps.length) console.log(`нет ассетов в ${gaps.length} кадрах: ${gaps.slice(0, 4).map(([n, m]) => `${n} (${m.slice(0, 3).join(', ')})`).join('; ')}`);
-  console.log(`лист: ${res.sheet ?? 'нет'}`);
+  console.log(`лист: ${res.sheet ?? 'нет'} · библиотека ${path.basename(library)}`);
 }
 
 const opt = (n: string) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : undefined; };

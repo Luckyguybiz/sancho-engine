@@ -8,7 +8,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { runOperation, listOperations, readJournal, type EpisodeInfo, type GateReportView, type ReviewNote } from '@sancho/pipeline';
+import { runOperation, listOperations, readJournal, type EpisodeInfo, type GateReportView } from '@sancho/pipeline';
+import type { Note } from '@sancho/schema';
 
 /** a working folder of the installed program with one episode «demo» */
 function workspace(): { root: string; ep: string; build: string; done: () => void } {
@@ -30,10 +31,10 @@ const steps = async () => { const r = await runOperation<EpisodeInfo[]>('episode
 
 test('the operations have names, titles and inputs in words; an unknown one or a bad input is an error, not a throw', async () => {
   const names = listOperations().map((o) => o.name);
-  for (const n of ['episodes.list', 'build.run', 'build.report', 'review.note', 'review.decide', 'release.make', 'journal.read']) assert.ok(names.includes(n), n);
+  for (const n of ['episodes.list', 'build.run', 'build.report', 'review.note', 'review.note_status', 'review.decide', 'release.make', 'journal.read']) assert.ok(names.includes(n), n);
   for (const o of listOperations()) assert.ok(o.title && o.input && !/[–—]/.test(o.title + o.input), o.name);
   assert.match((await runOperation('no.such', {}, me)).error!, /нет операции no\.such/);
-  assert.match((await runOperation('review.note', { id: 'demo', t: -1, text: 'x' }, me)).error!, /t это секунда видео/);
+  assert.match((await runOperation('review.note', { id: 'demo', t: -1, text: 'x' }, me)).error!, /t это секунда эпизода/);
   assert.match((await runOperation('build.run', { id: 'demo', shots: '12-3' }, me)).error!, /shots это/);
 });
 
@@ -78,16 +79,22 @@ test('a remark, a decision and a release go through operations and into the jour
     const rep = await runOperation<GateReportView>('build.report', { id }, me);
     assert.ok(rep.ok, rep.error);
     assert.deepEqual([rep.output!.pass, rep.output!.plans.map((p) => p.plan), rep.output!.accept[0].pass, rep.output!.stages[0].stage], [false, ['1b'], false, 'picture']);
-    // a remark at a second of the video: its plan from the solved version beside the video
-    const note = await runOperation<ReviewNote>('review.note', { id, t: 1.0, text: 'рука закрывает лицо' }, { actor: 'координатор' });
+    // a remark at a second of the episode: its plan from the solved version beside the video; kept as a schema Note in
+    // engine/notes.json, the list the screen «Просмотр и приёмка» reads
+    const note = await runOperation<Note>('review.note', { id, t: 1.0, text: 'рука закрывает лицо' }, { actor: 'координатор' });
     assert.ok(note.ok, note.error);
-    assert.deepEqual([note.output!.n, note.output!.plan, note.output!.video, note.output!.state], [1, '1b', 'demo-director-full-v1.mp4', 'open']);
+    assert.deepEqual([note.output!.id, note.output!.shot, note.output!.version, note.output!.status, note.output!.plan], ['n1', 1, 'draft/demo-director-full-v1.mp4', 'open', id]);
+    assert.equal((JSON.parse(fs.readFileSync(path.join(w.ep, 'engine/notes.json'), 'utf8')) as Note[]).length, 1);
     // no release: the gates did not pass these bytes, and nobody accepted them
     assert.match((await runOperation('release.make', { id }, me)).error!, /нет отчёта ворот, который пропускает этот файл целиком/);
     fs.writeFileSync(gates, JSON.stringify({ sha256: sha('the final bytes'), pass: true, counts: {}, findings: [], range: { shots: null } }));
     assert.match((await runOperation('release.make', { id }, me)).error!, /не принят/);
-    assert.ok((await runOperation('review.decide', { id, decision: 'return', text: 'лицо закрыто' }, { actor: 'координатор' })).ok);
+    const back = await runOperation<{ decision: string; open_notes: number; gates_pass: boolean; whole: boolean }>('review.decide', { id, decision: 'return' }, { actor: 'координатор' });
+    assert.deepEqual([back.output!.decision, back.output!.open_notes, back.output!.gates_pass, back.output!.whole], ['returned', 1, true, true]);
     assert.match((await runOperation('release.make', { id }, me)).error!, /не принят/);
+    // the remark is closed, then a return has nothing to work on
+    assert.ok((await runOperation('review.note_status', { id, note: 'n1', status: 'closed' }, { actor: 'постановщик' })).ok);
+    assert.match((await runOperation('review.decide', { id, decision: 'return' }, me)).error!, /запиши хотя бы одно замечание/);
     assert.ok((await runOperation('review.decide', { id, decision: 'accept' }, { actor: 'координатор' })).ok);
     const rel = await runOperation<{ release: string; sha256: string }>('release.make', { id }, { actor: 'координатор' });
     assert.ok(rel.ok, rel.error);
@@ -97,9 +104,9 @@ test('a remark, a decision and a release go through operations and into the jour
     // the journal: every change with who, what and how it ended; reads and refused inputs are not in it
     const j = readJournal(id);
     assert.deepEqual(j.map((e) => [e.op, e.actor, e.ok]), [['review.note', 'координатор', true], ['release.make', 'тест', false], ['release.make', 'тест', false], ['review.decide', 'координатор', true],
-      ['release.make', 'тест', false], ['review.decide', 'координатор', true], ['release.make', 'координатор', true]]);
-    assert.match(j[0].summary!, /замечание 1 на 1,00 с, план 1b/);
-    assert.match(j[6].summary!, /^выпуск demo-director-v1\.mp4/);
+      ['release.make', 'тест', false], ['review.note_status', 'постановщик', true], ['review.decide', 'тест', false], ['review.decide', 'координатор', true], ['release.make', 'координатор', true]]);
+    assert.match(j[0].summary!, /замечание n1 на 1,00 с, план 1/);
+    assert.match(j[8].summary!, /^выпуск demo-director-v1\.mp4/);
     const read = await runOperation('journal.read', { id, limit: 2 }, me);
     assert.equal((read.output as unknown[]).length, 2);
   } finally { w.done(); }

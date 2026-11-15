@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadConfig } from './load.ts';
+import type { Note } from '@sancho/schema';
 import { parseScriptId, loadLocked } from './script.ts';
 
 export type StepState = 'none' | 'running' | 'waiting' | 'done' | 'error';
@@ -30,11 +31,33 @@ export function buildDirs(dir: string): { dir: string; variant: string }[] {
   return fs.readdirSync(eng, { withFileTypes: true }).filter((e) => e.isDirectory() && /^build(-[a-z][a-z0-9-]*)?$/.test(e.name)).map((e) => ({ dir: path.join(eng, e.name), variant: e.name === 'build' ? '' : e.name.slice(6) }));
 }
 
-export interface ReviewFile { notes: ReviewNote[]; decisions: ReviewDecision[] }
-export interface ReviewNote { n: number; at: string; actor: string; video: string; sha256: string | null; t: number; plan: string | null; text: string; state: 'open' | 'done' }
-export interface ReviewDecision { at: string; actor: string; video: string; sha256: string; decision: 'accept' | 'return'; text?: string }
+/** The decision of the review on a version, as the screen «Просмотр и приёмка» keeps it (packages/app, desktop, 15 Nov):
+ *  <episode>/engine/review.json, a list, the newest last, nothing rewritten; a decision belongs to the bytes of the file */
+export interface ReviewDecision {
+  /** the video: a pipeline id */
+  plan: string;
+  /** "draft/<file>.mp4" or "release/<file>.mp4" */
+  version: string;
+  sha256: string;
+  decision: 'accepted' | 'returned';
+  at: string;
+  by: string;
+  gates_pass: boolean | null;
+  open_notes: number;
+  whole: boolean;
+}
 export const reviewFile = (dir: string) => path.join(dir, 'engine', 'review.json');
-export const readReview = (dir: string): ReviewFile => readJson<ReviewFile>(reviewFile(dir)) ?? { notes: [], decisions: [] };
+/** the remarks of the review: a list of schema Notes with the episode (t is the episode's time, shot the plan's number) */
+export const notesFile = (dir: string) => path.join(dir, 'engine', 'notes.json');
+export const readDecisions = (dir: string): ReviewDecision[] => readJson<ReviewDecision[]>(reviewFile(dir)) ?? [];
+export const readNotes = (dir: string): Note[] => readJson<Note[]>(notesFile(dir)) ?? [];
+/** a list written whole through a temporary file */
+export function writeList(file: string, list: unknown[]): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, JSON.stringify(list, null, 1) + '\n');
+  fs.renameSync(tmp, file);
+}
 
 /** the state of one episode folder (a folder with script.json) */
 export function episodeInfo(dir: string, cfg = loadConfig()): EpisodeInfo {
@@ -63,13 +86,12 @@ export function episodeInfo(dir: string, cfg = loadConfig()): EpisodeInfo {
   if (running) steps.build = { state: 'running', note: running };
   else if (newest) steps.build = newest.log.release ? { state: 'done', note: path.basename(newest.log.release) } : newest.log.draft ? { state: 'done', note: path.basename(newest.log.draft) } : { state: 'error', note: (newest.log.reason ?? '').slice(0, 300) };
   // review: the decision on the newest video; open remarks
-  const review = readReview(dir);
   const video = newest?.log.release ?? newest?.log.draft;
   if (video) {
     const name = path.basename(video);
-    const last = [...review.decisions].reverse().find((d) => d.video === name);
-    const open = review.notes.filter((n) => n.video === name && n.state === 'open').length;
-    steps.review = last?.decision === 'accept' ? { state: 'done', note: 'принят' } : last ? { state: 'waiting', note: `возвращён${open ? `, замечаний ${open}` : ''}` } : { state: 'waiting', note: open ? `ждёт решения, замечаний ${open}` : 'ждёт решения' };
+    const last = [...readDecisions(dir)].reverse().find((d) => d.version.endsWith(`/${name}`));
+    const open = readNotes(dir).filter((n) => n.status !== 'closed').length;
+    steps.review = last?.decision === 'accepted' ? { state: 'done', note: 'принят' } : last ? { state: 'waiting', note: `возвращён${open ? `, замечаний ${open}` : ''}` } : { state: 'waiting', note: open ? `ждёт решения, замечаний ${open}` : 'ждёт решения' };
   }
   // release: a file in a release folder
   const releases = buildDirs(dir).flatMap((b) => (fs.existsSync(path.join(b.dir, 'release')) ? fs.readdirSync(path.join(b.dir, 'release')).filter((f) => f.endsWith('.mp4')) : []));

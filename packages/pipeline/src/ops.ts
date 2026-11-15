@@ -8,8 +8,8 @@ import crypto from 'node:crypto';
 import { loadConfig } from './load.ts';
 import { build, releaseSidecars, keepVersion, type BuildResult, type StageEvent } from './build.ts';
 import { findingsByPlan } from './report.ts';
-import { listEpisodes, episodeDir, buildDirs, readReview, reviewFile, type EpisodeInfo, type ReviewNote, type ReviewDecision } from './episodes.ts';
-import type { GateFinding } from '@sancho/schema';
+import { listEpisodes, episodeDir, buildDirs, readDecisions, readNotes, reviewFile, notesFile, writeList, type EpisodeInfo, type ReviewDecision } from './episodes.ts';
+import type { GateFinding, Note } from '@sancho/schema';
 
 export interface OpContext { actor: string; onProgress?: (e: StageEvent) => void }
 export interface Operation<I = unknown, O = unknown> {
@@ -121,59 +121,97 @@ op<{ id: string; shots?: [number, number] }, GateReportView>({
   },
 });
 
-/** the plan's name of the moment t of a video, from the solved version kept beside it */
-function planAt(video: string, t: number): string | null {
-  const v = readJson<{ shots: { n?: number; part?: string; t0: number; t1: number }[] }>(video.replace(/\.mp4$/, '.solved.json'));
-  if (!v?.shots?.length) return null;
-  const m = /-shots-(\d+)-(\d+)-v\d+\.mp4$/.exec(video);
-  const inRange = m ? v.shots.filter((s) => (s.n ?? 0) >= Number(m[1]) && (s.n ?? 0) <= Number(m[2])) : v.shots;
-  if (!inRange.length) return null;
-  const t0 = Math.min(...inRange.map((s) => s.t0));
-  const s = inRange.find((x) => x.t0 - 1e-6 <= t0 + t && t0 + t < x.t1);
-  return s ? `${s.n ?? ''}${s.part ?? ''}` : null;
+/** the plan's number at the episode's second t, from the solved version kept beside a video */
+function shotAt(video: string, t: number): number | null {
+  const v = readJson<{ shots: { n?: number; t0: number; t1: number }[] }>(video.replace(/\.mp4$/, '.solved.json'));
+  const s = v?.shots?.find((x) => x.t0 - 1e-6 <= t && t < x.t1);
+  return s?.n ?? null;
+}
+/** "draft/<file>.mp4" or "release/<file>.mp4": how the review names a version */
+const versionOf = (file: string) => `${path.basename(path.dirname(file)) === 'release' ? 'release' : 'draft'}/${path.basename(file)}`;
+/** the gate report that judged these bytes in a build folder */
+function reportOf(dir: string, sha: string): { file: string; pass: boolean; whole: boolean } | null {
+  for (const n of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+    if (!/^gates-.*\.json$/.test(n)) continue;
+    const j = readJson<{ sha256?: string; pass?: boolean; range?: { shots?: unknown } }>(path.join(dir, n));
+    if (j?.sha256 === sha) return { file: path.join(dir, n), pass: j.pass === true, whole: !j.range?.shots };
+  }
+  return null;
 }
 
-op<{ id: string; t: number; text: string; video?: string; plan?: string }, ReviewNote>({
+// The review keeps its records where the screen «Просмотр и приёмка» keeps them (packages/app): the remarks as schema
+// Notes in engine/notes.json, the decisions as a list in engine/review.json. The operations and the screen write the same
+// files by the same rules, so a remark made in the window and one made by an agent are one list.
+
+op<{ id: string; text: string; t: number | null; video?: string; shot: number | null }, Note>({
   name: 'review.note', title: 'Замечание к месту ролика', step: 'review', writes: true,
-  input: 'id: эпизод; t: секунда видео; text: замечание; video: имя файла (по умолчанию последний ролик сборки); plan: имя плана, если известно',
+  input: 'id: эпизод; text: замечание; t: секунда эпизода (не файла отрезка); video: имя файла версии (по умолчанию последний ролик сборки); shot: номер плана, если известен',
   check: (x) => {
     const o = obj(x, 'review.note');
-    const t = Number(o.t);
-    if (!Number.isFinite(t) || t < 0) throw new Error('review.note: t это секунда видео, от нуля');
-    return { id: str(o, 'id', 'review.note')!, t, text: str(o, 'text', 'review.note')!, video: str(o, 'video', 'review.note', false), plan: str(o, 'plan', 'review.note', false) };
+    const t = o.t === undefined || o.t === null ? null : Number(o.t);
+    if (t !== null && (!Number.isFinite(t) || t < 0)) throw new Error('review.note: t это секунда эпизода, от нуля');
+    const shot = o.shot === undefined || o.shot === null ? null : Number(o.shot);
+    if (shot !== null && !(Number.isInteger(shot) && shot > 0)) throw new Error('review.note: shot это номер плана');
+    const text = str(o, 'text', 'review.note')!;
+    if (text.length > 2000) throw new Error('review.note: замечание длиннее 2000 символов');
+    return { id: str(o, 'id', 'review.note')!, text, t, video: str(o, 'video', 'review.note', false), shot };
   },
   episode: (i) => i.id,
   run: (i, ctx) => {
     const v = videoOf(i.id, i.video);
-    const dir = episodeDir(i.id), r = readReview(dir);
-    const note: ReviewNote = { n: r.notes.reduce((m, x) => Math.max(m, x.n), 0) + 1, at: new Date().toISOString(), actor: ctx.actor, video: v.name, sha256: sha256(v.file), t: +i.t.toFixed(3), plan: i.plan ?? planAt(v.file, i.t), text: i.text, state: 'open' };
-    r.notes.push(note);
-    fs.mkdirSync(path.dirname(reviewFile(dir)), { recursive: true });
-    fs.writeFileSync(reviewFile(dir), JSON.stringify(r, null, 1));
+    const dir = episodeDir(i.id), all = readNotes(dir);
+    const n = all.reduce((m, x) => Math.max(m, Number(/^n(\d+)$/.exec(x.id)?.[1] ?? 0)), 0) + 1;
+    const note: Note = { id: `n${n}`, plan: i.id, version: versionOf(v.file), t: i.t, frame: null, shot: i.shot ?? (i.t === null ? null : shotAt(v.file, i.t)), text: i.text, status: 'open', author: ctx.actor, created_at: new Date().toISOString() };
+    writeList(notesFile(dir), [...all, note]);
     return note;
   },
-  summary: (o) => `замечание ${o.n} на ${o.t.toFixed(2).replace('.', ',')} с${o.plan ? `, план ${o.plan}` : ''}: ${o.text.slice(0, 80)}`,
+  summary: (o) => `замечание ${o.id}${o.t !== null ? ` на ${o.t.toFixed(2).replace('.', ',')} с` : ''}${o.shot ? `, план ${o.shot}` : ''}: ${o.text.slice(0, 80)}`,
 });
 
-op<{ id: string; decision: 'accept' | 'return'; video?: string; text?: string }, ReviewDecision>({
+op<{ id: string; note: string; status: Note['status'] }, Note>({
+  name: 'review.note_status', title: 'Замечание: открыто, в работе, закрыто', step: 'review', writes: true,
+  input: 'id: эпизод; note: номер замечания (n3); status: open, in_progress или closed (закрывается в версии последнего ролика сборки)',
+  check: (x) => {
+    const o = obj(x, 'review.note_status');
+    if (!['open', 'in_progress', 'closed'].includes(String(o.status))) throw new Error('review.note_status: status это open, in_progress или closed');
+    return { id: str(o, 'id', 'review.note_status')!, note: str(o, 'note', 'review.note_status')!, status: o.status as Note['status'] };
+  },
+  episode: (i) => i.id,
+  run: (i) => {
+    const dir = episodeDir(i.id), all = readNotes(dir);
+    const k = all.findIndex((n) => n.plan === i.id && n.id === i.note);
+    if (k < 0) throw new Error(`нет замечания ${i.note}`);
+    let version: string | null = null;
+    if (i.status === 'closed') { try { version = versionOf(videoOf(i.id).file); } catch { version = null; } }
+    all[k] = { ...all[k], status: i.status, closed_version: i.status === 'closed' ? version : null };
+    writeList(notesFile(dir), all);
+    return all[k];
+  },
+  summary: (o) => `замечание ${o.id}: ${o.status === 'closed' ? 'закрыто' : o.status === 'open' ? 'открыто' : 'в работе'}`,
+});
+
+op<{ id: string; decision: 'accepted' | 'returned'; video?: string }, ReviewDecision>({
   name: 'review.decide', title: 'Принять или вернуть ролик', step: 'review', writes: true,
-  input: 'id: эпизод; decision: accept (принять) или return (вернуть); video: имя файла (по умолчанию последний ролик сборки); text: слова к решению',
+  input: 'id: эпизод; decision: accept (принять) или return (вернуть на доработку, нужно хотя бы одно открытое замечание); video: имя файла версии (по умолчанию последний ролик сборки)',
   check: (x) => {
     const o = obj(x, 'review.decide');
-    if (o.decision !== 'accept' && o.decision !== 'return') throw new Error('review.decide: decision это accept или return');
-    return { id: str(o, 'id', 'review.decide')!, decision: o.decision, video: str(o, 'video', 'review.decide', false), text: str(o, 'text', 'review.decide', false) };
+    const d = o.decision === 'accept' || o.decision === 'accepted' ? 'accepted' : o.decision === 'return' || o.decision === 'returned' ? 'returned' : null;
+    if (!d) throw new Error('review.decide: decision это accept или return');
+    return { id: str(o, 'id', 'review.decide')!, decision: d, video: str(o, 'video', 'review.decide', false) };
   },
   episode: (i) => i.id,
   run: (i, ctx) => {
     const v = videoOf(i.id, i.video);
-    const dir = episodeDir(i.id), r = readReview(dir);
-    const d: ReviewDecision = { at: new Date().toISOString(), actor: ctx.actor, video: v.name, sha256: sha256(v.file), decision: i.decision, ...(i.text ? { text: i.text } : {}) };
-    r.decisions.push(d);
-    fs.mkdirSync(path.dirname(reviewFile(dir)), { recursive: true });
-    fs.writeFileSync(reviewFile(dir), JSON.stringify(r, null, 1));
+    const dir = episodeDir(i.id);
+    const open = readNotes(dir).filter((n) => n.plan === i.id && n.status !== 'closed').length;
+    if (i.decision === 'returned' && open === 0) throw new Error('чтобы вернуть версию, запиши хотя бы одно замечание: что именно переделать');
+    const sha = sha256(v.file), report = reportOf(v.dir, sha);
+    const d: ReviewDecision = { plan: i.id, version: versionOf(v.file), sha256: sha, decision: i.decision, at: new Date().toISOString(), by: ctx.actor,
+      gates_pass: report ? report.pass : null, open_notes: open, whole: report ? report.whole : !/-shots-\d+-\d+-v\d+\.mp4$/.test(v.name) };
+    writeList(reviewFile(dir), [...readDecisions(dir), d]);
     return d;
   },
-  summary: (o) => `${o.decision === 'accept' ? 'принят' : 'возвращён'} ${o.video}${o.text ? `: ${o.text.slice(0, 80)}` : ''}`,
+  summary: (o) => `${o.decision === 'accepted' ? 'принят' : 'возвращён'} ${o.version}`,
 });
 
 op<{ id: string; video?: string }, { release: string; sha256: string }>({
@@ -185,14 +223,13 @@ op<{ id: string; video?: string }, { release: string; sha256: string }>({
     const v = videoOf(i.id, i.video);
     const sha = sha256(v.file);
     // the gate report that passed these very bytes for the whole episode
-    const reports = fs.readdirSync(v.dir).filter((n) => /^gates-.*\.json$/.test(n)).map((n) => path.join(v.dir, n));
-    const report = reports.find((f) => { const j = readJson<{ sha256?: string; pass?: boolean; range?: { shots?: unknown } }>(f); return j?.sha256 === sha && j.pass === true && !j.range?.shots; });
-    if (!report) throw new Error(`выпуск: у ${v.name} нет отчёта ворот, который пропускает этот файл целиком (ворота не пройдены или это черновик отрезка)`);
-    const last = [...readReview(episodeDir(i.id)).decisions].reverse().find((d) => d.sha256 === sha);
-    if (last?.decision !== 'accept') throw new Error(`выпуск: ролик ${v.name} не принят (нужно решение «принять»: review.decide)`);
+    const report = reportOf(v.dir, sha);
+    if (!report || !report.pass || !report.whole) throw new Error(`выпуск: у ${v.name} нет отчёта ворот, который пропускает этот файл целиком (ворота не пройдены или это черновик отрезка)`);
+    const last = [...readDecisions(episodeDir(i.id))].reverse().find((d) => d.sha256 === sha);
+    if (last?.decision !== 'accepted') throw new Error(`выпуск: ролик ${v.name} не принят (нужно решение «принять»: review.decide)`);
     const stem = path.basename(v.name).replace(/-full-v\d+\.mp4$|-v\d+\.mp4$/, '');
     const release = keepVersion(path.join(v.dir, 'release'), stem, v.file, sha);
-    releaseSidecars(release, report, sha);
+    releaseSidecars(release, report.file, sha);
     return { release, sha256: sha };
   },
   summary: (o) => `выпуск ${path.basename(o.release)} (sha256 ${o.sha256.slice(0, 12)})`,
