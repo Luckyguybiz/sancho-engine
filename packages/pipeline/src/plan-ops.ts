@@ -140,4 +140,36 @@ export const planWhere: Operation<{ id: string; shots: string[]; at: number }, {
   },
 };
 
-export const PLAN_OPERATIONS = [planFit, planCheck, planFrame, planWhere];
+export interface PlanShotView {
+  plan: string; n: number; part: string | null; t0: number; t1: number; seconds: number; hero: string; with: string[]; scale_ref: string | null;
+  /** the director fixed the frame (keep_frame) and why */
+  keep: boolean; keep_why: string | null;
+  wish: Wish | null; fitted: boolean; rig: string | null;
+  /** the words of the shot */
+  phrase: string;
+}
+export interface PlanView { id: string; shots: PlanShotView[]; fitted: number; keep: number }
+export const planRead: Operation<{ id: string }, PlanView> = {
+  name: 'plan.read', title: 'Планы ролика с замыслом', step: 'plan', writes: false,
+  input: 'id: эпизод (автоплан) или эпизод с вариантом плана (:director). По плану: герой, партнёр, ориентир, замысел wish, закреплён ли кадр, подогнан ли, слова',
+  check: (x) => ({ id: idOf(obj(x, 'plan.read'), 'plan.read') }),
+  run: (i) => {
+    const { L, labels } = openPlan(i.id);
+    const raw = (L.plan as ShotsJson).shots as unknown as Record<string, unknown>[];
+    const ep = L.ctx.episode, e0 = ep.start ?? 0;
+    const list = (x: unknown) => (Array.isArray(x) ? x.map(String) : typeof x === 'string' && x ? [x] : []);
+    const shots = L.ctx.resolved.shots.map((s, k): PlanShotView => {
+      const r = raw[k], cam = (r.cam ?? {}) as Record<string, unknown>;
+      return {
+        plan: labels[k], n: s.n ?? k + 1, part: (s.part as string | undefined) ?? null, t0: +s.t0.toFixed(3), t1: +s.t1.toFixed(3), seconds: +(s.t1 - s.t0).toFixed(2),
+        hero: s.cam.on, with: list(cam.with), scale_ref: list(cam.scale_ref).join(', ') || null,
+        keep: !!r.keep_frame, keep_why: r._keep_why ? String(r._keep_why) : null, wish: (r.wish as Wish | undefined) ?? null,
+        fitted: !!cam._fitted, rig: typeof cam.rig === 'string' && !cam.eye ? cam.rig : null,
+        phrase: (ep.words ?? []).filter((w) => w.start - e0 >= s.t0 - 1e-6 && w.start - e0 < s.t1 - 1e-6).map((w) => w.word).join(' '),
+      };
+    });
+    return { id: i.id, shots, fitted: shots.filter((x) => x.fitted).length, keep: shots.filter((x) => x.keep).length };
+  },
+};
+
+export const PLAN_OPERATIONS = [planRead, planFit, planCheck, planFrame, planWhere];
