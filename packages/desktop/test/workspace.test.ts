@@ -82,6 +82,8 @@ test('import takes documents and sound of episodes, not renders, keeps the sourc
     put('scripts-2026-11-13/granny-loud/engine/draft-v1/a.mp4', Buffer.alloc(100));
     put('scripts-2026-11-13/granny-loud/engine/look/own-look-v2.cube', 'LUT_3D_SIZE 2');
     put('scripts-2026-11-13/granny-loud/engine/look/own-look-v2-sheet.jpg', Buffer.alloc(100));
+    // a raw take of the voice: the voice step counts a block as recorded by it (E31)
+    put('scripts-2026-11-13/granny-loud/engine/voice-ep/audio/voice/raw/en-A-ah5f8066ba.pcm', Buffer.alloc(300));
     put('scripts-2026-11-13/granny-loud/engine/build-director/gates-1.json', '{}');
     put('scripts-2026-11-13/README.md', 'партия');
     put('_rejected/old/script.json', '{}');
@@ -93,22 +95,22 @@ test('import takes documents and sound of episodes, not renders, keeps the sourc
     const ws = path.join(d, 'ws');
     initWorkspace(ws);
     // what the import would bring, before anything is copied: the user picks the episodes
-    assert.deepEqual(importPreview(prod, ws), [{ episode: 'price-009', files: 4, bytes: 2 + 12 + 1000 + Buffer.byteLength('# заметки'), here: false }, { episode: 'scripts-2026-11-13/granny-loud', files: 2, bytes: 2 + Buffer.byteLength('LUT_3D_SIZE 2'), here: false }]);
+    assert.deepEqual(importPreview(prod, ws), [{ episode: 'price-009', files: 4, bytes: 2 + 12 + 1000 + Buffer.byteLength('# заметки'), here: false }, { episode: 'scripts-2026-11-13/granny-loud', files: 3, bytes: 2 + Buffer.byteLength('LUT_3D_SIZE 2') + 300, here: false }]);
     const r = importEpisodes(prod, ws);
     assert.deepEqual(importPreview(prod, ws).map((c) => c.here), [true, true]);
     assert.deepEqual(r.episodes, ['price-009', 'scripts-2026-11-13/granny-loud']);
     const e = path.join(ws, 'episodes');
-    for (const f of ['price-009/episode.json', 'price-009/shots/full.json', 'price-009/audio/voice.wav', 'price-009/story/notes.md', 'scripts-2026-11-13/granny-loud/script.json', 'scripts-2026-11-13/granny-loud/engine/look/own-look-v2.cube'])
+    for (const f of ['price-009/episode.json', 'price-009/shots/full.json', 'price-009/audio/voice.wav', 'price-009/story/notes.md', 'scripts-2026-11-13/granny-loud/script.json', 'scripts-2026-11-13/granny-loud/engine/look/own-look-v2.cube', 'scripts-2026-11-13/granny-loud/engine/voice-ep/audio/voice/raw/en-A-ah5f8066ba.pcm'])
       assert.ok(fs.existsSync(path.join(e, f)), f);
     for (const f of ['price-009/build', 'price-009/release', 'scripts-2026-11-13/granny-loud/engine/draft-v1', 'scripts-2026-11-13/granny-loud/engine/build-director', 'scripts-2026-11-13/granny-loud/engine/look/own-look-v2-sheet.jpg'])
       assert.ok(!fs.existsSync(path.join(e, f)), f);
-    assert.equal(r.files, 6);
+    assert.equal(r.files, 7);
     assert.equal(snapshot(), was, 'источник не тронут');
     assert.equal(workspaceState(ws).episodes, 2);
 
     const again = importEpisodes(prod, ws);
     assert.equal(again.files, 0);
-    assert.equal(again.unchanged, 6);
+    assert.equal(again.unchanged, 7);
     assert.throws(() => importEpisodes(prod, ws, ['not-an-episode']), /не папка эпизода/);
     assert.throws(() => importEpisodes(d, path.join(d, 'inner')), /внутри папки/);
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
