@@ -249,6 +249,15 @@ test('heavy slot: one at a time across processes, released on exit, a dead holde
     fs.utimesSync(path.join(dir, 'heavy.lock'), past, past);
     (await heavySlot('после обрывка', { waitMs: 1000, pollMs: 20 })).release();
     if (process.platform !== 'win32') assert.equal(fs.statSync(dir).mode & 0o777, 0o700, 'папка замков только для своего пользователя');
+    // a wait is stopped by its signal (the button «Остановить»): it ends with the signal's reason and holds nothing
+    const stop = new AbortController();
+    const heard: string[] = [];
+    const waiting = heavySlot('ждёт память', { gb: 1e9, pollMs: 10, signal: stop.signal, onWait: (why) => heard.push(why) });
+    setTimeout(() => stop.abort(new Error('сборка остановлена')), 60);
+    await assert.rejects(waiting, /сборка остановлена/);
+    assert.match(heard[0], /^ждёт память: свободно [\d.]+ ГБ, задаче ждёт память нужно/);
+    assert.equal(slotHolder(), null, 'остановленное ожидание слот не взяло');
+    await assert.rejects(heavySlot('уже остановлена', { signal: AbortSignal.abort() }), /остановлена, пока ждала/);
   } finally {
     if (old === undefined) delete process.env.SANCHO_LOCK_DIR; else process.env.SANCHO_LOCK_DIR = old;
     fs.rmSync(dir, { recursive: true, force: true });

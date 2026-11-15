@@ -64,9 +64,17 @@ function removeOwn(): void {
   try { if ((JSON.parse(fs.readFileSync(f, 'utf8')) as SlotHolder).pid === process.pid) fs.rmSync(f, { force: true }); } catch { /* gone */ }
 }
 
+/** the error a stopped wait ends with: the reason the signal was aborted with, when one was given (an abort without
+ *  a reason carries the system's English «This operation was aborted») */
+function stopped(s: AbortSignal, name: string): Error {
+  return s.reason instanceof Error && s.reason.name !== 'AbortError' ? s.reason : new Error(`тяжёлая задача «${name}» остановлена, пока ждала своей очереди`);
+}
+
 /** Take the machine's heavy slot for a job; waits while another live process holds it or while less than gb of
- *  memory is free, up to waitMs (default an hour), then fails with who holds it. */
-export async function heavySlot(name: string, o: { gb?: number; waitMs?: number; pollMs?: number; onWait?: (why: string) => void } = {}): Promise<HeavySlot> {
+ *  memory is free, up to waitMs (default an hour), then fails with who holds it. A signal stops the wait (the button
+ *  «Остановить» of a build): the call ends with the signal's reason and takes nothing. */
+export async function heavySlot(name: string, o: { gb?: number; waitMs?: number; pollMs?: number; onWait?: (why: string) => void; signal?: AbortSignal } = {}): Promise<HeavySlot> {
+  if (o.signal?.aborted) throw stopped(o.signal, name);
   const dir = ownLockDir();
   const f = path.join(dir, SLOT);
   const gb = o.gb ?? 0;
@@ -80,6 +88,7 @@ export async function heavySlot(name: string, o: { gb?: number; waitMs?: number;
   if (held > 0) return handle(); // this process holds it already
   let told = '';
   for (;;) {
+    if (o.signal?.aborted) throw stopped(o.signal, name);
     let why = '';
     const free = gb > 0 ? availableGB() : Infinity;
     if (free < gb) why = `ждёт память: свободно ${free.toFixed(1)} ГБ, задаче ${name} нужно ${gb}`;
@@ -99,7 +108,8 @@ export async function heavySlot(name: string, o: { gb?: number; waitMs?: number;
           try { if (fs.readFileSync(f, 'utf8') === raw) fs.rmSync(f, { force: true }); } catch { /* gone */ }
           continue;
         }
-        why = h ? `ждёт тяжёлую задачу «${h.name}» (процесс ${h.pid}, с ${h.at.slice(11, 19)})` : 'ждёт освобождения';
+        // the time as the clock on the wall shows it (the record keeps it in UTC)
+        why = h ? `ждёт тяжёлую задачу «${h.name}» (процесс ${h.pid}, с ${new Date(h.at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })})` : 'ждёт освобождения';
       }
     }
     if (Date.now() > deadline) throw new Error(`тяжёлая задача «${name}» не дождалась своей очереди: ${why}`);

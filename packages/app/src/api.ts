@@ -29,6 +29,7 @@ export interface StudioContext {
 }
 
 /** the answers of a screen's requests: json(200, value), fail(409, 'что не так по-русски'), body<T>(req) */
+export { lastBuild } from './videos.ts';
 export const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 export const fail = (status: number, message: string) => json(status, { error: message });
 export async function body<T>(req: Request): Promise<T> { const t = await req.text(); return (t ? JSON.parse(t) : {}) as T; }

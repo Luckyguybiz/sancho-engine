@@ -103,6 +103,16 @@ main { flex: 1; padding: 20px 16px 48px; min-width: 0; }
 .verdict.bad::before { background: var(--bad); }
 .verdict.bad { color: var(--bad); }
 .verdict.run::before { background: var(--signal); }
+/* done, with something still to do about it (a draft whose gates found errors): not a failure of the operation */
+.verdict.part::before { background: var(--warn); }
+/* waiting is not running and not an error: a ring instead of a dot, the words in ink */
+.verdict.wait::before { background: transparent; box-shadow: inset 0 0 0 2px var(--warn); }
+.waiting { margin: -8px 0 14px; padding-left: 33px; }
+.mb14 { margin-bottom: 14px; }
+/* facts of a finished build: a name and its value on a line, the name in the muted colour */
+.facts { display: grid; grid-template-columns: minmax(120px, max-content) minmax(0, 1fr); gap: 6px 16px; margin: 0 0 14px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
 
 /* rows of checks, stages, findings of the schedule */
 .checks { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }

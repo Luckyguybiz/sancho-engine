@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { buildData, buildSupport, currentJob, listPlans, startBuild } from '../src/build-job.ts';
+import { buildData, buildSupport, currentJob, jobView, listPlans, pictureLeft, startBuild, stopBuild, waitOf, type BuildJob } from '../src/build-job.ts';
 
 test('plans of the working folder are pipeline ids <episode>/<plan>, one or two levels deep, script variants as <id>:<variant>', () => {
   const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-build-test-'));
@@ -73,6 +73,59 @@ test('a part of the plans is always a draft, passed to pipeline as shots', async
   assert.deepEqual(seen[0].shots, [1, 12]);
   assert.equal(seen[0].draft, true);
   assert.equal(currentJob()?.result?.draft, '/w/drafts/a.mp4');
+});
+
+test('a build that waits says so and is not an error; «Остановить» ends it as stopped, and only a pipeline that hears the signal gets the button', async () => {
+  const machine = { availableGB: 0.9, pageGB: 1.5, holder: null };
+  const hears = async () => ({
+    BACKENDS: ['own'] as const, BUILD_STOPS: true,
+    build: async (_id: string, o: Record<string, unknown>) => {
+      const on = o.onStage as (e: Record<string, unknown>) => void;
+      const signal = o.signal as AbortSignal;
+      on({ stage: 'picture', status: 'start' });
+      on({ stage: 'picture', status: 'progress', note: 'ждёт память: ждёт память: свободно 0.9 ГБ, задаче sancho build picture нужно 3.6' });
+      await new Promise<void>((_r, reject) => signal.addEventListener('abort', () => reject(signal.reason as Error)));
+      return { dir: '', release: null };
+    },
+  });
+  assert.equal((await buildSupport(hears)).stop, true);
+  assert.equal((await buildSupport(async () => ({ BACKENDS: ['own'] as const, build: async () => ({ dir: '', release: null }) }))).stop, false, 'без BUILD_STOPS кнопки нет');
+  assert.equal(stopBuild(), false, 'нечего останавливать');
+  const job = await startBuild('ep/plan', {}, hears);
+  await new Promise((r) => setTimeout(r, 5));
+  const w = waitOf(job, machine)!;
+  assert.equal(w.kind, 'memory');
+  assert.equal(w.text, 'ждёт память: свободно 0.9 ГБ, задаче sancho build picture нужно 3.6', 'одно начало у текста');
+  assert.deepEqual([w.freeGB, w.needGB], [0.9, 3.6], 'свободно сейчас по машине, нужно по слову сборки');
+  assert.equal(w.since, job.events[1].at);
+  assert.equal(job.state, 'running', 'ожидание не ошибка');
+  assert.deepEqual(Object.keys(jobView(job)).filter((k) => ['done', 'pace', 'stop'].includes(k)), [], 'служебное на экран не уходит');
+  assert.equal(stopBuild(), true);
+  assert.equal(job.stopping, true);
+  await job.done;
+  assert.equal(job.state, 'stopped');
+  assert.match(job.error ?? '', /остановлена кнопкой/);
+  assert.equal(waitOf(job, machine), null);
+  assert.equal(stopBuild(), false);
+});
+
+test('while the picture has started and no frame has come, the machine tells why: the queue of heavy jobs or the memory of one page', () => {
+  const at = new Date(Date.now() - 10_000).toISOString();
+  const job: BuildJob = { plan: 'ep/plan', state: 'running', started: at, events: [{ at, stage: 'picture', status: 'start' }] };
+  const other = { pid: process.pid + 1, name: 'рендер ролика', at };
+  assert.deepEqual(waitOf(job, { availableGB: 5, pageGB: 1.5, holder: other }), { kind: 'queue', since: at, text: 'ждёт тяжёлую задачу «рендер ролика»', holder: { name: 'рендер ролика', since: at } });
+  assert.equal(waitOf(job, { availableGB: 1.2, pageGB: 1.5, holder: null })?.text, 'ждёт память: свободно 1.2 ГБ, одной странице рендера нужно 1.5');
+  assert.equal(waitOf(job, { availableGB: 5, pageGB: 1.5, holder: { ...other, pid: process.pid } }), null, 'свой слот не очередь');
+  assert.equal(waitOf({ ...job, events: [{ at: new Date().toISOString(), stage: 'picture', status: 'start' }] }, { availableGB: 1.2, pageGB: 1.5, holder: null }), null, 'первые секунды стадии не ожидание');
+  // the queue as the build itself tells it
+  const queued: BuildJob = { ...job, events: [{ at, stage: 'finish', status: 'progress', note: 'ждёт очереди тяжёлых задач: ждёт тяжёлую задачу «рендер ролика» (процесс 7, с 05:12)' }] };
+  assert.deepEqual(waitOf(queued, { availableGB: 5, pageGB: 1.5, holder: other }), { kind: 'queue', since: at, text: 'ждёт тяжёлую задачу «рендер ролика» (процесс 7, с 05:12)', holder: { name: 'рендер ролика', since: at } });
+  // how long the picture still takes: by the frames of the last minute
+  const t = Date.now();
+  const drawing: BuildJob = { ...job, events: [{ at, stage: 'picture', status: 'progress', done: 300, total: 900 }], pace: [{ at: t - 30_000, done: 100 }, { at: t, done: 300 }] };
+  assert.equal(pictureLeft(drawing), 90);
+  assert.equal(pictureLeft({ ...drawing, pace: [{ at: t, done: 300 }] }), null);
+  assert.equal(pictureLeft(job), null);
 });
 
 test('the self-test says where a build takes its data: the library, the old places of the working folder, or nowhere (4.2)', async () => {

@@ -157,13 +157,13 @@ if (!headless && !app.requestSingleInstanceLock()) {
     if (buildMode) {
       let code = 1;
       try {
-        const { startBuild, watchBuild } = await import('./build-job.ts');
+        const { jobView, startBuild, watchBuild } = await import('./build-job.ts');
         const range = value('--shots')?.split('-').map(Number);
         const t0 = Date.now();
         watchBuild((e) => { if (e.status !== 'progress' || (e.done ?? 0) % 60 === 0 || e.done === e.total) process.stdout.write(`${((Date.now() - t0) / 1000).toFixed(1).padStart(6)} с · ${e.stage} · ${e.status}${e.total ? ` ${e.done}/${e.total}` : ''}${e.seconds !== undefined ? ` · ${e.seconds.toFixed(1)} с` : ''}${e.out ? ` · ${e.out}` : ''}${e.note ? ` · ${e.note}` : ''}${e.error ? ` · ${e.error}` : ''}\n`); });
         const job = await startBuild(buildMode, { draft: flag('--draft'), shots: range && range.length === 2 ? [range[0], range[1]] : undefined });
         await job.done;
-        if (value('--report')) writeFileAtomic(path.resolve(value('--report')!), JSON.stringify({ ...job, done: undefined }, null, 1) + '\n');
+        if (value('--report')) writeFileAtomic(path.resolve(value('--report')!), JSON.stringify(jobView(job), null, 1) + '\n');
         process.stdout.write(job.state === 'done' ? `готово: ${job.result?.release ?? job.result?.draft ?? job.result?.dir}${job.result?.gates ? ` · ворота ${job.result.gates.pass ? 'пройдены' : 'не пройдены'} ${JSON.stringify(job.result.gates.counts)}` : ''}\n` : `сборка остановилась: ${job.error}\n`);
         code = job.state === 'done' ? 0 : 1;
       } catch (e) { logError('build', e); }

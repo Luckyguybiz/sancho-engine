@@ -11,13 +11,20 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   KNOWN_SECRETS, appRoot, availableGB, isPackaged, logsDir, machineProfile, profileLine, slotHolder, suggestedWorkspace, updateSettings, loadSettings, type SecretStore,
 } from '@sancho/platform';
-import { studioApi, type StudioContext } from '@sancho/app';
+import { lastBuild, studioApi, type StudioContext } from '@sancho/app';
 import { libraryDir } from '@sancho/assets/library-dir';
 import { reportText, writeReport, type Report } from './report.ts';
-import { buildData, buildSupport, currentJob, listPlans, startBuild } from './build-job.ts';
+import { buildData, buildSupport, currentJob, jobView, listPlans, pictureLeft, startBuild, stopBuild, waitOf } from './build-job.ts';
 import { findEpisodes, importEpisodes, importPreview, initWorkspace, installLibrary, workspaceState } from './workspace.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+/** free memory one render page needs before a picture starts (the renderer's own figure, read once) */
+let pageGB: number | null = null;
+async function pageMemory(): Promise<number> {
+  pageGB ??= ((await import('@sancho/render/node/resources')) as { ONE_PAGE_GB: number }).ONE_PAGE_GB;
+  return pageGB;
+}
 /** the interface of the whole program lives in the app package */
 export const UI_DIR = path.resolve(HERE, '..', '..', 'app', 'ui');
 /** the caption typeface of the videos (media's file) is the title typeface of the window */
@@ -197,8 +204,20 @@ async function desktopApi(req: Request, route: string, bridge: ShellBridge): Pro
     const data = support.ok && ws ? await buildData(ws) : null;
     // one heavy job at a time on the machine: who holds the slot now (another program's build, a render of another tool)
     const holder = slotHolder();
-    const machine = { availableGB: Math.round(availableGB() * 10) / 10, busy: holder && holder.pid !== process.pid ? { name: holder.name, since: holder.at } : null };
-    return json(200, { support, data: data && { ok: data.ok, missing: data.from.none, detail: data.detail }, plans: ws ? listPlans(ws) : [], job: job ? { ...job, done: undefined } : null, machine });
+    const free = Math.round(availableGB() * 10) / 10;
+    const pageGB = await pageMemory();
+    const machine = { availableGB: free, pageGB, busy: holder && holder.pid !== process.pid ? { name: holder.name, since: holder.at } : null, own: holder && holder.pid === process.pid ? { name: holder.name, since: holder.at } : null };
+    // why the last build of this window is a draft and not a release: the build's own word, from its log
+    const why = job?.state === 'done' && job.result && !job.result.release && ws ? (lastBuild(ws, job.plan)?.reason ?? null) : null;
+    return json(200, {
+      support, data: data && { ok: data.ok, missing: data.from.none, detail: data.detail }, plans: ws ? listPlans(ws) : [],
+      job: job ? { ...jobView(job), wait: waitOf(job, { availableGB: free, pageGB, holder }), left: pictureLeft(job), why } : null, machine,
+    });
+  }
+  if (route === 'build/stop' && m === 'POST') {
+    if (!(await buildSupport()).stop) return fail(409, 'эта сборка программы ещё не умеет останавливать сборку ролика: она дойдёт до конца или до выхода из программы');
+    if (!stopBuild()) return fail(409, 'сборка сейчас не идёт');
+    return json(200, { stopping: true });
   }
   if (route === 'build' && m === 'POST') {
     if (!ws) return fail(409, 'сначала выбери рабочую папку');
@@ -206,7 +225,7 @@ async function desktopApi(req: Request, route: string, bridge: ShellBridge): Pro
     if (!b.plan || !listPlans(ws).includes(b.plan)) return fail(400, `нет такого плана в рабочей папке: ${b.plan ?? ''}`);
     const shots = Array.isArray(b.shots) && b.shots.length === 2 && b.shots.every((n) => Number.isInteger(n) && n > 0) && b.shots[0] <= b.shots[1] ? b.shots : undefined;
     if (b.shots && !shots) return fail(400, 'планы «с» и «по»: целые числа от 1, «с» не больше «по»');
-    try { const job = await startBuild(b.plan, { draft: !!b.draft, shots }); return json(200, { ...job, done: undefined }); }
+    try { const job = await startBuild(b.plan, { draft: !!b.draft, shots }); return json(200, jobView(job)); }
     catch (e) { return fail(409, (e as Error).message); }
   }
   if (route === 'open' && m === 'POST') {

@@ -212,32 +212,99 @@ const STAGES = { solve: 'Решение планов', path: 'Путь каме�
 let buildTimer = null;
 let buildWanted = null; // the video the address asked for
 
-function renderJob(job) {
+const clock = (iso) => new Date(iso).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+/** a stretch of time in words: «меньше минуты», «4 мин», «1 ч 12 мин» */
+function span(seconds) {
+  const m = Math.round(seconds / 60);
+  return m < 1 ? 'меньше минуты' : m < 60 ? `${m} мин` : `${Math.floor(m / 60)} ч ${m % 60} мин`;
+}
+const since = (iso) => span(Math.max(0, (Date.now() - Date.parse(iso)) / 1000));
+
+/** what a waiting build waits for, in one line */
+function waitLine(w, machine) {
+  if (w.kind === 'memory') {
+    const free = machine ? machine.availableGB : w.freeGB;
+    return w.needGB ? `ждёт память: свободно ${num(free)} ГБ, нужно ${num(w.needGB)} ГБ` : w.text;
+  }
+  return w.holder ? `ждёт очереди: машину занял «${w.holder.name}» с ${clock(w.holder.since)}, идёт ${since(w.holder.since)}` : w.text;
+}
+
+function fact(host, name, value, cls) {
+  host.append(el('dt', '', name), el('dd', cls || '', value));
+}
+
+/** the summary of a finished build: a draft or a release, why not a release, the gates, what was drawn */
+function renderSummary(job) {
+  const host = $('build-facts');
+  host.textContent = '';
+  const r = job.result, g = r.gates;
+  const whole = !job.shots;
+  fact(host, 'Получилось', r.release ? 'выпуск' : `черновик${whole ? '' : `, планы ${job.shots[0]}-${job.shots[1]}`}`);
+  if (!r.release) fact(host, 'Почему не выпуск', job.why || (whole ? (g && !g.pass ? 'ворота не пройдены' : 'собирался черновик') : 'собрана часть планов, выпуск даёт только целый ролик'));
+  if (g) {
+    const errors = Object.values(g.counts || {}).reduce((a, x) => a + x, 0);
+    fact(host, 'Ворота', g.pass ? 'пройдены' : `не пройдены: ${plural(errors, 'ошибка', 'ошибки', 'ошибок')} (${Object.entries(g.counts).map(([k, n]) => `${k}: ${n}`).join(', ')})`, g.pass ? '' : 'bad-text');
+  } else fact(host, 'Ворота', 'не считались');
+  if (r.picture) fact(host, 'Кадры', `нарисовано планов: ${r.picture.drawn}, из кэша: ${r.picture.cached}`);
+  if (job.finished) fact(host, 'Время', span((Date.parse(job.finished) - Date.parse(job.started)) / 1000));
+  const file = r.release || r.draft;
+  if (file) fact(host, 'Файл', shortPath(file, status && status.workspace ? status.workspace.dir : ''));
+}
+
+function renderJob(job, machine, support) {
   const list = $('build-stages');
   list.textContent = '';
   const v = $('build-verdict');
-  $('build-open').hidden = !(job && job.result);
+  const done = !!(job && job.state === 'done' && job.result);
+  $('build-summary').hidden = !done;
+  $('build-wait').hidden = !(job && job.wait);
+  $('build-running').hidden = !(job && job.state === 'running');
   if (!job) { v.hidden = true; return; }
   v.hidden = false;
   const part = job.shots ? `, планы ${job.shots[0]}-${job.shots[1]}` : '';
-  if (job.state === 'running') { v.className = 'verdict run'; v.textContent = `Идёт сборка ${job.plan}${part}…`; }
+  if (job.state === 'running') {
+    const canStop = !!(support && support.stop);
+    $('build-stop').hidden = !canStop;
+    $('build-stop').disabled = !!job.stopping;
+    // without the stop of a build nothing here pretends to be one
+    $('build-stop-hint').textContent = job.stopping ? 'дойдёт до ближайшей точки и остановится; готовое останется в кэше' : canStop ? 'готовые планы останутся в кэше, следующая сборка продолжит с них' : 'Остановить сборку в этой версии можно только выходом из программы: готовые планы останутся в кэше.';
+    if (job.stopping) { v.className = 'verdict run'; v.textContent = `Останавливаю сборку ${job.plan}${part}…`; $('build-wait').hidden = true; }
+    else if (job.wait) {
+      v.className = 'verdict wait';
+      v.textContent = `Сборка ${job.plan}${part} ${waitLine(job.wait, machine)}`;
+      $('build-wait-hint').textContent = `Это не ошибка: сборка пойдёт дальше сама, как только ${job.wait.kind === 'memory' ? 'памяти станет достаточно (закрой тяжёлые программы, чтобы ускорить)' : 'машина освободится'}. Ждёт с ${clock(job.wait.since)}, ${since(job.wait.since)}.`;
+    } else {
+      const last = job.events[job.events.length - 1];
+      const now = last ? (STAGES[last.stage] || last.stage).toLowerCase() : '';
+      const frames = last && last.total ? `: кадр ${last.done} из ${last.total}` : '';
+      v.className = 'verdict run';
+      v.textContent = `Идёт сборка ${job.plan}${part}${now ? ` · ${now}${frames}` : ''}${job.left !== null && job.left !== undefined ? ` · кадрам осталось около ${span(job.left)}` : ''}`;
+    }
+  }
+  else if (job.state === 'stopped') { v.className = 'verdict'; v.textContent = `Сборка ${job.plan}${part} остановлена. Готовое осталось в кэше: следующая сборка продолжит с него.`; }
   else if (job.state === 'failed') { v.className = 'verdict bad'; v.textContent = `Сборка ${job.plan} остановилась: ${job.error}`; }
   else {
     const g = job.result && job.result.gates;
-    v.className = 'verdict ' + (g && !g.pass ? 'bad' : 'ok');
-    v.textContent = `Сборка ${job.plan}${part} готова${g ? ` · ворота ${g.pass ? 'пройдены' : 'не пройдены'}` : ''} · ${job.result.release ? 'выпуск' : 'черновик'}`;
+    // a draft whose gates found errors is a finished build with work left, not a failed one
+    v.className = 'verdict ' + (g && !g.pass ? 'part' : 'ok');
+    v.textContent = job.result.release ? `Выпуск готов · ${job.plan}` : `Черновик готов · ${job.plan}${part}${g ? ` · ворота ${g.pass ? 'пройдены' : 'не пройдены'}` : ''}`;
     $('build-watch').onclick = () => go('watch', { id: job.plan });
     Sancho.setVideo(job.plan);
+    renderSummary(job);
   }
   // the last event of each stage
   const last = new Map();
   for (const e of job.events) last.set(e.stage, e);
+  const tail = job.events[job.events.length - 1];
   for (const e of last.values()) {
-    const li = el('li', e.status === 'error' ? 'bad' : e.status === 'start' || e.status === 'progress' ? 'soft' : 'ok');
+    const waits = job.wait && e === tail;
+    // a stage cut by «Остановить» is not an error of the build
+    const cut = job.state === 'stopped' && (e.status === 'error' || e.status === 'start' || e.status === 'progress');
+    const li = el('li', cut ? '' : e.status === 'error' ? 'bad' : e.status === 'start' || e.status === 'progress' ? 'soft' : 'ok');
     li.append(el('span', 'dot'));
     const name = el('span', 'name', STAGES[e.stage] || e.stage);
-    name.append(el('span', 'req', STATUS[e.status] || e.status));
-    const detail = e.error || (e.total ? `кадр ${e.done} из ${e.total}` : '') || [e.out, e.note].filter(Boolean).join(' · ');
+    name.append(el('span', 'req', cut ? 'остановлена' : waits ? 'ждёт' : STATUS[e.status] || e.status));
+    const detail = cut ? '' : waits ? waitLine(job.wait, machine) : e.error || (e.total ? `кадр ${e.done} из ${e.total}` : '') || [e.out, e.note].filter(Boolean).join(' · ');
     li.append(name, el('span', 'detail', detail), el('span', 'ms', e.seconds ? `${num(e.seconds)} с` : ''));
     list.append(li);
   }
@@ -284,8 +351,13 @@ async function loadBuild(arg) {
   $('build-run').disabled = !can; $('build-draft').disabled = !can;
   if (!b.plans.length) $('build-support').textContent += ' В рабочей папке нет роликов: импортируй эпизоды.';
   const m = b.machine;
-  $('build-machine').textContent = m ? `Память: свободно ${num(m.availableGB)} ГБ.${m.busy ? ` Машина сейчас занята задачей «${m.busy.name}» (с ${new Date(m.busy.since).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}): сборка встанет за ней в очередь.` : ''}` : '';
-  renderJob(b.job);
+  // the queue of the machine: one heavy job at a time, who holds it and for how long already
+  const running = b.job && b.job.state === 'running';
+  const holds = m && (m.busy
+    ? `Машину занял «${m.busy.name}» с ${clock(m.busy.since)}, идёт ${since(m.busy.since)}: ${running ? 'эта сборка ждёт за ним' : 'новая сборка встанет за ним в очередь'}.`
+    : running ? `Машину держит эта сборка, с ${clock(b.job.started)} (${since(b.job.started)}).` : 'Машина свободна.');
+  $('build-machine').textContent = m ? `${holds} Память: свободно ${num(m.availableGB)} ГБ, одной странице рендера нужно ${num(m.pageGB)} ГБ.` : '';
+  renderJob(b.job, m, b.support);
   renderLastBuild(b.job).catch(() => { $('build-last').hidden = true; });
   clearTimeout(buildTimer);
   if (b.job && b.job.state === 'running' && current === 'build') buildTimer = setTimeout(() => loadBuild().catch(() => {}), 1000);
@@ -311,6 +383,12 @@ loaders.keys = loadKeys;
 $('build-plan').onchange = () => { Sancho.setVideo($('build-plan').value); loadBuild().catch((e) => showError('build-err', e)); };
 $('build-run').onclick = () => runBuild(false);
 $('build-draft').onclick = () => runBuild(true);
+$('build-stop').onclick = async () => {
+  showError('build-err', null);
+  $('build-stop').disabled = true;
+  try { await api('build/stop', { method: 'POST' }); } catch (e) { showError('build-err', e); }
+  await loadBuild().catch((e) => showError('build-err', e));
+};
 $('build-open-file').onclick = () => api('open', { method: 'POST', body: { what: 'release' } }).catch((e) => showError('build-err', e));
 $('build-open-dir').onclick = () => api('open', { method: 'POST', body: { what: 'build-dir' } }).catch((e) => showError('build-err', e));
 $('use-suggested').onclick = () => chooseWorkspace(false);

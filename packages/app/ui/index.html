@@ -58,12 +58,19 @@
       <p class="err" id="build-data" hidden></p>
       <p class="err" id="build-err" hidden></p>
       <div class="verdict mt16" id="build-verdict" hidden></div>
+      <div class="waiting" id="build-wait" hidden>
+        <p class="hint m0" id="build-wait-hint"></p>
+      </div>
+      <div class="actions mb14" id="build-running" hidden><button id="build-stop">Остановить</button><span class="hint m0" id="build-stop-hint"></span></div>
+      <div id="build-summary" hidden>
+        <dl class="facts" id="build-facts"></dl>
+        <div class="actions mb14" id="build-open"><button class="primary" id="build-watch">Смотреть</button><button id="build-open-file">Открыть файл</button><button id="build-open-dir">Папка сборки</button></div>
+      </div>
       <ol class="checks" id="build-stages"></ol>
       <div class="block mt16" id="build-last" hidden>
         <p class="state" id="build-last-head"></p>
         <ol class="checks" id="build-last-stages"></ol>
       </div>
-      <div class="actions mt14" id="build-open" hidden><button class="primary" id="build-watch">Смотреть</button><button id="build-open-file">Открыть файл</button><button id="build-open-dir">Папка сборки</button></div>
     </section>
 
     <section id="watch" class="view" hidden>
