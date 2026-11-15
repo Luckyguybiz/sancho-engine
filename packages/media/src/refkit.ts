@@ -303,11 +303,17 @@ export function findCuts(raw: number[], hist: number[], after?: number[]): numbe
     // the camera explains it: what is left after the camera is a fraction of the raw change (app 15 Nov: 5 of 7 extra
     // cuts of v11 were shakes). after[i]: % of brightness left after the camera, raw[i] a share of 255
     if (after && Number.isFinite(after[i]) && after[i] < 0.35 * raw[i] * 100) continue;
-    // a cut is one frame that stands out of the frames on both sides; a fast push of the camera with the heroes jumping
-    // on a word changes six to eight frames in a row about as much, and the camera with its parallax is not taken out
-    // whole (v11 at 2.17 and 4.56 s: 'bigger' and 'yelling')
-    const nb = Math.max(raw[i - 1] ?? 0, i + 1 < n ? raw[i + 1] : 0);
-    if (raw[i] < 1.5 * nb) continue;
+    // a jolt on a word (the camera pushes and shakes while the heroes jump: v11 at 2.17 and 4.56 s, 'bigger' and
+    // 'yelling') changes six to eight frames in a row about as much, and the camera with its parallax is not taken out
+    // whole: a weak candidate inside four or more such frames is motion. A strong change (the brightness distribution
+    // or a fifth of the levels) is a cut whatever stands next to it: a cut with a flash frame is two strong frames
+    // (Gneef at 3.5, 4.77, 10.23, 12.9 s), a cut into a shake has its shake after it
+    if (!(hist[i] > 0.35 || raw[i] > 0.2)) {
+      let a = i, b = i;
+      while (a > 1 && raw[a - 1] >= 0.6 * raw[i]) a--;
+      while (b + 1 < n && raw[b + 1] >= 0.6 * raw[i]) b++;
+      if (b - a + 1 >= 4) continue;
+    }
     cuts.push(i);
   }
   return cuts;

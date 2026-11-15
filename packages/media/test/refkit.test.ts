@@ -291,3 +291,23 @@ test('B4: a jolt on a word (the camera pushes and shakes, a hero jumps, eight fr
   assert.deepEqual(r.curves.cuts, [Number((40 / 30).toFixed(3))], `cuts ${r.curves.cuts}`);
   assert.equal(summarizeScene(sc, 30).summary.shots, 2);
 });
+
+test('B4: a cut with a flash frame is one cut; a cut that goes straight into a shake is one cut (Gneef cuts with a magenta frame)', async () => {
+  const { sharpSet } = await import('../src/synthetic.ts');
+  const Z = 2, a = sharpSet(1, 0.4), b0 = sharpSet(2, 0.4), b = (x: number, y: number) => Math.min(255, b0(x, y) + 60), c0 = sharpSet(3, 0.4), c = (x: number, y: number) => Math.max(0, c0(x, y) - 50);
+  const grid = (set: (x: number, y: number) => number, ox: number, oy: number) => {
+    const f = new Uint8Array(MW * MH);
+    for (let y = 0; y < MH; y++) for (let x = 0; x < MW; x++) { let v = 0; for (let j = 0; j < Z; j++) for (let i = 0; i < Z; i++) v += set(Z * (x + ox) + i, Z * (y + oy) + j); f[y * MW + x] = Math.round(v / (Z * Z)); }
+    return f;
+  };
+  const shake = [[5, -3], [-4, 4], [3, 2], [-2, -3]];
+  const m = new MotionTrack(30);
+  for (let i = 0; i < 70; i++) {
+    if (i < 20) m.push(grid(a, 0, 0));
+    else if (i === 20) m.push(new Uint8Array(MW * MH).fill(215)); // the flash
+    else if (i < 45) m.push(grid(b, 0, 0));
+    else { const k = i - 46, s = k >= 0 && k < 4 ? shake[k] : [0, 0]; m.push(grid(c, s[0], s[1])); } // the cut at 45, the shake right after it
+  }
+  const r = summarize(m, 30, look(70));
+  assert.deepEqual(r.curves.cuts, [Number((20 / 30).toFixed(3)), 1.5], `cuts ${r.curves.cuts}`);
+});
