@@ -29,6 +29,14 @@ Sancho.screen({
       else list.set(s.items.map((it) => ({ state: '', name: it.title, sub: it.id !== it.title ? it.id : '', detail: it.note, onClick: copy(it) })));
     }
 
+    // a picture that cannot be drawn now (the machine is busy with a build: one heavy task at a time) leaves its tile
+    // empty instead of a broken image, and the screen says why once
+    gallery.addEventListener('error', (e) => {
+      if (!e.target || e.target.tagName !== 'IMG') return;
+      e.target.remove();
+      verdict.set('', 'Часть картинок ещё не нарисована: машина занята сборкой или другой тяжёлой задачей. Они появятся, когда она закончится: открой раздел снова.');
+    }, true);
+
     const tabs = Kit.tabs([
       { id: 'place', title: 'Места' }, { id: 'hero', title: 'Герои' }, { id: 'outfit', title: 'Образы' }, { id: 'face', title: 'Лица' }, { id: 'pose', title: 'Позы' },
       { id: 'action', title: 'Действия' }, { id: 'effect', title: 'Эффекты' }, { id: 'sound', title: 'Звуки' }, { id: 'music', title: 'Музыка' }, { id: 'look', title: 'Виды' },

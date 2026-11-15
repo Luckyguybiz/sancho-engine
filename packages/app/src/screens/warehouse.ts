@@ -82,7 +82,7 @@ export async function handle(req: Request, route: string, ctx: StudioContext): P
       if (stills?.lib !== lib) { await stills?.s.close(); stills = { lib, s: new ShotStills({ library: lib, width: 270, height: 480, waitMs: 20_000 }) }; }
       const [still] = await stills.s.stills([{ id: `${kind}:${id}`, state }]);
       return fileResponse(req, still.file);
-    } catch (e) { return fail(503, `кадр пока не нарисовать: ${(e as Error).message}`); }
+    } catch (e) { return fail(503, `кадр пока не нарисовать (машина занята тяжёлой задачей или нет памяти): ${(e as Error).message}`); }
   }
 
   if (route === 'check') {

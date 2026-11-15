@@ -166,7 +166,8 @@ export function previewState(lib: string, it: Pick<WarehouseItem, 'kind' | 'id'>
     const k = c.bodySizes?.Torso ? c.bodySizes.Torso[1] / 2 : 1, y = 5000;
     return {
       ...base, shot: `hero-${it.id}`, zone: 'none',
-      camera: { cf: lookAt([0, y + 3.2 * k, 9.5 * k], [0, y + 2.9 * k, 0]), fovY: 40 },
+      // the whole figure with its arms in a 9:16 tile
+      camera: { cf: lookAt([0, y + 3.0 * k, 13.5 * k], [0, y + 2.6 * k, 0]), fovY: 40 },
       actors: [{ id: c.id, character: c.id, outfit, face: c.faces.calm ? 'calm' : c.defaultFace, scale: 1, visible: true, joints: {}, root: [0, y + 3 * k, 0, -1, 0, 0, 0, 1, 0, 0, 0, -1] as unknown as CFrame }],
     };
   }
@@ -183,7 +184,7 @@ export function previewState(lib: string, it: Pick<WarehouseItem, 'kind' | 'id'>
     const k = rig.k, face = typeof pose.face === 'string' && (c.faces[pose.face] || maybe<Record<string, string>>(path.join(lib, 'faces.json'))?.[pose.face]) ? pose.face : 'calm';
     return {
       ...base, shot: `pose-${it.id}`, zone: 'none',
-      camera: { cf: lookAt([4.2 * k, y + 3.4 * k, 8.6 * k], [0, y + 2.6 * k, 0]), fovY: 40 },
+      camera: { cf: lookAt([5.4 * k, y + 3.6 * k, 11 * k], [0, y + 2.5 * k, 0]), fovY: 40 },
       actors: [{ id: c.id, character: c.id, outfit: Object.keys(c.outfits)[0], face, scale: 1, visible: true, root: body.torso, joints: body.joints, parts: body.parts }],
     };
   }
