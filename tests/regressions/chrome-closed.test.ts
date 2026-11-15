@@ -8,6 +8,7 @@ import path from 'node:path';
 import { hasProgram } from '@sancho/platform';
 import { HeadlessRenderer, RenderHostLostError } from '@sancho/render/node/headless';
 import { testScene } from '@sancho/render/node/selftest';
+import { launch } from '@sancho/render/node/chrome';
 
 const haveChrome = hasProgram('chrome');
 if (!haveChrome && process.env.SANCHO_ACCEPTANCE === '1') test('acceptance: Chrome for the close check', () => assert.fail('нет Chrome'));
@@ -31,21 +32,30 @@ test('closing a renderer leaves no pipe of Chrome open in node', { skip: haveChr
 
 // 15 Nov: a disk cleaner wiped the temporary folder under running renders, the profiles of their Chromes with it. A page
 // without its profile is not trusted: its next frame is refused with a clear error, so nothing of it reaches a cache.
-test('a page whose Chrome profile was removed refuses its frames', { skip: haveChrome ? false : 'нет Chrome', timeout: 120000 }, async () => {
+test('a Chrome whose profile was removed says so', { skip: haveChrome ? false : 'нет Chrome', timeout: 120000 }, async () => {
+  const p = await launch({ width: 64, height: 64 });
+  try {
+    assert.equal(p.lost(), null, 'профиль на месте');
+    // its own profile, from its own command line (other tests run their Chromes beside this one)
+    const dir = p.proc.spawnargs.find((a) => a.startsWith('--user-data-dir='))!.slice('--user-data-dir='.length);
+    assert.ok(path.basename(dir).startsWith('sancho-chrome-') && fs.existsSync(dir));
+    fs.rmSync(dir, { recursive: true, force: true });
+    assert.match(p.lost() ?? '', /профиль Chrome .* пропал во время работы/);
+  } finally { await p.close(); }
+});
+
+test('a renderer whose page lost its profile refuses the next frame', { skip: haveChrome ? false : 'нет Chrome', timeout: 120000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-lost-'));
-  const profiles = () => new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('sancho-chrome-')));
   try {
     const { zone, state } = testScene();
     fs.mkdirSync(path.join(dir, 'zones'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'zones', `${zone.id}.json`), JSON.stringify(zone));
     fs.writeFileSync(path.join(dir, 'library.json'), '{}');
-    const before = profiles();
     const r = await HeadlessRenderer.start({ library: dir, width: 270, height: 480 });
     try {
       await r.render(state);
-      const mine = [...profiles()].filter((n) => !before.has(n));
-      assert.equal(mine.length, 1, 'профиль этой страницы');
-      fs.rmSync(path.join(os.tmpdir(), mine[0]), { recursive: true, force: true });
+      // the page reports the loss (the launch test above shows the real one); the renderer must not take another frame
+      (r as unknown as { page: { lost(): string | null } }).page.lost = () => 'профиль Chrome /tmp/x пропал во время работы';
       await assert.rejects(() => r.render(state), (e: Error) => e instanceof RenderHostLostError && /профиль Chrome .* пропал/.test(e.message));
     } finally { await r.close(); }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
