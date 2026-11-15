@@ -112,3 +112,15 @@ test('WAV round trip: 24 bit, 16 bit and float', () => {
     for (let i = 0; i < x.length; i++) assert.ok(Math.abs(p.ch[1][i] - x[i]) < 1e-4, `${f} ${i}`);
   }
 });
+
+test('the flash of a location change: white over the picture before the grade, or the reference\'s magenta frame after it', async () => {
+  const { encodeGraph, REFERENCE_FLASH } = await import('../src/finish.ts');
+  const white = encodeGraph({ fps: 60, flashes: [1.5], lut: true, sharpen: 'none', overlayY: 1214 });
+  assert.ok(white.indexOf('color=white@0.85') < white.indexOf('lut3d'), white);
+  const ref = encodeGraph({ fps: 60, flashes: [1.5, 3], lut: true, sharpen: 'none', overlayY: 1214, flashStyle: 'reference' });
+  assert.ok(ref.indexOf(`color=${REFERENCE_FLASH}`) > ref.indexOf('lut3d'), ref);
+  assert.equal(ref.split(`color=${REFERENCE_FLASH}`).length - 1, 2);
+  assert.ok(!ref.includes('white'));
+  // one frame each: from the flash's time to just before the next frame
+  assert.ok(ref.includes("between(t,1.500,1.516)"), ref);
+});
