@@ -76,14 +76,17 @@ class Reader {
   refs(n: number): number[] { let acc = 0; return this.i32s(n).map((d) => (acc += d)); }
 }
 
-const SPECIAL: Record<number, number[]> = (() => {
+export const SPECIAL: Readonly<Record<number, number[]>> = (() => {
   const vecs: Record<number, number[]> = { 0: [1, 0, 0], 1: [0, 1, 0], 2: [0, 0, 1], 3: [-1, 0, 0], 4: [0, -1, 0], 5: [0, 0, -1] };
   const t: Record<number, number[]> = {};
   for (let a = 0; a < 6; a++) for (let b = 0; b < 6; b++) {
     if (a % 3 === b % 3) continue;
-    const r0 = vecs[a], r1 = vecs[b];
-    const r2 = [r0[1] * r1[2] - r0[2] * r1[1], r0[2] * r1[0] - r0[0] * r1[2], r0[0] * r1[1] - r0[1] * r1[0]];
-    t[6 * a + b + 1] = [...r0, ...r1, ...r2];
+    // the id names the first two COLUMNS (the right and up vectors); a CFrame stores rows. Checked on hub-v003 as
+    // backends/studio/tools/rbxl.py was (14 Nov): Mark_pair_a looks at Mark_pair_b only this way, as Studio reads it;
+    // the rows before turned every part with a special id the other way round (its inverse rotation)
+    const c0 = vecs[a], c1 = vecs[b];
+    const c2 = [c0[1] * c1[2] - c0[2] * c1[1], c0[2] * c1[0] - c0[0] * c1[2], c0[0] * c1[1] - c0[1] * c1[0]];
+    t[6 * a + b + 1] = [c0[0], c1[0], c2[0], c0[1], c1[1], c2[1], c0[2], c1[2], c2[2]].map((v) => v + 0); // no -0
   }
   return t;
 })();
