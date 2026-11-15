@@ -2,7 +2,7 @@
 // and words from takes, pauses like the references and gate 3.2, whisper.cpp output to words.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assembleVoice, assertSpeed, ElevenLabs, generateTakes, StubVoice, takeKey, voicePlan, prepareVoice, CHANNEL_VOICE, PLAN_DEFAULTS, type VoicePlan, type Take } from '../src/voice.ts';
+import { assembleVoice, assertSpeed, ElevenLabs, generateTakes, StubVoice, takeKey, voicePlan, prepareVoice, linesOf, lineCutFaults, CHANNEL_VOICE, PLAN_DEFAULTS, type VoicePlan, type Take } from '../src/voice.ts';
 import { VOICE_RULES, NEEDS_WORD } from '@sancho/gates';
 import { pace, pauseGates, pauseStats, classify } from '../src/pace.ts';
 import fs from 'node:fs';
@@ -164,4 +164,42 @@ test('whisper.cpp from the bundle hears the bundled sample word by word, times i
   assert.ok(r.words.length >= 20 && r.words.length <= 26, `words ${r.words.length}`);
   for (let i = 1; i < r.words.length; i++) assert.ok(r.words[i].start >= r.words[i - 1].start && r.words[i].end >= r.words[i].start, `word ${i}`);
   assert.ok(r.words.every((w) => w.p === undefined || (w.p > 0 && w.p <= 1)));
+});
+
+test('a word after a delivery tag starts where its tag starts: the time the service gives a tag is the word\'s (granny-loud 0.50, "[shouting] STOP!")', () => {
+  // as block P came back: the shout sounds at 1.04-1.28 s, the tag is given 0.96-1.28 and the letters 1.36-1.44
+  const text = 'she yelled, [shouting] STOP!', chars = [...text];
+  const st: number[] = [], en: number[] = [];
+  const put = (a: number, b: number, n: number) => { for (let i = 0; i < n; i++) { st.push(a + ((b - a) * i) / n); en.push(a + ((b - a) * (i + 1)) / n); } };
+  put(0.1, 0.3, 4); put(0.3, 0.7, 8); put(0.96, 1.28, 10); put(1.28, 1.36, 1); put(1.36, 1.44, 4); put(1.44, 1.76, 1);
+  assert.equal(st.length, chars.length);
+  const pcm = new Float32Array(Math.round(1.8 * SR));
+  for (const [a, b] of [[0.1, 0.7], [1.04, 1.28]]) for (let i = Math.round(a * SR); i < Math.round(b * SR); i++) pcm[i] = 0.3 * Math.sin((2 * Math.PI * 220 * i) / SR);
+  const [line] = linesOf({ pcm, rate: SR, alignment: { characters: chars, character_start_times_seconds: st, character_end_times_seconds: en } }, { ids: [1], tag: '' }, { 1: text });
+  assert.deepEqual(line.words.map((w) => w.word), ['she', 'yelled,', 'STOP!']);
+  assert.ok(Math.abs(line.words[2].start - 0.96) < 1e-9, `STOP! starts ${line.words[2].start}`); // not 1.36, after the shout is over
+  assert.ok(Math.abs(line.words[1].end - 0.65) < 1e-9, `yelled, ends ${line.words[1].end}`); // the comma's end, the space after it is no word
+});
+
+test('two lines are split in the silence between them when the service times the end of a sentence late (granny-loud "her.|Then")', () => {
+  // line 1 sounds 0.1-1.0 s, silence 1.0-1.1, line 2 sounds 1.1-1.7; the service says line 1 ends at 1.3 and line 2
+  // starts at 1.38: the quietest frame between those times is inside line 2
+  const t1 = 'see her.', t2 = 'Then go.', text = `${t1} ${t2}`, chars = [...text];
+  const st: number[] = [], en: number[] = [];
+  const put = (a: number, b: number, n: number) => { for (let i = 0; i < n; i++) { st.push(a + ((b - a) * i) / n); en.push(a + ((b - a) * (i + 1)) / n); } };
+  put(0.1, 1.3, 8); put(1.3, 1.38, 1); put(1.38, 1.7, 8);
+  const tone = (pcm: Float32Array, a: number, b: number, f: number) => { for (let i = Math.round(a * SR); i < Math.round(b * SR); i++) pcm[i] = 0.3 * Math.sin((2 * Math.PI * f * i) / SR); };
+  const pcm = new Float32Array(Math.round(1.9 * SR));
+  tone(pcm, 0.1, 1.0, 220); tone(pcm, 1.1, 1.7, 330);
+  const take: Take = { pcm, rate: SR, alignment: { characters: chars, character_start_times_seconds: st, character_end_times_seconds: en } };
+  const lines = linesOf(take, { ids: [1, 2], tag: '' }, { 1: t1, 2: t2 });
+  const cut = lines[0].y.length / SR;
+  assert.ok(cut > 1.0 && cut < 1.1, `split at ${cut}`);
+  assert.deepEqual(lineCutFaults(take, { ids: [1, 2], tag: '' }, { 1: t1, 2: t2 }).map((f) => [f.before, f.after]), [[1, 2]]);
+  // spoken without a pause (no silence anywhere near): split where the service says, as before
+  const fluent = new Float32Array(pcm.length);
+  tone(fluent, 0.1, 1.7, 220);
+  const fl = linesOf({ ...take, pcm: fluent }, { ids: [1, 2], tag: '' }, { 1: t1, 2: t2 });
+  assert.ok(fl[0].y.length / SR >= 1.3 && fl[0].y.length / SR <= 1.39, `fluent split at ${fl[0].y.length / SR}`);
+  assert.equal(lineCutFaults({ ...take, pcm: fluent }, { ids: [1, 2], tag: '' }, { 1: t1, 2: t2 }).length, 0);
 });

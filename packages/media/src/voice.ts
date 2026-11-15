@@ -293,36 +293,82 @@ export function srcToOut(map: SegMap[], t: number): number {
 
 export interface LineWord { word: string; start: number; end: number }
 
-/** b2.lines_of: split a block take into its lines at the quietest 5 ms frame between them; word times per line */
+/**
+ * Where a block take is split between two lines (5 ms frames). b2.lines_of took the quietest frame between the last
+ * character of one line and the first of the next. The service's character times can run late by 0.1 to 0.3 s after a
+ * sentence, and that frame then lies inside the next word (granny-loud: "her.|Then" at stability 0.5 in two takes
+ * running, "backpack.|She" and "breath.|And" in the first take: the word was split and 0.16 s of silence put in it).
+ * So when that frame is in sound (above -40 dB) and the stretch from the start of the last word before the boundary to
+ * the end of the first word after it holds true silence (40 ms or more under -55 dB, 20 dB quieter than the frame),
+ * the split goes to the middle of the longest such silence. Lines spoken without a pause are split as before.
+ */
+function lineCut(A: Alignment, e: Float64Array, a: { p0: number; p1: number }, b: { p0: number; p1: number }): { cut: number; narrow: number; moved: boolean } {
+  const st = A.character_start_times_seconds, en = A.character_end_times_seconds, ch = A.characters;
+  const pe = en[a.p1 - 1], ns = st[b.p0];
+  const lo = Math.trunc(Math.min(pe, ns) / 0.005), hi = Math.trunc(Math.max(pe, ns) / 0.005) + 1;
+  const top = hi > lo ? Math.min(hi, e.length - 1) : lo;
+  let narrow = lo;
+  for (let q = lo; q <= top && q < e.length; q++) if (e[q] < e[narrow]) narrow = q;
+  if (!(e[narrow] > -40)) return { cut: narrow, narrow, moved: false };
+  let ws = a.p1 - 1, we = b.p0;
+  while (ws > a.p0 && !/\s/.test(ch[ws - 1])) ws--;
+  while (we < b.p1 - 1 && !/\s/.test(ch[we + 1])) we++;
+  const w0 = Math.trunc(st[ws] / 0.005), w1 = Math.min(e.length - 1, Math.trunc(en[we] / 0.005));
+  let best: [number, number] | null = null;
+  for (let q = w0; q <= w1; ) {
+    if (e[q] < -55) { let j = q; while (j <= w1 && e[j] < -55) j++; if (j - q >= 8 && (!best || j - q > best[1] - best[0])) best = [q, j]; q = j; } else q++;
+  }
+  if (!best) return { cut: narrow, narrow, moved: false };
+  let k = best[0];
+  for (let q = best[0]; q < best[1]; q++) if (e[q] < e[k]) k = q;
+  // the middle of the silence: the tail of one line and the breath before the other each keep their half
+  return e[k] < e[narrow] - 20 ? { cut: (best[0] + best[1]) >> 1, narrow, moved: true } : { cut: narrow, narrow, moved: false };
+}
+
+/** b2.lines_of: split a block take into its lines between them (lineCut); word times per line */
 export function linesOf(take: Take, meta: { ids: number[]; tag: string }, texts: Record<number, string>): { id: number; y: Float32Array; words: LineWord[] }[] {
   const A = take.alignment, st = A.character_start_times_seconds, en = A.character_end_times_seconds, ch = A.characters;
   const x = take.pcm, e = env5(x);
   let pos = [...meta.tag].length;
   const spans = meta.ids.map((i) => { const L = [...texts[i]].length; const s = { i, p0: pos, p1: pos + L }; pos += L + 1; return s; });
-  const cutBetween = (pe: number, ns: number) => {
-    const lo = Math.trunc(Math.min(pe, ns) / 0.005), hi = Math.trunc(Math.max(pe, ns) / 0.005) + 1;
-    const a = lo, b = hi > lo ? Math.min(hi, e.length - 1) : lo;
-    let k = a;
-    for (let q = a; q <= b && q < e.length; q++) if (e[q] < e[k]) k = q;
-    return k * FR;
-  };
+  const cuts = spans.slice(0, -1).map((sp, k) => lineCut(A, e, sp, spans[k + 1]).cut * FR);
   return spans.map((sp, k) => {
-    const c0 = k === 0 ? 0 : cutBetween(en[spans[k - 1].p1 - 1], st[sp.p0]);
-    const c1 = k === spans.length - 1 ? x.length : cutBetween(en[sp.p1 - 1], st[spans[k + 1].p0]);
+    const c0 = k === 0 ? 0 : cuts[k - 1];
+    const c1 = k === spans.length - 1 ? x.length : cuts[k];
     const words: LineWord[] = [];
-    let cur: LineWord | null = null, inTag = false;
+    let cur: LineWord | null = null, inTag = false, tagAt: number | null = null;
     for (let q = sp.p0; q < sp.p1; q++) {
       const c = ch[q];
-      // delivery tags inside a line ([whispers], [shouting]) steer the voice and are not spoken: no word, no caption
-      if (c === '[') { inTag = true; if (cur) { words.push(cur); cur = null; } continue; }
+      // delivery tags inside a line ([whispers], [shouting]) steer the voice and are not spoken: no word, no caption.
+      // The time the service gives a tag belongs to the word after it: a shouted word can sound under its tag while
+      // its letters are squeezed in after the sound (granny-loud at stability 0.5: "[shouting] STOP!" sounded at
+      // 5.04-5.28 s, the tag was given 4.96-5.28 and the letters 5.36-5.44, so the caption came after the shout)
+      if (c === '[') { inTag = true; tagAt = st[q]; if (cur) { words.push(cur); cur = null; } continue; }
       if (inTag) { if (c === ']') inTag = false; continue; }
       if (/\s/.test(c)) { if (cur) { words.push(cur); cur = null; } }
-      else if (!cur) cur = { word: c, start: st[q] - c0 / SR, end: en[q] - c0 / SR };
+      else if (!cur) { cur = { word: c, start: (tagAt ?? st[q]) - c0 / SR, end: en[q] - c0 / SR }; tagAt = null; }
       else { cur.word += c; cur.end = en[q] - c0 / SR; }
     }
     if (cur) words.push(cur);
     return { id: sp.i, y: x.slice(c0, c1), words };
   });
+}
+
+export interface LineCutFault { block?: string; before: number; after: number; cutS: number; cutDb: number; quietS: number; quietDb: number }
+
+/**
+ * The line boundaries of a block take where the service's character times ran late and the split was moved to the
+ * silence next to it (lineCut): where the old split would have been (cutS, in sound) and where it is now (quietS).
+ */
+export function lineCutFaults(take: Take, meta: { ids: number[]; tag: string }, texts: Record<number, string>): LineCutFault[] {
+  const e = env5(take.pcm), out: LineCutFault[] = [];
+  let pos = [...meta.tag].length;
+  const spans = meta.ids.map((i) => { const L = [...texts[i]].length; const sp = { i, p0: pos, p1: pos + L }; pos += L + 1; return sp; });
+  for (let k = 0; k + 1 < spans.length; k++) {
+    const c = lineCut(take.alignment, e, spans[k], spans[k + 1]);
+    if (c.moved) out.push({ before: spans[k].i, after: spans[k + 1].i, cutS: Number((c.narrow * 0.005).toFixed(3)), cutDb: Math.round(e[c.narrow]), quietS: Number((c.cut * 0.005).toFixed(3)), quietDb: Math.round(e[c.cut]) });
+  }
+  return out;
 }
 
 /** b2.prep at speed 1: shorten long silences inside a line to maxgap, words mapped into the shortened clip */
