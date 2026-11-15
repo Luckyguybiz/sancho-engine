@@ -50,7 +50,8 @@ export async function handle(req: Request, route: string, ctx: StudioContext): P
       return f ? fileResponse(req, f) : fail(404, 'дорожки ещё нет: сначала «выровнять темп»');
     }
     if (!post) return fail(404, `нет такого запроса: ${route}`);
-    const by = (b.by ?? '').trim() || 'окно программы';
+    // the window signs as the app's operations do (desktop: no name of the operator in the shell yet)
+    const by = (b.by ?? '').trim() || 'человек';
     const voice = () => { if (!provider && !k) throw new Error('ключа ElevenLabs нет в хранилище программы: добавь его на экране «Система»'); return provider ? { provider } : { keys: k! }; };
     if (route === 'record') return json(200, await once(dir, 'записать', () => voiceRecord(dir, { ...voice(), by })));
     if (route === 'retake') { if (!b.block) return fail(400, 'не назван блок'); return json(200, await once(dir, `повторить блок ${b.block}`, () => voiceRetake(dir, [b.block!], { ...voice(), by }))); }

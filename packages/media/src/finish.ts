@@ -1,6 +1,6 @@
 // finish(): picture + voice + words -> the release file, on own code with the bundled ffmpeg as the only program.
 // Captions (own raster), mix and master (own DSP and EBU R128 meter), then one ffmpeg encode: frame rate and size, the
-// white flash frames of location changes, the LUT grade (the one place it is applied), sharpening, the caption bands over
+// one-frame flashes of location changes (the reference's magenta), the LUT grade (the one place it is applied), sharpening, the caption bands over
 // the graded picture (captions are not graded), x264 CRF 17 preset slow BT.709, AAC 320k 48 kHz. The file is checked
 // after the encode: frames, size, sound as long as the picture (6.1, 8.1, 3.7). Old path: tools/finish (Python).
 import fs from 'node:fs';
@@ -34,9 +34,10 @@ export interface FinishInput {
   lut: string | null;              // .cube; null: no grade
   sharpen: keyof typeof SHARPEN;
   flashes?: number[];              // clip seconds of the one-frame flash on a location change
-  /** the flash: 'white' (white at 85% over the picture, before the grade) or 'reference' (the reference's one opaque
-   *  magenta frame, 250 37 250, after the grade: Gneef IbGoMtWk6-0 has 19 of them in 130 s and no white one) */
-  flashStyle?: 'white' | 'reference';
+  /** the colour of the flash frame, RRGGBB (the plan's rule flash_color); left out: the reference's magenta, FA25FA
+   *  (Gneef IbGoMtWk6-0 has 19 one-frame magenta flashes in 130 s and no white one; coordinator 15 Nov). One opaque
+   *  frame drawn after the grade, so it is the colour asked for, not a graded one. */
+  flashColor?: string;
   preset?: keyof typeof PRESETS;
   crf?: 17 | 18;
   x264Preset?: 'slow' | 'medium' | 'ultrafast'; // slow for every final; faster only for tests and previews
@@ -74,24 +75,30 @@ export function finishKey(inp: FinishInput, tools: MediaTools = mediaTools()): s
   const music = resolveMusic(cat, inp.music);
   for (const p of [inp.picture, inp.voice, inp.font, inp.lut, music.file, inp.catalog]) file(p);
   for (const c of inp.sfxCues ?? []) file(catalogFile(cat, c.id, 'sfx'));
-  h.update(JSON.stringify({ fps: inp.fps, frames: inp.frames, words: inp.words, accent: inp.accent ?? '', voiceStart: inp.voiceStart, sfx: inp.sfxCues ?? [], sharpen: inp.sharpen, flashes: inp.flashes ?? [], flashStyle: inp.flashStyle ?? 'white', preset: inp.preset ?? 'refs', crf: inp.crf ?? 17, x264: inp.x264Preset ?? 'slow' }));
+  h.update(JSON.stringify({ fps: inp.fps, frames: inp.frames, words: inp.words, accent: inp.accent ?? '', voiceStart: inp.voiceStart, sfx: inp.sfxCues ?? [], sharpen: inp.sharpen, flashes: inp.flashes ?? [], flashColor: flashColorOf(inp.flashColor), preset: inp.preset ?? 'refs', crf: inp.crf ?? 17, x264: inp.x264Preset ?? 'slow' }));
   for (const f of fs.readdirSync(HERE).filter((f) => f.endsWith('.ts') && !f.startsWith('_')).sort()) h.update(f).update(fs.readFileSync(path.join(HERE, f)));
   h.update(tools.ffmpegVersion());
   return h.digest('hex');
 }
 
 /** the ffmpeg filter graph of the encode */
-/** the reference's flash frame (Gneef IbGoMtWk6-0): opaque magenta */
-export const REFERENCE_FLASH = '0xFA25FA';
+/** the reference's flash frame (Gneef IbGoMtWk6-0): magenta 250 37 250 */
+export const REFERENCE_FLASH = 'FA25FA';
 
-export function encodeGraph(o: { fps: number; flashes: number[]; lut: boolean; sharpen: keyof typeof SHARPEN; overlayY: number; flashStyle?: 'white' | 'reference' }): string {
+/** a flash colour as ffmpeg takes it (0xRRGGBB); refuses anything but six hex digits */
+export function flashColorOf(c?: string | null): string {
+  const hex = (c ?? REFERENCE_FLASH).trim().replace(/^(#|0x)/i, '');
+  if (!/^[0-9a-f]{6}$/i.test(hex)) throw new Error(`цвет вспышки «${c}»: нужны шесть шестнадцатеричных цифр, например FA25FA`);
+  return `0x${hex.toUpperCase()}`;
+}
+
+export function encodeGraph(o: { fps: number; flashes: number[]; lut: boolean; sharpen: keyof typeof SHARPEN; overlayY: number; flashColor?: string }): string {
   const v = [`fps=${o.fps}`, 'scale=1080:1920:flags=lanczos'];
-  const box = (color: string) => o.flashes.map((t0) => `drawbox=x=0:y=0:w=iw:h=ih:color=${color}:t=fill:enable='between(t,${t0.toFixed(3)},${(t0 + 1 / o.fps - 0.001).toFixed(3)})'`);
-  const reference = o.flashStyle === 'reference';
-  if (!reference) v.push(...box('white@0.85'));
   if (o.lut) v.push('lut3d=file=grade.cube:interp=tetrahedral');
   if (SHARPEN[o.sharpen]) v.push(SHARPEN[o.sharpen]);
-  if (reference) v.push(...box(REFERENCE_FLASH)); // after the grade: the frame is the reference's colour, not a graded one
+  // one opaque frame after the grade: the flash is the colour asked for, not a graded one
+  const color = flashColorOf(o.flashColor);
+  for (const t0 of o.flashes) v.push(`drawbox=x=0:y=0:w=iw:h=ih:color=${color}:t=fill:enable='between(t,${t0.toFixed(3)},${(t0 + 1 / o.fps - 0.001).toFixed(3)})'`);
   v.push('format=yuv420p');
   return `[0:v]${v.join(',')}[v0];[1:v]fps=${o.fps},format=rgba[cap];[v0][cap]overlay=0:${o.overlayY}:eof_action=pass:format=auto,format=yuv420p[v1]`;
 }
@@ -131,7 +138,7 @@ export function finish(inp: FinishInput, tools: MediaTools = mediaTools()): Fini
   const t2 = Date.now();
   // 3. encode
   if (inp.lut) { readCube(inp.lut); fs.copyFileSync(inp.lut, path.join(inp.work, 'grade.cube')); }
-  const graph = encodeGraph({ fps: inp.fps, flashes: inp.flashes ?? [], lut: !!inp.lut, sharpen: inp.sharpen, overlayY: captions.overlayY, flashStyle: inp.flashStyle });
+  const graph = encodeGraph({ fps: inp.fps, flashes: inp.flashes ?? [], lut: !!inp.lut, sharpen: inp.sharpen, overlayY: captions.overlayY, flashColor: inp.flashColor });
   const args = ['-nostdin', '-v', 'error', '-y', '-t', dur.toFixed(6), '-i', path.resolve(inp.picture),
     '-f', 'concat', '-safe', '0', '-i', path.join(capDir, 'captions.ffconcat'), '-i', mixFile,
     '-filter_complex', graph, '-map', '[v1]', '-map', '2:a',

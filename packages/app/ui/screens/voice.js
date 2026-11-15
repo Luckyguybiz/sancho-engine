@@ -110,7 +110,7 @@ Sancho.screen({
       const next = NEXT[s.step];
       if (!running) {
         if (s.step === 'orphan') actions.append(op('record', 'quiet', `Записать заново · ${plural(s.chars.todo, 'символ', 'символа', 'символов')}`));
-        else if (next === 'approve') actions.append(op('approve', 'primary', 'Утвердить', { by: 'координатор' }));
+        else if (next === 'approve') actions.append(op('approve', 'primary', 'Утвердить'));
         else if (next) actions.append(op(next, 'primary'));
         if (s.track && next !== 'pace') actions.append(op('pace', 'quiet'));
         if (s.track && s.track.fresh && next !== 'check') actions.append(op('check', 'quiet'));

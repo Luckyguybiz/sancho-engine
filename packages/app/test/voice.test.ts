@@ -51,7 +51,7 @@ test('«Голос»: the state of an episode, a record with the spend counted, 
     const s1 = await (await call(ctx, `voice/state?${q}`)).json() as { step: string; lines: unknown[]; track: { pacedS: number }; journal: { op: string; by: string }[]; spend: { total: number } };
     assert.equal(s1.step, 'paced'); assert.equal(s1.lines.length, LINES.length); assert.ok(s1.track.pacedS > 1);
     assert.deepEqual(s1.journal.map((j) => j.op), ['выровнять темп', 'записать']); // newest first
-    assert.equal(s1.journal[0].by, 'окно программы');
+    assert.equal(s1.journal[0].by, 'человек');
     const part = await call(ctx, `voice/sound?${q}`, { headers: { range: 'bytes=0-43' } });
     assert.equal(part.status, 206); assert.equal(Buffer.from(await part.arrayBuffer()).subarray(0, 4).toString('latin1'), 'RIFF');
     assert.equal((await post(ctx, 'voice/nothing', { id: EP })).status, 404);
