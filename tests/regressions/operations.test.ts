@@ -111,3 +111,44 @@ test('a remark, a decision and a release go through operations and into the jour
     assert.equal((read.output as unknown[]).length, 2);
   } finally { w.done(); }
 });
+
+test('desktop, 15 Nov: each plan variant with its own build, review and release; the length and the last action; «что сделать» and the frame of a remark; the window\'s older records; the working folder of the window as the operation\'s root', async () => {
+  const w = workspace();
+  try {
+    fs.mkdirSync(path.join(w.ep, 'engine/voice-ep/paced'), { recursive: true });
+    fs.writeFileSync(path.join(w.ep, 'engine/voice-ep/paced/voice-map-paced.json'), JSON.stringify({ duration: 113.617 }));
+    for (const v of ['auto', 'director']) fs.writeFileSync(path.join(w.ep, `engine/plan-${v}.json`), '{}');
+    fs.mkdirSync(path.join(w.build, 'drafts'), { recursive: true });
+    const video = path.join(w.build, 'drafts/demo-director-part-v1.mp4');
+    fs.writeFileSync(video, 'bytes');
+    fs.writeFileSync(path.join(w.build, 'gates-bbbbbbbbbbbb.json'), JSON.stringify({ pass: false, counts: { '5.1': 2, '4.6': 1 }, findings: [] }));
+    fs.writeFileSync(path.join(w.build, 'build-log.json'), JSON.stringify({ at: '2026-11-15T03:00:00Z', release: null, draft: path.relative(w.root, video), gates: path.relative(w.root, path.join(w.build, 'gates-bbbbbbbbbbbb.json')), range: { from: 600, to: 1200, total: 6817, fps: 60 }, reason: 'ворота не пройдены', log: [] }));
+    // an older decision of the window (no gates_pass, open_notes, whole) is read as one
+    fs.writeFileSync(path.join(w.ep, 'engine/review.json'), JSON.stringify([{ plan: 'demo:director', version: 'draft/demo-director-part-v1.mp4', sha256: sha('bytes'), decision: 'returned', at: '2026-11-15T03:10:00Z', by: 'координатор' }]));
+    let ep = (await runOperation<EpisodeInfo[]>('episodes.list', {}, me)).output![0];
+    assert.equal(ep.seconds, 113.62);
+    assert.deepEqual(ep.variants.map((v) => [v.id, v.steps.build.state, v.next]), [['demo', 'none', 'build'], ['demo:director', 'done', 'review']]);
+    const b = ep.variants[1].steps.build;
+    assert.deepEqual([b.range, b.pass, b.findings, b.video], [[10, 20], false, 3, path.relative(w.root, video)]);
+    assert.match(ep.variants[1].steps.review.note!, /возвращён/);
+    assert.deepEqual([ep.last?.op, ep.last?.actor], ['review.decide', 'по файлам']);
+    // a remark with what to do and its frame; then the journal names the last action
+    const n = await runOperation<Note>('review.note', { id: 'demo:director', t: 12.5, frame: 750, text: 'лицо под титром', todo: 'поднять камеру' }, { actor: 'координатор' });
+    assert.ok(n.ok, n.error);
+    assert.deepEqual([n.output!.frame, n.output!.todo], [750, 'поднять камеру']);
+    assert.match((await runOperation('review.note', { id: 'demo:director', text: 'x', frame: -2 }, me)).error!, /frame это номер кадра/);
+    ep = (await runOperation<EpisodeInfo[]>('episodes.list', {}, me)).output![0];
+    assert.deepEqual([ep.last?.op, ep.last?.actor], ['review.note', 'координатор']);
+  } finally { w.done(); }
+});
+
+test('an operation on the working folder the window chose: <root>/episodes, whatever the config says', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-root-'));
+  try {
+    fs.mkdirSync(path.join(root, 'episodes', 'other', 'engine'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'episodes', 'other', 'script.json'), JSON.stringify({ title: 'Другой', phrases: [] }));
+    const r = await runOperation<EpisodeInfo[]>('episodes.list', {}, { actor: 'окно', root });
+    assert.ok(r.ok, r.error);
+    assert.deepEqual(r.output!.map((e) => [e.id, e.title]), [['other', 'Другой']]);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

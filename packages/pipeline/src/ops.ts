@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { loadConfig } from './load.ts';
+import { loadConfig, inWorkspace } from './load.ts';
 import { build, releaseSidecars, keepVersion, type BuildResult, type StageEvent } from './build.ts';
 import { findingsByPlan } from './report.ts';
 import { listEpisodes, episodeDir, buildDirs, readDecisions, readNotes, reviewFile, notesFile, writeList, type EpisodeInfo, type ReviewDecision } from './episodes.ts';
@@ -13,7 +13,14 @@ import type { GateFinding, Note } from '@sancho/schema';
 import { PLAN_OPERATIONS } from './plan-ops.ts';
 import { SCRIPT_OPERATIONS } from './script-ops.ts';
 
-export interface OpContext { actor: string; onProgress?: (e: StageEvent) => void }
+export interface OpContext {
+  actor: string;
+  onProgress?: (e: StageEvent) => void;
+  /** stops a long operation (a build: BUILD_STOPS) */
+  signal?: AbortSignal;
+  /** the working folder the window chose: the operation reads and writes <root>/episodes (load.ts inWorkspace) */
+  root?: string;
+}
 export interface Operation<I = unknown, O = unknown> {
   name: string;
   /** Russian, for the button and the help */
@@ -97,7 +104,7 @@ op<{ id: string; shots?: [number, number]; draft: boolean; fps?: number }, Build
   },
   episode: (i) => i.id,
   run: async (i, ctx) => {
-    const r: BuildResult = await build(i.id, { shots: i.shots, draft: i.draft, fps: i.fps, onStage: ctx.onProgress });
+    const r: BuildResult = await build(i.id, { shots: i.shots, draft: i.draft, fps: i.fps, onStage: ctx.onProgress, ...(ctx.signal ? { signal: ctx.signal } : {}) });
     const video = r.release ?? r.draft ?? null;
     return { video, release: !!r.release, pass: r.gates?.pass ?? null, counts: r.gates?.counts ?? {}, stages: r.log.map((l) => ({ stage: l.stage, seconds: l.seconds, cached: l.cached, note: l.note, error: l.error })), report: video ? video.replace(/\.mp4$/, '.report.md') : null };
   },
@@ -145,9 +152,9 @@ function reportOf(dir: string, sha: string): { file: string; pass: boolean; whol
 // Notes in engine/notes.json, the decisions as a list in engine/review.json. The operations and the screen write the same
 // files by the same rules, so a remark made in the window and one made by an agent are one list.
 
-op<{ id: string; text: string; t: number | null; video?: string; shot: number | null }, Note>({
+op<{ id: string; text: string; t: number | null; video?: string; shot: number | null; todo: string | null; frame: number | null }, Note>({
   name: 'review.note', title: 'Замечание к месту ролика', step: 'review', writes: true,
-  input: 'id: эпизод; text: замечание; t: секунда эпизода (не файла отрезка); video: имя файла версии (по умолчанию последний ролик сборки); shot: номер плана, если известен',
+  input: 'id: эпизод; text: замечание; t: секунда эпизода (не файла отрезка); video: имя файла версии (по умолчанию последний ролик сборки); shot: номер плана, если известен; todo: что сделать (до 2000 знаков); frame: номер кадра ролика',
   check: (x) => {
     const o = obj(x, 'review.note');
     const t = o.t === undefined || o.t === null ? null : Number(o.t);
@@ -156,14 +163,18 @@ op<{ id: string; text: string; t: number | null; video?: string; shot: number | 
     if (shot !== null && !(Number.isInteger(shot) && shot > 0)) throw new Error('review.note: shot это номер плана');
     const text = str(o, 'text', 'review.note')!;
     if (text.length > 2000) throw new Error('review.note: замечание длиннее 2000 символов');
-    return { id: str(o, 'id', 'review.note')!, text, t, video: str(o, 'video', 'review.note', false), shot };
+    const todo = o.todo === undefined || o.todo === null || o.todo === '' ? null : String(o.todo);
+    if (todo !== null && todo.length > 2000) throw new Error('review.note: «что сделать» длиннее 2000 символов');
+    const frame = o.frame === undefined || o.frame === null ? null : Number(o.frame);
+    if (frame !== null && !(Number.isInteger(frame) && frame >= 0)) throw new Error('review.note: frame это номер кадра ролика, от нуля');
+    return { id: str(o, 'id', 'review.note')!, text, t, video: str(o, 'video', 'review.note', false), shot, todo, frame };
   },
   episode: (i) => i.id,
   run: (i, ctx) => {
     const v = videoOf(i.id, i.video);
     const dir = episodeDir(i.id), all = readNotes(dir);
     const n = all.reduce((m, x) => Math.max(m, Number(/^n(\d+)$/.exec(x.id)?.[1] ?? 0)), 0) + 1;
-    const note: Note = { id: `n${n}`, plan: i.id, version: versionOf(v.file), t: i.t, frame: null, shot: i.shot ?? (i.t === null ? null : shotAt(v.file, i.t)), text: i.text, status: 'open', author: ctx.actor, created_at: new Date().toISOString() };
+    const note: Note = { id: `n${n}`, plan: i.id, version: versionOf(v.file), t: i.t, frame: i.frame, shot: i.shot ?? (i.t === null ? null : shotAt(v.file, i.t)), text: i.text, ...(i.todo ? { todo: i.todo } : {}), status: 'open', author: ctx.actor, created_at: new Date().toISOString() };
     writeList(notesFile(dir), [...all, note]);
     return note;
   },
@@ -261,6 +272,9 @@ export interface OpResult<O = unknown> { ok: boolean; output?: O; error?: string
 /** Run an operation by name: the input checked, the function run, a change written to the episode's journal. An error is
  *  a result, not a throw (the window and an agent show it); an unknown operation or a bad input is an error too. */
 export async function runOperation<O = unknown>(name: string, input: unknown, ctx: OpContext): Promise<OpResult<O>> {
+  return ctx.root ? inWorkspace(ctx.root, () => runHere<O>(name, input, ctx)) : runHere<O>(name, input, ctx);
+}
+async function runHere<O>(name: string, input: unknown, ctx: OpContext): Promise<OpResult<O>> {
   const t0 = Date.now();
   const o = OPERATIONS[name];
   if (!o) return { ok: false, error: `нет операции ${name}; есть: ${Object.keys(OPERATIONS).join(', ')}`, seconds: 0 };

@@ -22,18 +22,21 @@ export interface Corridors {
   contrast: { rel_tol: number };
   empty_std: number;
   lufs: { target: number; tol: number };
-  /** the heroes without the camera: ranges of their own (from the reference videos with a margin) */
-  scene_median: { abs: Range };
-  scene_p90: { abs: Range };
-  still_share: { abs: Range };
-  longest_still_s: { abs: Range };
-  still_shot_share: { max: number };
-  hook_cuts_10s: { abs: Range; ref_note: number };
+  /** the heroes without the camera, against the reference of the same span (media, 15 Nov: relative like the rest) */
+  scene_median: { rel: Range };
+  scene_p90: { rel: Range };
+  /** the reference plus or minus this */
+  still_share: { around: number };
+  longest_still_s: { rel: Range };
+  /** at most the reference plus this */
+  still_shot_share: { plus: number };
+  /** at least min (a refusal below), at most rel_max of the reference */
+  hook_cuts_10s: { min: number; rel_max: number };
 }
 
 export interface ReferenceCorridors {
   version: 1;
-  measurer: { sha256: string; files: string[]; ffmpeg?: string };
+  measurer: { sha256: string; files: string[]; ffmpeg?: string; measured_at?: string; params?: Record<string, number | number[]> };
   reference: { id: string; file_sha256: string; dur: number };
   spans: { hook: ReferenceSpan; whole: ReferenceSpan; by_length: ReferenceSpan[] };
   /** the other videos of the channel style the scene corridors come from (their hook and first minute) */
@@ -61,11 +64,13 @@ export function checkReferenceCorridors(x: unknown, where = REFERENCE_CORRIDORS_
   if (!c) bad.push('нет corridors');
   else {
     for (const k of ['camera_smooth', 'jumps_per_min'] as const) if (!isRange(c[k]?.rel)) bad.push(`corridors.${k}.rel: диапазон`);
-    for (const k of ['scene_median', 'scene_p90', 'still_share', 'longest_still_s', 'hook_cuts_10s'] as const) if (!isRange(c[k]?.abs)) bad.push(`corridors.${k}.abs: диапазон`);
+    for (const k of ['scene_median', 'scene_p90', 'longest_still_s'] as const) if (!isRange(c[k]?.rel)) bad.push(`corridors.${k}.rel: диапазон`);
+    if (!isNum(c.still_share?.around)) bad.push('corridors.still_share.around');
+    if (!isNum(c.hook_cuts_10s?.min) || !isNum(c.hook_cuts_10s?.rel_max)) bad.push('corridors.hook_cuts_10s: min и rel_max');
     if (!isNum(c.frozen_share?.plus)) bad.push('corridors.frozen_share.plus');
     for (const k of ['cuts_per_min', 'saturation', 'contrast'] as const) if (!isNum(c[k]?.rel_tol)) bad.push(`corridors.${k}.rel_tol`);
     if (!isNum(c.motion_mean?.rel_min)) bad.push('corridors.motion_mean.rel_min');
-    if (!isNum(c.still_shot_share?.max)) bad.push('corridors.still_shot_share.max');
+    if (!isNum(c.still_shot_share?.plus)) bad.push('corridors.still_shot_share.plus');
   }
   if (bad.length) throw new Error(`${where}: не таблица образца и коридоров: ${bad.join('; ')}`);
   return rc as ReferenceCorridors;

@@ -2,6 +2,7 @@
 // the pose library, the body metrics of the warehouse cast. Paths come from the config, no system-specific commands.
 import fs from 'node:fs';
 import path from 'node:path';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { fileURLToPath } from 'node:url';
 import type { Word } from '@sancho/schema';
 import { isPackaged, workspaceDir } from '@sancho/platform';
@@ -19,15 +20,36 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
 
 export interface Config { projectRoot: string; productionDir: string; libraryDir: string; referenceVideo: string; appPort: number; studio?: { url: string; tokenFile: string } }
 
+/** the working folder of the operation running now (runOperation with ctx.root): the window chose it */
+const workspaceRoot = new AsyncLocalStorage<string>();
+/**
+ * Run fn on a working folder: its episodes in <root>/episodes, as the installed program keeps them (desktop, 15 Nov: the
+ * window writes only into the folder it chose, in the source tree too). Per call chain, so two operations of the window
+ * on two folders do not see each other's.
+ */
+export function inWorkspace<T>(root: string, fn: () => T): T {
+  return workspaceRoot.run(path.resolve(root), fn);
+}
+
 export function loadConfig(): Config {
+  const ws = workspaceRoot.getStore();
+  if (ws) {
+    const base = isPackaged() ? null : configFile();
+    return { projectRoot: ws, productionDir: 'episodes', libraryDir: process.env.SANCHO_LIBRARY ?? base?.libraryDir ?? '', referenceVideo: base?.referenceVideo ?? '', appPort: 0 };
+  }
   // the installed program has no config file: its episodes live in the working folder the user chose (<workspace>/episodes,
   // the same layout as production/), the library comes through SANCHO_LIBRARY
   if (isPackaged()) return { projectRoot: workspaceDir(), productionDir: 'episodes', libraryDir: process.env.SANCHO_LIBRARY ?? '', referenceVideo: '', appPort: 0 };
+  const c = configFile();
+  if (!c) throw new Error('нет config.json');
+  return c;
+}
+function configFile(): Config | null {
   for (const f of ['config.local.json', 'config.json', 'config.example.json']) {
     const p = path.join(REPO, f);
     if (fs.existsSync(p)) return JSON.parse(fs.readFileSync(p, 'utf8'));
   }
-  throw new Error('нет config.json');
+  return null;
 }
 
 const readJson = <T>(p: string): T => JSON.parse(fs.readFileSync(p, 'utf8')) as T;

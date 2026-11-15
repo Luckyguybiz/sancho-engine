@@ -10,8 +10,8 @@ const sample = (): ReferenceCorridors => ({
   version: 1, measurer: { sha256: 'a'.repeat(64), files: ['refkit.ts'] }, reference: { id: 'IbGoMtWk6-0', file_sha256: 'b'.repeat(64), dur: 120 },
   spans: { hook: span(18.8, 76.6), whole: span(120, 22.6), by_length: [span(10, 80), span(20, 70), span(30, 50), span(60, 30)] }, others: [],
   corridors: { camera_smooth: { rel: [0.8, 1.3] }, jumps_per_min: { rel: [0.8, 1.3] }, motion_mean: { rel_min: 0.8, rel_max_note: 1.3 }, frozen_share: { plus: 0.05 }, cuts_per_min: { rel_tol: 0.2 },
-    saturation: { rel_tol: 0.15 }, contrast: { rel_tol: 0.15 }, empty_std: 6, lufs: { target: -15, tol: 1 }, scene_median: { abs: [0.65, 1.25] }, scene_p90: { abs: [2, 8] },
-    still_share: { abs: [0.05, 0.35] }, longest_still_s: { abs: [0.3, 2.5] }, still_shot_share: { max: 0.2 }, hook_cuts_10s: { abs: [5, 14], ref_note: 12 } },
+    saturation: { rel_tol: 0.15 }, contrast: { rel_tol: 0.15 }, empty_std: 6, lufs: { target: -15, tol: 1 }, scene_median: { rel: [0.7, 1.4] }, scene_p90: { rel: [0.6, 1.4] },
+    still_share: { around: 0.15 }, longest_still_s: { rel: [0.3, 1.3] }, still_shot_share: { plus: 0.25 }, hook_cuts_10s: { min: 5, rel_max: 1.2 } },
   basis: {},
 });
 
@@ -19,9 +19,9 @@ test('the check takes a table and names what is wrong in another', () => {
   assert.equal(checkReferenceCorridors(sample()).reference.id, 'IbGoMtWk6-0');
   const bad = sample() as unknown as Record<string, unknown>;
   bad.version = 2;
-  (bad.corridors as Record<string, unknown>).still_share = { abs: [0.4, 0.1] };
+  (bad.corridors as Record<string, unknown>).scene_p90 = { rel: [1.4, 0.6] };
   delete (bad.spans as Record<string, unknown>).hook;
-  assert.throws(() => checkReferenceCorridors(bad), /версия 2 вместо 1.*spans: hook.*corridors\.still_share\.abs/);
+  assert.throws(() => checkReferenceCorridors(bad), /версия 2 вместо 1.*spans: hook.*corridors\.scene_p90\.rel/);
 });
 
 test('the numbers of the reference for a length: a measured length, a line between two, the ends held', () => {

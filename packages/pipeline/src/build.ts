@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import { evaluate, shotIndexAt, shotLabel } from '@sancho/core';
 import { dataFile, CAPTION_FONT, REF_LIBRARY } from './data.ts';
 import { captionGates, cameraPath, pathGates, pathRefFor, pictureMotion, sceneMotion, sceneGates, videoModel, NEEDS_WORD, type FrameRules, type PathMeasure, type VideoModel } from '@sancho/gates';
-import { finish, finishKey, mediaTools, readCues, recognize, accept, probe, type FinishInput, type AcceptResult } from '@sancho/media';
+import { finish, finishKey, mediaTools, readCues, recognize, recognizerId, accept, probe, type FinishInput, type AcceptResult } from '@sancho/media';
 import type { GateFinding } from '@sancho/schema';
 import type { ShotRange } from '@sancho/backend-own/video';
 import { requireLibrary, libraryDir } from '@sancho/assets/library-dir';
@@ -349,7 +349,8 @@ async function buildNow(id: string, o: BuildOptions, started: (dir: string, rang
   const finalSha = fileSha256(finalOut);
   const asrOut = path.join(dir, `asr-${finalSha.slice(0, 12)}.json`);
   const tools = mediaTools();
-  const kAsr = sha(finalSha + (tools.whisperModel ? path.basename(tools.whisperModel) : 'none'));
+  // the key by what the recogniser is (program, model and settings by content), not by the model file's name (audit K2)
+  const kAsr = sha(finalSha + (recognizerId(tools) ?? 'none'));
   await inSlot('asr', !stageDone(asrOut, kAsr), () => timed('asr', kAsr, asrOut, (tmp) => {
     const heard = recognize(tools, finalOut, { work: dir });
     fs.writeFileSync(tmp, JSON.stringify(heard));
@@ -365,7 +366,7 @@ async function buildNow(id: string, o: BuildOptions, started: (dir: string, rang
     emit({ stage: 'accept', status: 'start' });
     const tAcc = Date.now();
     const dur = Math.min(probe(tools, finalOut, false).videoS, probe(tools, refVideo, false).videoS);
-    const acc = await inSlot('accept', true, () => accept(tools, finalOut, refVideo, { dur, loudness: report.loudness?.lufs ?? null }));
+    const acc = await inSlot('accept', true, () => accept(tools, finalOut, refVideo, { dur, loudness: report.loudness?.lufs ?? null, hook: r.from === 0 && r.to === r.total }));
     report.accept = acc;
     report.findings.push(...acceptFindings(acc));
     log.push({ stage: 'accept', key: '', cached: false, seconds: (Date.now() - tAcc) / 1000, out: path.relative(root, refVideo), note: acc.pass ? 'в коридорах' : `вне коридоров: ${acc.checks.filter((c) => !c.pass).map((c) => c.key).join(', ')}` });

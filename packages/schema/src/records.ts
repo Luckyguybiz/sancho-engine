@@ -129,6 +129,8 @@ export interface Note {
   frame: number | null;
   shot: number | null;
   text: string;
+  /** what to do, apart from what is wrong (the coordinator, 15 Nov) */
+  todo?: string | null;
   status: 'open' | 'in_progress' | 'closed';
   author: string;
   created_at: string;
