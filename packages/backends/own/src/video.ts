@@ -13,7 +13,7 @@ import { HeadlessRenderer } from '@sancho/render/node/headless';
 import '@sancho/render/node/chrome'; // the default render host when the program registers none
 import { renderHost } from '@sancho/render/node/host';
 import { Encoder, codecArgs, concat, countFrames, ffmpegVersion, type Quality } from '@sancho/render/node/encode';
-import { budget } from '@sancho/render/node/resources';
+import { budget, waitForBudget } from '@sancho/render/node/resources';
 import { pageModules } from '@sancho/render/node/server';
 import { heavySlot, webgpuFlags } from '@sancho/platform';
 import { REPO_ROOT } from '@sancho/assets/library-dir';
@@ -45,6 +45,12 @@ export interface VideoJob {
   /** final (default): a frame without an asset stops the job with 4.2; preview: stand-ins and a mark on the frame */
   mode?: 'final' | 'preview';
   onProgress?: (p: { done: number; total: number; shot: string; cached: boolean }) => void;
+  /** hears why the render waits before its pages start (not enough free memory for one page); default: a line to stdout */
+  onWait?: (why: string) => void;
+  /** how long to wait for the memory of one page before giving up, ms (default an hour) */
+  memoryWaitMs?: number;
+  /** free memory in GB instead of the machine's own figure (tests) */
+  freeGB?: () => number;
 }
 
 export interface VideoResult {
@@ -116,9 +122,9 @@ export async function renderVideo(job: VideoJob): Promise<VideoResult> {
     return { shot: s, states, file, cached };
   });
   const todo = plan.filter((p) => !p.cached);
-  const b = budget({ want: job.workers, dir: path.dirname(path.resolve(job.out)) });
-  if (b.workers === 0 && todo.length) throw new Error(`не хватает ресурсов для рендера: ${b.reason}`);
-  const n = Math.max(1, Math.min(b.workers, todo.length || 1));
+  const room = { want: job.workers, dir: path.dirname(path.resolve(job.out)), freeGB: job.freeGB };
+  let b = budget(room);
+  let n = Math.max(1, Math.min(b.workers, todo.length || 1));
   const done: VideoResult['shots'] = [];
   let framesDone = plan.filter((p) => p.cached).reduce((s, p) => s + p.states.length, 0);
   let codec = 'кэш';
@@ -158,7 +164,13 @@ export async function renderVideo(job: VideoJob): Promise<VideoResult> {
   // budget's above, so the slot does not wait for memory again
   if (todo.length) {
     const slot = await heavySlot('рендер ролика');
-    try { await Promise.all(Array.from({ length: n }, () => worker())); } finally { slot.release(); }
+    try {
+      // too little memory for one page is a wait, not an error (15 Nov: a night build died at the start of its picture
+      // from a minute's peak of other programs); the finished segments are in the cache whatever happens next
+      b = await waitForBudget({ ...room, waitMs: job.memoryWaitMs, onWait: job.onWait ?? ((why) => console.log(why)) });
+      n = Math.max(1, Math.min(b.workers, todo.length));
+      await Promise.all(Array.from({ length: n }, () => worker()));
+    } finally { slot.release(); }
   }
   const segments = plan.map((p) => p.file);
   fs.mkdirSync(path.dirname(path.resolve(job.out)), { recursive: true });
