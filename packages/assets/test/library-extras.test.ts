@@ -16,8 +16,8 @@ function setup() {
   w(path.join(lib, 'poses', 'engine-poses.json'), { _doc: 'x', rest: {}, wave: { rshoulder: [1, 2, 3] } });
   w(path.join(lib, 'poses', 'poses.json'), { stand_neutral: {} });
   w(path.join(lib, 'faces.json'), { surprised: 'rbxassetid://1', roar: 'rbxassetid://2' });
-  w(path.join(lib, 'characters', 'max.json'), { id: 'max', faces: { horror: 'rbxassetid://10', cry: 'rbxassetid://11', shock: 'rbxassetid://12' } });
-  w(path.join(lib, 'characters', 'lily.json'), { id: 'lily', faces: { horror: 'rbxassetid://20' } });
+  w(path.join(lib, 'characters', 'max.json'), { id: 'max', faces: { horror: 'rbxassetid://10', cry: 'rbxassetid://11', shock: 'rbxassetid://12' }, outfits: { '1': { accessories: [{ name: 'Glasses', offset: [0, 0, -0.2, 1, 0, 0, 0, 1, 0, 0, 0, 1] }, { name: 'Hat', offset: [0, 0.6, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1] }] }, '2': { accessories: [{ name: 'Glasses', offset: [0, 0, -0.2, 1, 0, 0, 0, 1, 0, 0, 0, 1] }] } } });
+  w(path.join(lib, 'characters', 'lily.json'), { id: 'lily', faces: { horror: 'rbxassetid://20' }, outfits: {} });
   w(path.join(lib, 'zones', 'hub-v003-city.json'), { parts: [{ path: 'Hub.City.Part', size: [350, 1, 283], material: 'SmoothPlastic', color: [40, 37, 52] }, { path: 'Hub.City.Part', size: [9, 0.1, 2], material: 'SmoothPlastic', color: [231, 231, 236] }] });
   w(path.join(project, REFERENCE_VIDEO), 'mp4');
   w(path.join(tr, 'abc.json'), { words: [] });
@@ -25,7 +25,8 @@ function setup() {
   w(path.join(data, 'poses.json'), { _doc: 'x', clap_hands: { rshoulder: [78, 0, 44] }, wave: { rshoulder: [9, 9, 9] }, stand_neutral: { neck: [1, 0, 0] } });
   w(path.join(data, 'aliases.json'), { _doc: 'x', shock: 'horror', sad: 'cry', surprise: 'surprised' });
   w(path.join(data, 'zones.json'), { overrides: [{ zone: 'city', path: 'City.Part', size: [350, 1, 283], material: 'Asphalt', color: [60, 62, 66], why: 'test' }] });
-  const files = { materialTune: path.join(data, 'tune.json'), poses: path.join(data, 'poses.json'), faceAliases: path.join(data, 'aliases.json'), zoneOverrides: path.join(data, 'zones.json') };
+  w(path.join(data, 'acc.json'), { overrides: [{ character: 'max', accessory: 'Glasses', move: [0, 0.2, 0], why: 'test' }] });
+  const files = { materialTune: path.join(data, 'tune.json'), poses: path.join(data, 'poses.json'), faceAliases: path.join(data, 'aliases.json'), zoneOverrides: path.join(data, 'zones.json'), accessoryOverrides: path.join(data, 'acc.json') };
   return { root, lib, project, tr, files, read: (p: string) => JSON.parse(fs.readFileSync(path.join(lib, p), 'utf8')) };
 }
 
@@ -49,6 +50,9 @@ test('library extras: materials, poses, synonyms, a part override and the refere
     assert.deepEqual([city[0].material, city[0].color], ['Asphalt', [60, 62, 66]]);
     assert.deepEqual([city[1].material, city[1].color], ['SmoothPlastic', [231, 231, 236]], 'разметка с тем же путём не тронута');
     assert.ok(fs.existsSync(path.join(s.lib, 'refs', 'reference.mp4')) && fs.existsSync(path.join(s.lib, 'refs', 'transcripts', 'abc.json')));
+    const acc = s.read('characters/max.json').outfits;
+    assert.deepEqual([acc['1'].accessories[0].offset.slice(0, 3), acc['2'].accessories[0].offset.slice(0, 3), acc['1'].accessories[1].offset.slice(0, 3)], [[0, 0.2, -0.2], [0, 0.2, -0.2], [0, 0.6, 0]], 'очки подняты во всех нарядах, шапка на месте');
+    assert.deepEqual(r.accessories, ['max/Glasses: 2']);
   } finally { fs.rmSync(s.root, { recursive: true, force: true }); }
 });
 

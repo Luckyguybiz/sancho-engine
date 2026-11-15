@@ -5,6 +5,7 @@
 //   warehouse face of that key, so a plan that writes `shock` gets the horror face instead of stopping on a gap (4.2,
 //   build 13-27 of granny-loud on 15 Nov); a name a character or the warehouse already has is never replaced;
 // - part overrides of a zone (zone-overrides.json): material or colour where the place differs from the Gneef look on purpose;
+// - accessories moved on their part (accessory-overrides.json): granny's glasses sat under the eyes of most faces;
 // - the acceptance reference, the transcripts of the reference videos and media's reference table (refs/), so an
 //   installed program checks 1.2 and 2.5 without the source tree.
 //
@@ -25,8 +26,10 @@ const own = (o: Record<string, unknown>) => Object.entries(o).filter(([k]) => !k
 export const REFERENCE_VIDEO = 'research/refs-video/IbGoMtWk6-0.mp4';
 
 export interface ZoneOverride { zone: string; path: string; size?: number[]; material?: string; color?: number[]; why: string }
+/** an accessory of a character moved in the frame of the part it is attached to, studs at scale 1 */
+export interface AccessoryOverride { character: string; accessory: string; move: number[]; why: string }
 
-export interface ExtrasReport { materials: string[]; poses: string[]; faces: string[]; parts: string[]; refs: string[] }
+export interface ExtrasReport { materials: string[]; poses: string[]; faces: string[]; parts: string[]; accessories: string[]; refs: string[] }
 
 export interface ExtrasOptions {
   /** project root (the reference video) */
@@ -36,12 +39,12 @@ export interface ExtrasOptions {
   /** media's reference table with the corridors of 1.2 (packages/schema/data/reference-corridors.json): kept under the same name */
   refTable?: string;
   /** the data files, default the ones of this package */
-  data?: { materialTune?: string; poses?: string; faceAliases?: string; zoneOverrides?: string };
+  data?: { materialTune?: string; poses?: string; faceAliases?: string; zoneOverrides?: string; accessoryOverrides?: string };
 }
 
 export function addLibraryExtras(lib: string, o: ExtrasOptions): ExtrasReport {
-  const r: ExtrasReport = { materials: [], poses: [], faces: [], parts: [], refs: [] };
-  const d = { materialTune: DATA('material-tune.json'), poses: DATA('poses-extra.json'), faceAliases: DATA('face-aliases.json'), zoneOverrides: DATA('zone-overrides.json'), ...o.data };
+  const r: ExtrasReport = { materials: [], poses: [], faces: [], parts: [], accessories: [], refs: [] };
+  const d = { materialTune: DATA('material-tune.json'), poses: DATA('poses-extra.json'), faceAliases: DATA('face-aliases.json'), zoneOverrides: DATA('zone-overrides.json'), accessoryOverrides: DATA('accessory-overrides.json'), ...o.data };
 
   // material constants
   const mi = path.join(lib, 'materials', 'index.json');
@@ -99,6 +102,21 @@ export function addLibraryExtras(lib: string, o: ExtrasOptions): ExtrasReport {
     }
   }
 
+  // accessories moved on their part (every outfit that wears them)
+  if (fs.existsSync(d.accessoryOverrides)) {
+    for (const ov of readJson<{ overrides: AccessoryOverride[] }>(d.accessoryOverrides).overrides) {
+      if (!/^[A-Za-z0-9_]+$/.test(ov.character)) throw new Error(`правка аксессуара: неверное имя персонажа ${ov.character}`);
+      const f = path.join(lib, 'characters', `${ov.character}.json`);
+      if (!fs.existsSync(f)) throw new Error(`правка аксессуара: персонажа ${ov.character} в библиотеке нет`);
+      const c = readJson<{ outfits: Record<string, { accessories: { name: string; offset: number[] }[] }> }>(f);
+      let n = 0;
+      for (const o of Object.values(c.outfits)) for (const a of o.accessories) if (a.name === ov.accessory) { for (let k = 0; k < 3; k++) a.offset[k] += ov.move[k] ?? 0; n++; }
+      if (!n) throw new Error(`правка аксессуара: у ${ov.character} нет аксессуара «${ov.accessory}»`);
+      writeJson(f, c);
+      r.accessories.push(`${ov.character}/${ov.accessory}: ${n}`);
+    }
+  }
+
   // acceptance reference, transcripts, reference table
   const refs = path.join(lib, 'refs');
   const ref = path.join(o.project, REFERENCE_VIDEO);
@@ -125,5 +143,5 @@ if (import.meta.main) {
   const lib = arg('--lib'), project = arg('--project');
   if (!lib || !project) { console.log('library-extras.ts --lib DIR --project DIR [--transcripts DIR] [--ref-table FILE]'); process.exit(2); }
   const r = addLibraryExtras(path.resolve(lib), { project: path.resolve(project), transcripts: arg('--transcripts'), refTable: arg('--ref-table') });
-  console.log(`материалы: ${r.materials.join(', ') || 'нет'}\nпозы: ${r.poses.join(', ') || 'нет'}\nсинонимы лиц: ${r.faces.length}\nправки зон: ${r.parts.join('; ') || 'нет'}\nэталон: ${r.refs.length} файлов`);
+  console.log(`материалы: ${r.materials.join(', ') || 'нет'}\nаксессуары: ${r.accessories.join(', ') || 'нет'}\nпозы: ${r.poses.join(', ') || 'нет'}\nсинонимы лиц: ${r.faces.length}\nправки зон: ${r.parts.join('; ') || 'нет'}\nэталон: ${r.refs.length} файлов`);
 }

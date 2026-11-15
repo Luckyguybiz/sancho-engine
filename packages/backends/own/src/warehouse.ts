@@ -138,6 +138,9 @@ function rigOf(c: { bodySizes?: Record<string, number[]> }): RigMetrics {
   };
 }
 
+/** places whose main camera shows little in a tall tile (15 Nov, desktop's review of the screen) */
+const PREVIEW_CAM: Record<string, string> = { beach: 'wide', booth: 'wide', mountains: 'wide' };
+
 /** who shows a pose in its preview: the first of these the library has, else its first character */
 const POSE_MODEL = ['max', 'lily', 'leo'];
 
@@ -150,7 +153,9 @@ export function previewState(lib: string, it: Pick<WarehouseItem, 'kind' | 'id'>
   if (!light) return null;
   const base = { version: 1 as const, t: 0, frame: 0, fps: 30, props: [], labels: [], fx: [], light };
   if (it.kind === 'place') {
-    const cam = zoneIndex(lib).find((z) => z.id === it.id)?.cams?.main;
+    // the camera that shows the place in a 9:16 tile: main for most, wide where main looks at the sky or a wall
+    const cams = zoneIndex(lib).find((z) => z.id === it.id)?.cams;
+    const cam = cams?.[PREVIEW_CAM[it.id] ?? 'main'] ?? cams?.main;
     if (!cam) return null;
     // warehouse cameras are for the landscape Studio view; the portrait frame keeps the horizontal angle
     const fovY = 2 * Math.atan(Math.tan((cam.fov * Math.PI) / 360) * (16 / 9)) * (180 / Math.PI);
