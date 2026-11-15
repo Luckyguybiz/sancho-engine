@@ -33,7 +33,7 @@ export interface ExtrasOptions {
   project: string;
   /** folder of the reference transcripts (gates/tools/ref_transcripts.py writes .cache/refs of the source tree) */
   transcripts?: string;
-  /** media's reference table with the corridors of 1.2 */
+  /** media's reference table with the corridors of 1.2 (packages/schema/data/reference-corridors.json): kept under the same name */
   refTable?: string;
   /** the data files, default the ones of this package */
   data?: { materialTune?: string; poses?: string; faceAliases?: string; zoneOverrides?: string };
@@ -116,7 +116,7 @@ export function addLibraryExtras(lib: string, o: ExtrasOptions): ExtrasReport {
       r.refs.push(`refs/transcripts/${f}`);
     }
   }
-  if (o.refTable) { fs.copyFileSync(o.refTable, path.join(refs, 'reference-table.json')); r.refs.push('refs/reference-table.json'); }
+  if (o.refTable) { fs.copyFileSync(o.refTable, path.join(refs, 'reference-corridors.json')); r.refs.push('refs/reference-corridors.json'); }
   return r;
 }
 
