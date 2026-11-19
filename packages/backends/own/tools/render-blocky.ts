@@ -42,10 +42,16 @@ import { renderVideo, segmentsDir, type ShotRange } from '../src/video.ts';
 import { Solids, type ZoneSolids } from '@sancho/assets/blocky-solid';
 import { bodyHits, bodyMotion, lensIssues, lensMotion, longestRun, sightOf, soles } from '../src/plan-checks.ts';
 import { motionMisses, motionOf } from '../src/motion-metric.ts';
+import { loudnessSteps, readWavMono } from '../src/wav.ts';
 
 interface Caption { t0: number; t1: number; text: string; color: string }
-interface Line { t: number; who: string; text: string; dur?: number; color?: string }
+/** a line: `voice` is its recorded take (a wav): the line lasts as long as the take, the mouth opens with its sound */
+interface Line { t: number; who: string; text: string; dur?: number; color?: string; voice?: string; gain?: number }
 interface Cue { t: number; file: string; gain?: number; from?: number; dur?: number }
+/** a piece of music: from its second to the next piece's; `file: null` is silence; `from` where in the track it starts */
+interface Track { t: number; file: string | null; gain?: number; from?: number }
+interface Music { file: string; gain?: number; fadeIn?: number; fadeOut?: number }
+interface Steps { grass: string[]; wood?: string[]; woodIn?: [number, number, number, number][]; gain?: number }
 interface BlockyPlan {
   id: string; fps: number; width: number; height: number;
   cast: Record<string, CastEntry>;
@@ -53,7 +59,18 @@ interface BlockyPlan {
   shots: { dur: number; light?: string; at: number[]; actors: Record<string, ActorInShot>; cam: CamSpec; fx?: FxSpec[]; [k: string]: unknown }[];
   lines?: Line[];
   captions?: Caption[];
-  audio?: { music?: { file: string; gain?: number; fadeIn?: number; fadeOut?: number }; cues?: Cue[] };
+  audio?: {
+    /** one track under the whole video, or the pieces of a schedule (each brought to `level` LUFS when it is set) */
+    music?: Music | Track[]; level?: number; fadeOut?: number;
+    /** how much the music gives way under a voice: on unless 0 */
+    duck?: number;
+    cues?: Cue[];
+    /** steps: a sound at every moment a sole comes down, by the ground under it */
+    steps?: Steps;
+    /** where a sound may come from: the catalogs of the licensed library, the folder of the game's own sounds, the
+     *  folder of the voice takes. With it set, a sound from anywhere else is a gap of the plan */
+    sources?: { catalogs?: string[]; game?: string; voice?: string };
+  };
   accept?: { gap: string; why: string }[];
   /** life in the pauses (the horizontal cartoon's profile; off by default): true, or the share of each motion */
   life?: boolean | { breath?: number; sway?: number; look?: number };
@@ -82,7 +99,15 @@ const shotAt = (time: number) => { let i = 0; while (i + 1 < starts.length && ti
 
 // ---------------------------------------------------------------- lines: a caption and the speaker's mouth
 /** how long a line stays: by its length, a word takes its time */
-const lineDur = (l: Line) => l.dur ?? Math.min(4.2, Math.max(1.2, 0.5 + 0.06 * l.text.length));
+const takes = new Map<string, { seconds: number; loud: number[] }>();
+/** the take of a line: how long it is and how loud each twentieth of a second of it is */
+const takeOf = (l: Line) => {
+  if (!l.voice) return undefined;
+  let x = takes.get(l.voice);
+  if (!x) { if (!fs.existsSync(l.voice)) throw new Error(`голос: нет файла ${l.voice}`); const w = readWavMono(l.voice); x = { seconds: w.x.length / w.rate, loud: loudnessSteps(w, 0.05) }; takes.set(l.voice, x); }
+  return x;
+};
+const lineDur = (l: Line) => l.dur ?? takeOf(l)?.seconds ?? Math.min(4.2, Math.max(1.2, 0.5 + 0.06 * l.text.length));
 /** the mouths of speech over a line, one every 0.11 s: the emotion's own, half open, open */
 const MOUTHS = ['.m1', '.m2', '.m1', '', '.m2', '.m1', '.m2', ''];
 const captions: Caption[] = [...(plan.captions ?? [])];
@@ -98,8 +123,15 @@ for (const [n, l] of (plan.lines ?? []).entries()) {
     for (const x of [...acts].sort((p, q) => (p.t ?? 0) - (q.t ?? 0))) if (typeof x.face === 'string' && !(x as { talk?: boolean }).talk && (x.t ?? 0) <= u + 1e-9) f = x.face;
     return f.replace(/\.m[12]$/, '');
   };
-  const u0 = l.t - starts[si], u1 = Math.min(u0 + d, shot.dur - 0.02);
-  for (let k = 0, u = u0; u < u1; k++, u = u0 + k * 0.11) acts.push({ t: r3(u), face: emotionAt(u) + MOUTHS[(k + n) % MOUTHS.length], talk: true } as ActSpec);
+  const u0 = l.t - starts[si], u1 = Math.min(u0 + d, shot.dur - 0.02), take = takeOf(l);
+  if (take) {
+    // the mouth follows the sound of the take: open on a loud step, half open on a quiet one, shut in a gap
+    let last = '?';
+    for (let k = 0; u0 + k * 0.1 < u1; k++) {
+      const loud = Math.max(take.loud[2 * k] ?? 0, take.loud[2 * k + 1] ?? 0), m = loud > 0.42 ? '.m2' : loud > 0.12 ? '.m1' : '';
+      if (m !== last) { acts.push({ t: r3(u0 + k * 0.1), face: emotionAt(u0 + k * 0.1) + m, talk: true } as ActSpec); last = m; }
+    }
+  } else for (let k = 0, u = u0; u < u1; k++, u = u0 + k * 0.11) acts.push({ t: r3(u), face: emotionAt(u) + MOUTHS[(k + n) % MOUTHS.length], talk: true } as ActSpec);
   acts.push({ t: r3(u1), face: emotionAt(u1), talk: true } as ActSpec);
 }
 // an emotion set while a line is spoken would otherwise wait for the next mouth: actions go in the order of time
@@ -234,8 +266,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const index = readLib<{ chunk: string }[]>('zones/index.json');
   const zones = index.map((z) => readLib<{ parts: PartRecord[] }>(`zones/${z.chunk}.json`));
   const ground = zones.flatMap((z) => groundBoxes(z.parts));
-  const solidFiles = index.map((z) => `zones/${z.chunk}.solid.json`);
-  const solids = solidFiles.every((f) => fs.existsSync(path.join(library, f))) ? new Solids(solidFiles.map((f) => readLib<ZoneSolids>(f))) : null;
+  const solids = solidsOf();
   const faces = new Map<string, Set<string>>();
   const facesOf = (c: string) => { let x = faces.get(c); if (!x) { x = new Set(Object.keys(readLib<{ faces: Record<string, string> }>(`characters/${c}.json`).faces)); faces.set(c, x); } return x; };
   const halfOf = (id: string) => rigMetricsOf(ctx.rigs, plan.cast, id).half;
@@ -349,7 +380,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const gaps = [
     ...(solids ? [] : ['solid: у библиотеки нет твёрдых коробок мира (zones/<зона>.solid.json): пересоберите её, без них проход сквозь блоки, объектив и ступни не проверяются']),
     ...kept.map(([gap, list]) => `${gap}: ${list.map((x) => `план ${x.shot} с ${(x.from - starts[x.shot - 1]).toFixed(2)} по ${(x.to - starts[x.shot - 1]).toFixed(2)} с${x.note ? ` (${x.note})` : ''}`).join('; ')}`),
-    ...over, ...lines,
+    ...over, ...lines, ...strangeSounds(),
   ];
   return { gaps, feet };
 }
@@ -364,6 +395,59 @@ if (a.includes('--check')) {
   if (a.includes('--feet')) for (const x of feet.filter((y) => y.way > 0.05 || y.slid > 0.01)) console.log(`  план ${String(x.shot).padStart(3)}  ${x.actor.padEnd(8)} ступни по земле ${x.slid.toFixed(2).padStart(6)} стада на ногу, путь тела ${x.way.toFixed(2).padStart(6)}${x.way > 0.05 ? `  (${((100 * x.slid) / x.way).toFixed(1)}%)` : ''}`);
   if (slide) console.log(`ступни: больше всего проехали у ${slide.actor} в плане ${slide.shot}: ${slide.slid.toFixed(2)} стада на ногу при пути тела ${slide.way.toFixed(2)}`);
   process.exit(gaps.length ? 1 : 0);
+}
+
+// ---------------------------------------------------------------- steps
+/** The world's solid boxes, when the library has them. */
+function solidsOf(): Solids | null {
+  const files = readLib<{ chunk: string }[]>('zones/index.json').map((z) => `zones/${z.chunk}.solid.json`);
+  return files.every((f) => fs.existsSync(path.join(library, f))) ? new Solids(files.map((f) => readLib<ZoneSolids>(f))) : null;
+}
+/** A sound for every moment a sole comes down onto the ground while its body goes: by the ground under it (planks in
+ *  the rectangles the plan names, grass elsewhere), quieter the farther from the lens. */
+function footfalls(f0: number, f1: number, steps: Steps): Cue[] {
+  const solids = solidsOf(), out: Cue[] = [];
+  if (!solids || !steps.grass.length) return out;
+  const stands = (a: SceneState['actors'][number]) => {
+    const half = a.visible && a.parts ? rigMetricsOf(ctx.rigs, plan.cast, a.id).half : undefined;
+    return half ? soles(a, half).map((q) => { const top = solids.floor(q.at); return { at: q.at, down: top !== null && q.low - top <= GROUNDED }; }) : [];
+  };
+  let prev: SceneState | null = null, prevShot = -1, k = 0;
+  for (let i = f0; i < f1; i++) {
+    const time = i / fps, s = state(time), si = shotIndexAt(resolved.shots, time);
+    if (si === prevShot && prev) {
+      for (const a of s.actors) {
+        const before = prev.actors.find((o) => o.id === a.id);
+        if (!a.parts?.Torso || !before?.parts?.Torso || !before.visible) continue;
+        const went = Math.hypot(a.parts.Torso[0] - before.parts.Torso[0], a.parts.Torso[2] - before.parts.Torso[2]) * fps;
+        if (went < 1.5) continue;
+        const now = stands(a), was = stands(before);
+        for (const [j, q] of now.entries()) {
+          if (!q.down || !was[j] || was[j].down) continue;
+          const wood = (steps.woodIn ?? []).some(([x0, z0, x1, z1]) => q.at[0] >= x0 && q.at[0] <= x1 && q.at[2] >= z0 && q.at[2] <= z1) && steps.wood?.length;
+          const files = wood ? steps.wood! : steps.grass, far = Math.hypot(q.at[0] - s.camera.cf[0], q.at[1] - s.camera.cf[1], q.at[2] - s.camera.cf[2]);
+          out.push({ t: r3(time), file: files[k++ % files.length], gain: Math.round(((steps.gain ?? -10) + (went > 11 ? 2 : 0) - Math.min(14, 20 * Math.log10(Math.max(1, far / 12)))) * 10) / 10 });
+        }
+      }
+    }
+    prev = s; prevShot = si;
+  }
+  return out;
+}
+/** The sounds of the plan that come from nowhere the plan allows: not a file of a catalog of the licensed library, not
+ *  the game's own sound, not a voice take. */
+function strangeSounds(): string[] {
+  const src = plan.audio?.sources;
+  if (!src) return [];
+  const known = new Set<string>();
+  for (const c of src.catalogs ?? []) for (const x of (JSON.parse(fs.readFileSync(c, 'utf8')) as { assets: { path: string }[] }).assets) known.add(path.resolve(x.path));
+  const inside = (dir: string | undefined, f: string) => !!dir && path.resolve(f).startsWith(path.resolve(dir) + path.sep);
+  const music = plan.audio?.music, files = new Set<string>([
+    ...(Array.isArray(music) ? music.map((m) => m.file) : music ? [music.file] : []).filter((f): f is string => !!f),
+    ...(plan.audio?.cues ?? []).map((c) => c.file), ...(plan.audio?.steps?.grass ?? []), ...(plan.audio?.steps?.wood ?? []),
+    ...(plan.lines ?? []).map((l) => l.voice).filter((f): f is string => !!f),
+  ]);
+  return [...files].filter((f) => !known.has(path.resolve(f)) && !inside(src.game, f) && !inside(src.voice, f)).map((f) => `sound ${path.basename(f)}: не из каталога библиотеки, не из звуков игры и не дубль голоса (${f})`);
 }
 
 // ---------------------------------------------------------------- how large the heroes are in the frame
@@ -530,18 +614,57 @@ try {
   // sound: the music under everything, every cue at its moment, one static gain to about -14 LUFS, a ceiling on peaks.
   // The true peak is measured on the finished file, after the codec (AAC adds peaks of its own): over -1 dB the ceiling
   // goes down by the excess and the master is made again
-  if (audio && (audio.music || audio.cues?.length)) {
+  const voiced = audio ? (plan.lines ?? []).filter((l) => l.voice && l.t >= t0s - 1e-6 && l.t < t1s) : [];
+  const stepCues = audio?.steps ? footfalls(from, to, audio.steps) : [];
+  if (audio && (audio.music || audio.cues?.length || voiced.length || stepCues.length)) {
     const len = t1s - t0s, inputs: string[] = [], chain: string[] = [], mix: string[] = [];
     const stereo = 'aresample=48000,aformat=channel_layouts=stereo';
     let n = 0;
+    // the music: one track under everything, or the pieces of a schedule, each from its second to the next one's,
+    // crossed over a third of a second (a change of track stands on a cut)
+    const pieces: string[] = [];
     if (audio.music) {
-      if (!fs.existsSync(audio.music.file)) throw new Error(`музыка: нет файла ${audio.music.file}`);
-      inputs.push('-stream_loop', '-1', '-i', audio.music.file);
-      const fi = audio.music.fadeIn ?? 0.8, fo = audio.music.fadeOut ?? 2.5;
-      chain.push(`[${n}:a]${stereo},atrim=${t0s.toFixed(3)}:${t1s.toFixed(3)},asetpts=PTS-STARTPTS,volume=${audio.music.gain ?? -14}dB,afade=t=in:d=${fi},afade=t=out:st=${Math.max(0, len - fo).toFixed(3)}:d=${fo}[m]`);
-      mix.push('[m]'); n++;
+      const one = Array.isArray(audio.music) ? null : audio.music, xf = 0.3;
+      const list: Track[] = one ? [{ t: 0, file: one.file, gain: one.gain }] : [...(audio.music as Track[])].sort((p, q) => p.t - q.t);
+      for (const [i, tr] of list.entries()) {
+        const a0 = Math.max(tr.t, t0s), b0 = Math.min(list[i + 1]?.t ?? Infinity, t1s);
+        if (!tr.file || b0 <= a0) continue;
+        if (!fs.existsSync(tr.file)) throw new Error(`музыка: нет файла ${tr.file}`);
+        const first = a0 <= t0s + 1e-6, last = b0 >= t1s - 1e-6;
+        const start = (tr.from ?? 0) + (a0 - tr.t), dur = b0 - a0 + (last ? 0 : xf);
+        let gain = tr.gain ?? -14;
+        if (audio.level !== undefined) {
+          // every piece is brought to one loudness: tracks of one author still differ by many decibels
+          const r = tryProgram('ffmpeg', ['-hide_banner', '-nostats', '-ss', start.toFixed(3), '-t', dur.toFixed(3), '-i', tr.file, '-vn', '-af', 'loudnorm=print_format=json', '-f', 'null', '-']);
+          const m = /"input_i"\s*:\s*"(-?[\d.]+|-inf)"/.exec(r.stderr);
+          if (m && m[1] !== '-inf') gain = audio.level - Number(m[1]) + (tr.gain ?? 0);
+        }
+        const fi = first ? (one?.fadeIn ?? 0.8) : xf, fo = last ? (one?.fadeOut ?? audio.fadeOut ?? 2.5) : xf, ms = Math.round((a0 - t0s) * 1000);
+        inputs.push('-stream_loop', '-1', '-i', tr.file);
+        chain.push(`[${n}:a]${stereo},atrim=${start.toFixed(3)}:${(start + dur).toFixed(3)},asetpts=PTS-STARTPTS,volume=${gain.toFixed(2)}dB,afade=t=in:d=${fi},afade=t=out:st=${Math.max(0, dur - fo).toFixed(3)}:d=${fo},adelay=${ms}|${ms}[mp${n}]`);
+        pieces.push(`[mp${n}]`); n++;
+      }
     }
-    for (const c of (audio.cues ?? []).filter((x) => x.t >= t0s - 1e-6 && x.t < t1s)) {
+    // the voices: every line's take at its moment
+    const voices: string[] = [];
+    for (const l of voiced) {
+      const ms = Math.round((l.t - t0s) * 1000);
+      inputs.push('-i', l.voice!);
+      chain.push(`[${n}:a]${stereo},volume=${l.gain ?? 0}dB,adelay=${ms}|${ms}[v${n}]`);
+      voices.push(`[v${n}]`); n++;
+    }
+    if (pieces.length) {
+      chain.push(pieces.length > 1 ? `${pieces.join('')}amix=inputs=${pieces.length}:normalize=0:duration=longest[mraw]` : `${pieces[0]}anull[mraw]`);
+      const duck = audio.duck ?? 8;
+      if (voices.length && duck > 0) {
+        // the music gives way under a voice: the voices together are the key of a compressor on the music
+        const ratio = Math.min(20, Math.max(1.2, 1 / (1 - Math.min(0.95, duck / 22))));
+        chain.push(`${voices.join('')}amix=inputs=${voices.length}:normalize=0:duration=longest,apad=whole_dur=${len.toFixed(3)},asplit=2[vmix][vkey]`);
+        chain.push(`[mraw][vkey]sidechaincompress=threshold=0.02:ratio=${ratio.toFixed(2)}:attack=40:release=450[m]`);
+        mix.push('[m]', '[vmix]');
+      } else { chain.push('[mraw]anull[m]'); mix.push('[m]', ...voices); }
+    } else mix.push(...voices);
+    for (const c of [...(audio.cues ?? []), ...stepCues].filter((x) => x.t >= t0s - 1e-6 && x.t < t1s)) {
       if (!fs.existsSync(c.file)) throw new Error(`звук: нет файла ${c.file}`);
       inputs.push('-i', c.file);
       const ms = Math.round((c.t - t0s) * 1000);
@@ -551,7 +674,10 @@ try {
     }
     const raw = path.join(work, 'mix.wav');
     chain.push(`${mix.join('')}amix=inputs=${mix.length}:normalize=0:duration=longest,atrim=0:${len.toFixed(3)},apad=whole_dur=${len.toFixed(3)}[a]`);
-    runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...inputs, '-filter_complex', chain.join(';'), '-map', '[a]', '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s24le', raw]);
+    // the graph of a long video is thousands of characters: it goes by a file, not by the command line
+    const graph = path.join(work, 'mix.graph');
+    fs.writeFileSync(graph, chain.join(';\n'));
+    runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...inputs, '-filter_complex_script', graph, '-map', '[a]', '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s24le', raw]);
     const measure = (file: string) => {
       const r = tryProgram('ffmpeg', ['-hide_banner', '-nostats', '-i', file, '-vn', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json', '-f', 'null', '-']);
       const m = /\{[^{}]*"input_i"[^{}]*\}/.exec(r.stderr);
@@ -579,12 +705,12 @@ try {
     }
     if (Number.isFinite(after.tp) && after.tp > TP_MAX) throw new Error(`истинный пик готового ролика ${after.tp.toFixed(1)} дБ, выше ${TP_MAX} дБ и после четырёх попыток`);
     loudness = { before: before.i, after: after.i, peak: after.tp, gain, ceiling };
-    if (audio.music) {
+    if (audio.music && !Array.isArray(audio.music)) {
       // how loud the music alone sits in the finished mix (the stem's own loudness plus the master gain)
       const stem = path.join(work, 'music.wav');
       runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-stream_loop', '-1', '-i', audio.music.file, '-af', `atrim=${t0s.toFixed(3)}:${t1s.toFixed(3)},volume=${audio.music.gain ?? -14}dB`, '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s24le', stem]);
       loudness.music = measure(stem).i + gain;
-    }
+    } else if (audio.music && audio.level !== undefined) loudness.music = audio.level + gain;
   } else fs.copyFileSync(titled, outAbs);
   if (countFrames(outAbs) !== to - from) throw new Error(`в готовом ролике ${countFrames(outAbs)} кадров вместо ${to - from}`);
 } finally { fs.rmSync(work, { recursive: true, force: true }); }
