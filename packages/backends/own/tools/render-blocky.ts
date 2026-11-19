@@ -6,10 +6,12 @@
 //
 //   node packages/backends/own/tools/render-blocky.ts PLAN.json OUT.mp4 --lib BLOCKY_LIB [--final] [--workers N]
 //        [--shots 2-4] [--sheet OUT.jpg [--sheet-step 2]] [--no-audio]
-//        [--stills DIR [--at 1.5,12@0.4] [--tune '{"sun":2}']] [--timing] [--check]
+//        [--stills DIR [--at 1.5,12@0.4] [--tune '{"sun":2}']] [--timing] [--check] [--sizes]
 //
 // --check finds what the frames would lack without drawing them (an actor over nothing, a face or a prop the library
 // does not have); a video does the same check first and does not start on a gap.
+// --sizes tells how large the heroes are in every shot without drawing it: the share of the frame's height the tallest
+// hero in sight takes, the seconds nobody takes a fifth of it, the count of close shots.
 //
 // PLAN.json: { id, fps, width, height, cast, speakers: { <actor>: { color } },
 //   shots: [{ dur, at, actors, cam, fx, props, light }], lines: [{ t, who, text, dur?, color? }], captions: [{ t0, t1, text, color }],
@@ -18,8 +20,8 @@
 // frames (the middle of every shot, or --at: seconds, or shot@seconds into it) instead of the video.
 import fs from 'node:fs';
 import path from 'node:path';
-import { evaluate, resolveEpisode, shotIndexAt, type EvalContext, type PoseLibrary, type RigMetrics, type Rules, type WarehouseProp } from '@sancho/core';
-import type { ActSpec, ActorInShot, CamSpec, CastEntry, Episode, FxSpec, LightState, SceneState, ShotSpec } from '@sancho/schema';
+import { evaluate, inv, point, position, rad, resolveEpisode, rigMetricsOf, shotIndexAt, type EvalContext, type PoseLibrary, type RigMetrics, type Rules, type WarehouseProp } from '@sancho/core';
+import type { ActSpec, ActorInShot, CamSpec, CastEntry, Episode, FxSpec, LightState, R6Part, SceneState, ShotSpec, Vec3 } from '@sancho/schema';
 import { encodePng, toRgb } from '@sancho/assets/png';
 import { groundBoxes, standsOnNothing } from '@sancho/assets/ground';
 import type { PartRecord } from '@sancho/schema';
@@ -152,6 +154,63 @@ if (a.includes('--check')) {
   const gaps = planGaps(0, Math.round(total * fps));
   console.log(gaps.length ? `план ${plan.id}: пропуски (${gaps.length}):\n  ${gaps.join('\n  ')}` : `план ${plan.id}: ${plan.shots.length} планов, ${total.toFixed(1)} с, пропусков нет`);
   process.exit(gaps.length ? 1 : 0);
+}
+
+// ---------------------------------------------------------------- how large the heroes are in the frame
+/** How large the heroes in sight are at a moment, in shares of the frame's height: `body` is the tallest body (its
+ *  boxes through the lens, as posed), `head` the largest head (by its distance, so a bow or a tilt does not change the
+ *  size of the shot). A hero is in sight while the middle of its head or of its torso is inside the frame; a body that
+ *  reaches behind the lens fills the frame. Nobody in sight: undefined (an insert of a thing, an empty place). */
+function heroShare(s: SceneState): { body: number; head: number } | undefined {
+  const cam = inv(s.camera.cf), k = 1 / Math.tan(rad(s.camera.fovY) / 2), aspect = W / H;
+  const ndc = (p: Vec3): [number, number, number] | undefined => { const q = point(cam, p); return q[2] < -0.05 ? [((q[0] / -q[2]) * k) / aspect, (q[1] / -q[2]) * k, -q[2]] : undefined; };
+  let best: { body: number; head: number } | undefined;
+  for (const a of s.actors) {
+    const half = a.visible && a.parts ? rigMetricsOf(ctx.rigs, plan.cast, a.id).half : undefined;
+    if (!half || !a.parts) continue;
+    const mid = (p: 'Head' | 'Torso') => (a.parts![p] ? ndc(position(a.parts![p]!)) : undefined);
+    const inSight = (c?: [number, number, number]) => !!c && Math.abs(c[0]) < 1 && Math.abs(c[1]) < 1;
+    const headAt = mid('Head');
+    if (!inSight(headAt) && !inSight(mid('Torso'))) continue;
+    let lo = Infinity, hi = -Infinity, behind = false;
+    for (const [pn, c] of Object.entries(a.parts)) {
+      const h = half[pn as R6Part];
+      if (!h || !c) continue;
+      for (let m = 0; m < 8; m++) {
+        const q = ndc(point(c, [(m & 1 ? 1 : -1) * h[0] * a.scale, (m & 2 ? 1 : -1) * h[1] * a.scale, (m & 4 ? 1 : -1) * h[2] * a.scale]));
+        if (!q) behind = true; else { lo = Math.min(lo, q[1]); hi = Math.max(hi, q[1]); }
+      }
+    }
+    const head = inSight(headAt) && half.Head ? (half.Head[1] * a.scale * k) / headAt![2] : 0;
+    best = { body: Math.max(best?.body ?? 0, behind ? 9 : (hi - lo) / 2), head: Math.max(best?.head ?? 0, head) };
+  }
+  return best;
+}
+/** the name of a shot's size by the share of the frame's height the largest head takes (a body is four heads tall: a
+ *  frame cut at the chest holds about two heads, at the waist under three) */
+const SIZES: [number, string][] = [[0.65, 'крупный'], [0.475, 'по грудь'], [0.35, 'по пояс'], [0.15, 'в рост'], [0.05, 'общий'], [0, 'дальний']];
+if (a.includes('--sizes')) {
+  // a wide shot where no hero takes a fifth of the frame's height is held no longer than two seconds (or the camera
+  // comes closer): the note to the first episode
+  const SMALL = 0.2, HOLD = 2;
+  const count = new Map<string, number[]>(), long: string[] = [];
+  const med = (xs: number[]) => [...xs].sort((p, q) => p - q)[Math.floor(xs.length / 2)];
+  const pc = (x: number) => (x >= 9 ? ' >кадра' : `${Math.round(x * 100)}%`.padStart(7));
+  console.log('план  длит.  тело героя: мин / медиана / макс   голова, медиана   мельче 1/5   размер');
+  for (const [i, sh] of plan.shots.entries()) {
+    const f0 = Math.round(starts[i] * fps), f1 = Math.round((starts[i] + sh.dur) * fps);
+    const body: number[] = [], head: number[] = [];
+    let small = 0;
+    for (let f = f0; f < f1; f++) { const x = heroShare(state(f / fps)); if (!x) continue; body.push(x.body); head.push(x.head); if (x.body < SMALL) small++; }
+    const size = head.length ? SIZES.find(([min]) => med(head) >= min)![1] : 'без героев';
+    count.set(size, [...(count.get(size) ?? []), i + 1]);
+    if (small / fps > HOLD) long.push(`план ${i + 1}: ${(small / fps).toFixed(1)} с`);
+    console.log(`${String(i + 1).padStart(4)}  ${sh.dur.toFixed(1).padStart(5)}  ${body.length ? `${pc(Math.min(...body))} / ${pc(med(body))} / ${pc(Math.max(...body))}        ${pc(med(head))}` : '           героев в кадре нет               '}       ${(small / fps).toFixed(1).padStart(5)} с    ${size}`);
+  }
+  console.log([...SIZES.map(([, n]) => n), 'без героев'].filter((n) => count.has(n)).map((n) => `${n}: ${count.get(n)!.length} (${count.get(n)!.join(', ')})`).join('\n'));
+  const near = (count.get('крупный')?.length ?? 0) + (count.get('по грудь')?.length ?? 0);
+  console.log(`крупных и по грудь ${near} из ${plan.shots.length}; герои мельче пятой части кадра дольше ${HOLD} с: ${long.length ? long.join('; ') : 'нет'}`);
+  process.exit(0);
 }
 
 // ---------------------------------------------------------------- stills
