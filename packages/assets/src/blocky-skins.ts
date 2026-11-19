@@ -9,7 +9,8 @@ export interface Bitmap { width: number; height: number; data: Uint8Array } // R
 export type Color = readonly [number, number, number];
 
 export const FACE_SIZE = 16;
-export const FACE_NAMES = ['calm', 'joy', 'cry', 'cry2', 'fear', 'anger', 'closed'] as const;
+/** `talk`, `worry_talk` and `joy2` are the other mouth of `calm`, `worry` and `joy`: a line is spoken by changing between the two */
+export const FACE_NAMES = ['calm', 'talk', 'joy', 'joy2', 'cry', 'cry2', 'fear', 'worry', 'worry_talk', 'anger', 'closed'] as const;
 export type FaceName = (typeof FACE_NAMES)[number];
 
 const bitmap = (w: number, h: number): Bitmap => ({ width: w, height: h, data: new Uint8Array(w * h * 4) });
@@ -209,10 +210,25 @@ function humanFace(name: FaceName, k: FaceLook): Bitmap {
       eyes(open); blush();
       f.art(6, 13, ['MMMM'], P, 0).art(5, 12, ['M....M'], P, 0);
       break;
+    case 'talk':
+      eyes(open); blush();
+      f.art(6, 12, ['MMMM', 'MTTM', '.MM.'], P, 0);
+      break;
     case 'joy':
       // eyes shut into arcs, a wide open smile
       eyes(['....', '.LL.', 'L..L', '....']); blush();
       f.art(4, 11, ['MMMMMMMM', '.MTTTTM.', '..MMMM..'], P, 0);
+      break;
+    case 'joy2':
+      eyes(['....', '.LL.', 'L..L', '....']); blush();
+      f.art(4, 11, ['M......M', '.MMMMMM.'], P, 0);
+      break;
+    case 'worry':
+    case 'worry_talk':
+      // brows up in the middle over open eyes; the mouth small and down, or open for a word
+      f.art(2, 5, ['..BB', 'BB..'], P, 0).art(10, 5, ['BB..', '..BB'], P, 0);
+      eyes(open);
+      if (name === 'worry') f.art(6, 13, ['.MM.', 'M..M'], P, 0); else f.art(6, 12, ['.MM.', 'MTTM', 'MTTM', '.MM.'], P, 0);
       break;
     case 'cry':
     case 'cry2': {
@@ -257,9 +273,23 @@ function turtleFace(name: FaceName): Bitmap {
       eyes(dots);
       f.art(3, 11, ['M........M', '.MMMMMMMM.'], P, 0);
       break;
+    case 'talk':
+      eyes(dots);
+      f.art(4, 10, ['MMMMMMMM', '.MTTTTM.', '..MMMM..'], P, 0);
+      break;
     case 'joy':
       eyes(['....', '.KK.', 'K..K', '....']);
       f.art(3, 10, ['MMMMMMMMMM', 'MMMMMMMMMM', '.MTTTTTTM.', '..MTTTTM..', '...MMMM...'], P, 0);
+      break;
+    case 'joy2':
+      eyes(['....', '.KK.', 'K..K', '....']);
+      f.art(3, 11, ['M........M', '.MMMMMMMM.'], P, 0);
+      break;
+    case 'worry':
+    case 'worry_talk':
+      f.art(2, 5, ['..BB', 'BB..'], P, 0).art(10, 5, ['BB..', '..BB'], P, 0);
+      eyes(dots);
+      if (name === 'worry') f.art(5, 12, ['.MMMM.', 'M....M'], P, 0); else f.art(5, 11, ['.MMMM.', 'MTTTTM', '.MMMM.'], P, 0);
       break;
     case 'cry':
     case 'cry2': {

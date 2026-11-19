@@ -161,9 +161,9 @@ if (captions.length) {
 
 const sheet = opt('--sheet');
 if (sheet) {
-  // one frame a second, eight in a row
+  // one frame a second (the middle of each second), eight in a row
   const n = Math.max(1, Math.floor((to - from) / fps)), cols = Math.min(8, n);
-  runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', outAbs, '-vf', `fps=1:start_time=0.5,scale=480:-2,tile=${cols}x${Math.ceil(n / cols)}:padding=4:margin=4:color=white`, '-frames:v', '1', '-q:v', '3', path.resolve(sheet)]);
+  runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', outAbs, '-vf', `select='not(mod(n-${Math.floor(fps / 2)},${fps}))',scale=480:-2,tile=${cols}x${Math.ceil(n / cols)}:padding=4:margin=4:color=white`, '-frames:v', '1', '-q:v', '3', path.resolve(sheet)]);
 }
 const drawn = res.shots.filter((s) => !s.cached);
 console.log(JSON.stringify({

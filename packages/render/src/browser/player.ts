@@ -17,7 +17,7 @@ export const isPlayerAsset = (a: CharacterAsset): a is PlayerAsset => !!(a as Pa
 /** how far the second layer stands off the part, skin pixels: the head's more, as in the game */
 const OVER = { Head: 0.5, other: 0.25 };
 /** the faces a lowered lid does not replace: their eyes are shut already */
-const SHUT = new Set(['closed', 'cry', 'cry2', 'joy']);
+const SHUT = new Set(['closed', 'cry', 'cry2', 'joy', 'joy2']);
 
 function geometry(m: BoxMesh): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
