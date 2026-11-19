@@ -105,12 +105,12 @@ const r6: RigMetrics = {
   rest: { Head: at([0, 1.5, 0]), 'Right Arm': at([1.5, 0, 0]), 'Left Arm': at([-1.5, 0, 0]), 'Right Leg': at([0.5, -2, 0]), 'Left Leg': at([-0.5, -2, 0]) },
 };
 const RULES = { hook: { seconds: 0, min_orbit: 0, physical_poses: [] }, crowd: { min_actors: 99 } } as unknown as Rules;
-const POSES: PoseLibrary = { rest: {} };
-function ctxOf(act: unknown[], steps: boolean): EvalContext {
+const POSES: PoseLibrary = { rest: {}, chair: { rhip: [90, 0, 0], lhip: [90, 0, 0], rknee: 90, lknee: 80 }, chair_turned: { rhip: [90, 0, 0], lhip: [90, 0, 0], rknee: 90, lknee: 80, torso: [10, 40, 0] } };
+function ctxOf(act: unknown[], steps: boolean, pose?: string): EvalContext {
   const episode: Episode = {
     schema: 'sancho-episode/1', id: 't/steps', fps: 30, start: 0, end: 4, lead: 0, hide: [], audio: {}, rules: false, hookCheck: false,
     words: [{ i: 0, word: 'go', start: 0, end: 0.2 }], cast: { A: { role: 'a', outfit: 1 }, B: { role: 'a', outfit: 1 } },
-    shots: [{ w: 0, at: [0, 0, 0, 0], actors: { A: { place: [0, 0, 0], act }, B: { place: [20, 0, 0] } }, cam: { on: 'B', eye: [20, 4, 12], look: [20, 3, 0], fov: 40 } }] as Episode['shots'],
+    shots: [{ w: 0, at: [0, 0, 0, 0], actors: { A: { place: [0, 0, 0], act, ...(pose ? { pose } : {}) }, B: { place: [20, 0, 0] } }, cam: { on: 'B', eye: [20, 4, 12], look: [20, 3, 0], fov: 40 } }] as Episode['shots'],
   };
   return { episode, resolved: resolveEpisode(episode, RULES), poses: POSES, rigs: { a__1: r6 }, frame: { top: 0, head_target: 0.2, hero_target: 0.3 }, ...(steps ? { steps: true } : {}) };
 }
@@ -161,4 +161,16 @@ test('through the engine: a turn on the spot lifts a foot and slides none; witho
   const plain = ctxOf([{ t: 0.2, walk: [0, -10], dur: 2 }], false);
   assert.equal(actor(plain, 1).bend, undefined);
   assert.ok(Math.abs(actor(plain, 1).parts.Torso[2]) > 1);
+});
+
+test('the knees of a pose reach the renderer; who sits turns its shoulders and its legs stay where they lie', () => {
+  const sit = (pose: string, steps: boolean) => actor(ctxOf([], steps, pose), 0.5);
+  const straight = sit('chair', true), turned = sit('chair_turned', true), loose = sit('chair_turned', false);
+  assert.deepEqual([straight.bend?.['Right Leg'], straight.bend?.['Left Leg']], [90, 80]);
+  for (const leg of ['Right Leg', 'Left Leg']) {
+    assert.ok(turned.parts[leg].every((v, i) => Math.abs(v - straight.parts[leg][i]) < 1e-9), `${leg} осталась на месте`);
+    assert.ok(loose.parts[leg].some((v, i) => Math.abs(v - straight.parts[leg][i]) > 0.05), 'без шагов с опорой ноги идут за корпусом, как раньше');
+  }
+  // the shoulders did turn
+  assert.ok(Math.abs(turned.parts.Torso[3] - straight.parts.Torso[3]) > 0.1);
 });

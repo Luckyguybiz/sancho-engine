@@ -10,8 +10,9 @@ import { legTo, soleUp, standing, stepsAt, turnOnSpot, type Legs, type Side, typ
 // ---------------------------------------------------------------- inputs
 
 export type Joint3 = [number, number, number];
-/** relbow, lelbow: how far the elbow is bent, degrees (ADR 0012): for a body drawn with elbows; the forearm and what the hand holds turn with it */
-export interface Pose { neck?: Joint3; rshoulder?: Joint3; lshoulder?: Joint3; rhip?: Joint3; lhip?: Joint3; torso?: Joint3; root?: Joint3; drop?: number; relbow?: number; lelbow?: number; [k: string]: unknown }
+/** relbow, lelbow: how far the elbow is bent, degrees (ADR 0012): for a body drawn with elbows; the forearm and what the hand holds turn with it.
+ *  rknee, lknee: the same for the knees (who sits on a chair has its shins down) */
+export interface Pose { neck?: Joint3; rshoulder?: Joint3; lshoulder?: Joint3; rhip?: Joint3; lhip?: Joint3; torso?: Joint3; root?: Joint3; drop?: number; relbow?: number; lelbow?: number; rknee?: number; lknee?: number; [k: string]: unknown }
 export type PoseLibrary = Record<string, Pose>;
 
 /** Body of one dressed warehouse actor at scale 1 (backends/studio/data/rigs-*.json). */
@@ -636,13 +637,14 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       if (lua(a.pose) && u >= at_) drop += (dropOf(a.pose) - drop) * (ctx.compat ? 1 : ease((u - at_) / Math.max((a.dur as number) ?? 0.22, 0.3), 'smooth'));
     }
     // the elbows of a pose bend with the pose, on its own curve (ADR 0012); a pose without them leaves the arms straight
-    const bendOf = (n: unknown, k: 'relbow' | 'lelbow') => ((poses[typeof n === 'string' ? n : 'rest']?.[k] as number) || 0);
-    let bendR = bendOf(spec.pose, 'relbow'), bendL = bendOf(spec.pose, 'lelbow');
+    const bendOf = (n: unknown, k: 'relbow' | 'lelbow' | 'rknee' | 'lknee') => ((poses[typeof n === 'string' ? n : 'rest']?.[k] as number) || 0);
+    let bendR = bendOf(spec.pose, 'relbow'), bendL = bendOf(spec.pose, 'lelbow'), kneeR = bendOf(spec.pose, 'rknee'), kneeL = bendOf(spec.pose, 'lknee');
     for (const a of acts) {
       const at_ = a.t ?? 0;
       if (!lua(a.pose) || u < at_) continue;
       const w = ease((u - at_) / Math.max((a.dur as number) ?? 0.22, 0.01), (a.ease as string) ?? 'out');
       bendR += (bendOf(a.pose, 'relbow') - bendR) * w; bendL += (bendOf(a.pose, 'lelbow') - bendL) * w;
+      kneeR += (bendOf(a.pose, 'rknee') - kneeR) * w; kneeL += (bendOf(a.pose, 'lknee') - kneeL) * w;
     }
     bendR += walkElbow.Right; bendL += walkElbow.Left;
     if (bendR || bendL) bends[name] = { Right: bendR, Left: bendL };
@@ -652,6 +654,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     const p = point(origin, [place[0], 0, place[1]]);
     const placeCF = chain(cf(p[0], y + lift, p[2]), angles(0, rad(yaw), 0), angles(rad(tip), 0, 0));
     let body = applyPose(rig, pose, placeCF);
+    let usedCF = placeCF;
     // planted steps: who stands on straight legs keeps its feet where they stand while the torso turns over them (the
     // cheat to the lens, a twist of a pose), so nothing jumps as a walk ends
     const hipsStraight = (['rhip', 'lhip'] as const).every((j) => ((pose[j] as Joint3) ?? [0, 0, 0]).every((v) => Math.abs(v) < 0.5));
@@ -707,7 +710,17 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
         const half: Vec3 = rig.half?.[pn as R6Part] ?? (pn === 'Head' ? [rig.headSize[0] / 2, rig.headSize[1] / 2, rig.headSize[2] / 2] : pn === 'Torso' ? [rig.k, rig.k, rig.k / 2] : [rig.k / 2, rig.k, rig.k / 2]);
         low = Math.min(low, c[1] - Math.abs(c[6]) * half[0] - Math.abs(c[7]) * half[1] - Math.abs(c[8]) * half[2]);
       }
-      if (low < groundY - 0.02 * rig.k) body = applyPose(rig, pose, mul(cf(0, groundY - low, 0), placeCF));
+      if (low < groundY - 0.02 * rig.k) { usedCF = mul(cf(0, groundY - low, 0), placeCF); body = applyPose(rig, pose, usedCF); }
+    }
+    // the knees of a pose (who sits on a chair); the planted steps have set their own
+    if (!knees[name] && (kneeR > 0.05 || kneeL > 0.05)) knees[name] = { Right: kneeR, Left: kneeL };
+    // planted steps: who sits turns and leans with its shoulders and head, the legs stay where they lie (the body
+    // has no pelvis of its own: its legs hang from the torso and went round with it)
+    const hipOf = (j: 'rhip' | 'lhip') => Math.abs(((pose[j] as Joint3) ?? [0, 0, 0])[0]);
+    const torsoOf = (pose.torso as Joint3) ?? [0, 0, 0];
+    if (ctx.steps && !stepNow && hipOf('rhip') > 60 && hipOf('lhip') > 60 && torsoOf.some((v) => Math.abs(v) > 0.05)) {
+      const flat = applyPose(rig, { ...pose, torso: [0, 0, 0] }, usedCF);
+      for (const side of ['Right', 'Left'] as const) setLimb(rig, body, `${side} Leg`, flat.parts[`${side} Leg`]);
     }
     bodies[name] = body; placed[name] = placeCF; tagText[name] = tag ?? null; faces[name] = face;
     if (rig !== rigCam) camBodies[name] = applyPose(rigCam, pose, placeCF);

@@ -253,7 +253,25 @@ const lit = (s: SceneState, time: number): SceneState => {
   const light = plan.shots[shotIndexAt(resolved.shots, time)].light;
   return light ? { ...s, light: { ...lightOf(light), flash: s.light.flash } } : s;
 };
-const state = (time: number): SceneState => lit(alive(evaluate(ctx, time), time), time);
+/** What the actors of a shot wear (a bow tie, a veil, a rope round the chest): props of the library on a part of the
+ *  body, where the part is at this moment. `at` is the place of the prop's foot in the part's frame (studs: x to the
+ *  actor's right, y up, z to its back), `turn` its turn there in degrees (x, y, z). */
+interface Worn { kind: string; part: R6Part; at: Vec3; scale?: number; turn?: Vec3; t0?: number; t1?: number }
+function worn(s: SceneState, time: number): SceneState {
+  const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], u = time - starts[si], extra: SceneState['props'] = [];
+  for (const a of s.actors) {
+    const wear = (shot.actors[a.id] as (ActorInShot & { wear?: Worn[] }) | undefined)?.wear;
+    if (!wear || !a.visible || !a.parts) continue;
+    for (const [i, w] of wear.entries()) {
+      const part = a.parts[w.part];
+      if (!part || (w.t0 !== undefined && u < w.t0) || (w.t1 !== undefined && u >= w.t1)) continue;
+      const k = a.scale, t = w.turn ?? [0, 0, 0];
+      extra.push({ id: `${a.id}.wear${i}.${w.kind}`, asset: `wh:${w.kind}`, cf: chain(part, at([w.at[0] * k, w.at[1] * k, w.at[2] * k]), angles(rad(t[0]), rad(t[1]), rad(t[2]))), scale: (w.scale ?? 1) * k, visible: true });
+    }
+  }
+  return extra.length ? { ...s, props: [...s.props, ...extra] } : s;
+}
+const state = (time: number): SceneState => lit(worn(alive(evaluate(ctx, time), time), time), time);
 const accept = (plan.accept ?? []).map((x) => x.gap);
 /** a gap the plan knows of and explains: by its name everywhere, or as `<name>@<shot>` in one shot */
 const accepted = (gap: string, shot: number) => accept.includes(gap) || accept.includes(`${gap}@${shot}`);
@@ -311,7 +329,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
   };
   let prevShot = -1, prevRaw: SceneState | null = null, prev: SceneState | null = null;
   for (let i = f0; i < f1; i++) {
-    const time = i / fps, raw = evaluate(ctx, time), s = lit(alive(raw, time), time);
+    const time = i / fps, raw = evaluate(ctx, time), s = lit(worn(alive(raw, time), time), time);
     const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], cut = si !== prevShot;
     if (cut) { close(prevShot); prevRaw = prev = null; }
     for (const id of standsOnNothing(ground, s.actors as never)) {

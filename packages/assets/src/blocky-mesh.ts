@@ -67,6 +67,7 @@ const PLANTS: Record<string, Cross> = {
 const CUBES: Record<string, Record<Dir, FaceSpec>> = {
   dirt: all({ tex: 'dirt' }), stone: all({ tex: 'stone' }), cobblestone: all({ tex: 'cobblestone' }), oak_planks: all({ tex: 'oak_planks' }),
   spruce_planks: all({ tex: 'spruce_planks' }), stone_bricks: all({ tex: 'stone_bricks' }), bricks: all({ tex: 'bricks' }), white_wool: all({ tex: 'white_wool' }),
+  gold_block: all({ tex: 'gold_block' }), diamond_block: all({ tex: 'diamond_block' }), redstone_block: all({ tex: 'redstone_block' }), snow_block: all({ tex: 'snow' }),
   hay_block: column('hay_block_side', 'hay_block_top'), bookshelf: column('bookshelf', 'oak_planks'),
   barrel: { ...all({ tex: 'barrel_side' }), up: { tex: 'barrel_top' }, down: { tex: 'barrel_bottom' } },
   crafting_table: { ...all({ tex: 'crafting_table_side' }), up: { tex: 'crafting_table_top' }, down: { tex: 'oak_planks' }, north: { tex: 'crafting_table_front' }, south: { tex: 'crafting_table_front' } },

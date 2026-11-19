@@ -300,6 +300,8 @@ const PIT_DROP = (3 * BLOCK) / (PLAYER_SIZE.Head[1] / 1.2);
 /** the drop that takes a body into a hole three blocks deep (6.2 studs: the top of its head 1.2 under the ground), and
  *  how far it comes back up to show its head and shoulders */
 const HOLE_DROP = 6.2 / (PLAYER_SIZE.Head[1] / 1.2), HOLE_PEEK = 3.3 / (PLAYER_SIZE.Head[1] / 1.2);
+/** the drop of who sits on a chair with its shins down: half the legs' length */
+const CHAIR_DROP = (6 * SKIN_PX) / (PLAYER_SIZE.Head[1] / 1.2);
 /** how far a carpet over a pit gives under a body before it falls through: 0.9 of a stud */
 const PIT_SAG = 0.9 / (PLAYER_SIZE.Head[1] / 1.2);
 
@@ -346,7 +348,18 @@ export const BLOCKY_POSES = {
   duck_peek: { rshoulder: [4, 4, 0], lshoulder: [4, 4, 0], neck: [-12, 0, 0], drop: 1.2 / (PLAYER_SIZE.Head[1] / 1.2), use: 'приподнялся из канавы: глаза над подоконником' },
   // the torso leans forward, so an arm level with the ground is raised by the lean more than a quarter turn
   reach_window: { rshoulder: [134, 0, 0], lshoulder: [30, 30, 0], torso: [30, 0, 0], neck: [-24, 0, 0], use: 'перегнулся через подоконник и тянет руку вперёд' },
+  reach_table: { rshoulder: [120, 0, 0], lshoulder: [40, 30, 0], torso: [55, 0, 0], neck: [-42, 0, 0], use: 'стоя на приступке, перегнулся в окно и тянет руку вниз к столу' },
   sit_tied: { ...SIT, rshoulder: [-18, 0, 30], lshoulder: [-18, 0, 30], torso: [4, 0, 0], neck: [-8, 0, 0], use: 'сидит, руки связаны за спиной' },
   sit_tied_lean: { ...SIT, rshoulder: [-18, 0, 30], lshoulder: [-18, 0, 30], torso: [-8, 12, 0], neck: [-18, -14, 0], use: 'сидит связанный и отклоняется прочь' },
+  // a chair whose seat is a shin's length less half a thigh over the ground: the thighs level, the shins down
+  sit_chair: { rhip: [90, 0, 0], lhip: [90, 0, 0], rknee: 90, lknee: 90, rshoulder: [24, 0, 0], lshoulder: [24, 0, 0], drop: CHAIR_DROP, use: 'сидит на стуле: бёдра ровно, голени вниз' },
+  sit_chair_tied: { rhip: [90, 0, 0], lhip: [90, 0, 0], rknee: 90, lknee: 90, rshoulder: [-16, 0, 26], lshoulder: [-16, 0, 26], torso: [2, 0, 0], neck: [-8, 0, 0], drop: CHAIR_DROP, use: 'сидит на стуле, руки связаны за спинкой' },
+  sit_chair_struggle_l: { rhip: [78, 0, 0], lhip: [100, 0, 0], rknee: 70, lknee: 104, rshoulder: [-16, 0, 26], lshoulder: [-16, 0, 26], torso: [-6, 16, 8], neck: [-14, 18, 0], drop: CHAIR_DROP, use: 'рвётся со стула влево' },
+  sit_chair_struggle_r: { rhip: [100, 0, 0], lhip: [78, 0, 0], rknee: 104, lknee: 70, rshoulder: [-16, 0, 26], lshoulder: [-16, 0, 26], torso: [-6, -16, -8], neck: [-14, -18, 0], drop: CHAIR_DROP, use: 'рвётся со стула вправо' },
+  sit_wave: { ...SIT, rshoulder: [150, 0, 24], relbow: 30, lshoulder: [22, 0, 0], torso: [0, 12, 0], neck: [-6, 14, 0], use: 'сидя на земле машет рукой' },
+  wave_walk: { rshoulder: [156, 0, 20], relbow: 24, lshoulder: [6, 6, 0], neck: [-6, -40, 0], torso: [0, -10, 0], use: 'идёт, машет кому-то в стороне и не смотрит вперёд' },
+  look_back_run: { rshoulder: [172, 0, 0], lshoulder: [14, 8, 0], torso: [0, 24, 0], neck: [0, 60, 0], use: 'бежит с добычей в поднятой руке и оглядывается назад' },
+  hand_behind: { rshoulder: [-62, 0, 34], relbow: 96, lshoulder: [14, 8, 0], torso: [2, -14, 0], neck: [4, -30, 0], use: 'заводит руку за спину, к панцирю' },
+  flung_back: { rshoulder: [40, 80, 0], lshoulder: [40, 80, 0], rhip: [50, 0, 0], lhip: [30, 0, 0], rknee: 40, lknee: 20, torso: [-28, 0, 0], neck: [-20, 0, 0], use: 'отлетает назад после удара: руки в стороны, ноги вперёд' },
   stuff_back: { rshoulder: [-50, 0, 60], relbow: 80, lshoulder: [14, 8, 0], torso: [4, 18, 0], neck: [0, 26, 0], use: 'суёт руку за спину, в панцирь' },
 };

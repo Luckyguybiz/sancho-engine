@@ -7,7 +7,8 @@ import { createHash } from 'node:crypto';
 
 type Act = Record<string, unknown> & { t?: number };
 type Place = [number, number, number, number?];
-export interface Standing { place: Place; pose?: string; face?: string; props?: Record<string, unknown>[]; life?: boolean }
+/** `wear`: what the actor has on (props of the library on a part of its body, as render-blocky takes them) */
+export interface Standing { place: Place; pose?: string; face?: string; props?: Record<string, unknown>[]; wear?: Record<string, unknown>[]; life?: boolean }
 /** the recipes of the lens: how near, from where, and how it moves when the beat does not say */
 export type Lens = 'face' | 'close' | 'medium' | 'full' | 'wide' | 'low' | 'worm' | 'high' | 'top' | 'side' | 'behind' | 'point';
 export type Move = 'push' | 'pull' | 'orbit' | 'still';
@@ -120,6 +121,11 @@ export class Stage {
       this.lines.push({ t: r3(this.t + t0), who: b.say.who, text: b.say.text, ...(take ? { voice: take.file } : {}) });
     }
     const rec = b.lens === 'point' ? null : LENSES[b.lens];
+    // who walks or runs is never shot from straight above: a body seen on its head reads as lying on the ground
+    // (the coordinator's note to the pilot). A high lens at an angle shows the same way and the legs with it
+    const goes = Object.values(b.acts ?? {}).some((acts) => acts.some((x) => x.walk !== undefined || x.enter !== undefined));
+    const steep = b.lens === 'top' || (b.lens === 'point' && !!b.eye && !!b.look && Math.atan2(b.eye[1] - b.look[1], Math.hypot(b.eye[0] - b.look[0], b.eye[2] - b.look[2])) > (58 * Math.PI) / 180);
+    if (goes && steep) throw new Error(`план ${this.shots.length + 1}: идущих и бегущих строго сверху не снимаем (выглядят лежащими): возьми объектив high или точку под углом до 58 градусов`);
     const dur = r3(b.dur ?? Math.max(lineDur, rec?.dur ?? 1.6));
     // the lens: the recipe's rig round the hero, on the side the beat names or the recipe's own (mirrored every
     // other beat, so two shots of one kind do not look the same), moving unless told to stand
@@ -134,7 +140,7 @@ export class Stage {
       const a = this.actors.get(name);
       if (!a) throw new Error(`план ${this.shots.length + 1}: актёра ${name} нет на сцене`);
       const acts = [...(b.acts?.[name] ?? [])].sort((p, q) => (p.t ?? 0) - (q.t ?? 0));
-      actors[name] = { place: a.place[3] === undefined || a.place[3] === null ? a.place.slice(0, 3) : a.place, ...(a.pose ? { pose: a.pose } : {}), face: a.face ?? 'calm', ...(a.props?.length ? { props: a.props } : {}), ...(a.life === false ? { life: false } : {}), ...(acts.length ? { act: acts } : {}) };
+      actors[name] = { place: a.place[3] === undefined || a.place[3] === null ? a.place.slice(0, 3) : a.place, ...(a.pose ? { pose: a.pose } : {}), face: a.face ?? 'calm', ...(a.props?.length ? { props: a.props } : {}), ...(a.wear?.length ? { wear: a.wear } : {}), ...(a.life === false ? { life: false } : {}), ...(acts.length ? { act: acts } : {}) };
     }
     this.shots.push({ dur, at: this.at, actors, cam, ...(b.fx ? { fx: b.fx } : {}), ...(b.props ? { props: b.props } : {}), ...(b.light ?? this.light ? { light: b.light ?? this.light } : {}) });
     for (const [u, file, gain] of b.snd ?? []) this.cues.push({ t: r3(this.t + u), file, gain: gain ?? -8 });
