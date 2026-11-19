@@ -41,6 +41,7 @@ import { startServer } from '@sancho/render/node/server';
 import { renderVideo, segmentsDir, type ShotRange } from '../src/video.ts';
 import { Solids, type ZoneSolids } from '@sancho/assets/blocky-solid';
 import { bodyHits, bodyMotion, lensIssues, lensMotion, longestRun, sightOf, soles } from '../src/plan-checks.ts';
+import { motionMisses, motionOf } from '../src/motion-metric.ts';
 
 interface Caption { t0: number; t1: number; text: string; color: string }
 interface Line { t: number; who: string; text: string; dur?: number; color?: string }
@@ -596,10 +597,14 @@ if (sheet) {
   runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', outAbs, '-an', '-vf', `select='not(mod(n-${Math.floor(every / 2)},${every}))',scale=${step > 1 ? 384 : 480}:-2,tile=${cols}x${Math.ceil(n / cols)}:padding=4:margin=4:color=white`, '-frames:v', '1', '-q:v', '3', path.resolve(sheet)]);
 }
 const drawn = res.shots.filter((s) => !s.cached);
+// how much moves in the finished picture, by the measure the reference cartoons were taken with, and what of the
+// goals it misses
+const motion = motionOf(outAbs), motionMiss = motionMisses(motion);
 console.log(JSON.stringify({
   id: plan.id, plan: planHash, out: outAbs, size: `${W}x${H}`, fps, frames: res.frames, seconds: Number((t1s - t0s).toFixed(2)), shots: shots.length, codec: res.codec, quality, workers: res.workers,
   wallSeconds: Number(res.seconds.toFixed(1)), msPerDrawnFrame: Number(res.msPerFrame.toFixed(1)), framesPerSecond: res.msPerFrame ? Number((1000 / res.msPerFrame).toFixed(1)) : null,
   cached: res.shots.filter((s) => s.cached).length, drawn: drawn.length, lines: shown.length,
   ...(loudness ? { lufs: Number(loudness.after.toFixed(1)), lufsBeforeGain: Number(loudness.before.toFixed(1)), masterGain: Number(loudness.gain.toFixed(1)), truePeak: Number(loudness.peak.toFixed(1)), ceiling: Number(loudness.ceiling.toFixed(1)), ...(loudness.music !== undefined ? { musicLufs: Number(loudness.music.toFixed(1)) } : {}) } : { audio: 'нет' }),
   ...(sheet ? { sheet: path.resolve(sheet) } : {}),
+  motion: { cutsPerMin: motion.cutsPerMin, shotMedian: motion.shotLen.median, shotP90: motion.shotLen.p90, diffP50: motion.diff.p50, stillRuns: motion.stillRuns, longestStill: motion.longestStill[0] ?? null, misses: motionMiss },
 }, null, 1));
