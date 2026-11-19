@@ -28,6 +28,9 @@ export interface BlockModel {
   solid?: boolean;
   /** a whole cube with holes (glass): its faces towards the same block are dropped */
   joins?: boolean;
+  /** one can stand on this block though it is no whole cube: the height of its top in sixteenths (a path 15, a lower
+   *  slab 8); a solid cube carries at 16 */
+  stand?: number;
 }
 
 export interface BlockState { name: string; props: Record<string, string> }
@@ -100,17 +103,17 @@ export function blockModel(s: BlockState): BlockModel {
   }
   if (name === 'oak_leaves') return { elements: [cube(all({ tex: 'oak_leaves', tint: 'foliage' }))] };
   if (name === 'glass') return { elements: [cube(all({ tex: 'glass' }))], joins: true };
-  if (name === 'dirt_path') return { elements: [{ from: [0, 0, 0], to: [16, 15, 16], faces: { ...all({ tex: 'dirt_path_side' }), up: { tex: 'dirt_path_top' }, down: { tex: 'dirt' } } }] };
+  if (name === 'dirt_path') return { stand: 15, elements: [{ from: [0, 0, 0], to: [16, 15, 16], faces: { ...all({ tex: 'dirt_path_side' }), up: { tex: 'dirt_path_top' }, down: { tex: 'dirt' } } }] };
   if (SLABS[name]) {
     const top = props.type === 'top';
-    return { elements: [{ from: [0, top ? 8 : 0, 0], to: [16, top ? 16 : 8, 16], faces: all({ tex: SLABS[name] }) }] };
+    return { stand: top ? 16 : 8, elements: [{ from: [0, top ? 8 : 0, 0], to: [16, top ? 16 : 8, 16], faces: all({ tex: SLABS[name] }) }] };
   }
   if (STAIRS[name]) {
     // facing: the side the high half is on (the step climbs towards it), as in the game
     const top = props.half === 'top';
     const low: Box = top ? [0, 8, 0, 16, 16, 16] : [0, 0, 0, 16, 8, 16];
     const high: Box = top ? [0, 0, 0, 16, 8, 8] : [0, 8, 0, 16, 16, 8];
-    return { elements: boxes([low, high], all({ tex: STAIRS[name] }), QUARTERS[props.facing ?? 'north']) };
+    return { stand: 16, elements: boxes([low, high], all({ tex: STAIRS[name] }), QUARTERS[props.facing ?? 'north']) };
   }
   if (name === 'oak_door') {
     // a leaf three sixteenths thick on the side of the block opposite to where it faces; the picture on both wide sides
@@ -183,15 +186,22 @@ export class BlockGrid {
   }
 }
 
-/** Where one can stand: rectangles of cells [x0, z0, x1, z1] (inclusive) of solid cubes at height y with no solid cube
- *  on top of them, merged greedily level by level. The library gives them to the ground check as boxes hidden inside
- *  the blocks (the ground and a pit's floor in it, a hill's steps, the floor of a room under its ceiling). */
-export function groundRects(grid: BlockGrid): { x0: number; z0: number; x1: number; z1: number; y: number }[] {
+/** Where one can stand: rectangles of cells [x0, z0, x1, z1] (inclusive) of blocks that carry (a solid cube, a path,
+ *  a slab, stairs) with nothing that carries on top of them, merged greedily level by level. `y` is the block's level
+ *  and `top` the height of its top in blocks (y for a whole cube, a sixteenth less for a path). The library gives
+ *  them to the ground check as boxes hidden inside the blocks (the ground and a pit's floor in it, a hill's steps, the
+ *  floor of a room under its ceiling). */
+export function groundRects(grid: BlockGrid): { x0: number; z0: number; x1: number; z1: number; y: number; top: number }[] {
+  const carries = (x: number, y: number, z: number): number => { const s = grid.get(x, y, z); if (!s) return 0; const m = grid.model(s); return m.solid ? 16 : m.stand ?? 0; };
+  // by the height of the top in sixteenths of a block over level zero
   const levels = new Map<number, [number, number][]>();
-  for (const [x, y, z, s] of grid.entries()) if (grid.model(s).solid && !grid.solid(x, y + 1, z)) levels.set(y, [...(levels.get(y) ?? []), [x, z]]);
-  const out: { x0: number; z0: number; x1: number; z1: number; y: number }[] = [];
-  for (const y of [...levels.keys()].sort((a, b) => a - b)) {
-    const cells = levels.get(y)!;
+  for (const [x, y, z] of grid.entries()) {
+    const h = carries(x, y, z);
+    if (h && !carries(x, y + 1, z)) { const k = (y - 1) * 16 + h; levels.set(k, [...(levels.get(k) ?? []), [x, z]]); }
+  }
+  const out: { x0: number; z0: number; x1: number; z1: number; y: number; top: number }[] = [];
+  for (const k of [...levels.keys()].sort((a, b) => a - b)) {
+    const cells = levels.get(k)!;
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (const [x, z] of cells) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
     const w = x1 - x0 + 1, d = z1 - z0 + 1;
@@ -204,7 +214,7 @@ export function groundRects(grid: BlockGrid): { x0: number; z0: number; x1: numb
       let ze = z;
       grow: while (ze + 1 < d) { for (let i = x; i <= xe; i++) if (!free[(ze + 1) * w + i]) break grow; ze++; }
       for (let j = z; j <= ze; j++) for (let i = x; i <= xe; i++) free[j * w + i] = 0;
-      out.push({ x0: x + x0, z0: z + z0, x1: xe + x0, z1: ze + z0, y });
+      out.push({ x0: x + x0, z0: z + z0, x1: xe + x0, z1: ze + z0, y: Math.ceil(k / 16) + 0, top: k / 16 });
     }
   }
   return out;

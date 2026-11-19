@@ -6,7 +6,10 @@
 //
 //   node packages/backends/own/tools/render-blocky.ts PLAN.json OUT.mp4 --lib BLOCKY_LIB [--final] [--workers N]
 //        [--shots 2-4] [--sheet OUT.jpg [--sheet-step 2]] [--no-audio]
-//        [--stills DIR [--at 1.5,12@0.4] [--tune '{"sun":2}']] [--timing]
+//        [--stills DIR [--at 1.5,12@0.4] [--tune '{"sun":2}']] [--timing] [--check]
+//
+// --check finds what the frames would lack without drawing them (an actor over nothing, a face or a prop the library
+// does not have); a video does the same check first and does not start on a gap.
 //
 // PLAN.json: { id, fps, width, height, cast, speakers: { <actor>: { color } },
 //   shots: [{ dur, at, actors, cam, fx, props, light }], lines: [{ t, who, text, dur?, color? }], captions: [{ t0, t1, text, color }],
@@ -18,6 +21,8 @@ import path from 'node:path';
 import { evaluate, resolveEpisode, shotIndexAt, type EvalContext, type PoseLibrary, type RigMetrics, type Rules, type WarehouseProp } from '@sancho/core';
 import type { ActSpec, ActorInShot, CamSpec, CastEntry, Episode, FxSpec, LightState, SceneState, ShotSpec } from '@sancho/schema';
 import { encodePng, toRgb } from '@sancho/assets/png';
+import { groundBoxes, standsOnNothing } from '@sancho/assets/ground';
+import type { PartRecord } from '@sancho/schema';
 import { runProgram, tryProgram } from '@sancho/platform';
 import '@sancho/render/node/chrome';
 import { renderHost } from '@sancho/render/node/host';
@@ -108,6 +113,47 @@ const state = (time: number): SceneState => {
 };
 const accept = (plan.accept ?? []).map((x) => x.gap);
 
+// ---------------------------------------------------------------- the check before any picture
+/** What the frames of the plan would lack, found without a render: an actor over nothing (the same check the page
+ *  makes, on the library's own ground boxes), a face a hero does not have, a prop the library does not have. One line
+ *  a gap with the shots and the seconds it holds, so a build never dies in the middle of its turn in the queue. */
+function planGaps(f0: number, f1: number): string[] {
+  const zones = readLib<{ chunk: string }[]>('zones/index.json').map((z) => readLib<{ parts: PartRecord[] }>(`zones/${z.chunk}.json`));
+  const ground = zones.flatMap((z) => groundBoxes(z.parts));
+  const faces = new Map<string, Set<string>>();
+  const facesOf = (c: string) => { let x = faces.get(c); if (!x) { x = new Set(Object.keys(readLib<{ faces: Record<string, string> }>(`characters/${c}.json`).faces)); faces.set(c, x); } return x; };
+  const hasProp = new Map<string, boolean>();
+  const found = new Map<string, { shot: number; from: number; to: number }[]>();
+  const note = (gap: string, time: number) => {
+    const shot = shotIndexAt(resolved.shots, time) + 1, list = found.get(gap) ?? [];
+    const last = list[list.length - 1];
+    if (last && last.shot === shot && time - last.to < 2.5 / fps) last.to = time; else list.push({ shot, from: time, to: time });
+    found.set(gap, list);
+  };
+  for (let i = f0; i < f1; i++) {
+    const time = i / fps, s = state(time);
+    for (const id of standsOnNothing(ground, s.actors as never)) note(`ground ${id}`, time);
+    for (const a of s.actors) {
+      if (!a.visible) continue;
+      const m = /^(.*?)(\.m[12])?$/.exec(a.face)!;
+      const name = (a.eyes ?? 0) >= 0.5 && facesOf(a.character).has(`${m[1]}.blink${m[2] ?? ''}`) ? `${m[1]}.blink${m[2] ?? ''}` : a.face;
+      if (!facesOf(a.character).has(name)) note(`face ${a.character}/${name}`, time);
+    }
+    for (const p of s.props) {
+      if (!p.visible || !p.asset.startsWith('wh:')) continue;
+      const kind = p.asset.slice(3);
+      if (!hasProp.has(kind)) hasProp.set(kind, fs.existsSync(path.join(library, 'props', `${kind}.json`)));
+      if (!hasProp.get(kind)) note(`prop ${p.asset}`, time);
+    }
+  }
+  return [...found].filter(([gap]) => !accept.includes(gap)).map(([gap, list]) => `${gap}: ${list.map((x) => `план ${x.shot} с ${(x.from - starts[x.shot - 1]).toFixed(2)} по ${(x.to - starts[x.shot - 1]).toFixed(2)} с`).join('; ')}`);
+}
+if (a.includes('--check')) {
+  const gaps = planGaps(0, Math.round(total * fps));
+  console.log(gaps.length ? `план ${plan.id}: пропуски (${gaps.length}):\n  ${gaps.join('\n  ')}` : `план ${plan.id}: ${plan.shots.length} планов, ${total.toFixed(1)} с, пропусков нет`);
+  process.exit(gaps.length ? 1 : 0);
+}
+
 // ---------------------------------------------------------------- stills
 const stillsDir = opt('--stills');
 if (stillsDir) {
@@ -149,6 +195,8 @@ for (let i = from; i < to; i++) {
   const last = shots[shots.length - 1];
   if (last && last.id === id) last.end = i + 1 - from; else shots.push({ id, start: i - from, end: i + 1 - from });
 }
+const early = planGaps(from, to);
+if (early.length) { console.error(`план ${plan.id}: рендер не начат, пропуски (${early.length}):\n  ${early.join('\n  ')}`); process.exit(1); }
 const outAbs = path.resolve(out), t0s = from / fps, t1s = to / fps;
 const quality = a.includes('--final') ? 'final' : 'draft';
 const shown = captions.filter((c) => c.t1 > t0s && c.t0 < t1s).sort((p, q) => p.t0 - q.t0);

@@ -265,7 +265,9 @@ test('the library of a block world: scenes, meshes, atlas, heroes, props and pos
     const stand = zone.parts.filter((p) => p.path.endsWith('.stand'));
     const topAt = (x: number, z: number) => stand.filter((p) => Math.abs(p.cf[0] - x) <= p.size[0] / 2 && Math.abs(p.cf[2] - z) <= p.size[2] / 2).map((p) => p.cf[1] + p.size[1] / 2);
     assert.ok(topAt(4.5 * BLOCK, -2.5 * BLOCK).some((y) => y < 0 && y > -0.2), 'земля на поляне');
-    assert.ok(topAt(0.5 * BLOCK, -2.5 * BLOCK).every((y) => y < -BLOCK + 0.01), 'под тропинкой держит земля ниже неё');
+    assert.ok(topAt(0.5 * BLOCK, -2.5 * BLOCK).some((y) => y < -BLOCK / 16 && y > -BLOCK / 16 - 0.2), 'тропинка держит на своей высоте');
+    // on the line between two blocks one stands on both
+    assert.ok(topAt(5 * BLOCK, -2.5 * BLOCK).length >= 1);
     assert.ok(topAt(-3 * BLOCK, 4 * BLOCK).every((y) => y < -3 * BLOCK + 0.01) && topAt(-3 * BLOCK, 4 * BLOCK).some((y) => y > -3 * BLOCK - 0.2), `дно ямы ${topAt(-3 * BLOCK, 4 * BLOCK)}`);
     assert.ok(zone.parts.filter((p) => p.path.includes('.cloud')).length >= 4);
     const mesh = read<{ positions: number[]; colors: number[]; uvs: number[] }>('meshes/blocky_zone-yard.json');

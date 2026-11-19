@@ -190,7 +190,8 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
     const rects = groundRects(grid);
     for (const r of rects) {
       const w = (r.x1 - r.x0 + 1) * BLOCK, d = (r.z1 - r.z0 + 1) * BLOCK;
-      parts.push(part({ path: `blocky.${id}.stand`, shape: 'box', cf: at((r.x0 + ox) * BLOCK + w / 2, r.y * BLOCK - 0.31, (r.z0 + oz) * BLOCK + d / 2), size: [w, 0.5, d], color: [134, 96, 67], castShadow: false }));
+      // a hair wider than its cells: a hero who stands exactly on the line between two blocks is on both
+      parts.push(part({ path: `blocky.${id}.stand`, shape: 'box', cf: at((r.x0 + ox) * BLOCK + w / 2, r.top * BLOCK - 0.31, (r.z0 + oz) * BLOCK + d / 2), size: [w + 0.02, 0.5, d + 0.02], color: [134, 96, 67], castShadow: false }));
     }
     if (scene.clouds) for (const [i, [x, y, z, w, h, d]] of cloudBoxes(scene.clouds).entries()) {
       parts.push(part({ path: `blocky.${id}.cloud${i + 1}`, shape: 'box', cf: at((x + ox + w / 2) * BLOCK, (y + h / 2) * BLOCK, (z + oz + d / 2) * BLOCK), size: [w * BLOCK, h * BLOCK, d * BLOCK], color: [255, 255, 255], material: 'Neon', castShadow: false }));

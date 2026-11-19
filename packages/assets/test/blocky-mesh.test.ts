@@ -88,7 +88,7 @@ test('wool and carpets of any colour, a furnace that faces its side, an open doo
 test('where one can stand: the ground around a pit and the pit\'s floor, a floor under its ceiling, merged into rectangles', () => {
   const g = new BlockGrid();
   for (let x = 0; x < 6; x++) for (let z = 0; z < 6; z++) { g.set(x, 0, z, 'grass_block'); g.set(x, -1, z, 'dirt'); g.set(x, -2, z, 'dirt'); }
-  // a pit of one cell two blocks deep, a ceiling over a corner, a plant and a path that carry nobody
+  // a pit of one cell two blocks deep, a ceiling over a corner, a plant that carries nobody, a path a sixteenth lower
   g.set(2, 0, 2, null); g.set(2, -1, 2, null);
   g.set(5, 3, 5, 'oak_planks'); g.set(4, 1, 0, 'poppy'); g.set(0, 0, 5, 'dirt_path');
   const rects = groundRects(g);
@@ -97,7 +97,9 @@ test('where one can stand: the ground around a pit and the pit\'s floor, a floor
   assert.deepEqual(at(2, 2), [-2], 'дно ямы');
   assert.deepEqual(at(5, 5), [0, 3], 'пол и потолок над ним');
   assert.deepEqual(at(4, 0), [0], 'растение никого не держит');
-  assert.deepEqual(at(0, 5), [-1], 'под тропинкой держит земля');
+  assert.deepEqual(at(0, 5), [0], 'тропинка держит сама');
+  assert.deepEqual(rects.filter((r) => r.x0 === 0 && r.z0 === 5).map((r) => r.top), [-1 / 16], 'на своей высоте, на шестнадцатую ниже травы');
+  assert.ok(rects.filter((r) => r.y === 0 && r.top === 0).length >= 1 && rects.every((r) => r.top <= r.y && r.top > r.y - 1));
   // every standable cell is in exactly one rectangle of its level, and the rectangles are few
   let cells = 0;
   for (const r of rects) cells += (r.x1 - r.x0 + 1) * (r.z1 - r.z0 + 1);
