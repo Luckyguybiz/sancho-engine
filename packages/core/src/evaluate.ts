@@ -9,7 +9,8 @@ import { actionOffsets, angleTo, beatPulse, bodyActions, cameraGrowth, ease, eye
 // ---------------------------------------------------------------- inputs
 
 export type Joint3 = [number, number, number];
-export interface Pose { neck?: Joint3; rshoulder?: Joint3; lshoulder?: Joint3; rhip?: Joint3; lhip?: Joint3; torso?: Joint3; root?: Joint3; drop?: number; [k: string]: unknown }
+/** relbow, lelbow: how far the elbow is bent, degrees (ADR 0012): for a body drawn with elbows; the forearm and what the hand holds turn with it */
+export interface Pose { neck?: Joint3; rshoulder?: Joint3; lshoulder?: Joint3; rhip?: Joint3; lhip?: Joint3; torso?: Joint3; root?: Joint3; drop?: number; relbow?: number; lelbow?: number; [k: string]: unknown }
 export type PoseLibrary = Record<string, Pose>;
 
 /** Body of one dressed warehouse actor at scale 1 (backends/studio/data/rigs-*.json). */
@@ -307,7 +308,8 @@ function fxRays(center: Vec3, u: number, hh: number, col: RGB): PartRecord[] {
 }
 
 // Hearts (ADR 0012): a pixel heart of seven bars turned to the lens. `hearts` rise around a hero in love, `heart_shot`
-// flies them one after another from one hero to another.
+// flies them one after another from one hero (or a point of the place) to another. `size` makes them larger (a wide
+// shot shows a heart of a third of a head as a dot), `trail` leaves that many smaller fading hearts behind each.
 const HEART_ROWS = ['.XX.XX.', 'XXXXXXX', 'XXXXXXX', '.XXXXX.', '..XXX..', '...X...'];
 export const HEART_PINK: RGB = [255, 84, 150];
 function heart(center: Vec3, size: number, right: Vec3, up: Vec3, back: Vec3, color: RGB, transparency: number): PartRecord[] {
@@ -322,7 +324,7 @@ function heart(center: Vec3, size: number, right: Vec3, up: Vec3, back: Vec3, co
   return out;
 }
 /** hearts that rise around a point: `rate` a second for `dur` seconds, each lives a second, sways and fades */
-function fxHearts(center: Vec3, u: number, hh: number, right: Vec3, up: Vec3, back: Vec3, color: RGB, o: { rate?: number; dur?: number; r?: number }): PartRecord[] {
+function fxHearts(center: Vec3, u: number, hh: number, right: Vec3, up: Vec3, back: Vec3, color: RGB, o: { rate?: number; dur?: number; r?: number; size?: number }): PartRecord[] {
   const rate = o.rate ?? 5, dur = o.dur ?? 1.2, life = 1.0, out: PartRecord[] = [];
   for (let i = 0; i < Math.ceil(rate * dur); i++) {
     const age = u - i / rate;
@@ -330,19 +332,26 @@ function fxHearts(center: Vec3, u: number, hh: number, right: Vec3, up: Vec3, ba
     const e = age / life, a = rnd(i * 7 + 3) * 6.283, r = (o.r ?? 0.9) * hh * (0.5 + rnd(i * 3 + 1) * 0.6);
     const sway = Math.sin(age * 5 + i) * 0.12 * hh;
     const c = add(add(add(center, scale(right, Math.cos(a) * r + sway)), [0, (0.1 + e * 1.5) * hh + Math.sin(a) * 0.25 * hh, 0]), scale(back, 0.75 * hh));
-    out.push(...heart(c, (0.22 + rnd(i * 5 + 2) * 0.16) * hh * Math.min(1, age / 0.12), right, up, back, color, e > 0.7 ? (e - 0.7) / 0.3 : 0));
+    out.push(...heart(c, (0.22 + rnd(i * 5 + 2) * 0.16) * hh * (o.size ?? 1) * Math.min(1, age / 0.12), right, up, back, color, e > 0.7 ? (e - 0.7) / 0.3 : 0));
   }
   return out;
 }
 /** hearts that fly from one point to another, one after another: `count` of them, each `flight` seconds on a low arc */
-function fxHeartShot(from: Vec3, to: Vec3, u: number, hh: number, right: Vec3, up: Vec3, back: Vec3, color: RGB, o: { count?: number; flight?: number; gap?: number }): PartRecord[] {
-  const n = o.count ?? 5, flight = o.flight ?? 0.45, gap = o.gap ?? 0.1, out: PartRecord[] = [];
+function fxHeartShot(from: Vec3, to: Vec3, u: number, hh: number, right: Vec3, up: Vec3, back: Vec3, color: RGB, o: { count?: number; flight?: number; gap?: number; size?: number; trail?: number }): PartRecord[] {
+  const n = o.count ?? 5, flight = o.flight ?? 0.45, gap = o.gap ?? 0.1, size = o.size ?? 1, trail = o.trail ?? 0, out: PartRecord[] = [];
+  const where = (i: number, age: number): Vec3 => {
+    const e = age / flight;
+    return add(add(from, scale(sub(to, from), e)), [0, (0.5 + rnd(i + 1) * 0.5) * hh * 4 * e * (1 - e) * 0.5 + Math.sin(i * 2.4) * 0.15 * hh, 0]);
+  };
   for (let i = 0; i < n; i++) {
     const age = u - i * gap;
     if (age < 0 || age > flight) continue;
-    const e = age / flight;
-    const c = add(add(from, scale(sub(to, from), e)), [0, (0.5 + rnd(i + 1) * 0.5) * hh * 4 * e * (1 - e) * 0.5 + Math.sin(i * 2.4) * 0.15 * hh, 0]);
-    out.push(...heart(c, (0.3 + 0.1 * Math.sin(age * 30 + i)) * hh, right, up, back, color, 0));
+    // the trail: smaller and fainter hearts where this one was a moment ago, the farthest first
+    for (let k = trail; k >= 1; k--) {
+      const was = age - k * 0.04;
+      if (was > 0) out.push(...heart(where(i, was), 0.3 * hh * size * 0.82 ** k, right, up, back, color, 0.25 + (0.6 * k) / (trail + 1)));
+    }
+    out.push(...heart(where(i, age), (0.3 + 0.1 * Math.sin(age * 30 + i)) * hh * size, right, up, back, color, 0));
   }
   return out;
 }
@@ -445,6 +454,8 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     return (rigs[name] = scaleRig(rigMetricsOf(ctx.rigs, ep.cast, name), (c.scale ?? 1) * cameraGrowth(u, g.g0, g.keys, s.cam.grow === 'follow')));
   };
   const grown: Record<string, number> = {}, camBodies: Record<string, Body> = {};
+  /** how far each actor's elbows are bent at this moment, degrees (absent: straight arms) */
+  const bends: Record<string, { Right: number; Left: number }> = {};
   // starts of the words in seconds into this shot: the beats of the body actions (ADR 0008)
   const shotWords = ep.words.map((w) => w.start - (ep.start ?? 0) - s.t0).filter((x) => x > -0.01 && x < dur + 0.01);
 
@@ -570,6 +581,16 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       // (a pop, gate 4.6)
       if (lua(a.pose) && u >= at_) drop += (dropOf(a.pose) - drop) * (ctx.compat ? 1 : ease((u - at_) / Math.max((a.dur as number) ?? 0.22, 0.3), 'smooth'));
     }
+    // the elbows of a pose bend with the pose, on its own curve (ADR 0012); a pose without them leaves the arms straight
+    const bendOf = (n: unknown, k: 'relbow' | 'lelbow') => ((poses[typeof n === 'string' ? n : 'rest']?.[k] as number) || 0);
+    let bendR = bendOf(spec.pose, 'relbow'), bendL = bendOf(spec.pose, 'lelbow');
+    for (const a of acts) {
+      const at_ = a.t ?? 0;
+      if (!lua(a.pose) || u < at_) continue;
+      const w = ease((u - at_) / Math.max((a.dur as number) ?? 0.22, 0.01), (a.ease as string) ?? 'out');
+      bendR += (bendOf(a.pose, 'relbow') - bendR) * w; bendL += (bendOf(a.pose, 'lelbow') - bendL) * w;
+    }
+    if (bendR || bendL) bends[name] = { Right: bendR, Left: bendL };
     const y = (sat[1] ?? 0) + (place[3] ?? 0) - drop * (rig.headSizeY / 1.2);
     const yaw = (sat[3] ?? 0) + (place[2] ?? 0);
     const origin = mul(cf(sat[0], 0, sat[2]), angles(0, rad(sat[3] ?? 0), 0));
@@ -594,15 +615,22 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     facing[name] = chain(cf(p[0], y + lift, p[2]), angles(0, rad(yaw), 0)); // without the tip: where the actor faces on the ground
     // eyelids: closed by the plan, a blink on its word, shut while snoring (ADR 0008); absent when open
     const lids = ctx.compat ? 0 : eyesAt(u, spec, dur);
+    // a bent elbow goes to the renderer beside the schema's fields (ADR 0012): the blocky player draws its arms in two halves
+    const bend = bends[name] ? ({ bend: { 'Right Arm': Math.round(bends[name].Right * 100) / 100, 'Left Arm': Math.round(bends[name].Left * 100) / 100 } } as object) : {};
     actors.push({ id: name, character: c.role ?? name, outfit: String(c.outfit ?? 1), root: body.torso, scale: grown[name], joints: body.joints,
-      face: face ?? 'calm', visible: true, parts: body.parts, ...(lids > 0 ? { eyes: Math.round(lids * 1000) / 1000 } : {}) });
+      face: face ?? 'calm', visible: true, parts: body.parts, ...(lids > 0 ? { eyes: Math.round(lids * 1000) / 1000 } : {}), ...bend });
   }
   const headPos = (n: string) => position(bodies[n].parts.Head);
 
   // hand props
   const props: PropState[] = [];
+  /** the frame of the half of an arm that carries the hand: the arm's own, turned at its middle by the elbow's bend */
+  const foreArm = (n: string, side: string): CFrame => {
+    const arm = bodies[n].parts[`${side} Arm` as R6Part], b = bends[n]?.[side === 'Left' ? 'Left' : 'Right'] ?? 0;
+    return b ? mul(arm, angles(rad(b), 0, 0)) : arm;
+  };
   const handPoint = (n: string, side?: string): [Vec3, CFrame] => {
-    const arm = bodies[n].parts[`${side ?? 'Right'} Arm` as R6Part];
+    const arm = foreArm(n, side ?? 'Right');
     return [point(arm, [0, -bodies[n].armSizeY / 2 - 0.15, 0]), arm];
   };
   for (const [name, spec] of Object.entries(s.actors)) {
@@ -613,7 +641,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       if (!show || (!P && !W)) return;
       if (W) {
         // WH.prop: scaled with the actor, its pivot past the fingertips along the arm and a little in front of the palm
-        const arm = bodies[name].parts[`${pr.hand ?? 'Right'} Arm` as R6Part];
+        const arm = foreArm(name, (pr.hand as string) ?? 'Right');
         const k = (grown[name] ?? ep.cast[name].scale ?? 1) * ((pr.scale as number) ?? 1);
         let pcf = mul(arm, cf(0, -(1 * k + W.box_size[1] * k * 0.42), -0.2 * k));
         if (W.grip) pcf = mul(pcf, cf(-W.grip[0] * k, -W.grip[1] * k, -W.grip[2] * k));
@@ -1088,9 +1116,12 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       inst = fxPoofCloud(base, eu, hh, len(fl) > 1e-6 ? unit(fl) : [0, 0, -1]); kind = 'smoke';
     }
     else if (e.type === 'sparkles') { inst = fxStars(sub(atp, [0, 2.6 * ek, 0]), eu, hh); kind = 'sparks'; }
-    if (e.type === 'hearts') inst = fxHearts(e.on ? headPos(e.on) : atp, eu, hh, camRight, camUp, camBack, e.color ? col : HEART_PINK, e as { rate?: number; dur?: number; r?: number });
-    else if (e.type === 'heart_shot' && e.on && typeof e.to === 'string' && bodies[e.to]) {
-      inst = fxHeartShot(e.hand ? handPoint(e.on, e.hand as string)[0] : headPos(e.on), headPos(e.to), eu, hh, camRight, camUp, camBack, e.color ? col : HEART_PINK, e as { count?: number; flight?: number; gap?: number });
+    if (e.type === 'hearts') inst = fxHearts(e.on ? headPos(e.on) : atp, eu, hh, camRight, camUp, camBack, e.color ? col : HEART_PINK, e as { rate?: number; dur?: number; r?: number; size?: number });
+    else if (e.type === 'heart_shot' && (e.on || e.at)) {
+      // from a hero (its head or a hand) or from a point of the place, to a hero's head or to a point of the place
+      const target: unknown = e.to;
+      const to = typeof target === 'string' ? (bodies[target] ? headPos(target) : undefined) : Array.isArray(target) ? point(origin3, target as unknown as Vec3) : undefined;
+      if (to) inst = fxHeartShot(e.on ? (e.hand ? handPoint(e.on, e.hand as string)[0] : headPos(e.on)) : atp, to, eu, hh, camRight, camUp, camBack, e.color ? col : HEART_PINK, e as { count?: number; flight?: number; gap?: number; size?: number; trail?: number });
     }
     fx.push({ id: `${e.type}${si + 1}_${n + 1}`, kind, cf: at(atp), age: eu, seed: si * 100 + n, params: { u: eu }, instances: inst });
   });
