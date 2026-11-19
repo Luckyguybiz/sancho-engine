@@ -20,6 +20,10 @@ export interface RigMetrics {
   extras?: { name: string; follow: string; rest: CFrame; size: Vec3 }[]; // accessory handles: rest relative to the torso, followed limb
   /** the head with everything on it (hair, hats, glasses) as drawn, in the Head frame (rigs data, from the asset library) */
   head_zone?: { center: Vec3; size: Vec3 };
+  /** a body that is not the R6 (the blocky player, ADR 0012): the points its limbs turn about, relative to the torso
+   *  centre at scale 1, and the half sizes of its parts (for the floor under a posed body). Absent: the R6's own. */
+  pivots?: Partial<Record<R6Part, Vec3>>;
+  half?: Partial<Record<R6Part, Vec3>>;
 }
 
 export interface EvalContext {
@@ -81,7 +85,8 @@ const JOINT_OF: Record<string, R6Joint> = { Head: 'Neck', 'Right Arm': 'Right Sh
 export interface Body { torso: CFrame; parts: Record<R6Part, CFrame>; joints: Partial<Record<R6Joint, CFrame>>; k: number; headSizeY: number; armSizeY: number }
 
 /** rig at uniform scale s */
-export interface ScaledRig { k: number; torsoRel: CFrame; rest: Record<R6Part, CFrame>; headSizeY: number; armSizeY: number; headSize: Vec3; extras: { follow: string; rest: CFrame; size: Vec3 }[]; headZone?: { center: Vec3; size: Vec3 } }
+export interface ScaledRig { k: number; torsoRel: CFrame; rest: Record<R6Part, CFrame>; headSizeY: number; armSizeY: number; headSize: Vec3; extras: { follow: string; rest: CFrame; size: Vec3 }[]; headZone?: { center: Vec3; size: Vec3 };
+  pivots?: Partial<Record<R6Part, Vec3>>; half?: Partial<Record<R6Part, Vec3>> }
 /** body metrics of a cast member (role and outfit, a scale variant takes its base's): an asset the warehouse does not
  *  have is an error with its requirement number, never another outfit in its place (audit K4) */
 export function rigMetricsOf(rigs: Record<string, RigMetrics>, cast: Record<string, { role?: string; outfit?: number | string }>, name: string): RigMetrics {
@@ -100,7 +105,9 @@ export function scaleRig(m: RigMetrics, s: number): ScaledRig {
   rest.Torso = cf(0, 0, 0);
   return { k: (m.torso_size[1] * s) / 2, torsoRel: sc(m.torso_rel), rest, headSizeY: m.head_size[1] * s, armSizeY: m.arm_size[1] * s, headSize: scale(m.head_size, s),
     extras: (m.extras ?? []).map((e) => ({ follow: e.follow, rest: sc(e.rest), size: scale(e.size, s) })),
-    ...(m.head_zone ? { headZone: { center: scale(m.head_zone.center, s), size: scale(m.head_zone.size, s) } } : {}) };
+    ...(m.head_zone ? { headZone: { center: scale(m.head_zone.center, s), size: scale(m.head_zone.size, s) } } : {}),
+    ...(m.pivots ? { pivots: Object.fromEntries(Object.entries(m.pivots).map(([p, v]) => [p, scale(v as Vec3, s)])) } : {}),
+    ...(m.half ? { half: Object.fromEntries(Object.entries(m.half).map(([p, v]) => [p, scale(v as Vec3, s)])) } : {}) };
 }
 
 export function applyPose(rig: ScaledRig, pose: Pose, place: CFrame): Body {
@@ -114,11 +121,14 @@ export function applyPose(rig: ScaledRig, pose: Pose, place: CFrame): Body {
   const parts = { Torso: T } as Record<R6Part, CFrame>;
   const joints: Partial<Record<R6Joint, CFrame>> = {};
   for (const [limb, j, off] of LIMBS) {
-    const piv = cf(off[0] * k, off[1] * k, off[2] * k);
+    // the body's own pivot when it names one (ADR 0012); its Motor6D then has its C0 there, with the R6 rotation
+    const own = rig.pivots?.[limb];
+    const piv = own ? cf(own[0], own[1], own[2]) : cf(off[0] * k, off[1] * k, off[2] * k);
     const motion = chain(piv, jointCF(j, pose[j] as Joint3), inv(piv));
     parts[limb] = chain(T, motion, rig.rest[limb] ?? cf(0, 0, 0));
     const c0 = C0[JOINT_OF[limb]];
-    const c0s: CFrame = [c0[0] * k, c0[1] * k, c0[2] * k, c0[3], c0[4], c0[5], c0[6], c0[7], c0[8], c0[9], c0[10], c0[11]];
+    const c0s: CFrame = own ? [own[0], own[1], own[2], c0[3], c0[4], c0[5], c0[6], c0[7], c0[8], c0[9], c0[10], c0[11]]
+      : [c0[0] * k, c0[1] * k, c0[2] * k, c0[3], c0[4], c0[5], c0[6], c0[7], c0[8], c0[9], c0[10], c0[11]];
     joints[JOINT_OF[limb]] = chain(inv(c0s), motion, c0s);
   }
   return { torso: T, parts, joints, k, headSizeY: rig.headSizeY, armSizeY: rig.armSizeY };
@@ -529,7 +539,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       const groundY = (sat[1] ?? 0) + (drop > 0.01 ? 0 : (place[3] ?? 0));
       let low = Infinity;
       for (const [pn, c] of Object.entries(body.parts)) {
-        const half: Vec3 = pn === 'Head' ? [rig.headSize[0] / 2, rig.headSize[1] / 2, rig.headSize[2] / 2] : pn === 'Torso' ? [rig.k, rig.k, rig.k / 2] : [rig.k / 2, rig.k, rig.k / 2];
+        const half: Vec3 = rig.half?.[pn as R6Part] ?? (pn === 'Head' ? [rig.headSize[0] / 2, rig.headSize[1] / 2, rig.headSize[2] / 2] : pn === 'Torso' ? [rig.k, rig.k, rig.k / 2] : [rig.k / 2, rig.k, rig.k / 2]);
         low = Math.min(low, c[1] - Math.abs(c[6]) * half[0] - Math.abs(c[7]) * half[1] - Math.abs(c[8]) * half[2]);
       }
       if (low < groundY - 0.02 * rig.k) body = applyPose(rig, pose, mul(cf(0, groundY - low, 0), placeCF));
