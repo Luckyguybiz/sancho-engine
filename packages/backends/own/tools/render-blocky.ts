@@ -20,6 +20,7 @@
 // frames (the middle of every shot, or --at: seconds, or shot@seconds into it) instead of the video.
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { evaluate, inv, point, position, rad, resolveEpisode, rigMetricsOf, shotIndexAt, type EvalContext, type PoseLibrary, type RigMetrics, type Rules, type WarehouseProp } from '@sancho/core';
 import type { ActSpec, ActorInShot, CamSpec, CastEntry, Episode, FxSpec, LightState, R6Part, SceneState, ShotSpec, Vec3 } from '@sancho/schema';
 import { encodePng, toRgb } from '@sancho/assets/png';
@@ -53,7 +54,10 @@ const [planFile, out] = a;
 const lib = opt('--lib');
 if (!planFile || !out || !lib) { console.log('render-blocky.ts PLAN.json OUT.mp4 --lib BLOCKY_LIB [--final] [--workers N] [--shots 2-4] [--sheet OUT.jpg [--sheet-step 2]] [--no-audio] [--stills DIR [--at 1.5,12@0.4] [--tune JSON]] [--timing]'); process.exit(2); }
 const library = path.resolve(lib);
-const plan = JSON.parse(fs.readFileSync(path.resolve(planFile), 'utf8')) as BlockyPlan;
+const planText = fs.readFileSync(path.resolve(planFile), 'utf8');
+const plan = JSON.parse(planText) as BlockyPlan;
+/** which plan was drawn: a plan edited while its render waits in the queue is told from the one the render read */
+const planHash = createHash('sha256').update(planText).digest('hex').slice(0, 12);
 const readLib = <T>(rel: string): T => JSON.parse(fs.readFileSync(path.join(library, rel), 'utf8')) as T;
 const strip = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([k]) => !k.startsWith('_')));
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
@@ -388,7 +392,7 @@ if (sheet) {
 }
 const drawn = res.shots.filter((s) => !s.cached);
 console.log(JSON.stringify({
-  id: plan.id, out: outAbs, size: `${W}x${H}`, fps, frames: res.frames, seconds: Number((t1s - t0s).toFixed(2)), shots: shots.length, codec: res.codec, quality, workers: res.workers,
+  id: plan.id, plan: planHash, out: outAbs, size: `${W}x${H}`, fps, frames: res.frames, seconds: Number((t1s - t0s).toFixed(2)), shots: shots.length, codec: res.codec, quality, workers: res.workers,
   wallSeconds: Number(res.seconds.toFixed(1)), msPerDrawnFrame: Number(res.msPerFrame.toFixed(1)), framesPerSecond: res.msPerFrame ? Number((1000 / res.msPerFrame).toFixed(1)) : null,
   cached: res.shots.filter((s) => s.cached).length, drawn: drawn.length, lines: shown.length,
   ...(loudness ? { lufs: Number(loudness.after.toFixed(1)), lufsBeforeGain: Number(loudness.before.toFixed(1)), masterGain: Number(loudness.gain.toFixed(1)), truePeak: Number(loudness.peak.toFixed(1)), ceiling: Number(loudness.ceiling.toFixed(1)), ...(loudness.music !== undefined ? { musicLufs: Number(loudness.music.toFixed(1)) } : {}) } : { audio: 'нет' }),
