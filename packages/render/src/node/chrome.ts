@@ -108,7 +108,15 @@ export async function launch(opts: { headless?: boolean; args?: string[]; width?
   await send('Runtime.enable');
   // a cleaner that wipes the temporary folder takes the profile from under a running Chrome (15 Nov: frames drawn after
   // that are not to be trusted); close() removes the profile itself, so the check is only for a page still in use
-  const lost = () => (fs.existsSync(dir) ? null : `профиль Chrome ${dir} пропал во время работы: его удалили снаружи (чистка временной папки). Кадры этой страницы не приняты, запусти рендер заново`);
+  // a running Chrome writes into its profile and makes the folder again at once, so "the folder is there" proves
+  // nothing: the profile is the folder Chrome started with (its inode), and once gone it stays gone (19 Nov: under a
+  // loaded machine the check came after Chrome had made the folder anew and said the profile was in place)
+  const profile = (() => { try { return fs.statSync(dir).ino; } catch { return -1; } })();
+  let wasLost = false;
+  const lost = () => {
+    if (!wasLost) { try { wasLost = fs.statSync(dir).ino !== profile; } catch { wasLost = true; } }
+    return wasLost ? `профиль Chrome ${dir} пропал во время работы: его удалили снаружи (чистка временной папки). Кадры этой страницы не приняты, запусти рендер заново` : null;
+  };
   return { send, on, evaluate, close, proc, lost, console: consoleLines, browser };
 }
 
