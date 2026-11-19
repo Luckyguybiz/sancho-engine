@@ -15,6 +15,7 @@ import { writeManifest } from './manifest.ts';
 import { decodePng, encodePng, type Image } from './png.ts';
 import { BLOCK, PLAYER_SIZE, SKIN_PX, SKIN_SIZE, playerMotors, playerRigMetrics } from './blocky-player.ts';
 import { BlockGrid, atlasLayout, gridTiles, groundRects, meshGrid, parseTileKey, type AtlasLayout, type BlockMesh, type Tint } from './blocky-mesh.ts';
+import { solidBoxes, type ZoneSolids } from './blocky-solid.ts';
 import { buildScene, cloudBoxes, type SceneDescription, type ScenePropSpec } from './blocky-scene.ts';
 import { blockyHeroes, heroFaces, type Bitmap } from './blocky-skins.ts';
 
@@ -201,6 +202,8 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
     const bounds = { min, max };
     const chunk: ZoneChunk = { id, source: { place: `blocky:${id}`, sha256: createHash('sha256').update(JSON.stringify(scene)).digest('hex') }, bounds, parts };
     json(`zones/${id}.json`, chunk);
+    // what stops a body and the sight, for the check of a plan (a walk through a wall, a lens inside a block)
+    json(`zones/${id}.solid.json`, { block: BLOCK, origin: [ox * BLOCK, -BLOCK, oz * BLOCK], boxes: solidBoxes(grid) } satisfies ZoneSolids);
     if (scene.lights?.length) {
       json(`zones/${id}.lights.json`, scene.lights.map((l, i) => ({ kind: 'point', cf: at((l.at[0] + ox) * BLOCK, (l.at[1] - 1) * BLOCK, (l.at[2] + oz) * BLOCK), size: [0.5, 0.5, 0.5], color: l.color ?? [255, 200, 140], brightness: l.brightness ?? 10, range: l.range ?? 24, shadows: false, path: `blocky.${id}.light${i + 1}` })));
     }

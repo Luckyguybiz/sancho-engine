@@ -6,7 +6,7 @@
 //
 //   node packages/backends/own/tools/render-blocky.ts PLAN.json OUT.mp4 --lib BLOCKY_LIB [--final] [--workers N]
 //        [--shots 2-4] [--sheet OUT.jpg [--sheet-step 2]] [--no-audio]
-//        [--stills DIR [--at 1.5,12@0.4] [--tune '{"sun":2}']] [--timing] [--check] [--sizes]
+//        [--stills DIR [--at 1.5,12@0.4] [--tune '{"sun":2}']] [--timing] [--check [--feet]] [--sizes]
 //
 // --check finds what the frames would lack without drawing them (an actor over nothing, a face or a prop the library
 // does not have, two captions on the screen at once); a video does the same check first and does not start on a gap.
@@ -16,7 +16,9 @@
 // PLAN.json: { id, fps, width, height, cast, speakers: { <actor>: { color } },
 //   shots: [{ dur, at, actors, cam, fx, props, light }], lines: [{ t, who, text, dur?, color? }], captions: [{ t0, t1, text, color }],
 //   audio: { music: { file, gain?, fadeIn?, fadeOut? }, cues: [{ t, file, gain?, from?, dur? }] }, accept: [{ gap, why }],
-//   life: true | { breath, sway, look } }.
+//   life: true | { breath, sway, look }, steps: true }.
+// `steps` turns on the planted steps of the core (steps.ts): a walk whose feet stand where they stepped, knees, a turn on
+// the spot before the way, arcs at the corners of a path, a run with a flight. Off unless the plan asks.
 // `life` is the profile of a horizontal cartoon: between its actions a body breathes (the head nods a little, free arms
 // swing a little), sways about its feet and turns its head to who speaks. Off unless the plan asks: the engine's rule
 // for the vertical videos (a body at rest is still) stays as it is. An actor of a shot with `life: false` stands still.
@@ -37,6 +39,8 @@ import { HeadlessRenderer } from '@sancho/render/node/headless';
 import { codecArgs, countFrames } from '@sancho/render/node/encode';
 import { startServer } from '@sancho/render/node/server';
 import { renderVideo, segmentsDir, type ShotRange } from '../src/video.ts';
+import { Solids, type ZoneSolids } from '@sancho/assets/blocky-solid';
+import { bodyHits, bodyMotion, lensIssues, lensMotion, longestRun, sightOf, soles } from '../src/plan-checks.ts';
 
 interface Caption { t0: number; t1: number; text: string; color: string }
 interface Line { t: number; who: string; text: string; dur?: number; color?: string }
@@ -52,6 +56,8 @@ interface BlockyPlan {
   accept?: { gap: string; why: string }[];
   /** life in the pauses (the horizontal cartoon's profile; off by default): true, or the share of each motion */
   life?: boolean | { breath?: number; sway?: number; look?: number };
+  /** planted steps (off by default): feet that stand where they stepped, knees, a turn before the way, arcs at corners */
+  steps?: boolean;
 }
 
 const a = process.argv.slice(2);
@@ -115,6 +121,7 @@ const ctx: EvalContext = {
   whProps: readLib<{ props: Record<string, WarehouseProp> }>('props/metrics.json').props,
   // the plan's cameras are set by hand (cam.auto false or an eye): the portrait safe zone of the engine is not used
   frame: { top: 0, head_target: 0.2, hero_target: 0.3 },
+  ...(plan.steps ? { steps: true } : {}),
 };
 const fps = plan.fps, W = plan.width, H = plan.height;
 const lights = new Map<string, LightState>();
@@ -163,7 +170,7 @@ function alive(s: SceneState, time: number): SceneState {
     };
     const rotT = rotation(T), local = (R: CFrame) => chain(rotT, R, inv(rotT));
     const pivotOf = (p: R6Part): Vec3 => { const v = rig.pivots![p]!; return point(T, [v[0] * k, v[1] * k, v[2] * k]); };
-    const holds = (spec.props ?? []).some((pr) => (pr.t0 === undefined || u >= pr.t0) && (pr.t1 === undefined || u < pr.t1)) || !!(a as { bend?: unknown }).bend;
+    const holds = (spec.props ?? []).some((pr) => (pr.t0 === undefined || u >= pr.t0) && (pr.t1 === undefined || u < pr.t1)) || !!(a as { bend?: Record<string, number> }).bend?.['Right Arm'] || !!(a as { bend?: Record<string, number> }).bend?.['Left Arm'];
     // the head turns to who speaks: by 45 degrees at most, and never more than 65 off its own body
     const speaker = line && line.who !== a.id ? byId.get(line.who) : undefined;
     if (life.look && speaker?.visible && speaker.parts?.Head) {
@@ -200,31 +207,70 @@ function alive(s: SceneState, time: number): SceneState {
   });
   return { ...s, actors, props };
 }
-const state = (time: number): SceneState => {
-  const s = alive(evaluate(ctx, time), time), light = plan.shots[shotIndexAt(resolved.shots, time)].light;
+/** the light of the shot over a state */
+const lit = (s: SceneState, time: number): SceneState => {
+  const light = plan.shots[shotIndexAt(resolved.shots, time)].light;
   return light ? { ...s, light: { ...lightOf(light), flash: s.light.flash } } : s;
 };
+const state = (time: number): SceneState => lit(alive(evaluate(ctx, time), time), time);
 const accept = (plan.accept ?? []).map((x) => x.gap);
+/** a gap the plan knows of and explains: by its name everywhere, or as `<name>@<shot>` in one shot */
+const accepted = (gap: string, shot: number) => accept.includes(gap) || accept.includes(`${gap}@${shot}`);
 
 // ---------------------------------------------------------------- the check before any picture
 /** What the frames of the plan would lack, found without a render: an actor over nothing (the same check the page
  *  makes, on the library's own ground boxes), a face a hero does not have, a prop the library does not have. One line
  *  a gap with the shots and the seconds it holds, so a build never dies in the middle of its turn in the queue. */
-function planGaps(f0: number, f1: number): string[] {
-  const zones = readLib<{ chunk: string }[]>('zones/index.json').map((z) => readLib<{ parts: PartRecord[] }>(`zones/${z.chunk}.json`));
+/** how deep a part may sit in a block before it is a pass through it, studs; how far the feet may slide over the ground
+ *  in a shot (studs a foot, and a share of the body's own way); how long nothing may happen in a shot and how long a
+ *  hero in the frame may stand with nothing to do, seconds */
+const WALL_ALLOW = 0.25, SLIDE_ALLOW = 0.2, SLIDE_SHARE = 0.05, PAUSE_S = 1, IDLE_S = 1.5;
+/** the least way of a body part and of the lens between two frames that is a motion, studs; how high over the ground
+ *  a sole still stands on it */
+const MOVES = 0.02, LENS_MOVES = 0.008, GROUNDED = 0.08;
+interface PlanCheck { gaps: string[]; feet: { shot: number; actor: string; slid: number; way: number }[] }
+function planCheck(f0: number, f1: number): PlanCheck {
+  const index = readLib<{ chunk: string }[]>('zones/index.json');
+  const zones = index.map((z) => readLib<{ parts: PartRecord[] }>(`zones/${z.chunk}.json`));
   const ground = zones.flatMap((z) => groundBoxes(z.parts));
+  const solidFiles = index.map((z) => `zones/${z.chunk}.solid.json`);
+  const solids = solidFiles.every((f) => fs.existsSync(path.join(library, f))) ? new Solids(solidFiles.map((f) => readLib<ZoneSolids>(f))) : null;
   const faces = new Map<string, Set<string>>();
   const facesOf = (c: string) => { let x = faces.get(c); if (!x) { x = new Set(Object.keys(readLib<{ faces: Record<string, string> }>(`characters/${c}.json`).faces)); faces.set(c, x); } return x; };
+  const halfOf = (id: string) => rigMetricsOf(ctx.rigs, plan.cast, id).half;
   const hasProp = new Map<string, boolean>();
-  const found = new Map<string, { shot: number; from: number; to: number }[]>();
-  const note = (gap: string, time: number) => {
+  const found = new Map<string, { shot: number; from: number; to: number; note?: string }[]>();
+  const note = (gap: string, time: number, more?: (last?: string) => string) => {
     const shot = shotIndexAt(resolved.shots, time) + 1, list = found.get(gap) ?? [];
-    const last = list[list.length - 1];
-    if (last && last.shot === shot && time - last.to < 2.5 / fps) last.to = time; else list.push({ shot, from: time, to: time });
+    let last = list[list.length - 1];
+    if (last && last.shot === shot && time - last.to < 2.5 / fps) last.to = time; else { last = { shot, from: time, to: time }; list.push(last); }
+    if (more) last.note = more(last.note);
     found.set(gap, list);
   };
+  const lines: string[] = [];
+  // per shot: the frames where nothing happens, the frames each hero in sight does nothing, how far the feet slid
+  let quiet: boolean[] = [], idle = new Map<string, boolean[]>(), slid = new Map<string, { slid: number; way: number }>();
+  const feet: PlanCheck['feet'] = [];
+  const close = (si: number) => {
+    if (si < 0) return;
+    const at = (f: number) => (f / fps).toFixed(2);
+    const q = longestRun(quiet);
+    if (q && q.frames > PAUSE_S * fps && !accepted('pause', si + 1)) lines.push(`pause: план ${si + 1}, ${(q.frames / fps).toFixed(2)} с ничего не происходит (с ${at(q.from)} с плана)`);
+    for (const [id, flags] of idle) {
+      const r = longestRun(flags);
+      if (r && r.frames > IDLE_S * fps && !accepted(`idle ${id}`, si + 1)) lines.push(`idle ${id}: план ${si + 1}, ${(r.frames / fps).toFixed(2)} с стоит в кадре без дела (с ${at(r.from)} с плана)`);
+    }
+    for (const [id, x] of slid) {
+      feet.push({ shot: si + 1, actor: id, slid: x.slid, way: x.way });
+      if (x.slid > SLIDE_ALLOW && x.slid > SLIDE_SHARE * x.way && !accepted(`slide ${id}`, si + 1)) lines.push(`slide ${id}: план ${si + 1}, ступни проехали по земле ${x.slid.toFixed(2)} стада на ногу при пути тела ${x.way.toFixed(2)}`);
+    }
+    quiet = []; idle = new Map(); slid = new Map();
+  };
+  let prevShot = -1, prevRaw: SceneState | null = null, prev: SceneState | null = null;
   for (let i = f0; i < f1; i++) {
-    const time = i / fps, s = state(time);
+    const time = i / fps, raw = evaluate(ctx, time), s = lit(alive(raw, time), time);
+    const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], cut = si !== prevShot;
+    if (cut) { close(prevShot); prevRaw = prev = null; }
     for (const id of standsOnNothing(ground, s.actors as never)) note(`ground ${id}`, time);
     for (const a of s.actors) {
       if (!a.visible) continue;
@@ -238,7 +284,53 @@ function planGaps(f0: number, f1: number): string[] {
       if (!hasProp.has(kind)) hasProp.set(kind, fs.existsSync(path.join(library, 'props', `${kind}.json`)));
       if (!hasProp.get(kind)) note(`prop ${p.asset}`, time);
     }
+    if (solids) {
+      // a body in a block: every part deeper in it than a brush
+      for (const a of s.actors) {
+        const half = a.visible && a.parts ? halfOf(a.id) : undefined;
+        if (!half) continue;
+        const hits = bodyHits(solids, a, half, WALL_ALLOW);
+        if (hits.length) note(`wall ${a.id}`, time, (last) => {
+          const was = /^(.*), до ([\d.]+) стада$/.exec(last ?? ''), parts = new Set([...(was ? was[1].split(', ') : []), ...hits.map((h) => h.part)]);
+          return `${[...parts].join(', ')}, до ${Math.max(was ? Number(was[2]) : 0, ...hits.map((h) => h.depth)).toFixed(2)} стада`;
+        });
+      }
+      for (const issue of lensIssues(solids, s, W / H, shot.cam.on as string | undefined)) note(issue, time);
+    }
+    // the pauses, on the states without the life of the pauses: what the plan itself makes happen
+    const speaks = (plan.lines ?? []).filter((l) => time >= l.t - 1e-6 && time < l.t + lineDur(l));
+    let happens = cut || speaks.length > 0 || !prevRaw || lensMotion(prevRaw, raw) > LENS_MOVES || raw.fx.some((f) => (f.instances?.length ?? 0) > 0)
+      || raw.props.some((p, k) => { const o = prevRaw!.props[k]; return !o || o.id !== p.id || o.visible !== p.visible || p.cf.some((v, j) => Math.abs(v - o.cf[j]) > 1e-3); });
+    for (const a of raw.actors) {
+      const half = a.visible && a.parts ? halfOf(a.id) : undefined;
+      if (!half) continue;
+      const before = prevRaw?.actors.find((o) => o.id === a.id);
+      const acts = !before || !before.visible || bodyMotion(before, a, half) > MOVES || before.face !== a.face || speaks.some((l) => l.who === a.id);
+      const seen = !solids || sightOf(solids, raw, a, W / H) === 'seen';
+      if (acts && seen) happens = true;
+      const flags = idle.get(a.id) ?? [];
+      flags[quiet.length] = seen && !acts;
+      idle.set(a.id, flags);
+    }
+    quiet.push(!happens);
+    // the feet: a sole that stands on the ground in two frames in a row has not moved over it
+    if (solids && prev) {
+      for (const a of s.actors) {
+        const half = a.visible && a.parts ? halfOf(a.id) : undefined, before = prev.actors.find((o) => o.id === a.id);
+        if (!half || !before?.visible || !before.parts || !a.parts?.Torso || !before.parts.Torso) continue;
+        const now = soles(a, half), was = soles(before, half), x = slid.get(a.id) ?? { slid: 0, way: 0 };
+        x.way += Math.hypot(a.parts.Torso[0] - before.parts.Torso[0], a.parts.Torso[2] - before.parts.Torso[2]);
+        for (const [k, q] of now.entries()) {
+          const p = was[k], top = solids.floor(q.at), topWas = p ? solids.floor(p.at) : null;
+          if (!p || top === null || topWas === null || q.low - top > GROUNDED || p.low - topWas > GROUNDED) continue;
+          x.slid += Math.hypot(q.at[0] - p.at[0], q.at[2] - p.at[2]) / Math.max(1, now.length);
+        }
+        slid.set(a.id, x);
+      }
+    }
+    prevShot = si; prevRaw = raw; prev = s;
   }
+  close(prevShot);
   // two captions on the screen at once lie one over the other (a line still shown when the next one starts)
   const shown = captions.filter((c) => c.t1 > f0 / fps && c.t0 < f1 / fps).sort((p, q) => p.t0 - q.t0);
   const over: string[] = [];
@@ -246,11 +338,24 @@ function planGaps(f0: number, f1: number): string[] {
     const p = shown[i - 1], q = shown[i];
     if (q.t0 < p.t1 - 1e-6) over.push(`caption «${q.text}» поверх «${p.text}»: план ${shotAt(q.t0) + 1}, ${(p.t1 - q.t0).toFixed(2)} с вместе`);
   }
-  return [...[...found].filter(([gap]) => !accept.includes(gap)).map(([gap, list]) => `${gap}: ${list.map((x) => `план ${x.shot} с ${(x.from - starts[x.shot - 1]).toFixed(2)} по ${(x.to - starts[x.shot - 1]).toFixed(2)} с`).join('; ')}`), ...over];
+  const kept = [...found].map(([gap, list]) => [gap, list.filter((x) => !accepted(gap, x.shot))] as const).filter(([, list]) => list.length);
+  const gaps = [
+    ...(solids ? [] : ['solid: у библиотеки нет твёрдых коробок мира (zones/<зона>.solid.json): пересоберите её, без них проход сквозь блоки, объектив и ступни не проверяются']),
+    ...kept.map(([gap, list]) => `${gap}: ${list.map((x) => `план ${x.shot} с ${(x.from - starts[x.shot - 1]).toFixed(2)} по ${(x.to - starts[x.shot - 1]).toFixed(2)} с${x.note ? ` (${x.note})` : ''}`).join('; ')}`),
+    ...over, ...lines,
+  ];
+  return { gaps, feet };
 }
+const planGaps = (f0: number, f1: number): string[] => planCheck(f0, f1).gaps;
 if (a.includes('--check')) {
-  const gaps = planGaps(0, Math.round(total * fps));
-  console.log(gaps.length ? `план ${plan.id}: пропуски (${gaps.length}):\n  ${gaps.join('\n  ')}` : `план ${plan.id}: ${plan.shots.length} планов, ${total.toFixed(1)} с, пропусков нет`);
+  const { gaps, feet } = planCheck(0, Math.round(total * fps));
+  const slide = feet.reduce<PlanCheck['feet'][number] | null>((w, x) => (!w || x.slid > w.slid ? x : w), null);
+  const kinds = new Map<string, number>();
+  for (const g of gaps) { const k = g.split(/[ :]/)[0]; kinds.set(k, (kinds.get(k) ?? 0) + 1); }
+  console.log(gaps.length ? `план ${plan.id}: пропуски (${gaps.length}: ${[...kinds].map(([k, n]) => `${k} ${n}`).join(', ')}):\n  ${gaps.join('\n  ')}` : `план ${plan.id}: ${plan.shots.length} планов, ${total.toFixed(1)} с, пропусков нет`);
+  // --feet: the measure of every shot (how far the soles went over the ground while they stood on it)
+  if (a.includes('--feet')) for (const x of feet.filter((y) => y.way > 0.05 || y.slid > 0.01)) console.log(`  план ${String(x.shot).padStart(3)}  ${x.actor.padEnd(8)} ступни по земле ${x.slid.toFixed(2).padStart(6)} стада на ногу, путь тела ${x.way.toFixed(2).padStart(6)}${x.way > 0.05 ? `  (${((100 * x.slid) / x.way).toFixed(1)}%)` : ''}`);
+  if (slide) console.log(`ступни: больше всего проехали у ${slide.actor} в плане ${slide.shot}: ${slide.slid.toFixed(2)} стада на ногу при пути тела ${slide.way.toFixed(2)}`);
   process.exit(gaps.length ? 1 : 0);
 }
 

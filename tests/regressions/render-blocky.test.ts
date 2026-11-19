@@ -98,6 +98,11 @@ test('a block world and its player: a landscape frame whole, the face of the mom
     const elbow = changed(calm.rgba, (await bent(90)).rgba);
     assert.ok(elbow.n > 30 && elbow.x1 < W / 2 && elbow.y0 > body.y0 + (body.y1 - body.y0) * 0.3, `локоть: ${JSON.stringify(elbow)} при фигуре ${JSON.stringify(body)}`);
     assert.equal(changed(calm.rgba, (await bent(0)).rgba).n, 0, 'прямой локоть ничего не меняет');
+    // a knee: the lower half of that leg turns back, nothing above the hips moves; a straight knee is the frame it was
+    const kneed = (deg: number) => r.render({ ...state('calm'), actors: state('calm').actors.map((a) => ({ ...a, bend: { 'Right Leg': deg } })) as SceneState['actors'] });
+    const knee = changed(calm.rgba, (await kneed(70)).rgba);
+    assert.ok(knee.n > 30 && knee.y0 > body.y0 + (body.y1 - body.y0) * 0.6, `колено: ${JSON.stringify(knee)} при фигуре ${JSON.stringify(body)}`);
+    assert.equal(changed(calm.rgba, (await kneed(0)).rgba).n, 0, 'прямое колено ничего не меняет');
     // an unknown face is a gap of the frame, never a silent calm one
     assert.deepEqual((await r.render(state('grin'))).missing, ['face jj/grin']);
     // pixel art: the chequered wall seen close is squares of two tones with almost nothing between them

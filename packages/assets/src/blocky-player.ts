@@ -119,11 +119,11 @@ export function skinBox(part: R6Part, layer: 'base' | 'over' = 'base', inflate =
   return uvBox(PLAYER_PX[part], SKIN_ORIGIN[part][layer], [SKIN_SIZE, SKIN_SIZE], inflate);
 }
 
-/** One half of an arm of a body with elbows (ADR 0012): the part of the arm's box above ("upper") or below ("lower")
- *  its middle, in the arm's own frame (the elbow is its origin), with the same pixels of the skin on its sides as the
- *  whole box has there. The cut end carries the picture of the arm's top (a sleeve stays a sleeve at the elbow); the
- *  second layer has no cut end. Two halves with a straight elbow are the arm's box. */
-export function skinHalfBox(part: 'Right Arm' | 'Left Arm', half: 'upper' | 'lower', layer: 'base' | 'over' = 'base', inflate = 0): BoxMesh {
+/** One half of an arm or a leg of a body with elbows and knees (ADR 0012): the part of the limb's box above ("upper")
+ *  or below ("lower") its middle, in the limb's own frame (the elbow or the knee is its origin), with the same pixels
+ *  of the skin on its sides as the whole box has there. The cut end carries the picture of the limb's top (a sleeve
+ *  stays a sleeve at the elbow); the second layer has no cut end. Two halves with a straight joint are the limb's box. */
+export function skinHalfBox(part: 'Right Arm' | 'Left Arm' | 'Right Leg' | 'Left Leg', half: 'upper' | 'lower', layer: 'base' | 'over' = 'base', inflate = 0): BoxMesh {
   const size = PLAYER_PX[part], origin = SKIN_ORIGIN[part][layer];
   const [w, h, d] = size;
   const hx = (w / 2 + inflate) * SKIN_PX, hz = (d / 2 + inflate) * SKIN_PX;

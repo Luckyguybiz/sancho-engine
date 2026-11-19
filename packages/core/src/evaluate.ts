@@ -5,6 +5,7 @@
 import type { CFrame, Vec3, RGB, Episode, Resolved, ResolvedShot, SceneState, ActorState, PropState, LabelState, FxState, LightState, PartRecord, R6Joint, R6Part } from '@sancho/schema';
 import { add, sub, scale, dot, cross, len, unit, UP, cf, at, mul, chain, inv, point, position, rotation, angles, rad, deg, lookAt, fromAxisAngle, vector } from './cframe.ts';
 import { actionOffsets, angleTo, beatPulse, bodyActions, cameraGrowth, ease, eyesAt, gaitOffsets, growKeys, growthAt, knockedAt, snoreZs, walkAt, walkKeys } from './motion.ts';
+import { legTo, soleUp, standing, stepsAt, turnOnSpot, type Legs, type Side, type StepState } from './steps.ts';
 
 // ---------------------------------------------------------------- inputs
 
@@ -39,6 +40,9 @@ export interface EvalContext {
   compat?: boolean;
   /** warehouse props (ServerStorage.WH.Props, backends/studio/tools/prop_metrics.py): held the way Warehouse.luau WH.prop holds them */
   whProps?: Record<string, WarehouseProp>;
+  /** planted steps (ADR 0012): a walk whose feet stand where they stepped, with knees, a turn on the spot before the
+   *  way and arcs at its corners (steps.ts). Off: the swing of ADR 0008, frame for frame. */
+  steps?: boolean;
 }
 
 export interface WarehouseProp { scale: number; box_center: Vec3; box_size: Vec3; grip: Vec3 | null; hold: boolean }
@@ -133,6 +137,23 @@ export function applyPose(rig: ScaledRig, pose: Pose, place: CFrame): Body {
     joints[JOINT_OF[limb]] = chain(inv(c0s), motion, c0s);
   }
   return { torso: T, parts, joints, k, headSizeY: rig.headSizeY, armSizeY: rig.armSizeY };
+}
+
+/** The legs of a rig at its size, for the planted steps. */
+function legsOf(rig: ScaledRig): Legs {
+  const h = rig.half?.['Right Leg'];
+  return { len: 2 * rig.k, hip: Math.abs(rig.pivots?.['Right Leg']?.[0] ?? 0.5 * rig.k), halfX: h?.[0] ?? rig.k / 2, halfZ: h?.[2] ?? rig.k / 2 };
+}
+/** the point a leg turns about, in the torso's frame */
+const hipPoint = (rig: ScaledRig, side: Side): Vec3 => rig.pivots?.[`${side} Leg`] ?? [(side === 'Right' ? 0.5 : -0.5) * rig.k, -rig.k, 0];
+/** A limb set to a frame by hand (a leg put to its foot): the part and the joint that gives it, as a posed joint would. */
+function setLimb(rig: ScaledRig, body: Body, limb: R6Part, part: CFrame): void {
+  const own = rig.pivots?.[limb], k = rig.k, c0 = C0[JOINT_OF[limb]];
+  const c0s: CFrame = own ? [own[0], own[1], own[2], c0[3], c0[4], c0[5], c0[6], c0[7], c0[8], c0[9], c0[10], c0[11]]
+    : [c0[0] * k, c0[1] * k, c0[2] * k, c0[3], c0[4], c0[5], c0[6], c0[7], c0[8], c0[9], c0[10], c0[11]];
+  const motion = chain(inv(body.torso), part, inv(rig.rest[limb] ?? cf(0, 0, 0)));
+  body.parts[limb] = part;
+  body.joints[JOINT_OF[limb]] = chain(inv(c0s), motion, c0s);
 }
 
 // ---------------------------------------------------------------- camera rigs (ShotRig RIG)
@@ -456,6 +477,8 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
   const grown: Record<string, number> = {}, camBodies: Record<string, Body> = {};
   /** how far each actor's elbows are bent at this moment, degrees (absent: straight arms) */
   const bends: Record<string, { Right: number; Left: number }> = {};
+  /** how far each actor's knees are bent at this moment (planted steps), degrees */
+  const knees: Record<string, { Right: number; Left: number }> = {};
   // starts of the words in seconds into this shot: the beats of the body actions (ADR 0008)
   const shotWords = ep.words.map((w) => w.start - (ep.start ?? 0) - s.t0).filter((x) => x > -0.01 && x < dur + 0.01);
 
@@ -481,6 +504,8 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     if (tag === undefined) tag = c.tag ?? null;
     let place = [...(spec.place ?? [0, 0, 0])];
     let lift = 0, tip = 0;
+    /** a turn on the spot that is under way (planted steps): the facing it began from, the degrees, the share done */
+    let turning: { yaw: number; by: number; f: number } | null = null;
     const acts = spec.act ?? [];
     for (const a of acts) {
       const at_ = (a.t ?? 0);
@@ -501,7 +526,12 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
         if (lua(a.face)) face = a.face;
         if (lua(a.tag)) tag = a.tag;
         if (lua(a.move)) { const mv = a.move as number[]; place = [place[0] + mv[0] * w, place[1] + mv[1] * w, (place[2] ?? 0) + (mv[2] ?? 0) * w, place[3]]; }
-        if (lua(a.turn)) place = [place[0], place[1], (place[2] ?? 0) + (a.turn as number) * w, place[3]];
+        if (lua(a.turn)) {
+          // planted steps: a turn of the body on the spot is made with two small steps, the feet do not slide round
+          const x = (u - at_) / Math.max((a.dur as number) ?? 0.22, 0.01);
+          if (ctx.steps && x < 1 && Math.abs(a.turn as number) >= 20) turning = { yaw: place[2] ?? 0, by: a.turn as number, f: x };
+          place = [place[0], place[1], (place[2] ?? 0) + (a.turn as number) * w, place[3]];
+        }
         if (lua(a.lift)) lift = (a.lift as number) * 4 * w * (1 - w) * ((u - at_) < ((a.dur as number) ?? 0.22) ? 1 : 0);
         if (lua(a.tip)) tip = (a.tip as number) * w;
       }
@@ -527,7 +557,29 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     // body actions of the phrase on their words (shout ...): joint offsets over the pose, nothing outside them
     // walking and entering the frame (ADR 0008): the place and the facing along the path, the steps with the distance
     const start = spec.place ?? [0, 0, 0];
+    /** the planted steps of this moment (ctx.steps), and the bend the walk gives each free elbow */
+    let stepNow: StepState | null = null;
+    const walkElbow = { Right: 0, Left: 0 };
     for (const wkey of walkKeys(acts, [start[0] ?? 0, start[1] ?? 0, start[2] ?? 0])) {
+      if (ctx.steps) {
+        if (u < wkey.t && !(wkey as { enter?: boolean }).enter) continue;
+        const st = stepsAt(u - wkey.t, [place[0], place[1], place[2] ?? 0], wkey, (c.scale ?? 1) * gNow, legsOf(rig));
+        if (!st) continue;
+        place = [st.x, st.z, st.yaw, place[3]];
+        stepNow = st.active ? st : null;
+        walkElbow.Right = walkElbow.Left = 0;
+        if (!st.active) continue;
+        lift += st.lift;
+        const q = mix(pose, pose, 0);
+        // an arm the pose holds up or forward (it carries, it points) does not swing with the steps
+        const free = (sh: Joint3, elbow: unknown) => 1 - Math.min(1, Math.max(0, (Math.abs(sh[0]) + Math.abs(sh[1]) + Math.abs(sh[2]) + ((elbow as number) || 0) - 10) / 25));
+        const fr = free(q.rshoulder, pose.relbow), fl = free(q.lshoulder, pose.lelbow);
+        q.rshoulder[0] += st.swing.Right * fr; q.lshoulder[0] += st.swing.Left * fl;
+        q.torso[0] += st.lean; q.neck[0] -= st.lean * 0.8;
+        walkElbow.Right = st.elbow * fr; walkElbow.Left = st.elbow * fl;
+        pose = { ...pose, ...q };
+        continue;
+      }
       const w = walkAt(u, [place[0], place[1], place[2] ?? 0], wkey, (c.scale ?? 1) * gNow);
       if (u < wkey.t && !(wkey as { enter?: boolean }).enter) continue;
       place = [w.x, w.z, w.yaw, place[3]];
@@ -565,10 +617,12 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     const neckAdd = (spec as { neck?: number[] }).neck;
     if (neckAdd) { const q = mix(pose, pose, 0); for (let i = 0; i < 3; i++) q.neck[i] += neckAdd[i] ?? 0; pose = q; }
     if (cheat && name === s.cam.on) {
-      // the cheat to the lens: the neck turns up to 50 degrees more, the torso takes the rest
+      // the cheat to the lens: the neck turns up to 50 degrees more, the torso takes the rest. In full stride of the
+      // planted steps a body looks where it goes: the cheat comes back as it stops
       const q = mix(pose, pose, 0);
-      const neckPart = Math.max(-50, Math.min(50, cheat));
-      q.neck[1] += neckPart; q.torso[1] += cheat - neckPart;
+      const turned = cheat * (1 - (stepNow?.go ?? 0));
+      const neckPart = Math.max(-50, Math.min(50, turned));
+      q.neck[1] += neckPart; q.torso[1] += turned - neckPart;
       pose = q;
     }
     if (pitch && name === s.cam.on) { const q = mix(pose, pose, 0); q.neck[0] += pitch; pose = q; }
@@ -590,6 +644,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       const w = ease((u - at_) / Math.max((a.dur as number) ?? 0.22, 0.01), (a.ease as string) ?? 'out');
       bendR += (bendOf(a.pose, 'relbow') - bendR) * w; bendL += (bendOf(a.pose, 'lelbow') - bendL) * w;
     }
+    bendR += walkElbow.Right; bendL += walkElbow.Left;
     if (bendR || bendL) bends[name] = { Right: bendR, Left: bendL };
     const y = (sat[1] ?? 0) + (place[3] ?? 0) - drop * (rig.headSizeY / 1.2);
     const yaw = (sat[3] ?? 0) + (place[2] ?? 0);
@@ -597,7 +652,51 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     const p = point(origin, [place[0], 0, place[1]]);
     const placeCF = chain(cf(p[0], y + lift, p[2]), angles(0, rad(yaw), 0), angles(rad(tip), 0, 0));
     let body = applyPose(rig, pose, placeCF);
-    if (!ctx.compat) {
+    // planted steps: who stands on straight legs keeps its feet where they stand while the torso turns over them (the
+    // cheat to the lens, a twist of a pose), so nothing jumps as a walk ends
+    const hipsStraight = (['rhip', 'lhip'] as const).every((j) => ((pose[j] as Joint3) ?? [0, 0, 0]).every((v) => Math.abs(v) < 0.5));
+    if (ctx.steps && !stepNow && hipsStraight && drop === 0 && tip === 0 && lift >= 0) {
+      stepNow = turning && lift === 0 ? turnOnSpot(place[0], place[1], turning.yaw, turning.by, turning.f, legsOf(rig)) : standing(place[0], place[1], place[2] ?? 0, legsOf(rig), lift);
+    }
+    if (stepNow) {
+      // planted steps: the hips come down to a standing foot they cannot reach, then each leg goes to its foot
+      const legs = legsOf(rig), floor = (sat[1] ?? 0) + (place[3] ?? 0);
+      const fwd = vector(chain(cf(0, 0, 0), angles(0, rad(yaw), 0)), [0, 0, -1]);
+      // a foot that stands is a rectangle on a leg with no ankle: under hips that are before or behind it, it stands
+      // on its edge and its middle is that much over the ground (the roll from the heel to the toe)
+      const sole = (side: Side, hip: Vec3): Vec3 => {
+        const f = stepNow!.feet[side], w = point(origin, [f.x, 0, f.z]);
+        return [w[0], floor + f.up + (f.planted ? soleUp(Math.hypot(w[0] - hip[0], w[2] - hip[2]), legs) : 0), w[2]];
+      };
+      // the hips over the feet that stand. A leg behind the hips stands on the edge of its toe and cannot give at the
+      // knee (the toe would go into the ground): in a walk the hips are exactly as high as that leg is long. A leg in
+      // front may give: the hips are no higher than it can reach. In a run the standing leg gives by the gait's own dip.
+      let rear = -Infinity, front = Infinity;
+      for (const side of ['Right', 'Left'] as const) {
+        if (!stepNow.feet[side].planted) continue;
+        const h = point(body.torso, hipPoint(rig, side)), s = sole(side, h);
+        const high = s[1] + Math.sqrt(Math.max(0, legs.len ** 2 - (s[0] - h[0]) ** 2 - (s[2] - h[2]) ** 2)) - h[1];
+        if (!stepNow.run && (s[0] - h[0]) * fwd[0] + (s[2] - h[2]) * fwd[2] <= 0.02 * legs.len) rear = Math.max(rear, high); else front = Math.min(front, high);
+      }
+      const move = rear > -Infinity ? rear : Math.min(0, front);
+      if (Math.abs(move) > 1e-6) body = applyPose(rig, pose, mul(cf(0, move, 0), placeCF));
+      const bent = { Right: 0, Left: 0 };
+      for (const side of ['Right', 'Left'] as const) {
+        const h = point(body.torso, hipPoint(rig, side)), to = [...sole(side, h)] as [number, number, number], wanted = floor + stepNow.feet[side].clear;
+        let leg = legTo(h, to, fwd, legs.len);
+        // a foot in the air: its lowest edge, not its middle, keeps the height of the swing (a few corrections, each a
+        // smooth function of the moment: no jump as the foot leaves the ground)
+        for (let pass = 0; pass < 4 && !stepNow.feet[side].planted; pass++) {
+          const low = mul(leg.cf, angles(-rad(leg.bend), 0, 0)), edge = point(low, [0, -legs.len / 2, 0])[1] - Math.abs(low[6]) * legs.halfX - Math.abs(low[8]) * legs.halfZ;
+          if (edge >= wanted) break;
+          to[1] += wanted - edge;
+          leg = legTo(h, to, fwd, legs.len);
+        }
+        setLimb(rig, body, `${side} Leg`, leg.cf);
+        bent[side] = leg.bend;
+      }
+      if (bent.Right > 0.05 || bent.Left > 0.05) knees[name] = bent;
+    } else if (!ctx.compat) {
       // the body never goes under the floor: a sit or a kneel lowers the hips before the legs have turned, a fall turns the
       // body around the hips (ShotRig let the feet sink 0.4 studs into the shop floor as Dad sat down, gate 4.6)
       // the floor under the feet: the placed surface for a standing actor (a bed, a pillow), the zone floor for a sitting
@@ -616,7 +715,11 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     // eyelids: closed by the plan, a blink on its word, shut while snoring (ADR 0008); absent when open
     const lids = ctx.compat ? 0 : eyesAt(u, spec, dur);
     // a bent elbow goes to the renderer beside the schema's fields (ADR 0012): the blocky player draws its arms in two halves
-    const bend = bends[name] ? ({ bend: { 'Right Arm': Math.round(bends[name].Right * 100) / 100, 'Left Arm': Math.round(bends[name].Left * 100) / 100 } } as object) : {};
+    const r2 = (x: number) => Math.round(x * 100) / 100;
+    const bend = bends[name] || knees[name] ? ({ bend: {
+      ...(bends[name] ? { 'Right Arm': r2(bends[name].Right), 'Left Arm': r2(bends[name].Left) } : {}),
+      ...(knees[name] ? { 'Right Leg': r2(knees[name].Right), 'Left Leg': r2(knees[name].Left) } : {}),
+    } } as object) : {};
     actors.push({ id: name, character: c.role ?? name, outfit: String(c.outfit ?? 1), root: body.torso, scale: grown[name], joints: body.joints,
       face: face ?? 'calm', visible: true, parts: body.parts, ...(lids > 0 ? { eyes: Math.round(lids * 1000) / 1000 } : {}), ...bend });
   }

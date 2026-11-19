@@ -1,8 +1,9 @@
 // The blocky player (ADR 0012): six boxes with a 64x64 skin on their faces, a second layer a little proud of each
 // (hair, a hood), the boxes a body wears beside them (a shell, a skirt, tails of hair), the face of the moment on the
 // front of the head. Posed from ActorState like the R6 character: the same joints, the body's own sizes and motors
-// from the asset. An arm is drawn in two halves: the lower one turns at the arm's middle by the elbow's bend the state
-// carries beside the schema's fields (`bend`, degrees a side); a straight elbow is the arm's own box.
+// from the asset. An arm and a leg are drawn in two halves: the lower one turns at the limb's middle by the bend of the
+// elbow or the knee the state carries beside the schema's fields (`bend`, degrees a limb; an elbow closes forward, a
+// knee backward); a straight joint is the limb's own box.
 
 import * as THREE from 'three/webgpu';
 import { angles, mul, toMatrix, type CFrame } from '@sancho/assets/cframe';
@@ -21,9 +22,11 @@ export const isPlayerAsset = (a: CharacterAsset): a is PlayerAsset => !!(a as Pa
 
 /** how far the second layer stands off the part, skin pixels: the head's more, as in the game */
 const OVER = { Head: 0.5, other: 0.25 };
-const ARMS = ['Right Arm', 'Left Arm'] as const;
+const ARMS = ['Right Arm', 'Left Arm', 'Right Leg', 'Left Leg'] as const;
 type Arm = (typeof ARMS)[number];
-const isArm = (p: R6Part): p is Arm => p === 'Right Arm' || p === 'Left Arm';
+const isArm = (p: R6Part): p is Arm => p !== 'Head' && p !== 'Torso';
+/** the way the lower half turns: an elbow forward, a knee backward */
+const turnOf = (p: Arm) => (p.endsWith('Leg') ? -1 : 1);
 
 function geometry(m: BoxMesh): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
@@ -41,7 +44,7 @@ export class PlayerView {
   private readonly lib: Library;
   private base = {} as Record<R6Part, THREE.Mesh>;
   private over = {} as Record<R6Part, THREE.Mesh>;
-  /** the lower halves of the arms: the parts' own meshes of an arm are its upper half */
+  /** the lower halves of the arms and the legs: the parts' own meshes of a limb are its upper half */
   private fore = {} as Record<Arm, { base: THREE.Mesh; over: THREE.Mesh }>;
   private faceMesh!: THREE.Mesh;
   private faceMat!: THREE.MeshStandardNodeMaterial;
@@ -130,7 +133,7 @@ export class PlayerView {
     }
     for (const a of ARMS) {
       const bend = s.bend?.[a] ?? 0;
-      const m = toMatrix(bend ? mul(cfs[a], angles((bend * Math.PI) / 180, 0, 0)) : cfs[a], k, k, k);
+      const m = toMatrix(bend ? mul(cfs[a], angles((turnOf(a) * bend * Math.PI) / 180, 0, 0)) : cfs[a], k, k, k);
       this.fore[a].base.matrix.fromArray(m); this.fore[a].over.matrix.fromArray(m);
       this.fore[a].base.matrixWorldNeedsUpdate = this.fore[a].over.matrixWorldNeedsUpdate = true;
     }

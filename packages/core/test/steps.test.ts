@@ -1,0 +1,164 @@
+// Planted steps (ADR 0012, decision 27): a walk whose feet stand where they stepped. The way is rounded at its
+// corners; a foot that stands does not move; the body arrives when the plan says; a run has a flight; a leg reaches its
+// foot with a knee; the engine gives the knees to the renderer beside the schema's fields; a plan that does not ask
+// for the steps gets the frame it got.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { CFrame, Episode, Vec3 } from '@sancho/schema';
+import { angles, evaluate, legTo, mul, point, rad, resolveEpisode, roundRoute, routeAt, stepsAt, type EvalContext, type Legs, type PoseLibrary, type RigMetrics, type Rules, type WalkKey } from '../src/index.ts';
+
+const LEGS: Legs = { len: 2, hip: 0.5, halfX: 0.5, halfZ: 0.5 };
+const near = (a: number, b: number, eps = 1e-6) => Math.abs(a - b) < eps;
+const key = (path: [number, number][], o: Partial<WalkKey> = {}): WalkKey => ({ t: 0, path, gait: 'walk', ...o });
+
+test('the way: a corner becomes an arc, shorter than the corner, with no jump of place or of direction', () => {
+  const r = roundRoute([[0, 0], [10, 0], [10, 10]], 2);
+  assert.ok(r.len < 20 && r.len > 18, `длина ${r.len}`);
+  let prev = routeAt(r, 0);
+  for (let d = 0.05; d <= r.len; d += 0.05) {
+    const q = routeAt(r, d);
+    assert.ok(Math.hypot(q.x - prev.x, q.z - prev.z) < 0.051, `скачок места на ${d}`);
+    assert.ok(q.dir[0] * prev.dir[0] + q.dir[1] * prev.dir[1] > Math.cos(rad(3)), `скачок направления на ${d}`);
+    prev = q;
+  }
+  const end = routeAt(r, r.len);
+  assert.ok(near(end.x, 10) && near(end.z, 10) && near(end.dir[0], 0) && near(end.dir[1], 1));
+  // the arc stays inside the corner, never farther from it than its radius
+  assert.ok(Math.hypot(routeAt(r, r.len / 2).x - 10, routeAt(r, r.len / 2).z) < 2);
+});
+
+test('a walk: the body arrives at the plan\'s moment, the feet end side by side under the hips', () => {
+  const k = key([[0, -12]], { dur: 2 });
+  const from: [number, number, number] = [0, 0, 0];
+  assert.deepEqual([stepsAt(-0.1, from, k, 1, LEGS)!.x, stepsAt(-0.1, from, k, 1, LEGS)!.active], [0, false], 'до слова стоит');
+  const end = stepsAt(2, from, k, 1, LEGS)!;
+  assert.ok(near(end.x, 0) && near(end.z, -12) && !end.active);
+  assert.ok(near(end.feet.Right.x, 0.5) && near(end.feet.Left.x, -0.5) && near(end.feet.Right.z, -12) && end.feet.Right.planted && end.feet.Left.planted);
+  // without a length of its own the walk takes the way over the gait's speed (8 studs a second)
+  assert.ok(!stepsAt(1.49, from, key([[0, -12]]), 1, LEGS)!.active === false && !stepsAt(1.51, from, key([[0, -12]]), 1, LEGS)!.active);
+});
+
+test('a foot that stands does not move: between two frames a planted foot is where it was, or it has made a step', () => {
+  for (const k of [key([[0, -12]], { dur: 2 }), key([[9, -3], [9, -14]], { gait: 'run' }), key([[6, 0]], { dur: 1.4 })]) {
+    const from: [number, number, number] = [0, 0, 0];
+    let prev = stepsAt(0, from, k, 1, LEGS)!, steps = 0;
+    const air = { Right: true, Left: true };
+    for (let x = 1 / 480; x < 3; x += 1 / 480) {
+      const s = stepsAt(x, from, k, 1, LEGS)!;
+      for (const side of ['Right', 'Left'] as const) {
+        const a = prev.feet[side], b = s.feet[side];
+        if (a.planted && b.planted && !air[side]) assert.ok(Math.hypot(a.x - b.x, a.z - b.z) < 1e-9, `${side} проехала на ${x.toFixed(3)} с: ${Math.hypot(a.x - b.x, a.z - b.z)}`);
+        if (!b.planted) { if (!air[side]) steps++; air[side] = true; } else if (a.planted) air[side] = false;
+        assert.ok(b.up >= 0);
+      }
+      prev = s;
+    }
+    assert.ok(steps >= 2, `шагов ${steps}`);
+  }
+});
+
+test('a run is not a fast walk: it flies between its steps, leans and bends its elbows; a walk keeps a foot on the ground', () => {
+  const from: [number, number, number] = [0, 0, 0];
+  let flight = 0, lean = 0, elbow = 0, grounded = 0, n = 0;
+  for (let x = 0.3; x < 1.2; x += 1 / 240) {
+    const r = stepsAt(x, from, key([[0, -30]], { gait: 'run' }), 1, LEGS)!, w = stepsAt(x, from, key([[0, -30]]), 1, LEGS)!;
+    if (!r.feet.Right.planted && !r.feet.Left.planted) flight++;
+    if (w.feet.Right.planted || w.feet.Left.planted) grounded++;
+    lean = Math.max(lean, r.lean - w.lean); elbow = Math.max(elbow, r.elbow - w.elbow); n++;
+  }
+  assert.ok(flight > n * 0.2, `в воздухе ${flight} из ${n}`);
+  assert.equal(grounded, n, 'шагом хотя бы одна ступня всегда на земле');
+  assert.ok(lean > 8 && elbow > 40, `наклон ${lean}, локоть ${elbow}`);
+});
+
+test('a turn before the way: who faces away turns on the spot with two steps, then goes', () => {
+  // faces -Z, the way goes to +X: a quarter turn to the right
+  const k = key([[10, 0]], { dur: 2 }), from: [number, number, number] = [0, 0, 0];
+  const early = stepsAt(0.08, from, k, 1, LEGS)!;
+  assert.ok(near(early.x, 0) && near(early.z, 0) && early.yaw < -5 && early.yaw > -85, `на месте, поворот ${early.yaw}`);
+  assert.ok(!early.feet.Right.planted && early.feet.Left.planted, 'первой шагает нога стороны поворота');
+  const later = stepsAt(0.5, from, k, 1, LEGS)!;
+  assert.ok(near(later.yaw, -90) && later.x > 0.3);
+  // a way straight ahead starts at once
+  assert.ok(stepsAt(0.08, from, key([[0, -10]], { dur: 2 }), 1, LEGS)!.dist > 0);
+});
+
+test('a leg to its foot: the sole is where it was asked, the knee bends forward; too far is as far as the leg goes', () => {
+  const sole = (leg: { cf: CFrame; bend: number }) => point(mul(leg.cf, angles(-rad(leg.bend), 0, 0)), [0, -1, 0]);
+  const hip: Vec3 = [1, 2, 3], fwd: Vec3 = [0, 0, -1];
+  for (const target of [[1, 0.3, 2.4], [1.2, 0.1, 3.5], [1, 0.02, 3]] as Vec3[]) {
+    const leg = legTo(hip, target, fwd, 2), s = sole(leg);
+    assert.ok(Math.hypot(s[0] - target[0], s[1] - target[1], s[2] - target[2]) < 1e-6, `ступня ${s} вместо ${target}`);
+    assert.ok(leg.bend > 0 && leg.bend < 180);
+    // the knee (the leg's origin) is in front of the line from the hip to the sole
+    assert.ok(leg.cf[2] < (hip[2] + target[2]) / 2 + 1e-9, 'колено вперёд');
+  }
+  const far = legTo(hip, [1, 0, -2], fwd, 2), s = sole(far);
+  assert.ok(near(Math.hypot(s[0] - hip[0], s[1] - hip[1], s[2] - hip[2]), 2, 1e-6) && far.bend < 0.01);
+});
+
+// ---------------------------------------------------------------- through the engine
+const I = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+const at = (v: Vec3): CFrame => [v[0], v[1], v[2], ...I] as unknown as CFrame;
+const r6: RigMetrics = {
+  torso_size: [2, 2, 1], head_size: [2, 1.2, 1], arm_size: [1, 2, 1], torso_rel: at([0, 3, 0]),
+  rest: { Head: at([0, 1.5, 0]), 'Right Arm': at([1.5, 0, 0]), 'Left Arm': at([-1.5, 0, 0]), 'Right Leg': at([0.5, -2, 0]), 'Left Leg': at([-0.5, -2, 0]) },
+};
+const RULES = { hook: { seconds: 0, min_orbit: 0, physical_poses: [] }, crowd: { min_actors: 99 } } as unknown as Rules;
+const POSES: PoseLibrary = { rest: {} };
+function ctxOf(act: unknown[], steps: boolean): EvalContext {
+  const episode: Episode = {
+    schema: 'sancho-episode/1', id: 't/steps', fps: 30, start: 0, end: 4, lead: 0, hide: [], audio: {}, rules: false, hookCheck: false,
+    words: [{ i: 0, word: 'go', start: 0, end: 0.2 }], cast: { A: { role: 'a', outfit: 1 }, B: { role: 'a', outfit: 1 } },
+    shots: [{ w: 0, at: [0, 0, 0, 0], actors: { A: { place: [0, 0, 0], act }, B: { place: [20, 0, 0] } }, cam: { on: 'B', eye: [20, 4, 12], look: [20, 3, 0], fov: 40 } }] as Episode['shots'],
+  };
+  return { episode, resolved: resolveEpisode(episode, RULES), poses: POSES, rigs: { a__1: r6 }, frame: { top: 0, head_target: 0.2, hero_target: 0.3 }, ...(steps ? { steps: true } : {}) };
+}
+type Walker = { parts: Record<string, CFrame>; bend?: Record<string, number> };
+const actor = (ctx: EvalContext, t: number) => evaluate(ctx, t).actors.find((a) => a.id === 'A') as unknown as Walker;
+/** the middle of the bottom of a leg, and its lowest corner */
+const soleOf = (a: Walker, side: string): { at: Vec3; low: number } => {
+  const f = mul(a.parts[`${side} Leg`], angles(-rad(a.bend?.[`${side} Leg`] ?? 0), 0, 0)), p = point(f, [0, -1, 0]);
+  return { at: p, low: p[1] - Math.abs(f[6]) * 0.5 - Math.abs(f[8]) * 0.5 };
+};
+
+test('through the engine: the knees reach the renderer, a sole on the ground stays where it stands, nothing sinks', () => {
+  const ctx = ctxOf([{ t: 0.2, walk: [[0, -10], [8, -10]], dur: 2.6 }], true);
+  let kneeMax = 0, slid = 0, low = Infinity, prev = actor(ctx, 0);
+  for (let f = 1; f <= 100; f++) {
+    const a = actor(ctx, f / 30);
+    kneeMax = Math.max(kneeMax, a.bend?.['Right Leg'] ?? 0, a.bend?.['Left Leg'] ?? 0);
+    for (const side of ['Right', 'Left']) {
+      const p = soleOf(prev, side), q = soleOf(a, side);
+      low = Math.min(low, q.low);
+      if (p.low < 0.03 && q.low < 0.03) slid += Math.hypot(q.at[0] - p.at[0], q.at[2] - p.at[2]);
+    }
+    prev = a;
+  }
+  assert.ok(kneeMax > 25, `колено гнётся до ${kneeMax}`);
+  assert.ok(slid < 0.25, `ступни проехали ${slid} стада за 18 стадов пути`);
+  assert.ok(low > -0.06, `ниже земли на ${-low}`);
+  // it stands where the way ends, on straight legs, with no bend left
+  const end = actor(ctx, 3.5);
+  assert.ok(near(end.parts.Torso[0], 8, 1e-6) && near(end.parts.Torso[2], -10, 1e-6) && near(end.parts.Torso[1], 3, 1e-3));
+  assert.ok((end.bend?.['Right Leg'] ?? 0) < 1 && (end.bend?.['Left Leg'] ?? 0) < 1);
+});
+
+test('through the engine: a turn on the spot lifts a foot and slides none; without the steps the frame is what it was', () => {
+  const ctx = ctxOf([{ t: 0.5, turn: 90, dur: 0.5 }], true);
+  let lifted = 0, slid = 0, prev = actor(ctx, 0.4);
+  for (let f = 13; f <= 36; f++) {
+    const a = actor(ctx, f / 30);
+    for (const side of ['Right', 'Left']) {
+      const p = soleOf(prev, side), q = soleOf(a, side);
+      if (q.low > 0.05) lifted++;
+      if (p.low < 0.03 && q.low < 0.03) slid += Math.hypot(q.at[0] - p.at[0], q.at[2] - p.at[2]);
+    }
+    prev = a;
+  }
+  assert.ok(lifted > 4 && slid < 0.12, `поднята ${lifted} кадров, проехали ${slid}`);
+  // off by default: the walk of ADR 0008, no knees in the state
+  const plain = ctxOf([{ t: 0.2, walk: [0, -10], dur: 2 }], false);
+  assert.equal(actor(plain, 1).bend, undefined);
+  assert.ok(Math.abs(actor(plain, 1).parts.Torso[2]) > 1);
+});
