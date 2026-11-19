@@ -259,6 +259,7 @@ try {
   if (countFrames(titled) !== to - from) throw new Error(`после титров в ролике ${countFrames(titled)} кадров вместо ${to - from}`);
 
   // sound: the music under everything, every cue at its moment, one static gain to about -14 LUFS, a ceiling on peaks
+  // (samples under -2.5 dB, so the peaks between them and the codec's own stay under -1 dB)
   if (audio && (audio.music || audio.cues?.length)) {
     const len = t1s - t0s, inputs: string[] = [], chain: string[] = [], mix: string[] = [];
     const stereo = 'aresample=48000,aformat=channel_layouts=stereo';
@@ -293,7 +294,7 @@ try {
     // the ceiling takes a little loudness back from the loud moments: the gain is corrected by what was measured, twice at most
     let gain = Number.isFinite(before.i) ? -14 - before.i : 0, after = before;
     for (let pass = 0; pass < 3; pass++) {
-      runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', raw, '-af', `volume=${gain.toFixed(2)}dB,alimiter=limit=0.84:level=false:attack=4:release=60`, '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s24le', mastered]);
+      runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', raw, '-af', `volume=${gain.toFixed(2)}dB,alimiter=limit=0.75:level=false:attack=4:release=60`, '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s24le', mastered]);
       after = measure(mastered);
       if (!Number.isFinite(after.i) || Math.abs(-14 - after.i) <= 0.3) break;
       gain += -14 - after.i;
