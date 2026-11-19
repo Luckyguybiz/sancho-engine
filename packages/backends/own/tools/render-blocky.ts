@@ -125,7 +125,8 @@ if (captions.length) {
   try {
     await page.goto(`${server.url}/`);
     const draw = (c: Caption) => `(async () => {
-      if (!document.fonts.check('10px BlockyCaption')) { const f = new FontFace('BlockyCaption', 'url(/lib/fonts/Montserrat-Black.ttf)'); await f.load(); document.fonts.add(f); }
+      // loaded once a page; FontFaceSet.check is no test here: it says yes for a family it has never heard of
+      if (!window.blockyCaptionFont) { const f = new FontFace('BlockyCaption', 'url(/lib/fonts/Montserrat-Black.ttf)'); await f.load(); document.fonts.add(f); window.blockyCaptionFont = true; }
       const cv = document.createElement('canvas'); cv.width = ${W}; cv.height = ${H};
       const g = cv.getContext('2d');
       const text = ${JSON.stringify(c.text)};
