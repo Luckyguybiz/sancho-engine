@@ -40,10 +40,11 @@ export interface Beat {
 interface LensRecipe { rig?: string; dist: number; aim?: number; az: number; move: Move; amount: number; dur: number }
 /** distance is in shares of the rig's own; the default motion is what keeps the frame alive */
 const LENSES: Record<Exclude<Lens, 'point'>, LensRecipe> = {
-  face: { rig: 'face', dist: 0.8, aim: -0.45, az: 8, move: 'push', amount: 0.1, dur: 1.4 },
-  close: { rig: 'close', dist: 0.92, az: 14, move: 'push', amount: 0.12, dur: 1.6 },
-  medium: { rig: 'medium', dist: 0.9, az: 20, move: 'orbit', amount: 16, dur: 1.9 },
-  full: { rig: 'medium', dist: 1.5, az: 24, move: 'push', amount: 0.16, dur: 2.0 },
+  // the head about two thirds of the frame's height; half of it (cut at the chest); a third (at the waist); the body whole
+  face: { rig: 'face', dist: 0.74, aim: -0.45, az: 8, move: 'push', amount: 0.1, dur: 1.4 },
+  close: { rig: 'face', dist: 0.98, aim: -0.45, az: 14, move: 'push', amount: 0.12, dur: 1.6 },
+  medium: { rig: 'close', dist: 0.9, az: 20, move: 'orbit', amount: 16, dur: 1.9 },
+  full: { rig: 'medium', dist: 1.0, az: 24, move: 'push', amount: 0.16, dur: 2.0 },
   wide: { rig: 'wide', dist: 0.78, az: 28, move: 'push', amount: 0.2, dur: 2.2 },
   low: { rig: 'low', dist: 0.9, az: 16, move: 'orbit', amount: 18, dur: 1.8 },
   worm: { rig: 'worm', dist: 1, az: 10, move: 'push', amount: 0.14, dur: 1.5 },

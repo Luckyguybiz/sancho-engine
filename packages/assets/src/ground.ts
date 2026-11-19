@@ -24,11 +24,12 @@ export function groundBoxes(parts: readonly PartRecord[]): GroundBox[] {
 
 type Body = Pick<ActorState, 'id' | 'scale' | 'visible'> & { parts?: Partial<Record<string, CFrame>>; root: CFrame };
 
-/** the lowest point of a body and where it is (body parts' centres, a limb reaches one stud times the scale lower) */
+/** the lowest point of a body and where it is (body parts' centres; a limb that hangs reaches one stud times the scale
+ *  lower, a limb that lies along the ground, of who sits or lies, reaches no lower than itself) */
 function feet(a: Body): [number, number, number] {
   const ps = Object.values(a.parts ?? {}).filter(Boolean) as unknown as number[][];
   const low = ps.length ? ps.reduce((m, p) => (p[1] < m[1] ? p : m)) : (a.root as unknown as number[]);
-  return [low[0], low[1] - 1 * a.scale, low[2]];
+  return [low[0], low[1] - Math.abs(low[7] ?? 1) * a.scale, low[2]];
 }
 
 /** Visible actors with nothing under them: no part whose top lies from a little above their feet to three times their

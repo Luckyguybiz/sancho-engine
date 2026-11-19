@@ -1,0 +1,69 @@
+// The stager, the measure of motion and the reader of a voice take (ADR 0012, decisions 29-31).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Stage, takeKey } from '../src/stager.ts';
+import { MOTION_GOALS, motionMisses, motionStats } from '../src/motion-metric.ts';
+import { loudnessSteps, readWavMono } from '../src/wav.ts';
+
+test('the stager: a lens from a recipe that moves, a stage that remembers, a line as long as its take', () => {
+  const key = takeKey('voiceA', 'model', 0.5, 0.75, 'Hello there!');
+  const st = new Stage({ id: 't', cast: { A: { role: 'a', outfit: 1 }, B: { role: 'b', outfit: 1 } }, speakers: { A: { color: '#fff', voice: 'voiceA' }, B: { color: '#000', voice: 'voiceB' } },
+    voice: { model: 'model' }, take: (k) => (k === key ? { file: '/takes/a.wav', seconds: 2.4 } : null) });
+  st.scene([10, 0, 20, 0], { A: { place: [0, 0, 0], pose: 'rest', face: 'calm' }, B: { place: [4, 0, 180] } }, 'sunset');
+  st.step('1').beat({ lens: 'wide', on: 'A', dur: 2, acts: { A: [{ t: 0.2, walk: [[0, -6], [5, -6]], gait: 'run' }, { t: 1.5, pose: 'cheer', dur: 0.2 }, { t: 1.6, face: 'joy' }] } })
+    .beat({ lens: 'close', on: 'A', cast: [], say: { who: 'A', text: 'Hello there!' } })
+    .beat({ lens: 'face', on: 'B', cast: [], say: { who: 'B', text: 'No.' }, move: 'still' });
+  const plan = st.plan({ music: [] }) as { shots: { dur: number; at: number[]; light?: string; cam: Record<string, unknown>; actors: Record<string, { place: number[]; pose?: string; face?: string; act?: unknown[] }> }[]; lines: { t: number; who: string; voice?: string }[]; steps?: boolean; life?: boolean };
+  assert.equal(plan.shots.length, 3);
+  // a recipe's lens: a rig round the hero, never the engine's own framing, moving by default
+  assert.deepEqual([plan.shots[0].cam.rig, plan.shots[0].cam.auto, plan.shots[0].cam.on], ['wide', false, 'A']);
+  assert.ok((plan.shots[0].cam.push as number) > 0 && plan.shots[2].cam.push === undefined && plan.shots[2].cam.orbit === undefined);
+  assert.equal(plan.shots[0].light, 'sunset');
+  // after the walk the hero stands where it ended, facing the way it went (+X: yaw -90), in its last pose and face
+  assert.deepEqual(plan.shots[1].actors.A.place, [5, -6, -90]);
+  assert.deepEqual([plan.shots[1].actors.A.pose, plan.shots[1].actors.A.face], ['cheer', 'joy']);
+  assert.deepEqual(Object.keys(plan.shots[1].actors), ['A'], 'cast: [] is the hero alone');
+  // the line with a take: its file, and the shot lasts the take plus a breath; the line without one is wanted
+  assert.equal(plan.lines[0].voice, '/takes/a.wav');
+  assert.ok(Math.abs(plan.shots[1].dur - (0.15 + 2.4 + 0.3)) < 1e-9);
+  assert.equal(plan.lines[1].voice, undefined);
+  assert.deepEqual(st.wanted.map((w) => [w.voice, w.text]), [['voiceB', 'No.']]);
+  assert.ok(plan.steps === true && plan.life === true);
+  assert.throws(() => st.beat({ lens: 'close', on: 'Nobody' }), /нет на сцене/);
+});
+
+test('the measure of motion: cuts, the lengths of shots, the still stretches, what misses the goals', () => {
+  // four frames a second: a cut every 1.5 s over a moving picture, then two seconds of nothing
+  const diffs: number[] = [];
+  for (let i = 0; i < 48; i++) diffs.push(i % 6 === 5 ? 60 : 12);
+  for (let i = 0; i < 8; i++) diffs.push(0.2);
+  const m = motionStats(diffs);
+  assert.equal(m.cuts, 8);
+  assert.deepEqual([m.shotLen.median, m.diff.p50], [1.5, 12]);
+  assert.deepEqual([m.stillRuns, m.longestStill[0]], [1, [12.25, 2]]);
+  // one still stretch in fourteen seconds is more than one a minute; the rest holds
+  assert.deepEqual(motionMisses(m).map((x) => x.split(' ')[0]), ['неподвижных']);
+  assert.deepEqual(motionMisses(motionStats(diffs.slice(0, 48))), []);
+  const dull = motionStats(Array.from({ length: 240 }, (_, i) => (i % 16 === 15 ? 60 : 3)));
+  const miss = motionMisses(dull);
+  assert.ok(miss.some((x) => x.includes('склеек')) && miss.some((x) => x.includes('медиана плана')) && miss.some((x) => x.includes('изменение кадра')), miss.join('; '));
+  assert.equal(MOTION_GOALS.diffP50, 10);
+});
+
+test('a voice take: its samples and its loudness step by step', () => {
+  const rate = 8000, n = rate, b = Buffer.alloc(44 + n * 2);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+  // silent first half, a loud tone in the second
+  for (let i = n / 2; i < n; i++) b.writeInt16LE(Math.round(20000 * Math.sin(i * 0.3)), 44 + i * 2);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wav-')), file = path.join(dir, 'a.wav');
+  try {
+    fs.writeFileSync(file, b);
+    const w = readWavMono(file), loud = loudnessSteps(w, 0.1);
+    assert.deepEqual([w.rate, w.x.length, loud.length], [rate, n, 10]);
+    assert.ok(loud.slice(0, 5).every((v) => v < 0.01) && loud.slice(5).every((v) => v > 0.9));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

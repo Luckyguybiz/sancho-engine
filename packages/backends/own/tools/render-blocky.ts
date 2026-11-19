@@ -257,6 +257,9 @@ const state = (time: number): SceneState => lit(alive(evaluate(ctx, time), time)
 const accept = (plan.accept ?? []).map((x) => x.gap);
 /** a gap the plan knows of and explains: by its name everywhere, or as `<name>@<shot>` in one shot */
 const accepted = (gap: string, shot: number) => accept.includes(gap) || accept.includes(`${gap}@${shot}`);
+/** the page that draws knows a gap by its name alone: one explained for a shot is let through there, the check of
+ *  the plan before the picture has already held it to its shot */
+const pageAccept = [...new Set(accept.map((x) => x.replace(/@\d+$/, '')))];
 
 // ---------------------------------------------------------------- the check before any picture
 /** What the frames of the plan would lack, found without a render: an actor over nothing (the same check the page
@@ -533,7 +536,7 @@ if (stillsDir) {
   const at = (opt('--at') ?? '').split(',').filter(Boolean).map((x) => { const m = /^(\d+)@([\d.]+)$/.exec(x); return m ? r3(starts[Number(m[1]) - 1] + Number(m[2])) : Number(x); });
   const moments = at.length ? at : resolved.shots.map((s) => (s.t0 + s.t1) / 2);
   fs.mkdirSync(stillsDir, { recursive: true });
-  const r = await HeadlessRenderer.start({ library, width: W, height: H, fonts: {}, accept, tune: opt('--tune') ? JSON.parse(opt('--tune')!) : undefined });
+  const r = await HeadlessRenderer.start({ library, width: W, height: H, fonts: {}, accept: pageAccept, tune: opt('--tune') ? JSON.parse(opt('--tune')!) : undefined });
   try {
     for (const m of moments) {
       const f = await r.render(state(m));
@@ -578,7 +581,7 @@ const work = fs.mkdtempSync(path.join(path.dirname(outAbs), '.blocky-'));
 const clean = path.join(work, 'picture.mp4');
 let last = 0;
 const res = await renderVideo({
-  library, frames: to - from, fps, state: (i) => state((i + from) / fps), shots, out: clean, cacheDir: segmentsDir(), quality, width: W, height: H, fonts: {}, accept,
+  library, frames: to - from, fps, state: (i) => state((i + from) / fps), shots, out: clean, cacheDir: segmentsDir(), quality, width: W, height: H, fonts: {}, accept: pageAccept,
   workers: opt('--workers') ? Number(opt('--workers')) : undefined,
   onProgress: (p) => { if (p.done - last >= 30 || p.done === p.total) { last = p.done; process.stderr.write(`\r${p.done}/${p.total} кадров`); } },
 });
@@ -694,10 +697,7 @@ try {
     }
     const raw = path.join(work, 'mix.wav');
     chain.push(`${mix.join('')}amix=inputs=${mix.length}:normalize=0:duration=longest,atrim=0:${len.toFixed(3)},apad=whole_dur=${len.toFixed(3)}[a]`);
-    // the graph of a long video is thousands of characters: it goes by a file, not by the command line
-    const graph = path.join(work, 'mix.graph');
-    fs.writeFileSync(graph, chain.join(';\n'));
-    runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...inputs, '-filter_complex_script', graph, '-map', '[a]', '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s24le', raw]);
+    runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...inputs, '-filter_complex', chain.join(';'), '-map', '[a]', '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s24le', raw]);
     const measure = (file: string) => {
       const r = tryProgram('ffmpeg', ['-hide_banner', '-nostats', '-i', file, '-vn', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json', '-f', 'null', '-']);
       const m = /\{[^{}]*"input_i"[^{}]*\}/.exec(r.stderr);
