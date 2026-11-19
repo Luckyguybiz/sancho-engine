@@ -275,6 +275,11 @@ function paintLove(): { skin: Bitmap; extras: ExtraBox[] } {
 export interface FaceLook {
   iris: Color; irisDark: Color; lash: Color; brow: Color; mouth: Color; tongue: Color; blush: Color | null; white: Color;
   round?: boolean; cover?: { top: number; tone: Color } | null;
+  /** the row of the 32 the eyes start at (14 unless the skin's own fringe comes lower) */
+  eyeY?: number;
+  /** what lies over the face after it is drawn: the hair of a skin from a file (its fringe and the hair beside the
+   *  cheeks), a picture of the face's size with clear pixels where the face shows */
+  hair?: Bitmap;
 }
 const TEAR: Color = [86, 190, 250], TEAR_LIGHT: Color = [190, 232, 255], TOOTH: Color = [250, 250, 250];
 export const HEART_EYE: Color = [240, 40, 110];
@@ -339,7 +344,7 @@ const EYE_X = [4, 20] as const, EYE_Y = 14, EYE_W = 8, EYE_H = 10;
 const HEART_ART = ['.rr..rr.', 'rrrrrrrr', 'rhrrrrrr', 'rrrrrrrr', '.rrrrrr.', '..rrrr..', '...rr...'];
 
 function drawEye(g: Canvas, kind: Eyes, side: 0 | 1, k: FaceLook): void {
-  const x = EYE_X[side], y = EYE_Y;
+  const x = EYE_X[side], y = k.eyeY ?? EYE_Y;
   const lashCorner = () => { if (!k.round) g.rect(side === 0 ? x - 1 : x + EYE_W, y, 1, 2, k.lash); };
   switch (kind) {
     case 'open': case 'angry': case 'half': {
@@ -386,7 +391,7 @@ const SKIN_FALLBACK: Color = [240, 200, 164];
 
 function drawBrow(g: Canvas, kind: Brows, side: 0 | 1, k: FaceLook): void {
   if (kind === 'none') return;
-  const x = EYE_X[side], y = EYE_Y - 4;
+  const x = EYE_X[side], y = (k.eyeY ?? EYE_Y) - 4;
   // the inner end is the one towards the nose
   const inX = side === 0 ? x + EYE_W - 1 : x, outX = side === 0 ? x : x + EYE_W - 1;
   if (kind === 'flat') g.line(outX, y + 1, inX, y + 1, k.brow);
@@ -424,13 +429,29 @@ export function paintFace(name: FaceName, k: FaceLook, mouth: 0 | 1 | 2 = 0, bli
   if (f.tears) {
     // two streams down the cheeks, the lighter pixels one step lower on the second face: the tears run
     for (const side of [0, 1] as const) for (let j = 0; j < 10; j++) {
-      const x = EYE_X[side] + 2, y = EYE_Y + 8 + j;
+      const x = EYE_X[side] + 2, y = (k.eyeY ?? EYE_Y) + 8 + j;
       g.rect(x, y, 3, 1, (j + f.tears) % 3 === 0 ? TEAR_LIGHT : TEAR);
     }
   }
   if (f.sweat) g.art(27, 8, ['.t.', 'ttt', 'tlt', '.t.'], { t: TEAR, l: TEAR_LIGHT });
   drawMouth(g, mouth === 0 ? f.mouth : f.talk[mouth - 1], k);
+  if (k.hair) for (let i = 0; i < FACE_SIZE * FACE_SIZE; i++) if (k.hair.data[i * 4 + 3] > 127) put(g.b, i % FACE_SIZE, Math.floor(i / FACE_SIZE), [k.hair.data[i * 4], k.hair.data[i * 4 + 1], k.hair.data[i * 4 + 2]]);
   return g.b;
+}
+
+/** The hair a skin has over its face, as a picture of the face's size: the pixels of the head's front that have the
+ *  colour of its top corner (the fringe, the hair beside the cheeks), and whatever the second layer has there. */
+export function skinHair(skin: Bitmap): Bitmap {
+  const [x0, y0] = skinRect('Head', 'front'), [hx, hy] = skinRect('Head', 'front', 'over');
+  const out = bitmap(FACE_SIZE, FACE_SIZE), k = FACE_SIZE / 8;
+  const at = (x: number, y: number) => { const o = (y * skin.width + x) * 4; return [skin.data[o], skin.data[o + 1], skin.data[o + 2], skin.data[o + 3]]; };
+  const hair = at(x0, y0);
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+    const b = at(x0 + x, y0 + y), o = at(hx + x, hy + y);
+    const c = o[3] > 127 ? o : Math.abs(b[0] - hair[0]) + Math.abs(b[1] - hair[1]) + Math.abs(b[2] - hair[2]) < 48 ? b : null;
+    if (c) for (let j = 0; j < k; j++) for (let i = 0; i < k; i++) put(out, x * k + i, y * k + j, [c[0], c[1], c[2]]);
+  }
+  return out;
 }
 
 const JJ_FACE: FaceLook = { iris: [78, 140, 232], irisDark: [30, 60, 130], lash: [48, 28, 16], brow: [70, 40, 22], mouth: [112, 44, 40], tongue: [232, 112, 112], blush: [240, 160, 150], white: [252, 252, 252] };
@@ -438,6 +459,7 @@ const SIS_FACE: FaceLook = { iris: [70, 210, 236], irisDark: [20, 104, 140], las
 const LOVE_FACE: FaceLook = { iris: [244, 90, 170], irisDark: [150, 30, 96], lash: [90, 30, 70], brow: [214, 70, 150], mouth: [170, 40, 80], tongue: [250, 130, 150], blush: [255, 140, 170], white: [255, 250, 252] };
 const MIK_FACE: FaceLook = { iris: [20, 24, 20], irisDark: [20, 24, 20], lash: [20, 40, 20], brow: [36, 96, 40], mouth: [58, 22, 26], tongue: [232, 92, 100], blush: [240, 150, 130], white: [252, 252, 252], round: true };
 
+export type { FaceLook as BlockyFaceLook };
 export interface BlockyHero { id: string; name: string; skin: Bitmap; extras: ExtraBox[]; look: FaceLook; faces: Record<string, Bitmap> }
 
 /** the tone under a face: the commonest colour of the lower part of the head's front on a skin */

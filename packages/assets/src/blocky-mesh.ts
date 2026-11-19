@@ -62,6 +62,7 @@ const boxes = (list: Box[], tex: Record<Dir, FaceSpec>, quarters = 0): Element[]
 const PLANTS: Record<string, Cross> = {
   dandelion: { tex: 'dandelion' }, poppy: { tex: 'poppy' }, cornflower: { tex: 'cornflower' }, oxeye_daisy: { tex: 'oxeye_daisy' }, azure_bluet: { tex: 'azure_bluet' },
   short_grass: { tex: 'short_grass', tint: 'grass' },
+  pink_tulip: { tex: 'pink_tulip' }, allium: { tex: 'allium' }, red_tulip: { tex: 'red_tulip' }, white_tulip: { tex: 'white_tulip' }, lily_of_the_valley: { tex: 'lily_of_the_valley' },
 };
 const CUBES: Record<string, Record<Dir, FaceSpec>> = {
   dirt: all({ tex: 'dirt' }), stone: all({ tex: 'stone' }), cobblestone: all({ tex: 'cobblestone' }), oak_planks: all({ tex: 'oak_planks' }),
@@ -88,6 +89,11 @@ export function blockModel(s: BlockState): BlockModel {
   if (carpet) return { elements: [{ from: [0, 0, 0], to: [16, 1, 16], faces: all({ tex: `${carpet[1]}_wool` }) }] };
   if (name === 'furnace') {
     const f = { ...all({ tex: 'furnace_side' }), up: { tex: 'furnace_top' }, down: { tex: 'furnace_top' }, [props.facing ?? 'south']: { tex: props.lit === 'true' ? 'furnace_front_on' : 'furnace_front' } };
+    return { elements: [cube(f as Record<Dir, FaceSpec>)], solid: true };
+  }
+  if (name === 'carved_pumpkin' || name === 'jack_o_lantern') {
+    // a pumpkin with a face on the side it looks to (a scarecrow's head)
+    const f = { ...all({ tex: 'pumpkin_side' }), up: { tex: 'pumpkin_top' }, down: { tex: 'pumpkin_top' }, [props.facing ?? 'south']: { tex: name } };
     return { elements: [cube(f as Record<Dir, FaceSpec>)], solid: true };
   }
   if (name === 'oak_fence') return { elements: [{ from: [6, 0, 6], to: [10, 16, 10], faces: all({ tex: 'oak_planks' }) }] };

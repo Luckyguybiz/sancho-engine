@@ -17,7 +17,7 @@ import { BLOCK, PLAYER_SIZE, SKIN_PX, SKIN_SIZE, playerMotors, playerRigMetrics 
 import { BlockGrid, atlasLayout, gridTiles, groundRects, meshGrid, parseTileKey, type AtlasLayout, type BlockMesh, type Tint } from './blocky-mesh.ts';
 import { solidBoxes, type ZoneSolids } from './blocky-solid.ts';
 import { buildScene, cloudBoxes, type SceneDescription, type ScenePropSpec } from './blocky-scene.ts';
-import { blockyHeroes, heroFaces, type Bitmap } from './blocky-skins.ts';
+import { blockyHeroes, heroFaces, skinHair, type Bitmap, type BlockyFaceLook } from './blocky-skins.ts';
 
 /** Colours the game multiplies its grey grass and leaves by in the plains. */
 export const TINTS: Record<Tint, [number, number, number]> = { grass: [145, 189, 89], foliage: [119, 171, 47] };
@@ -131,6 +131,8 @@ export interface BlockyLibraryOptions {
   /** a library to take the pose files and the caption font from (the locked library of the engine) */
   from?: string;
   /** folder with skins of the caller's own: <hero>.png (64x64) takes the place of the painted skin; <hero>.json may
+   *  also lay the skin's own hair over the drawn face (hairOver), start the eyes lower (eyeY) and name the colours of
+   *  the face (look: iris, irisDark, lash, brow ...);
    *  say { "faceTop": rows of 32 from where the faces cover the skin's own face, "extras": false } */
   skins?: string;
 }
@@ -228,9 +230,11 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
       for (let i = 0; i < SKIN_SIZE * SKIN_SIZE; i++) { for (let k = 0; k < 3; k++) data[i * 4 + k] = img.data[i * img.channels + k]; data[i * 4 + 3] = img.channels === 4 ? img.data[i * 4 + 3] : 255; }
       skin = { width: SKIN_SIZE, height: SKIN_SIZE, data };
       const cfgFile = path.join(o.skins!, `${h.id}.json`);
-      const cfg = fs.existsSync(cfgFile) ? (JSON.parse(fs.readFileSync(cfgFile, 'utf8')) as { faceTop?: number; extras?: boolean }) : {};
-      // the file's skin has a face of its own drawn on the head: the faces cover it with the skin's tone
-      faces = heroFaces(h.look, { skin, top: cfg.faceTop });
+      const cfg = fs.existsSync(cfgFile) ? (JSON.parse(fs.readFileSync(cfgFile, 'utf8')) as { faceTop?: number; extras?: boolean; hairOver?: boolean; eyeY?: number; look?: Partial<BlockyFaceLook> }) : {};
+      // the file's skin has a face of its own drawn on the head: the faces cover it with the skin's tone. Its hair can
+      // lie back over the drawn face (hairOver), the eyes start lower under a long fringe (eyeY), the colours of the
+      // eyes and brows follow the skin (look)
+      faces = heroFaces({ ...h.look, ...(cfg.look ?? {}), ...(cfg.eyeY !== undefined ? { eyeY: cfg.eyeY } : {}), ...(cfg.hairOver ? { hair: skinHair(skin) } : {}) }, { skin, top: cfg.faceTop });
       if (cfg.extras === false) extras = [];
       from = 'file';
     }
@@ -337,4 +341,12 @@ export const BLOCKY_POSES = {
   // a hole one block wide and three deep (a tunnel's end): the body stands in it whole, or with its head and shoulders out
   hole_in: { rshoulder: [4, 4, 0], lshoulder: [4, 4, 0], drop: HOLE_DROP, use: 'стоит в лазе глубиной три блока, снаружи не виден' },
   hole_peek: { rshoulder: [4, 4, 0], lshoulder: [4, 4, 0], neck: [-8, 0, 0], drop: HOLE_DROP - HOLE_PEEK, use: 'высунулся из лаза по плечи' },
+  // a trench one block deep under a window (the shot stands on its bottom): hidden under the sill, the eyes over it
+  duck_low: { rshoulder: [4, 4, 0], lshoulder: [4, 4, 0], neck: [10, 0, 0], drop: BLOCK / (PLAYER_SIZE.Head[1] / 1.2), use: 'стоит в канаве глубиной в блок: макушка под подоконником' },
+  duck_peek: { rshoulder: [4, 4, 0], lshoulder: [4, 4, 0], neck: [-12, 0, 0], drop: 1.2 / (PLAYER_SIZE.Head[1] / 1.2), use: 'приподнялся из канавы: глаза над подоконником' },
+  // the torso leans forward, so an arm level with the ground is raised by the lean more than a quarter turn
+  reach_window: { rshoulder: [134, 0, 0], lshoulder: [30, 30, 0], torso: [30, 0, 0], neck: [-24, 0, 0], use: 'перегнулся через подоконник и тянет руку вперёд' },
+  sit_tied: { ...SIT, rshoulder: [-18, 0, 30], lshoulder: [-18, 0, 30], torso: [4, 0, 0], neck: [-8, 0, 0], use: 'сидит, руки связаны за спиной' },
+  sit_tied_lean: { ...SIT, rshoulder: [-18, 0, 30], lshoulder: [-18, 0, 30], torso: [-8, 12, 0], neck: [-18, -14, 0], use: 'сидит связанный и отклоняется прочь' },
+  stuff_back: { rshoulder: [-50, 0, 60], relbow: 80, lshoulder: [14, 8, 0], torso: [4, 18, 0], neck: [0, 26, 0], use: 'суёт руку за спину, в панцирь' },
 };

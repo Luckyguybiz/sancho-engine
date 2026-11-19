@@ -40,7 +40,7 @@ import { codecArgs, countFrames } from '@sancho/render/node/encode';
 import { startServer } from '@sancho/render/node/server';
 import { renderVideo, segmentsDir, type ShotRange } from '../src/video.ts';
 import { Solids, type ZoneSolids } from '@sancho/assets/blocky-solid';
-import { bodyHits, bodyMotion, lensIssues, lensMotion, longestRun, sightOf, soles } from '../src/plan-checks.ts';
+import { bodyBoxes, bodyHits, bodyMotion, lensIssues, lensMotion, longestRun, sightOf, soles } from '../src/plan-checks.ts';
 import { motionMisses, motionOf } from '../src/motion-metric.ts';
 import { loudnessSteps, readWavMono } from '../src/wav.ts';
 
@@ -215,6 +215,14 @@ function alive(s: SceneState, time: number): SceneState {
         turn(['Head'], pivotOf('Head'), angles(0, add * life.look * calm * w, 0));
       }
     }
+    // who speaks plays the line with the head: it nods with the loudness of the take, and holds a tilt and a turn of
+    // its own for each line (a head that only opens its mouth reads as a still picture)
+    if (line && line.who === a.id && life.look) {
+      const take = takeOf(line), lu = time - line.t, k20 = lu / 0.05;
+      const loud = take ? (take.loud[Math.floor(k20)] ?? 0) * (1 - (k20 % 1)) + (take.loud[Math.floor(k20) + 1] ?? 0) * (k20 % 1) : 0.5 + 0.5 * Math.sin(lu * 9);
+      const on = smooth(lu / 0.18) * (1 - smooth((lu - lineDur(line) + 0.1) / 0.3)) * calm, own = phase(`${a.id}/${line.t}`, 7);
+      turn(['Head'], pivotOf('Head'), local(chain(angles(0, rad(7 * Math.sin(own) * on), 0), angles(rad((2.5 - 7 * loud) * on), 0, 0), angles(0, 0, rad(6 * Math.cos(own * 1.7) * on)))));
+    }
     // breathing: the head nods a little, free arms swing a little (as the game's own arms at rest)
     const b = life.breath * calm, ph = phase(a.id, 1);
     if (b) {
@@ -303,7 +311,19 @@ function planCheck(f0: number, f1: number): PlanCheck {
     const time = i / fps, raw = evaluate(ctx, time), s = lit(alive(raw, time), time);
     const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], cut = si !== prevShot;
     if (cut) { close(prevShot); prevRaw = prev = null; }
-    for (const id of standsOnNothing(ground, s.actors as never)) note(`ground ${id}`, time);
+    for (const id of standsOnNothing(ground, s.actors as never)) {
+      // who sits or lies has its limbs along the ground: the measure by the lowest part's middle (made for a standing
+      // body) misses by a hair. The lowest point of the body itself on a block that carries is ground enough
+      const a = s.actors.find((x) => x.id === id)!, half = a.parts ? halfOf(id) : undefined;
+      let low: Vec3 | null = null;
+      if (solids && half) for (const { box } of bodyBoxes(a, half)) {
+        const c = box.cf, y = c[1] - Math.abs(c[6]) * box.half[0] - Math.abs(c[7]) * box.half[1] - Math.abs(c[8]) * box.half[2];
+        if (!low || y < low[1]) low = [c[0], y, c[2]];
+      }
+      const top = low ? solids!.floor([low[0], low[1] + 0.3, low[2]], 0.6, 1.5) : null;
+      if (low && top !== null && Math.abs(low[1] - top) < 0.45) continue;
+      note(`ground ${id}`, time);
+    }
     for (const a of s.actors) {
       if (!a.visible) continue;
       const m = /^(.*?)(\.m[12])?$/.exec(a.face)!;
