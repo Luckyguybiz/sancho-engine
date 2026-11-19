@@ -1,4 +1,4 @@
-// Minimal PNG codec on node:zlib: 8- and 16-bit, grey, grey+alpha, RGB, RGBA, palette; no interlace.
+// Minimal PNG codec on node:zlib: 8- and 16-bit, grey, grey+alpha, RGB, RGBA, palette, the transparent colour of tRNS; no interlace.
 // Enough for reference frames, renders and library images without a native dependency.
 
 import { deflateSync, inflateSync } from 'node:zlib';
@@ -117,6 +117,11 @@ export function decodePng(buf: Uint8Array): Image {
         const at = (k: number) => px[base + k * bytes];
         if (spp <= 2) { r = g = bl = at(0); if (spp === 2) al = at(1); }
         else { r = at(0); g = at(1); bl = at(2); if (spp === 4) al = at(3); }
+        // tRNS of a grey or RGB picture names the one sample value that is transparent (two bytes a channel)
+        if (trns && spp === 1 && trns.length >= 2 && (depth === 16 ? px[base] === trns[0] && px[base + 1] === trns[1] : r === trns[1])) al = 0;
+        if (trns && spp === 3 && trns.length >= 6 && (depth === 16
+          ? [0, 1, 2, 3, 4, 5].every((k) => px[base + k] === trns![k])
+          : r === trns[1] && g === trns[3] && bl === trns[5])) al = 0;
       }
       out[o2] = r; out[o2 + 1] = g; out[o2 + 2] = bl;
       if (ch === 4) out[o2 + 3] = al;

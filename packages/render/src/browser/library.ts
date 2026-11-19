@@ -65,6 +65,9 @@ export class Library {
   private meshes = new Map<string, Promise<THREE.BufferGeometry | null>>();
   private meshIndex: Promise<Set<string>> | null = null;
   private faceTable: Promise<Record<string, string>> | null = null;
+  /** the library's pictures are pixel art (a world of blocks, ADR 0012): a texel stays a sharp square when it is larger
+   *  than a pixel of the frame. Set from library.json before the first texture is made. */
+  pixel = false;
 
   /** faces.json: every warehouse face key -> texture id (empty when the library has none). */
   faces(): Promise<Record<string, string>> {
@@ -120,6 +123,7 @@ export class Library {
         // mip levels from the CPU, never the GPU pass (DEFECTS B6)
         if (img instanceof ImageBitmap) t.mipmaps = await mipChain(img, opts.srgb !== false) as unknown as typeof t.mipmaps;
         if (opts.repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        if (this.pixel) t.magFilter = THREE.NearestFilter;
         t.needsUpdate = true;
         return t;
       });

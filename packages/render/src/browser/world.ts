@@ -9,6 +9,7 @@ import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { mul as mulCF, toMatrix, type CFrame } from '@sancho/assets/cframe';
 import type { CharacterAsset, DecalRecord, FaceName, LabelState, LightState, PartRecord, SceneState, ZoneChunk } from '@sancho/assets/contract';
 import { CharacterView } from './character.ts';
+import { PlayerView, isPlayerAsset } from './player.ts';
 import * as G from './geometry.ts';
 import { drawLabel, labelTexture } from './label.ts';
 import { Library } from './library.ts';
@@ -62,8 +63,12 @@ const FACE_NORMAL: Record<FaceName, [number, number, number]> = {
   Front: [0, 0, -1], Back: [0, 0, 1], Right: [1, 0, 0], Left: [-1, 0, 0], Top: [0, 1, 0], Bottom: [0, -1, 0],
 };
 
-/** library.json: where the zone index and the place lighting of the library are. */
-export interface LibraryIndex { zoneIndex?: string; lighting?: string }
+/** library.json: where the zone index and the place lighting of the library are, and the look of a library that is not
+ *  a Roblox place (a world of blocks, ADR 0012): its pictures sampled as pixel art, its own look constants. */
+export interface LibraryIndex { zoneIndex?: string; lighting?: string; look?: { pixel?: boolean; tune?: Partial<Tune> } }
+
+/** What the scene draws an actor with: the R6 character or the blocky player. */
+type ActorView = CharacterView | PlayerView;
 export interface ZoneIndexEntry { id: string; chunk: string; center: number[]; bounds: ZoneChunk['bounds']; parts: number; kind?: string; light?: string }
 export interface ZoneLight { kind: 'point' | 'spot' | 'surface'; cf: number[]; size: number[]; face?: FaceName; color: number[]; brightness: number; range: number; angle?: number; shadows: boolean; path: string }
 
@@ -85,7 +90,7 @@ export class World {
   private hemi = new THREE.HemisphereLight(0xbfd8ff, 0x8a7f70, 1);
   private zoneGroup = new THREE.Group();
   private dynamicGroup = new THREE.Group();
-  private actors = new Map<string, CharacterView>();
+  private actors = new Map<string, ActorView>();
   private characters = new Map<string, CharacterAsset>();
   private labels = new Map<string, { mesh: THREE.Mesh; key: string }>();
   private pipeline!: THREE.RenderPipeline;
@@ -113,6 +118,8 @@ export class World {
   private usesPlaceLight = false;
   private envScale = 1;
   private localScale = 1;
+  /** look constants the caller asked for: they win over the library's own (library.json look.tune) */
+  private readonly askedTune: Partial<Tune>;
 
   /** Whether the camera stands inside a warehouse interior zone (its light ends with '+warm-interior'). */
   private interiorAtCamera(): boolean {
@@ -124,7 +131,8 @@ export class World {
   constructor(canvas: HTMLCanvasElement | OffscreenCanvas, opts: { width: number; height: number; library: string; tune?: Partial<Tune>; hide?: readonly string[]; preview?: boolean }) {
     this.width = opts.width; this.height = opts.height;
     this.preview = !!opts.preview;
-    this.tune = { ...DEFAULT_TUNE, ...(opts.tune ?? {}) };
+    this.askedTune = opts.tune ?? {};
+    this.tune = { ...DEFAULT_TUNE, ...this.askedTune };
     this.setHidden(opts.hide ?? []);
     this.lib = new Library(opts.library);
     this.renderer = new THREE.WebGPURenderer({ canvas: canvas as HTMLCanvasElement, antialias: false, alpha: false });
@@ -231,6 +239,7 @@ export class World {
 
   async loadZone(zone: ZoneChunk): Promise<void> {
     if (this.chunks.has(zone.id)) return;
+    await this.libraryIndex();
     const g = new THREE.Group();
     g.name = zone.id;
     const parts = this.hidden.length ? zone.parts.filter((p) => !this.isHidden(p.path)) : zone.parts;
@@ -246,6 +255,9 @@ export class World {
   private async libraryIndex(): Promise<LibraryIndex> {
     if (!this.index) {
       try { this.index = await this.lib.json<LibraryIndex>('library.json'); } catch { this.index = {}; this.libraryGaps.add('library library.json'); }
+      // the library's own look, before its first texture is made
+      if (this.index.look?.pixel) this.lib.pixel = true;
+      if (this.index.look?.tune) this.setTune({ ...this.index.look.tune, ...this.askedTune });
       if (this.index.zoneIndex) {
         try { this.zoneIndex = await this.lib.json<ZoneIndexEntry[]>(this.index.zoneIndex); } catch { this.zoneIndex = []; this.libraryGaps.add(`library ${this.index.zoneIndex}`); }
       }
@@ -386,7 +398,9 @@ export class World {
         detail = { ...detail, part: true };
       }
       const tb = Math.round(p0.transparency * 20) / 20;
-      const mat = makeMaterial({ material: p0.material, transparency: tb, map, detail, side: p0.shape === 'mesh' ? THREE.DoubleSide : THREE.FrontSide, vertexColors: !!geo.getAttribute('color') });
+      // a mesh of a Roblox place may be open or wound either way; the meshes of a block world are closed boxes and
+      // planes that carry both of their sides (ADR 0012)
+      const mat = makeMaterial({ material: p0.material, transparency: tb, map, detail, side: p0.shape === 'mesh' && !this.lib.pixel ? THREE.DoubleSide : THREE.FrontSide, vertexColors: !!geo.getAttribute('color') });
       const soft = style === 'soft' && p0.shape === 'ball';
       if (mat.userData.neon || soft) {
         // finished colours past tone mapping, grade and bloom: Roblox Neon is the part colour brightened until it
@@ -542,7 +556,7 @@ export class World {
 
   addCharacter(c: CharacterAsset): void { this.characters.set(c.id, c); }
 
-  private async actorView(id: string, character: string, outfit: string): Promise<CharacterView | null> {
+  private async actorView(id: string, character: string, outfit: string): Promise<ActorView | null> {
     const key = `${id}|${character}|${outfit}`;
     let v = this.actors.get(key);
     if (v) return v;
@@ -551,7 +565,7 @@ export class World {
       try { asset = await this.lib.json<CharacterAsset>(`characters/${character}.json`); this.characters.set(character, asset); }
       catch { this.lib.missing.add(`character ${character}`); return null; }
     }
-    v = await CharacterView.create(asset, outfit, this.lib);
+    v = isPlayerAsset(asset) ? await PlayerView.create(asset, this.lib) : await CharacterView.create(asset, outfit, this.lib);
     v.group.userData.idKey = `actor:${id}`;
     v.tagIds(`actor:${id}`);
     this.actors.set(key, v);

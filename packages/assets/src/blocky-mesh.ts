@@ -1,0 +1,293 @@
+// A world of blocks as one merged mesh with a texture atlas. Pure: a grid of block states in, vertices out.
+//
+// A block is a list of cuboids in sixteenths of a block with a texture on each face (the shape of the game's own block
+// models, written here by hand for the blocks a scene uses). Faces between two solid cubes are dropped; the faces of
+// solid cubes get the corner shade of the neighbours around them (three blocks at each vertex), which reads as the
+// soft contact shadow of the game's smooth lighting. One quad per visible face: tiles of an atlas cannot repeat inside
+// a merged quad, and a scene of a few thousand faces does not need greedy merging.
+//
+// Axes as in the game and in Roblox: x east, y up, z south; the mesh is in studs, a block is BLOCK studs.
+
+import { BLOCK } from './blocky-player.ts';
+
+export type Dir = 'down' | 'up' | 'north' | 'south' | 'west' | 'east';
+export const DIRS: readonly Dir[] = ['down', 'up', 'north', 'south', 'west', 'east'];
+const NORMAL: Record<Dir, [number, number, number]> = { down: [0, -1, 0], up: [0, 1, 0], north: [0, 0, -1], south: [0, 0, 1], west: [-1, 0, 0], east: [1, 0, 0] };
+
+export type Tint = 'grass' | 'foliage';
+/** One face of a cuboid: the texture (a file stem of textures/block), an optional overlay drawn over it, the tint of
+ *  the grey textures the game colours by biome, and the part of the tile [u0, v0, u1, v1] in sixteenths (v down). */
+export interface FaceSpec { tex: string; overlay?: string; tint?: Tint; overlayTint?: Tint; uv?: [number, number, number, number] }
+export interface Element { from: [number, number, number]; to: [number, number, number]; faces: Partial<Record<Dir, FaceSpec>> }
+/** Two crossed planes (a flower, grass): the whole tile on each, seen from both sides. */
+export interface Cross { tex: string; tint?: Tint }
+export interface BlockModel {
+  elements?: Element[];
+  cross?: Cross;
+  /** a whole opaque cube: it hides the faces of its solid neighbours and shades their corners */
+  solid?: boolean;
+  /** a whole cube with holes (glass): its faces towards the same block are dropped */
+  joins?: boolean;
+}
+
+export interface BlockState { name: string; props: Record<string, string> }
+
+/** "oak_stairs[facing=east,half=top]" -> name and properties */
+export function parseBlock(s: string): BlockState {
+  const m = /^([a-z0-9_]+)(?:\[([^\]]*)\])?$/.exec(s.trim());
+  if (!m) throw new Error(`блок: не разобрать «${s}»`);
+  const props: Record<string, string> = {};
+  for (const kv of (m[2] ?? '').split(',').filter(Boolean)) { const [k, v] = kv.split('='); props[k.trim()] = (v ?? '').trim(); }
+  return { name: m[1], props };
+}
+
+const all = (f: FaceSpec): Record<Dir, FaceSpec> => ({ down: f, up: f, north: f, south: f, west: f, east: f });
+const cube = (faces: Partial<Record<Dir, FaceSpec>>): Element => ({ from: [0, 0, 0], to: [16, 16, 16], faces });
+const column = (side: string, end: string): Record<Dir, FaceSpec> => ({ ...all({ tex: side }), up: { tex: end }, down: { tex: end } });
+
+type Box = [number, number, number, number, number, number];
+/** a box turned around the vertical axis of the block by quarter turns (clockwise seen from above: north to east) */
+function turn(b: Box, quarters: number): Box {
+  let [x0, y0, z0, x1, y1, z1] = b;
+  for (let i = 0; i < ((quarters % 4) + 4) % 4; i++) [x0, z0, x1, z1] = [16 - z1, x0, 16 - z0, x1];
+  return [x0, y0, z0, x1, y1, z1];
+}
+const QUARTERS: Record<string, number> = { north: 0, east: 1, south: 2, west: 3 };
+const boxes = (list: Box[], tex: Record<Dir, FaceSpec>, quarters = 0): Element[] =>
+  list.map((b) => { const t = turn(b, quarters); return { from: [t[0], t[1], t[2]], to: [t[3], t[4], t[5]], faces: tex }; });
+
+const PLANTS: Record<string, Cross> = {
+  dandelion: { tex: 'dandelion' }, poppy: { tex: 'poppy' }, cornflower: { tex: 'cornflower' }, oxeye_daisy: { tex: 'oxeye_daisy' }, azure_bluet: { tex: 'azure_bluet' },
+  short_grass: { tex: 'short_grass', tint: 'grass' },
+};
+const CUBES: Record<string, Record<Dir, FaceSpec>> = {
+  dirt: all({ tex: 'dirt' }), stone: all({ tex: 'stone' }), cobblestone: all({ tex: 'cobblestone' }), oak_planks: all({ tex: 'oak_planks' }),
+  spruce_planks: all({ tex: 'spruce_planks' }), stone_bricks: all({ tex: 'stone_bricks' }), bricks: all({ tex: 'bricks' }), white_wool: all({ tex: 'white_wool' }),
+  hay_block: column('hay_block_side', 'hay_block_top'), bookshelf: column('bookshelf', 'oak_planks'),
+  barrel: { ...all({ tex: 'barrel_side' }), up: { tex: 'barrel_top' }, down: { tex: 'barrel_bottom' } },
+  crafting_table: { ...all({ tex: 'crafting_table_side' }), up: { tex: 'crafting_table_top' }, down: { tex: 'oak_planks' }, north: { tex: 'crafting_table_front' }, south: { tex: 'crafting_table_front' } },
+  grass_block: {
+    ...all({ tex: 'grass_block_side', overlay: 'grass_block_side_overlay', overlayTint: 'grass' }),
+    up: { tex: 'grass_block_top', tint: 'grass' }, down: { tex: 'dirt' },
+  },
+};
+const STAIRS: Record<string, string> = { oak_stairs: 'oak_planks', cobblestone_stairs: 'cobblestone', spruce_stairs: 'spruce_planks', stone_brick_stairs: 'stone_bricks' };
+const SLABS: Record<string, string> = { oak_slab: 'oak_planks', cobblestone_slab: 'cobblestone', spruce_slab: 'spruce_planks', stone_brick_slab: 'stone_bricks' };
+
+/** The model of a block state. An unknown block is an error: a scene never gets a silent stand-in. */
+export function blockModel(s: BlockState): BlockModel {
+  const { name, props } = s;
+  if (CUBES[name]) return { elements: [cube(CUBES[name])], solid: true };
+  if (PLANTS[name]) return { cross: PLANTS[name] };
+  if (name === 'oak_log') {
+    const axis = props.axis ?? 'y';
+    const side: FaceSpec = { tex: 'oak_log' }, end: FaceSpec = { tex: 'oak_log_top' };
+    const f = axis === 'y' ? { ...all(side), up: end, down: end } : axis === 'x' ? { ...all(side), east: end, west: end } : { ...all(side), north: end, south: end };
+    return { elements: [cube(f)], solid: true };
+  }
+  if (name === 'oak_leaves') return { elements: [cube(all({ tex: 'oak_leaves', tint: 'foliage' }))] };
+  if (name === 'glass') return { elements: [cube(all({ tex: 'glass' }))], joins: true };
+  if (name === 'dirt_path') return { elements: [{ from: [0, 0, 0], to: [16, 15, 16], faces: { ...all({ tex: 'dirt_path_side' }), up: { tex: 'dirt_path_top' }, down: { tex: 'dirt' } } }] };
+  if (SLABS[name]) {
+    const top = props.type === 'top';
+    return { elements: [{ from: [0, top ? 8 : 0, 0], to: [16, top ? 16 : 8, 16], faces: all({ tex: SLABS[name] }) }] };
+  }
+  if (STAIRS[name]) {
+    // facing: the side the high half is on (the step climbs towards it), as in the game
+    const top = props.half === 'top';
+    const low: Box = top ? [0, 8, 0, 16, 16, 16] : [0, 0, 0, 16, 8, 16];
+    const high: Box = top ? [0, 0, 0, 16, 8, 8] : [0, 8, 0, 16, 16, 8];
+    return { elements: boxes([low, high], all({ tex: STAIRS[name] }), QUARTERS[props.facing ?? 'north']) };
+  }
+  if (name === 'oak_door') {
+    // a leaf three sixteenths thick on the side of the block opposite to where it faces; the picture on both wide sides
+    const tex = props.half === 'upper' ? 'oak_door_top' : 'oak_door_bottom';
+    const q = QUARTERS[props.facing ?? 'north'];
+    const t = turn([0, 0, 13, 16, 16, 16], q);
+    const wide: FaceSpec = { tex, uv: [0, 0, 16, 16] }, edge: FaceSpec = { tex, uv: [0, 0, 3, 16] }, cap: FaceSpec = { tex, uv: [0, 0, 16, 3] };
+    const alongX = q % 2 === 0;
+    return { elements: [{ from: [t[0], t[1], t[2]], to: [t[3], t[4], t[5]], faces: {
+      north: alongX ? wide : edge, south: alongX ? wide : edge, west: alongX ? edge : wide, east: alongX ? edge : wide, up: cap, down: cap,
+    } }] };
+  }
+  if (name === 'cake') {
+    const bites = Math.max(0, Math.min(6, Number(props.bites ?? 0)));
+    const x0 = 1 + bites * 2;
+    return { elements: [{ from: [x0, 0, 1], to: [15, 8, 15], faces: {
+      up: { tex: 'cake_top' }, down: { tex: 'cake_bottom' }, north: { tex: 'cake_side' }, south: { tex: 'cake_side' }, east: { tex: 'cake_side' },
+      west: { tex: bites ? 'cake_inner' : 'cake_side' },
+    } }] };
+  }
+  if (name === 'cake_smashed') {
+    // a dropped cake: a low broken half, a slice on its side, a puddle of cream and crumbs around
+    const side: FaceSpec = { tex: 'cake_side' }, top: FaceSpec = { tex: 'cake_top' }, inner: FaceSpec = { tex: 'cake_inner' }, bottom: FaceSpec = { tex: 'cake_bottom' };
+    const lump = (b: Box, cut: Dir): Element => ({ from: [b[0], b[1], b[2]], to: [b[3], b[4], b[5]], faces: { ...all(side), up: top, down: bottom, [cut]: inner } });
+    return { elements: [
+      { from: [0, 0, 1], to: [15, 0.6, 16], faces: { up: top } },
+      lump([2, 0, 5, 11, 5, 14], 'east'),
+      lump([10, 0, 1, 15, 3, 6], 'west'),
+      { from: [12, 0, 9], to: [15, 7, 12], faces: { ...all(inner), up: side, east: top } },
+      lump([0, 0, 0, 2, 2, 2], 'south'), lump([5, 0, 1, 7, 1.5, 3], 'east'), lump([13, 0, 13, 15, 2, 15], 'north'), lump([0, 0, 13, 2, 1.5, 15], 'east'),
+    ] };
+  }
+  throw new Error(`блок: нет модели «${name}»`);
+}
+
+// ---------------------------------------------------------------- the grid
+
+export class BlockGrid {
+  private readonly cells = new Map<string, BlockState>();
+  private readonly models = new Map<BlockState, BlockModel>();
+  set(x: number, y: number, z: number, block: string | null): void {
+    const k = `${x},${y},${z}`;
+    if (block === null || block === 'air') { this.cells.delete(k); return; }
+    const s = parseBlock(block);
+    this.models.set(s, blockModel(s));
+    this.cells.set(k, s);
+  }
+  get(x: number, y: number, z: number): BlockState | undefined { return this.cells.get(`${x},${y},${z}`); }
+  model(s: BlockState): BlockModel { return this.models.get(s)!; }
+  solid(x: number, y: number, z: number): boolean { const s = this.get(x, y, z); return !!s && !!this.models.get(s)!.solid; }
+  get size(): number { return this.cells.size; }
+  *entries(): IterableIterator<[number, number, number, BlockState]> {
+    for (const [k, s] of this.cells) { const [x, y, z] = k.split(',').map(Number); yield [x, y, z, s]; }
+  }
+  /** the highest block of a column, or null */
+  top(x: number, z: number, from = 64, to = -64): number | null {
+    for (let y = from; y >= to; y--) if (this.cells.has(`${x},${y},${z}`)) return y;
+    return null;
+  }
+  bounds(): { min: [number, number, number]; max: [number, number, number] } {
+    const min: [number, number, number] = [Infinity, Infinity, Infinity], max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+    for (const [x, y, z] of this.entries()) { min[0] = Math.min(min[0], x); min[1] = Math.min(min[1], y); min[2] = Math.min(min[2], z); max[0] = Math.max(max[0], x + 1); max[1] = Math.max(max[1], y + 1); max[2] = Math.max(max[2], z + 1); }
+    return { min, max };
+  }
+}
+
+// ---------------------------------------------------------------- tiles of the atlas
+
+/** The key of an atlas tile: the texture with what is baked into it (overlay, tints). */
+export function tileKey(f: { tex: string; overlay?: string; tint?: Tint; overlayTint?: Tint }): string {
+  return `${f.tex}${f.tint ? `#${f.tint}` : ''}${f.overlay ? `+${f.overlay}${f.overlayTint ? `#${f.overlayTint}` : ''}` : ''}`;
+}
+export function parseTileKey(key: string): { tex: string; tint?: Tint; overlay?: string; overlayTint?: Tint } {
+  const [a, b] = key.split('+');
+  const [tex, tint] = a.split('#');
+  const [overlay, overlayTint] = (b ?? '').split('#');
+  return { tex, ...(tint ? { tint: tint as Tint } : {}), ...(overlay ? { overlay } : {}), ...(overlayTint ? { overlayTint: overlayTint as Tint } : {}) };
+}
+
+/** Where a tile lies in the atlas: the corner of its 16 px picture in atlas pixels. */
+export interface AtlasLayout { size: number; cell: number; pad: number; tiles: Record<string, [number, number]> }
+
+/** Cells of 32 px: the 16 px tile in the middle, wrapped copies of itself around it. Mip levels down to one texel a
+ *  cell then never mix two tiles, and a bilinear sample at a tile's edge reads the tile's own other edge. */
+export function atlasLayout(keys: readonly string[]): AtlasLayout {
+  const sorted = [...new Set(keys)].sort();
+  const cell = 32, pad = 8;
+  let size = 64;
+  while ((size / cell) ** 2 < sorted.length) size *= 2;
+  const per = size / cell;
+  const tiles: Record<string, [number, number]> = {};
+  sorted.forEach((k, i) => { tiles[k] = [(i % per) * cell + pad, Math.floor(i / per) * cell + pad]; });
+  return { size, cell, pad, tiles };
+}
+
+// ---------------------------------------------------------------- the mesh
+
+export interface BlockMesh { positions: number[]; normals: number[]; uvs: number[]; colors: number[]; indices: number[]; quads: number }
+
+/** Shade of a vertex of a solid face by how many of the three blocks around it are solid (0 to 3 open): sRGB values
+ *  of the light kept (0.6, 0.75, 0.88 and all of it), as the mesh's vertex colours are read. */
+export const CORNER_SHADE = [0.8, 0.88, 0.945, 1] as const;
+
+/** every tile key the grid's models use */
+export function gridTiles(grid: BlockGrid): string[] {
+  const keys = new Set<string>();
+  for (const [, , , s] of grid.entries()) {
+    const m = grid.model(s);
+    if (m.cross) keys.add(tileKey(m.cross));
+    for (const e of m.elements ?? []) for (const f of Object.values(e.faces)) keys.add(tileKey(f));
+  }
+  return [...keys];
+}
+
+const r4 = (v: number) => Math.round(v * 1e4) / 1e4;
+
+/** The corners of a cuboid's face as its viewer sees them (top left, top right, bottom right, bottom left) and the
+ *  default part of the tile for it, as the game lays textures on a cuboid. */
+function faceQuad(d: Dir, a: readonly number[], b: readonly number[]): { c: [number, number, number][]; uv: [number, number, number, number] } {
+  const [x0, y0, z0] = a, [x1, y1, z1] = b;
+  switch (d) {
+    case 'south': return { c: [[x0, y1, z1], [x1, y1, z1], [x1, y0, z1], [x0, y0, z1]], uv: [x0, 16 - y1, x1, 16 - y0] };
+    case 'north': return { c: [[x1, y1, z0], [x0, y1, z0], [x0, y0, z0], [x1, y0, z0]], uv: [16 - x1, 16 - y1, 16 - x0, 16 - y0] };
+    case 'east': return { c: [[x1, y1, z1], [x1, y1, z0], [x1, y0, z0], [x1, y0, z1]], uv: [16 - z1, 16 - y1, 16 - z0, 16 - y0] };
+    case 'west': return { c: [[x0, y1, z0], [x0, y1, z1], [x0, y0, z1], [x0, y0, z0]], uv: [z0, 16 - y1, z1, 16 - y0] };
+    case 'up': return { c: [[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]], uv: [x0, z0, x1, z1] };
+    default: return { c: [[x0, y0, z1], [x1, y0, z1], [x1, y0, z0], [x0, y0, z0]], uv: [x0, 16 - z1, x1, 16 - z0] };
+  }
+}
+
+/** The mesh of a grid. `origin` is the block the mesh's zero stands on (the mesh of a single prop is built around its
+ *  own middle); `scale` studs per block. */
+export function meshGrid(grid: BlockGrid, atlas: AtlasLayout, o: { origin?: [number, number, number]; scale?: number; shade?: boolean } = {}): BlockMesh {
+  const out: BlockMesh = { positions: [], normals: [], uvs: [], colors: [], indices: [], quads: 0 };
+  const S = (o.scale ?? BLOCK) / 16, org = o.origin ?? [0, 0, 0];
+  const quad = (c: [number, number, number][], n: readonly number[], key: string, uv: [number, number, number, number], shade: number[]) => {
+    const t = atlas.tiles[key];
+    if (!t) throw new Error(`атлас: нет плитки «${key}»`);
+    const base = out.positions.length / 3;
+    for (const p of c) { out.positions.push(r4(p[0] * S), r4(p[1] * S), r4(p[2] * S)); out.normals.push(n[0], n[1], n[2]); }
+    const u0 = (t[0] + uv[0]) / atlas.size, v0 = (t[1] + uv[1]) / atlas.size, u1 = (t[0] + uv[2]) / atlas.size, v1 = (t[1] + uv[3]) / atlas.size;
+    out.uvs.push(u0, v0, u1, v0, u1, v1, u0, v1);
+    for (const s of shade) out.colors.push(s, s, s);
+    // the diagonal runs between the two lighter corners, so a shaded corner fades evenly on both triangles
+    if (shade[0] + shade[2] >= shade[1] + shade[3]) out.indices.push(base, base + 3, base + 2, base, base + 2, base + 1);
+    else out.indices.push(base + 1, base, base + 3, base + 1, base + 3, base + 2);
+    out.quads++;
+  };
+  for (const [bx, by, bz, s] of grid.entries()) {
+    const m = grid.model(s);
+    const ox = (bx - org[0]) * 16, oy = (by - org[1]) * 16, oz = (bz - org[2]) * 16;
+    if (m.cross) {
+      const key = tileKey(m.cross);
+      // two planes corner to corner, each with both of its sides; the normal looks up, so a plant takes the light of
+      // the ground it grows on from either side, as the game draws plants without a shade of their own
+      const d = 0.8, lo = 8 - 8 * d, hi = 8 + 8 * d;
+      const planes: [number, number, number, number][] = [[lo, lo, hi, hi], [hi, hi, lo, lo], [lo, hi, hi, lo], [hi, lo, lo, hi]];
+      for (const [xa, za, xb, zb] of planes) {
+        const c: [number, number, number][] = [[ox + xa, oy + 16, oz + za], [ox + xb, oy + 16, oz + zb], [ox + xb, oy, oz + zb], [ox + xa, oy, oz + za]];
+        quad(c, [0, 1, 0], key, [0, 0, 16, 16], [1, 1, 1, 1]);
+      }
+      continue;
+    }
+    for (const e of m.elements ?? []) {
+      const whole = e.from[0] === 0 && e.from[1] === 0 && e.from[2] === 0 && e.to[0] === 16 && e.to[1] === 16 && e.to[2] === 16;
+      for (const d of DIRS) {
+        const f = e.faces[d];
+        if (!f) continue;
+        const n = NORMAL[d];
+        // a face on the block's boundary towards a solid cube is never seen; glass does not draw towards glass
+        const onEdge = d === 'down' ? e.from[1] === 0 : d === 'up' ? e.to[1] === 16 : d === 'north' ? e.from[2] === 0 : d === 'south' ? e.to[2] === 16 : d === 'west' ? e.from[0] === 0 : e.to[0] === 16;
+        if (onEdge && grid.solid(bx + n[0], by + n[1], bz + n[2])) continue;
+        if (onEdge && m.joins && grid.get(bx + n[0], by + n[1], bz + n[2])?.name === s.name) continue;
+        const q = faceQuad(d, e.from, e.to);
+        let shade = [1, 1, 1, 1];
+        if (whole && m.solid && o.shade !== false) {
+          shade = q.c.map((p) => {
+            // the two blocks beside this corner in the layer in front of the face, and the one diagonal to it
+            const sx = p[0] === 16 ? 1 : -1, sy = p[1] === 16 ? 1 : -1, sz = p[2] === 16 ? 1 : -1;
+            const t1: [number, number, number] = n[0] ? [n[0], sy, 0] : n[1] ? [sx, n[1], 0] : [sx, 0, n[2]];
+            const t2: [number, number, number] = n[0] ? [n[0], 0, sz] : n[1] ? [0, n[1], sz] : [0, sy, n[2]];
+            const t3: [number, number, number] = n[0] ? [n[0], sy, sz] : n[1] ? [sx, n[1], sz] : [sx, sy, n[2]];
+            const a = grid.solid(bx + t1[0], by + t1[1], bz + t1[2]) ? 1 : 0, b = grid.solid(bx + t2[0], by + t2[1], bz + t2[2]) ? 1 : 0;
+            const cnr = grid.solid(bx + t3[0], by + t3[1], bz + t3[2]) ? 1 : 0;
+            return CORNER_SHADE[a && b ? 0 : 3 - (a + b + cnr)];
+          });
+        }
+        quad(q.c.map((p) => [ox + p[0], oy + p[1], oz + p[2]]), n, tileKey(f), f.uv ?? q.uv, shade);
+      }
+    }
+  }
+  return out;
+}
