@@ -120,11 +120,13 @@ test('«Ролики»: the length by the voice, the last thing done, the hook f
     // the voice gives the length; a note made later is the last thing done
     put(path.join(ws, 'episodes', EP, 'engine', 'voice-ep', 'paced', 'voice-map-paced.json'), { duration: 118.4 });
     put(path.join(ws, 'episodes', EP, 'engine', 'notes.json'), []);
-    fs.utimesSync(path.join(ws, 'episodes', EP, 'engine', 'notes.json'), new Date('2026-11-16T10:00:00Z'), new Date('2026-11-16T10:00:00Z'));
+    // "later" is later than every file this test has just written: a fixed date stopped being later on the day after it (19 Nov)
+    const later = new Date(Math.floor(Date.now() / 1000) * 1000 + 3600_000);
+    fs.utimesSync(path.join(ws, 'episodes', EP, 'engine', 'notes.json'), later, later);
     fs.utimesSync(path.join(ws, 'episodes', EP, 'engine', 'voice-ep', 'paced', 'voice-map-paced.json'), new Date('2026-11-14T10:00:00Z'), new Date('2026-11-14T10:00:00Z'));
     g = listVideos(ws)[1];
     assert.equal(g.seconds, 118.4);
-    assert.deepEqual(g.last, { at: '2026-11-16T10:00:00.000Z', what: 'замечание' });
+    assert.deepEqual(g.last, { at: later.toISOString(), what: 'замечание' });
     // a draft of shots 1-12 and the whole clip begin with the first shot: the newer of them gives the frame
     const first = put(path.join(b, 'drafts', 'granny-loud-director-shots-1-12-v1.mp4'), 'first shots');
     fs.utimesSync(first, new Date('2026-11-15T02:00:00Z'), new Date('2026-11-15T02:00:00Z'));
