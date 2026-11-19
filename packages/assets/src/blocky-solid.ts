@@ -116,9 +116,17 @@ export class Solids {
     const reach = (i: number) => Math.abs(ax[0][i]) * o.half[0] + Math.abs(ax[1][i]) * o.half[1] + Math.abs(ax[2][i]) * o.half[2];
     const ext: Vec3 = [reach(0), reach(1), reach(2)];
     let deep = 0;
-    for (const b of this.near([c[0] - ext[0], c[1] - ext[1], c[2] - ext[2]], [c[0] + ext[0], c[1] + ext[1], c[2] + ext[2]], flag)) deep = Math.max(deep, overlap(o, ax, b));
+    this.where = null;
+    for (const b of this.near([c[0] - ext[0], c[1] - ext[1], c[2] - ext[2]], [c[0] + ext[0], c[1] + ext[1], c[2] + ext[2]], flag)) {
+      const d = overlap(o, ax, b);
+      // where: the point of the solid box nearest to the middle of the turned one
+      if (d > deep) { deep = d; this.where = [Math.min(b.max[0], Math.max(b.min[0], c[0])), Math.min(b.max[1], Math.max(b.min[1], c[1])), Math.min(b.max[2], Math.max(b.min[2], c[2]))]; }
+    }
     return deep;
   }
+  /** where the last `depth` found its deepest box: the point of it nearest to the middle of the asked box; null when it
+   *  touched nothing */
+  where: Vec3 | null = null;
 
   /** How far along the way from a to b the first thing of the kind stands, studs; null when the way is free. */
   segment(a: Vec3, b: Vec3, flag: number): number | null {

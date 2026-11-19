@@ -291,8 +291,10 @@ function planCheck(f0: number, f1: number): PlanCheck {
         if (!half) continue;
         const hits = bodyHits(solids, a, half, WALL_ALLOW);
         if (hits.length) note(`wall ${a.id}`, time, (last) => {
-          const was = /^(.*), до ([\d.]+) стада$/.exec(last ?? ''), parts = new Set([...(was ? was[1].split(', ') : []), ...hits.map((h) => h.part)]);
-          return `${[...parts].join(', ')}, до ${Math.max(was ? Number(was[2]) : 0, ...hits.map((h) => h.depth)).toFixed(2)} стада`;
+          // the parts, the deepest of them and where its block stands (studs of the world)
+          const was = /^(.*), до ([\d.]+) стада у блока (.*)$/.exec(last ?? ''), parts = new Set([...(was ? was[1].split(', ') : []), ...hits.map((h) => h.part)]);
+          const top = hits.reduce((x, h) => (h.depth > x.depth ? h : x)), deeper = !was || top.depth > Number(was[2]);
+          return `${[...parts].join(', ')}, до ${(deeper ? top.depth : Number(was![2])).toFixed(2)} стада у блока ${deeper ? top.at.map((v) => v.toFixed(1)).join(' ') : was![3]}`;
         });
       }
       for (const issue of lensIssues(solids, s, W / H, shot.cam.on as string | undefined)) note(issue, time);
@@ -319,7 +321,11 @@ function planCheck(f0: number, f1: number): PlanCheck {
         const half = a.visible && a.parts ? halfOf(a.id) : undefined, before = prev.actors.find((o) => o.id === a.id);
         if (!half || !before?.visible || !before.parts || !a.parts?.Torso || !before.parts.Torso) continue;
         const now = soles(a, half), was = soles(before, half), x = slid.get(a.id) ?? { slid: 0, way: 0 };
-        x.way += Math.hypot(a.parts.Torso[0] - before.parts.Torso[0], a.parts.Torso[2] - before.parts.Torso[2]);
+        const went = Math.hypot(a.parts.Torso[0] - before.parts.Torso[0], a.parts.Torso[2] - before.parts.Torso[2]);
+        x.way += went;
+        // a body that stays where it is and changes its pose (sits down, kicks) moves its legs, it does not slide
+        const turned = Math.abs(Math.atan2(a.parts.Torso[5], a.parts.Torso[11]) - Math.atan2(before.parts.Torso[5], before.parts.Torso[11]));
+        if (went < 0.004 && turned < 0.002) { slid.set(a.id, x); continue; }
         for (const [k, q] of now.entries()) {
           const p = was[k], top = solids.floor(q.at), topWas = p ? solids.floor(p.at) : null;
           if (!p || top === null || topWas === null || q.low - top > GROUNDED || p.low - topWas > GROUNDED) continue;

@@ -33,13 +33,13 @@ export function bodyBoxes(a: Posed, half: Half): { part: string; box: Obb }[] {
 
 /** The parts of a body that sit in the solid blocks deeper than `allow` studs (a brush against a wall and the feet on
  *  the ground are not a pass through it), each with its depth. */
-export function bodyHits(solids: Solids, a: Posed, half: Half, allow = 0.25): { part: string; depth: number }[] {
-  const worst = new Map<string, number>();
+export function bodyHits(solids: Solids, a: Posed, half: Half, allow = 0.25): { part: string; depth: number; at: Vec3 }[] {
+  const worst = new Map<string, { depth: number; at: Vec3 }>();
   for (const { part, box } of bodyBoxes(a, half)) {
     const d = solids.depth(box, STOPS_BODY);
-    if (d > allow) worst.set(part, Math.max(worst.get(part) ?? 0, d));
+    if (d > allow && d > (worst.get(part)?.depth ?? 0)) worst.set(part, { depth: d, at: solids.where! });
   }
-  return [...worst].map(([part, depth]) => ({ part, depth }));
+  return [...worst].map(([part, x]) => ({ part, ...x }));
 }
 
 /** The middles of a hero's parts that lie in the frame, in front of the lens (an insert of the legs holds no head). */
