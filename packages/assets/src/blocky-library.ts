@@ -290,9 +290,9 @@ const SIT = { rhip: [90, 0, 0], lhip: [90, 0, 0], drop: SIT_DROP };
 /** The drop of a pose that takes a body from the ground to the bottom of a pit three blocks deep (the core lowers a
  *  body by drop times its head height over 1.2). */
 const PIT_DROP = (3 * BLOCK) / (PLAYER_SIZE.Head[1] / 1.2);
-/** the drop that takes a body from the ground to the bottom of a hole two blocks deep, and how far it comes back up to
- *  show its head and shoulders */
-const HOLE_DROP = (2 * BLOCK) / (PLAYER_SIZE.Head[1] / 1.2), HOLE_PEEK = 2.1 / (PLAYER_SIZE.Head[1] / 1.2);
+/** the drop that takes a body into a hole three blocks deep (6.2 studs: the top of its head 1.2 under the ground), and
+ *  how far it comes back up to show its head and shoulders */
+const HOLE_DROP = 6.2 / (PLAYER_SIZE.Head[1] / 1.2), HOLE_PEEK = 3.3 / (PLAYER_SIZE.Head[1] / 1.2);
 /** how far a carpet over a pit gives under a body before it falls through: 0.9 of a stud */
 const PIT_SAG = 0.9 / (PLAYER_SIZE.Head[1] / 1.2);
 
@@ -331,7 +331,7 @@ export const BLOCKY_POSES = {
   pit_fall: { rshoulder: [10, 150, 0], lshoulder: [10, 150, 0], rhip: [20, 0, 0], lhip: [-20, 0, 0], drop: PIT_DROP, use: 'падает в яму глубиной три блока, руки вверх' },
   pit_sit: { ...SIT, rshoulder: [30, 40, 0], lshoulder: [30, 40, 0], torso: [-12, 0, 6], neck: [-10, 0, 14], drop: PIT_DROP + SIT_DROP, use: 'сидит на дне ямы оглушённый' },
   pit_look_up: { rshoulder: [6, 10, 0], lshoulder: [6, 10, 0], neck: [-38, 0, 0], drop: PIT_DROP, use: 'стоит на дне ямы и смотрит вверх' },
-  // a hole one block wide and two deep (a tunnel's end): the body stands in it whole, or with its head and shoulders out
-  hole_in: { rshoulder: [4, 4, 0], lshoulder: [4, 4, 0], drop: HOLE_DROP, use: 'стоит в лазе глубиной два блока, снаружи не виден' },
+  // a hole one block wide and three deep (a tunnel's end): the body stands in it whole, or with its head and shoulders out
+  hole_in: { rshoulder: [4, 4, 0], lshoulder: [4, 4, 0], drop: HOLE_DROP, use: 'стоит в лазе глубиной три блока, снаружи не виден' },
   hole_peek: { rshoulder: [4, 4, 0], lshoulder: [4, 4, 0], neck: [-8, 0, 0], drop: HOLE_DROP - HOLE_PEEK, use: 'высунулся из лаза по плечи' },
 };

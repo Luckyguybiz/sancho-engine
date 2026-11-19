@@ -9,7 +9,7 @@
 //        [--stills DIR [--at 1.5,12@0.4] [--tune '{"sun":2}']] [--timing] [--check] [--sizes]
 //
 // --check finds what the frames would lack without drawing them (an actor over nothing, a face or a prop the library
-// does not have); a video does the same check first and does not start on a gap.
+// does not have, two captions on the screen at once); a video does the same check first and does not start on a gap.
 // --sizes tells how large the heroes are in every shot without drawing it: the share of the frame's height the tallest
 // hero in sight takes, the seconds nobody takes a fifth of it, the count of close shots.
 //
@@ -239,7 +239,14 @@ function planGaps(f0: number, f1: number): string[] {
       if (!hasProp.get(kind)) note(`prop ${p.asset}`, time);
     }
   }
-  return [...found].filter(([gap]) => !accept.includes(gap)).map(([gap, list]) => `${gap}: ${list.map((x) => `план ${x.shot} с ${(x.from - starts[x.shot - 1]).toFixed(2)} по ${(x.to - starts[x.shot - 1]).toFixed(2)} с`).join('; ')}`);
+  // two captions on the screen at once lie one over the other (a line still shown when the next one starts)
+  const shown = captions.filter((c) => c.t1 > f0 / fps && c.t0 < f1 / fps).sort((p, q) => p.t0 - q.t0);
+  const over: string[] = [];
+  for (let i = 1; i < shown.length; i++) {
+    const p = shown[i - 1], q = shown[i];
+    if (q.t0 < p.t1 - 1e-6) over.push(`caption «${q.text}» поверх «${p.text}»: план ${shotAt(q.t0) + 1}, ${(p.t1 - q.t0).toFixed(2)} с вместе`);
+  }
+  return [...[...found].filter(([gap]) => !accept.includes(gap)).map(([gap, list]) => `${gap}: ${list.map((x) => `план ${x.shot} с ${(x.from - starts[x.shot - 1]).toFixed(2)} по ${(x.to - starts[x.shot - 1]).toFixed(2)} с`).join('; ')}`), ...over];
 }
 if (a.includes('--check')) {
   const gaps = planGaps(0, Math.round(total * fps));
