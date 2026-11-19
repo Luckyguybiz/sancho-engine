@@ -21,11 +21,22 @@ export type SceneStep =
   | { scatter: { area: [number, number, number, number]; blocks: string[]; chance: number; seed: number; on?: string } };
 
 export interface CloudSpec { y: number; area: [number, number, number, number]; seed: number; count: number }
+/** A lamp of a scene: where it hangs (blocks), its colour, how bright and how far it shines (studs). */
+export interface SceneLight { at: [number, number, number]; color?: [number, number, number]; brightness?: number; range?: number }
+/** A prop made of blocks: its cells [x, y, z, block] and the block point its pivot stands on (default the middle of the
+ *  bottom). `carry`: held on both forearms at this angle of the arms (a cake); `hand`: stood on one palm held up at
+ *  this angle. Without either it stands in the place of a shot. */
+export interface ScenePropSpec { cells: [number, number, number, string][]; origin?: [number, number, number]; carry?: number; hand?: number }
 export interface SceneDescription {
   id: string;
   steps: SceneStep[];
+  /** where the scene's zero stands in the world, blocks [x, z]: a second place of an episode (an interior) is built
+   *  far from the first, so only one of them is near a camera */
+  offset?: [number, number];
   /** flat clouds over the scene: boxes of blocks 12 wide and 4 tall, as the game draws them */
   clouds?: CloudSpec;
+  lights?: SceneLight[];
+  props?: Record<string, ScenePropSpec>;
 }
 
 const hash = (x: number, z: number, seed: number): number => { const v = Math.sin(x * 12.9898 + z * 78.233 + seed * 37.719) * 43758.5453; return v - Math.floor(v); };

@@ -1,23 +1,25 @@
 // The blocky player (ADR 0012): six boxes with a 64x64 skin on their faces, a second layer a little proud of each
-// (hair, a hood, a shell), the face of the moment on the front of the head. Posed from ActorState like the R6
-// character: the same joints, the body's own sizes and motors from the asset.
+// (hair, a hood), the boxes a body wears beside them (a shell, a skirt, tails of hair), the face of the moment on the
+// front of the head. Posed from ActorState like the R6 character: the same joints, the body's own sizes and motors
+// from the asset.
 
 import * as THREE from 'three/webgpu';
 import { toMatrix, type CFrame } from '@sancho/assets/cframe';
 import type { ActorState, CharacterAsset, R6Part } from '@sancho/assets/contract';
 import { R6_PARTS } from '@sancho/assets/contract';
 import { partCFrames, type Motors } from '@sancho/assets/r6';
-import { PLAYER_SIZE, facePlane, skinBox, type BoxMesh } from '@sancho/assets/blocky-player';
+import { PLAYER_SIZE, SKIN_PX, extraBox, facePlane, skinBox, type BoxMesh } from '@sancho/assets/blocky-player';
 import type { Library } from './library.ts';
 
+/** A box a body wears on a part: its size and the place of its centre from the part's centre in skin pixels (x to the
+ *  actor's right, y up, z to its back), and its own picture. */
+export interface PlayerExtra { name: string; attach: R6Part; size: number[]; offset: number[]; image: string }
 /** A character asset drawn as the blocky player: it names its skin. */
-export type PlayerAsset = CharacterAsset & { skin: { image: string; layout: 'player-64' }; motors?: Motors };
+export type PlayerAsset = CharacterAsset & { skin: { image: string; layout: 'player-64' }; motors?: Motors; extras?: PlayerExtra[] };
 export const isPlayerAsset = (a: CharacterAsset): a is PlayerAsset => !!(a as Partial<PlayerAsset>).skin;
 
 /** how far the second layer stands off the part, skin pixels: the head's more, as in the game */
 const OVER = { Head: 0.5, other: 0.25 };
-/** the faces a lowered lid does not replace: their eyes are shut already */
-const SHUT = new Set(['closed', 'cry', 'cry2', 'joy', 'joy2']);
 
 function geometry(m: BoxMesh): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
@@ -38,6 +40,7 @@ export class PlayerView {
   private faceMesh!: THREE.Mesh;
   private faceMat!: THREE.MeshStandardNodeMaterial;
   private faceId = '';
+  private extras: { mesh: THREE.Mesh; attach: R6Part }[] = [];
   private gaps: string[] = [];
   private faceGap: string | null = null;
 
@@ -68,6 +71,16 @@ export class PlayerView {
       this.over[p] = add(geometry(skinBox(p, 'over', p === 'Head' ? OVER.Head : OVER.other)), overMat, `${this.asset.id}.${p}.over`);
       this.over[p].visible = !!skin;
     }
+    for (const e of this.asset.extras ?? []) {
+      const t = await this.lib.texture(e.image);
+      if (!t) { this.gaps.push(`image ${e.image}`); continue; }
+      const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0, alphaTest: 0.5 });
+      m.map = t;
+      // the box stands at its place on the part: the part's own matrix then carries it
+      const g = geometry(extraBox(e.size));
+      g.translate(e.offset[0] * SKIN_PX, e.offset[1] * SKIN_PX, e.offset[2] * SKIN_PX);
+      this.extras.push({ mesh: add(g, m, `${this.asset.id}.${e.name}`), attach: e.attach });
+    }
     this.faceMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0, alphaTest: 0.5 });
     this.faceMat.polygonOffset = true; this.faceMat.polygonOffsetFactor = -2; this.faceMat.polygonOffsetUnits = -2;
     this.faceMesh = add(geometry(facePlane()), this.faceMat, `${this.asset.id}.face`);
@@ -75,9 +88,12 @@ export class PlayerView {
     this.faceMesh.visible = false;
   }
 
-  /** The face of the state; lids more than half down show the closed face (its eyes are a drawn line). */
+  /** The face of the state; lids more than half down show the same face blinking (`<emotion>.blink`, with the mouth
+   *  of the moment), when the emotion has open eyes to shut. */
   async setFace(face: string, eyes = 0): Promise<void> {
-    const name = eyes >= 0.5 && !SHUT.has(face) && this.asset.faces.closed ? 'closed' : face;
+    const m = /^(.*?)(\.m[12])?$/.exec(face)!;
+    const blink = `${m[1]}.blink${m[2] ?? ''}`;
+    const name = eyes >= 0.5 && this.asset.faces[blink] ? blink : face;
     const own = this.asset.faces[name];
     this.faceGap = own ? null : `face ${this.asset.id}/${name}`;
     const id = own ?? this.asset.faces[this.asset.defaultFace];
@@ -104,6 +120,7 @@ export class PlayerView {
     }
     this.faceMesh.matrix.fromArray(toMatrix(cfs.Head, k, k, k));
     this.faceMesh.matrixWorldNeedsUpdate = true;
+    for (const e of this.extras) { e.mesh.matrix.fromArray(toMatrix(cfs[e.attach], k, k, k)); e.mesh.matrixWorldNeedsUpdate = true; }
   }
 
   get headDimensions(): readonly number[] { return PLAYER_SIZE.Head; }
@@ -115,6 +132,7 @@ export class PlayerView {
       this.over[p].userData.idKey = `${prefix}/${p === 'Head' ? 'hat' : 'body'}`;
     }
     this.faceMesh.userData.idKey = `${prefix}/head`;
+    for (const e of this.extras) e.mesh.userData.idKey = `${prefix}/${e.attach === 'Head' ? 'hat' : 'body'}`;
   }
 
   get missing(): string[] { return [...this.gaps, ...(this.faceGap ? [this.faceGap] : [])]; }

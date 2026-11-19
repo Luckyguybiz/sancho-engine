@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { SceneState } from '@sancho/schema';
 import { HeadlessRenderer } from '@sancho/render/node/headless';
+import type { Tune } from '@sancho/render/browser/world';
 import '@sancho/render/node/chrome'; // the default render host when the program registers none
 import { renderHost } from '@sancho/render/node/host';
 import { Encoder, codecArgs, concat, countFrames, ffmpegVersion, type Quality } from '@sancho/render/node/encode';
@@ -44,6 +45,11 @@ export interface VideoJob {
   hide?: string[];
   /** final (default): a frame without an asset stops the job with 4.2; preview: stand-ins and a mark on the frame */
   mode?: 'final' | 'preview';
+  /** exact keys of known gaps the job accepts on purpose, each with its reason in the plan (an actor in the air over
+   *  a pit: `ground <actor>`); never a pattern */
+  accept?: string[];
+  /** look constants over the library's own and the defaults */
+  tune?: Partial<Tune>;
   onProgress?: (p: { done: number; total: number; shot: string; cached: boolean }) => void;
   /** hears why the render waits before its pages start (not enough free memory for one page); default: a line to stdout */
   onWait?: (why: string) => void;
@@ -132,7 +138,8 @@ export async function renderVideo(job: VideoJob): Promise<VideoResult> {
   if (covered !== job.frames || job.shots.some((s, i) => i && s.start !== job.shots[i - 1].end)) throw new Error('планы не покрывают ролик подряд');
   const plan = job.shots.map((s) => {
     const states = Array.from({ length: s.end - s.start }, (_, k) => job.state(s.start + k));
-    const key = shotKey(states, base, `${width}x${height}|${job.fps}|${quality}|${mode}|${(job.hide ?? []).join(',')}|${JSON.stringify(fonts)}`);
+    const more = job.accept?.length || job.tune ? `|${(job.accept ?? []).join(',')}|${JSON.stringify(job.tune ?? {})}` : '';
+    const key = shotKey(states, base, `${width}x${height}|${job.fps}|${quality}|${mode}|${(job.hide ?? []).join(',')}|${JSON.stringify(fonts)}${more}`);
     const file = path.join(job.cacheDir, `${key}.mp4`);
     let cached = false;
     if (fs.existsSync(file)) { try { cached = countFrames(file) === states.length; } catch { cached = false; } }
@@ -150,7 +157,7 @@ export async function renderVideo(job: VideoJob): Promise<VideoResult> {
   const stopped = () => { if (job.signal?.aborted) throw job.signal.reason; };
   const worker = async () => {
     if (!queue.length) return;
-    const r = await HeadlessRenderer.start({ library: job.library, width, height, hide: job.hide, mode, fonts });
+    const r = await HeadlessRenderer.start({ library: job.library, width, height, hide: job.hide, mode, fonts, accept: job.accept, tune: job.tune });
     try {
       for (let p = queue.shift(); p; p = queue.shift()) {
         stopped();

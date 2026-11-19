@@ -91,10 +91,11 @@ export const SKIN_ORIGIN: Record<R6Part, { base: [number, number]; over: [number
   'Left Leg': { base: [16, 48], over: [0, 48] },
 };
 
-/** Rectangle [x, y, w, h] in skin pixels of one face of a part ("right" is the actor's right side). */
-export function skinRect(part: R6Part, face: BoxFace, layer: 'base' | 'over' = 'base'): [number, number, number, number] {
-  const [w, h, d] = PLAYER_PX[part];
-  const [u, v] = SKIN_ORIGIN[part][layer];
+/** Rectangle [x, y, w, h] in pixels of one face of a box of `size` (width, height, depth) unwrapped from the corner
+ *  `origin` of a picture, as the game unwraps a body part: the top and the bottom in a row above the four sides
+ *  ("right" is the actor's right side). The whole island is 2 * (depth + width) wide and depth + height tall. */
+export function boxRect(size: readonly number[], origin: readonly number[], face: BoxFace): [number, number, number, number] {
+  const [w, h, d] = size, [u, v] = origin;
   switch (face) {
     case 'top': return [u + d, v, w, d];
     case 'bottom': return [u + d + w, v, w, d];
@@ -105,12 +106,27 @@ export function skinRect(part: R6Part, face: BoxFace, layer: 'base' | 'over' = '
   }
 }
 
+/** Rectangle [x, y, w, h] in skin pixels of one face of a part. */
+export function skinRect(part: R6Part, face: BoxFace, layer: 'base' | 'over' = 'base'): [number, number, number, number] {
+  return boxRect(PLAYER_PX[part], SKIN_ORIGIN[part][layer], face);
+}
+
 export interface BoxMesh { positions: number[]; normals: number[]; uvs: number[]; indices: number[] }
 
 /** A box of a part in studs, centred, grown by `inflate` pixels on every side, with the skin's rectangles on its
  *  faces. UVs have v down (0 the top row of the skin), as the skin is drawn. The actor looks to -Z, its right is +X. */
 export function skinBox(part: R6Part, layer: 'base' | 'over' = 'base', inflate = 0): BoxMesh {
-  const [w, h, d] = PLAYER_PX[part];
+  return uvBox(PLAYER_PX[part], SKIN_ORIGIN[part][layer], [SKIN_SIZE, SKIN_SIZE], inflate);
+}
+
+/** A box a body wears beside its six parts, with its own picture (the island of boxRect from the corner). */
+export function extraBox(size: readonly number[]): BoxMesh {
+  return uvBox(size, [0, 0], [2 * (size[2] + size[0]), size[2] + size[1]], 0);
+}
+
+/** A centred box of `size` pixels in studs with the island at `origin` of a picture of `tex` pixels on its faces. */
+export function uvBox(size: readonly number[], origin: readonly number[], tex: readonly number[], inflate = 0): BoxMesh {
+  const [w, h, d] = size;
   const hx = (w / 2 + inflate) * SKIN_PX, hy = (h / 2 + inflate) * SKIN_PX, hz = (d / 2 + inflate) * SKIN_PX;
   const out: BoxMesh = { positions: [], normals: [], uvs: [], indices: [] };
   // each face: its four corners (top left, top right, bottom right, bottom left as the viewer in front of it sees them)
@@ -123,8 +139,8 @@ export function skinBox(part: R6Part, layer: 'base' | 'over' = 'base', inflate =
     bottom: { n: [0, -1, 0], c: [[hx, -hy, -hz], [-hx, -hy, -hz], [-hx, -hy, hz], [hx, -hy, hz]] },
   };
   for (const f of BOX_FACES) {
-    const [x, y, rw, rh] = skinRect(part, f, layer);
-    const u0 = x / SKIN_SIZE, v0 = y / SKIN_SIZE, u1 = (x + rw) / SKIN_SIZE, v1 = (y + rh) / SKIN_SIZE;
+    const [x, y, rw, rh] = boxRect(size, origin, f);
+    const u0 = x / tex[0], v0 = y / tex[1], u1 = (x + rw) / tex[0], v1 = (y + rh) / tex[1];
     const base = out.positions.length / 3;
     const { n, c } = faces[f];
     for (const p of c) { out.positions.push(p[0], p[1], p[2]); out.normals.push(n[0], n[1], n[2]); }

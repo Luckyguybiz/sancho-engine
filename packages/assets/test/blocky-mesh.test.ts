@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BLOCK } from '../src/blocky-player.ts';
-import { BlockGrid, CORNER_SHADE, atlasLayout, blockModel, gridTiles, meshGrid, parseBlock, parseTileKey, tileKey, type BlockMesh } from '../src/blocky-mesh.ts';
+import { BlockGrid, CORNER_SHADE, atlasLayout, blockModel, gridTiles, groundRects, meshGrid, parseBlock, parseTileKey, tileKey, type BlockMesh } from '../src/blocky-mesh.ts';
 import { buildScene, cloudBoxes, type SceneDescription } from '../src/blocky-scene.ts';
 
 const grid = (cells: [number, number, number, string][]): BlockGrid => { const g = new BlockGrid(); for (const [x, y, z, b] of cells) g.set(x, y, z, b); return g; };
@@ -50,7 +50,8 @@ test('faces between solid cubes are dropped; glass joins glass; a plant has two 
 test('every quad faces out: cubes, slabs, stairs of every facing, doors, a cake, a path', () => {
   const g = grid([[0, 0, 0, 'grass_block'], [2, 0, 0, 'oak_slab'], [4, 0, 0, 'oak_slab[type=top]'], [6, 0, 0, 'dirt_path'], [8, 0, 0, 'cake[bites=2]'], [10, 0, 0, 'cake_smashed'],
     [0, 0, 2, 'oak_stairs[facing=north]'], [2, 0, 2, 'oak_stairs[facing=east]'], [4, 0, 2, 'oak_stairs[facing=south,half=top]'], [6, 0, 2, 'oak_stairs[facing=west]'],
-    [0, 0, 4, 'oak_door[half=lower,facing=north]'], [2, 0, 4, 'oak_door[half=upper,facing=east]'], [4, 0, 4, 'oak_log[axis=x]'], [6, 0, 4, 'glass']]);
+    [0, 0, 4, 'oak_door[half=lower,facing=north]'], [2, 0, 4, 'oak_door[half=upper,facing=east]'], [4, 0, 4, 'oak_log[axis=x]'], [6, 0, 4, 'glass'],
+    [8, 0, 4, 'oak_door[half=lower,facing=north,open=true]'], [0, 0, 6, 'red_carpet'], [2, 0, 6, 'pink_wool'], [4, 0, 6, 'furnace[facing=south,lit=true]'], [6, 0, 6, 'oak_fence'], [8, 0, 6, 'torch'], [10, 0, 6, 'cake_slice']]);
   const m = mesh(g);
   assert.ok(m.quads > 60);
   assert.equal(windingErrors(m), 0);
@@ -68,6 +69,40 @@ test('stairs: the high half stands on the side they face; a door leaf is three s
   assert.deepEqual([leaf.from, leaf.to], [[0, 0, 13], [16, 16, 16]]);
   const east = blockModel(parseBlock('oak_door[half=lower,facing=east]')).elements![0];
   assert.deepEqual([east.from, east.to], [[0, 0, 0], [3, 16, 16]]);
+});
+
+test('wool and carpets of any colour, a furnace that faces its side, an open door a quarter turn round', () => {
+  const m = (b: string) => blockModel(parseBlock(b));
+  assert.deepEqual([m('pink_wool').solid, m('pink_wool').elements![0].faces.up!.tex], [true, 'pink_wool']);
+  const carpet = m('white_carpet').elements![0];
+  assert.deepEqual([carpet.to, carpet.faces.up!.tex, m('white_carpet').solid], [[16, 1, 16], 'white_wool', undefined]);
+  const f = m('furnace[facing=east,lit=true]').elements![0].faces;
+  assert.deepEqual([f.east!.tex, f.west!.tex, f.up!.tex], ['furnace_front_on', 'furnace_side', 'furnace_top']);
+  assert.equal(m('furnace').elements![0].faces.south!.tex, 'furnace_front');
+  const shut = m('oak_door[half=lower,facing=north]').elements![0], open = m('oak_door[half=lower,facing=north,open=true]').elements![0];
+  assert.deepEqual([shut.from, shut.to], [[0, 0, 13], [16, 16, 16]]);
+  assert.deepEqual([open.from, open.to], [[0, 0, 0], [3, 16, 16]]);
+  assert.deepEqual([m('oak_fence').elements![0].from, m('torch').elements![0].to], [[6, 0, 6], [9, 10, 9]]);
+});
+
+test('where one can stand: the ground around a pit and the pit\'s floor, a floor under its ceiling, merged into rectangles', () => {
+  const g = new BlockGrid();
+  for (let x = 0; x < 6; x++) for (let z = 0; z < 6; z++) { g.set(x, 0, z, 'grass_block'); g.set(x, -1, z, 'dirt'); g.set(x, -2, z, 'dirt'); }
+  // a pit of one cell two blocks deep, a ceiling over a corner, a plant and a path that carry nobody
+  g.set(2, 0, 2, null); g.set(2, -1, 2, null);
+  g.set(5, 3, 5, 'oak_planks'); g.set(4, 1, 0, 'poppy'); g.set(0, 0, 5, 'dirt_path');
+  const rects = groundRects(g);
+  const at = (x: number, z: number) => rects.filter((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1).map((r) => r.y).sort((a, b) => a - b);
+  assert.deepEqual(at(0, 0), [0]);
+  assert.deepEqual(at(2, 2), [-2], 'дно ямы');
+  assert.deepEqual(at(5, 5), [0, 3], 'пол и потолок над ним');
+  assert.deepEqual(at(4, 0), [0], 'растение никого не держит');
+  assert.deepEqual(at(0, 5), [-1], 'под тропинкой держит земля');
+  // every standable cell is in exactly one rectangle of its level, and the rectangles are few
+  let cells = 0;
+  for (const r of rects) cells += (r.x1 - r.x0 + 1) * (r.z1 - r.z0 + 1);
+  assert.equal(cells, 36 + 1);
+  assert.ok(rects.length <= 10, `прямоугольников ${rects.length}`);
 });
 
 test('the corner of a floor against a wall is shaded, an open face is not; the mesh is in studs from its origin', () => {

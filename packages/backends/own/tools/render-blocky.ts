@@ -1,20 +1,24 @@
 // A video of a block world (ADR 0012) from a plan file, on the own renderer: the plan's shots in the engine's own shot
-// format (actors with poses, faces and actions, the camera, effects), timed by seconds instead of a voice track;
-// spoken lines as coloured text at the bottom of the frame; a contact sheet. A probe tool: no voice, no finish, no gates
-// (those are laid out for the portrait format).
+// format (actors with poses, faces and actions, the camera, effects, props of the place), timed by seconds instead of
+// a voice track; spoken lines as coloured text at the bottom of the frame with the speaker's mouth moving; music and
+// sounds mixed to about -14 LUFS; a contact sheet. No voice, no finish, no gates (those are laid out for the portrait
+// frame).
 //
 //   node packages/backends/own/tools/render-blocky.ts PLAN.json OUT.mp4 --lib BLOCKY_LIB [--final] [--workers N]
-//        [--shots 2-4] [--sheet OUT.jpg] [--stills DIR [--at 1.5,7] [--tune '{"sun":2}']] [--timing]
+//        [--shots 2-4] [--sheet OUT.jpg [--sheet-step 2]] [--no-audio]
+//        [--stills DIR [--at 1.5,12@0.4] [--tune '{"sun":2}']] [--timing]
 //
-// PLAN.json: { id, fps, width, height, cast, shots: [{ dur, at, actors, cam, fx }], captions: [{ t0, t1, text, color }] }.
-// --stills draws single frames (the middle of every shot, or --at seconds) instead of the video; --timing prints the
-// time of each still's frame.
+// PLAN.json: { id, fps, width, height, cast, speakers: { <actor>: { color } },
+//   shots: [{ dur, at, actors, cam, fx, props, light }], lines: [{ t, who, text, dur?, color? }], captions: [{ t0, t1, text, color }],
+//   audio: { music: { file, gain?, fadeIn?, fadeOut? }, cues: [{ t, file, gain?, from?, dur? }] }, accept: [{ gap, why }] }.
+// A shot's `light` names a lighting of the library (lighting/<name>.json) instead of its day. --stills draws single
+// frames (the middle of every shot, or --at: seconds, or shot@seconds into it) instead of the video.
 import fs from 'node:fs';
 import path from 'node:path';
 import { evaluate, resolveEpisode, shotIndexAt, type EvalContext, type PoseLibrary, type RigMetrics, type Rules, type WarehouseProp } from '@sancho/core';
-import type { CastEntry, Episode, ShotSpec } from '@sancho/schema';
+import type { ActSpec, ActorInShot, CamSpec, CastEntry, Episode, FxSpec, LightState, SceneState, ShotSpec } from '@sancho/schema';
 import { encodePng, toRgb } from '@sancho/assets/png';
-import { runProgram } from '@sancho/platform';
+import { runProgram, tryProgram } from '@sancho/platform';
 import '@sancho/render/node/chrome';
 import { renderHost } from '@sancho/render/node/host';
 import { HeadlessRenderer } from '@sancho/render/node/headless';
@@ -23,32 +27,66 @@ import { startServer } from '@sancho/render/node/server';
 import { renderVideo, segmentsDir, type ShotRange } from '../src/video.ts';
 
 interface Caption { t0: number; t1: number; text: string; color: string }
+interface Line { t: number; who: string; text: string; dur?: number; color?: string }
+interface Cue { t: number; file: string; gain?: number; from?: number; dur?: number }
 interface BlockyPlan {
   id: string; fps: number; width: number; height: number;
   cast: Record<string, CastEntry>;
-  shots: (Omit<ShotSpec, 'w'> & { dur: number })[];
+  speakers?: Record<string, { color: string }>;
+  shots: { dur: number; light?: string; at: number[]; actors: Record<string, ActorInShot>; cam: CamSpec; fx?: FxSpec[]; [k: string]: unknown }[];
+  lines?: Line[];
   captions?: Caption[];
+  audio?: { music?: { file: string; gain?: number; fadeIn?: number; fadeOut?: number }; cues?: Cue[] };
+  accept?: { gap: string; why: string }[];
 }
 
 const a = process.argv.slice(2);
 const opt = (n: string, d?: string) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : d; };
 const [planFile, out] = a;
 const lib = opt('--lib');
-if (!planFile || !out || !lib) { console.log('render-blocky.ts PLAN.json OUT.mp4 --lib BLOCKY_LIB [--final] [--workers N] [--shots 2-4] [--sheet OUT.jpg] [--stills DIR [--at 1.5,7]] [--timing]'); process.exit(2); }
+if (!planFile || !out || !lib) { console.log('render-blocky.ts PLAN.json OUT.mp4 --lib BLOCKY_LIB [--final] [--workers N] [--shots 2-4] [--sheet OUT.jpg [--sheet-step 2]] [--no-audio] [--stills DIR [--at 1.5,12@0.4] [--tune JSON]] [--timing]'); process.exit(2); }
 const library = path.resolve(lib);
 const plan = JSON.parse(fs.readFileSync(path.resolve(planFile), 'utf8')) as BlockyPlan;
 const readLib = <T>(rel: string): T => JSON.parse(fs.readFileSync(path.join(library, rel), 'utf8')) as T;
 const strip = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([k]) => !k.startsWith('_')));
+const r3 = (x: number) => Math.round(x * 1000) / 1000;
 
-// the episode: one "word" at the start of every shot, so the shots keep their seconds; the rules are off
 let t = 0;
-const starts = plan.shots.map((s) => { const t0 = t; t += s.dur; return t0; });
-const total = Math.round(t * 1e4) / 1e4;
+const starts = plan.shots.map((s) => { const t0 = t; t = r3(t + s.dur); return t0; });
+const total = t;
+const shotAt = (time: number) => { let i = 0; while (i + 1 < starts.length && time >= starts[i + 1] - 1e-9) i++; return i; };
+
+// ---------------------------------------------------------------- lines: a caption and the speaker's mouth
+/** how long a line stays: by its length, a word takes its time */
+const lineDur = (l: Line) => l.dur ?? Math.min(4.2, Math.max(1.2, 0.5 + 0.06 * l.text.length));
+/** the mouths of speech over a line, one every 0.11 s: the emotion's own, half open, open */
+const MOUTHS = ['.m1', '.m2', '.m1', '', '.m2', '.m1', '.m2', ''];
+const captions: Caption[] = [...(plan.captions ?? [])];
+for (const [n, l] of (plan.lines ?? []).entries()) {
+  const d = lineDur(l), si = shotAt(l.t), shot = plan.shots[si];
+  captions.push({ t0: l.t, t1: r3(l.t + d + 0.3), text: l.text, color: l.color ?? plan.speakers?.[l.who]?.color ?? '#ffffff' });
+  const spec = shot.actors[l.who];
+  if (!spec) continue; // the speaker is off the frame: a caption alone
+  const acts = (spec.act ??= []);
+  // the emotion in force at a moment of the shot: the actor's own, then every face its actions set (mouths apart)
+  const emotionAt = (u: number) => {
+    let f = spec.face ?? 'calm';
+    for (const x of [...acts].sort((p, q) => (p.t ?? 0) - (q.t ?? 0))) if (typeof x.face === 'string' && !(x as { talk?: boolean }).talk && (x.t ?? 0) <= u + 1e-9) f = x.face;
+    return f.replace(/\.m[12]$/, '');
+  };
+  const u0 = l.t - starts[si], u1 = Math.min(u0 + d, shot.dur - 0.02);
+  for (let k = 0, u = u0; u < u1; k++, u = u0 + k * 0.11) acts.push({ t: r3(u), face: emotionAt(u) + MOUTHS[(k + n) % MOUTHS.length], talk: true } as ActSpec);
+  acts.push({ t: r3(u1), face: emotionAt(u1), talk: true } as ActSpec);
+}
+// an emotion set while a line is spoken would otherwise wait for the next mouth: actions go in the order of time
+for (const s of plan.shots) for (const spec of Object.values(s.actors)) spec.act?.sort((p, q) => (p.t ?? 0) - (q.t ?? 0));
+
+// ---------------------------------------------------------------- the episode
 const episode: Episode = {
   schema: 'sancho-episode/1', id: plan.id, fps: plan.fps, start: 0, end: total, lead: 0, hide: [], audio: {}, rules: false, hookCheck: false,
   words: starts.map((s, i) => ({ i, word: `shot${i + 1}`, start: s, end: s + 0.1 })),
   cast: plan.cast,
-  shots: plan.shots.map(({ dur: _dur, ...s }, i) => ({ ...s, w: i }) as ShotSpec),
+  shots: plan.shots.map(({ dur: _dur, light: _light, ...s }, i) => ({ ...s, w: i }) as ShotSpec),
 };
 const RULES = { hook: { seconds: 0, min_orbit: 0, physical_poses: [] }, crowd: { min_actors: 99 } } as unknown as Rules;
 const resolved = resolveEpisode(episode, RULES);
@@ -62,21 +100,28 @@ const ctx: EvalContext = {
   frame: { top: 0, head_target: 0.2, hero_target: 0.3 },
 };
 const fps = plan.fps, W = plan.width, H = plan.height;
-const state = (time: number) => evaluate(ctx, time);
+const lights = new Map<string, LightState>();
+const lightOf = (name: string) => { let l = lights.get(name); if (!l) { l = readLib<LightState>(`lighting/${name}.json`); lights.set(name, l); } return l; };
+const state = (time: number): SceneState => {
+  const s = evaluate(ctx, time), light = plan.shots[shotIndexAt(resolved.shots, time)].light;
+  return light ? { ...s, light: { ...lightOf(light), flash: s.light.flash } } : s;
+};
+const accept = (plan.accept ?? []).map((x) => x.gap);
 
 // ---------------------------------------------------------------- stills
 const stillsDir = opt('--stills');
 if (stillsDir) {
-  const at = (opt('--at') ?? '').split(',').filter(Boolean).map(Number);
+  const at = (opt('--at') ?? '').split(',').filter(Boolean).map((x) => { const m = /^(\d+)@([\d.]+)$/.exec(x); return m ? r3(starts[Number(m[1]) - 1] + Number(m[2])) : Number(x); });
   const moments = at.length ? at : resolved.shots.map((s) => (s.t0 + s.t1) / 2);
   fs.mkdirSync(stillsDir, { recursive: true });
-  const r = await HeadlessRenderer.start({ library, width: W, height: H, fonts: {}, tune: opt('--tune') ? JSON.parse(opt('--tune')!) : undefined });
+  const r = await HeadlessRenderer.start({ library, width: W, height: H, fonts: {}, accept, tune: opt('--tune') ? JSON.parse(opt('--tune')!) : undefined });
   try {
     for (const m of moments) {
       const f = await r.render(state(m));
       const name = `t${m.toFixed(2).replace('.', '_')}.png`;
       fs.writeFileSync(path.join(stillsDir, name), encodePng(toRgb({ width: f.width, height: f.height, channels: 4, data: f.rgba })));
-      console.log(name, `план ${shotIndexAt(resolved.shots, m) + 1}`, a.includes('--timing') ? `кадр ${f.timing.totalMs.toFixed(0)} мс (GPU ${f.timing.gpuMs.toFixed(0)}, сцена ${f.timing.setupMs.toFixed(0)}, передача ${f.timing.postMs.toFixed(0)})` : '');
+      const si = shotIndexAt(resolved.shots, m);
+      console.log(name, `план ${si + 1} (+${(m - starts[si]).toFixed(2)} с)`, a.includes('--timing') ? `кадр ${f.timing.totalMs.toFixed(0)} мс (GPU ${f.timing.gpuMs.toFixed(0)}, сцена ${f.timing.setupMs.toFixed(0)}, передача ${f.timing.postMs.toFixed(0)})` : '');
     }
     if (a.includes('--timing')) {
       // a run of frames of one shot, as a video draws them: the first frames carry the loading, the rest is the pace
@@ -104,72 +149,131 @@ for (let i = from; i < to; i++) {
   const last = shots[shots.length - 1];
   if (last && last.id === id) last.end = i + 1 - from; else shots.push({ id, start: i - from, end: i + 1 - from });
 }
-const outAbs = path.resolve(out);
+const outAbs = path.resolve(out), t0s = from / fps, t1s = to / fps;
 const quality = a.includes('--final') ? 'final' : 'draft';
-const captions = (plan.captions ?? []).filter((c) => c.t1 > from / fps && c.t0 < to / fps);
-const clean = captions.length ? outAbs.replace(/\.mp4$/, '.clean.mp4') : outAbs;
+const shown = captions.filter((c) => c.t1 > t0s && c.t0 < t1s).sort((p, q) => p.t0 - q.t0);
+const audio = a.includes('--no-audio') ? undefined : plan.audio;
+const work = fs.mkdtempSync(path.join(path.dirname(outAbs), '.blocky-'));
+const clean = path.join(work, 'picture.mp4');
 let last = 0;
 const res = await renderVideo({
-  library, frames: to - from, fps, state: (i) => state((i + from) / fps), shots, out: clean, cacheDir: segmentsDir(), quality, width: W, height: H, fonts: {},
+  library, frames: to - from, fps, state: (i) => state((i + from) / fps), shots, out: clean, cacheDir: segmentsDir(), quality, width: W, height: H, fonts: {}, accept,
   workers: opt('--workers') ? Number(opt('--workers')) : undefined,
   onProgress: (p) => { if (p.done - last >= 30 || p.done === p.total) { last = p.done; process.stderr.write(`\r${p.done}/${p.total} кадров`); } },
 });
 process.stderr.write('\n');
 
-if (captions.length) {
+let loudness: { before: number; after: number; peak: number; gain: number; music?: number } | null = null;
+try {
   // each line as a transparent picture of the frame's size, drawn by the page host with the library's font, laid over
   // its seconds by ffmpeg
-  const dir = fs.mkdtempSync(path.join(path.dirname(outAbs), '.captions-'));
-  const server = await startServer({ library });
-  const page = await renderHost().open({ width: 640, height: 360 });
-  try {
-    await page.goto(`${server.url}/`);
-    const draw = (c: Caption) => `(async () => {
-      // loaded once a page; FontFaceSet.check is no test here: it says yes for a family it has never heard of
-      if (!window.blockyCaptionFont) { const f = new FontFace('BlockyCaption', 'url(/lib/fonts/Montserrat-Black.ttf)'); await f.load(); document.fonts.add(f); window.blockyCaptionFont = true; }
-      const cv = document.createElement('canvas'); cv.width = ${W}; cv.height = ${H};
-      const g = cv.getContext('2d');
-      const text = ${JSON.stringify(c.text)};
-      let size = Math.round(${H} * 0.062);
-      g.font = size + 'px BlockyCaption';
-      while (g.measureText(text).width > ${W} * 0.86 && size > 20) { size -= 2; g.font = size + 'px BlockyCaption'; }
-      g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
-      const x = ${W} / 2, y = Math.round(${H} * 0.905);
-      g.strokeStyle = 'rgba(12,12,16,0.95)'; g.lineWidth = Math.round(size * 0.22); g.strokeText(text, x, y + Math.round(size * 0.05));
-      g.fillStyle = ${JSON.stringify(c.color)}; g.fillText(text, x, y);
-      return cv.toDataURL('image/png');
-    })()`;
-    const inputs: string[] = [], chain: string[] = [];
-    let prev = '0:v';
-    for (const [i, c] of captions.entries()) {
-      const url = await page.evaluate<string>(draw(c), 60000);
-      const file = path.join(dir, `caption-${i + 1}.png`);
-      fs.writeFileSync(file, Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'));
-      inputs.push('-i', file);
-      const t0 = Math.max(0, c.t0 - from / fps), t1 = c.t1 - from / fps;
-      chain.push(`[${prev}][${i + 1}:v]overlay=0:0:enable='between(t,${t0.toFixed(3)},${t1.toFixed(3)})'[v${i + 1}]`);
-      prev = `v${i + 1}`;
-    }
-    runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', clean, ...inputs, '-filter_complex', chain.join(';'), '-map', `[${prev}]`,
-      ...codecArgs({ quality, hardware: true }), '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv', '-r', String(fps), '-movflags', '+faststart', outAbs]);
-    if (countFrames(outAbs) !== to - from) throw new Error(`после титров в ролике ${countFrames(outAbs)} кадров вместо ${to - from}`);
-  } finally {
-    await page.close(); await server.close();
-    fs.rmSync(dir, { recursive: true, force: true });
-    fs.rmSync(clean, { force: true });
+  let titled = clean;
+  if (shown.length) {
+    const server = await startServer({ library });
+    const page = await renderHost().open({ width: 640, height: 360 });
+    try {
+      await page.goto(`${server.url}/`);
+      const draw = (c: Caption) => `(async () => {
+        // loaded once a page; FontFaceSet.check is no test here: it says yes for a family it has never heard of
+        if (!window.blockyCaptionFont) { const f = new FontFace('BlockyCaption', 'url(/lib/fonts/Montserrat-Black.ttf)'); await f.load(); document.fonts.add(f); window.blockyCaptionFont = true; }
+        const cv = document.createElement('canvas'); cv.width = ${W}; cv.height = ${H};
+        const g = cv.getContext('2d');
+        const text = ${JSON.stringify(c.text)};
+        let size = Math.round(${H} * 0.062);
+        g.font = size + 'px BlockyCaption';
+        while (g.measureText(text).width > ${W} * 0.86 && size > 20) { size -= 2; g.font = size + 'px BlockyCaption'; }
+        g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
+        const x = ${W} / 2, y = Math.round(${H} * 0.905);
+        g.strokeStyle = 'rgba(12,12,16,0.95)'; g.lineWidth = Math.round(size * 0.22); g.strokeText(text, x, y + Math.round(size * 0.05));
+        g.fillStyle = ${JSON.stringify(c.color)}; g.fillText(text, x, y);
+        return cv.toDataURL('image/png');
+      })()`;
+      // one run of the encoder takes the picture and all its lines (a second run only past 64 of them: every run
+      // costs the picture a generation)
+      for (let b = 0; b < shown.length; b += 64) {
+        const batch = shown.slice(b, b + 64), inputs: string[] = [], chain: string[] = [];
+        let prev = '0:v';
+        for (const [i, c] of batch.entries()) {
+          const url = await page.evaluate<string>(draw(c), 60000);
+          const file = path.join(work, `caption-${b + i + 1}.png`);
+          fs.writeFileSync(file, Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'));
+          inputs.push('-i', file);
+          chain.push(`[${prev}][${i + 1}:v]overlay=0:0:enable='between(t,${Math.max(0, c.t0 - t0s).toFixed(3)},${(c.t1 - t0s).toFixed(3)})'[v${i + 1}]`);
+          prev = `v${i + 1}`;
+        }
+        const next = path.join(work, `titled-${b}.mp4`);
+        runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', titled, ...inputs, '-filter_complex', chain.join(';'), '-map', `[${prev}]`,
+          ...codecArgs({ quality: 'final', hardware: true }), '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv', '-r', String(fps), '-movflags', '+faststart', next]);
+        titled = next;
+      }
+    } finally { await page.close(); await server.close(); }
   }
-}
+  if (countFrames(titled) !== to - from) throw new Error(`после титров в ролике ${countFrames(titled)} кадров вместо ${to - from}`);
+
+  // sound: the music under everything, every cue at its moment, one static gain to about -14 LUFS, a ceiling on peaks
+  if (audio && (audio.music || audio.cues?.length)) {
+    const len = t1s - t0s, inputs: string[] = [], chain: string[] = [], mix: string[] = [];
+    const stereo = 'aresample=48000,aformat=channel_layouts=stereo';
+    let n = 0;
+    if (audio.music) {
+      if (!fs.existsSync(audio.music.file)) throw new Error(`музыка: нет файла ${audio.music.file}`);
+      inputs.push('-stream_loop', '-1', '-i', audio.music.file);
+      const fi = audio.music.fadeIn ?? 0.8, fo = audio.music.fadeOut ?? 2.5;
+      chain.push(`[${n}:a]${stereo},atrim=${t0s.toFixed(3)}:${t1s.toFixed(3)},asetpts=PTS-STARTPTS,volume=${audio.music.gain ?? -14}dB,afade=t=in:d=${fi},afade=t=out:st=${Math.max(0, len - fo).toFixed(3)}:d=${fo}[m]`);
+      mix.push('[m]'); n++;
+    }
+    for (const c of (audio.cues ?? []).filter((x) => x.t >= t0s - 1e-6 && x.t < t1s)) {
+      if (!fs.existsSync(c.file)) throw new Error(`звук: нет файла ${c.file}`);
+      inputs.push('-i', c.file);
+      const ms = Math.round((c.t - t0s) * 1000);
+      const cut = c.from !== undefined || c.dur !== undefined ? `atrim=${(c.from ?? 0).toFixed(3)}${c.dur !== undefined ? `:${((c.from ?? 0) + c.dur).toFixed(3)}` : ''},asetpts=PTS-STARTPTS,${c.dur !== undefined ? `afade=t=out:st=${Math.max(0, c.dur - 0.08).toFixed(3)}:d=0.08,` : ''}` : '';
+      chain.push(`[${n}:a]${stereo},${cut}volume=${c.gain ?? 0}dB,adelay=${ms}|${ms}[c${n}]`);
+      mix.push(`[c${n}]`); n++;
+    }
+    const raw = path.join(work, 'mix.wav');
+    chain.push(`${mix.join('')}amix=inputs=${mix.length}:normalize=0:duration=longest,atrim=0:${len.toFixed(3)},apad=whole_dur=${len.toFixed(3)}[a]`);
+    runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...inputs, '-filter_complex', chain.join(';'), '-map', '[a]', '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s24le', raw]);
+    const measure = (file: string) => {
+      const r = tryProgram('ffmpeg', ['-hide_banner', '-nostats', '-i', file, '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json', '-f', 'null', '-']);
+      const m = /\{[^{}]*"input_i"[^{}]*\}/.exec(r.stderr);
+      if (!m) throw new Error(`громкость не измерена: ${r.stderr.slice(-300)}`);
+      const j = JSON.parse(m[0]) as { input_i: string; input_tp: string };
+      return { i: Number(j.input_i), tp: Number(j.input_tp) };
+    };
+    const before = measure(raw);
+    const mastered = path.join(work, 'master.wav');
+    // the ceiling takes a little loudness back from the loud moments: the gain is corrected by what was measured, twice at most
+    let gain = Number.isFinite(before.i) ? -14 - before.i : 0, after = before;
+    for (let pass = 0; pass < 3; pass++) {
+      runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', raw, '-af', `volume=${gain.toFixed(2)}dB,alimiter=limit=0.84:level=false:attack=4:release=60`, '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s24le', mastered]);
+      after = measure(mastered);
+      if (!Number.isFinite(after.i) || Math.abs(-14 - after.i) <= 0.3) break;
+      gain += -14 - after.i;
+    }
+    loudness = { before: before.i, after: after.i, peak: after.tp, gain };
+    if (audio.music) {
+      // how loud the music alone sits in the finished mix (the stem's own loudness plus the master gain)
+      const stem = path.join(work, 'music.wav');
+      runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-stream_loop', '-1', '-i', audio.music.file, '-af', `atrim=${t0s.toFixed(3)}:${t1s.toFixed(3)},volume=${audio.music.gain ?? -14}dB`, '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s24le', stem]);
+      loudness.music = measure(stem).i + gain;
+    }
+    runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', titled, '-i', mastered, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', outAbs]);
+  } else fs.copyFileSync(titled, outAbs);
+  if (countFrames(outAbs) !== to - from) throw new Error(`в готовом ролике ${countFrames(outAbs)} кадров вместо ${to - from}`);
+} finally { fs.rmSync(work, { recursive: true, force: true }); }
 
 const sheet = opt('--sheet');
 if (sheet) {
-  // one frame a second (the middle of each second), eight in a row
-  const n = Math.max(1, Math.floor((to - from) / fps)), cols = Math.min(8, n);
-  runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', outAbs, '-vf', `select='not(mod(n-${Math.floor(fps / 2)},${fps}))',scale=480:-2,tile=${cols}x${Math.ceil(n / cols)}:padding=4:margin=4:color=white`, '-frames:v', '1', '-q:v', '3', path.resolve(sheet)]);
+  // a frame every `step` seconds (the middle of each), ten in a row
+  const step = Number(opt('--sheet-step', '1')), every = Math.round(fps * step);
+  const n = Math.max(1, Math.floor((to - from) / every)), cols = Math.min(step > 1 ? 10 : 8, n);
+  runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', outAbs, '-an', '-vf', `select='not(mod(n-${Math.floor(every / 2)},${every}))',scale=${step > 1 ? 384 : 480}:-2,tile=${cols}x${Math.ceil(n / cols)}:padding=4:margin=4:color=white`, '-frames:v', '1', '-q:v', '3', path.resolve(sheet)]);
 }
 const drawn = res.shots.filter((s) => !s.cached);
 console.log(JSON.stringify({
-  id: plan.id, out: outAbs, size: `${W}x${H}`, fps, frames: res.frames, seconds: Number(total.toFixed(2)), codec: res.codec, quality, workers: res.workers,
+  id: plan.id, out: outAbs, size: `${W}x${H}`, fps, frames: res.frames, seconds: Number((t1s - t0s).toFixed(2)), shots: shots.length, codec: res.codec, quality, workers: res.workers,
   wallSeconds: Number(res.seconds.toFixed(1)), msPerDrawnFrame: Number(res.msPerFrame.toFixed(1)), framesPerSecond: res.msPerFrame ? Number((1000 / res.msPerFrame).toFixed(1)) : null,
-  cached: res.shots.filter((s) => s.cached).map((s) => s.id), drawn: drawn.map((s) => ({ shot: s.id, frames: s.frames, seconds: Number(s.seconds.toFixed(1)) })),
+  cached: res.shots.filter((s) => s.cached).length, drawn: drawn.length, lines: shown.length,
+  ...(loudness ? { lufs: Number(loudness.after.toFixed(1)), lufsBeforeGain: Number(loudness.before.toFixed(1)), masterGain: Number(loudness.gain.toFixed(1)), truePeak: Number(loudness.peak.toFixed(1)), ...(loudness.music !== undefined ? { musicLufs: Number(loudness.music.toFixed(1)) } : {}) } : { audio: 'нет' }),
   ...(sheet ? { sheet: path.resolve(sheet) } : {}),
 }, null, 1));

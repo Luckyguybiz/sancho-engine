@@ -79,6 +79,19 @@ export function blockModel(s: BlockState): BlockModel {
   const { name, props } = s;
   if (CUBES[name]) return { elements: [cube(CUBES[name])], solid: true };
   if (PLANTS[name]) return { cross: PLANTS[name] };
+  // wool of any colour, and a carpet of it: a sixteenth of a block thick
+  const wool = /^([a-z_]+)_wool$/.exec(name), carpet = /^([a-z_]+)_carpet$/.exec(name);
+  if (wool) return { elements: [cube(all({ tex: name }))], solid: true };
+  if (carpet) return { elements: [{ from: [0, 0, 0], to: [16, 1, 16], faces: all({ tex: `${carpet[1]}_wool` }) }] };
+  if (name === 'furnace') {
+    const f = { ...all({ tex: 'furnace_side' }), up: { tex: 'furnace_top' }, down: { tex: 'furnace_top' }, [props.facing ?? 'south']: { tex: props.lit === 'true' ? 'furnace_front_on' : 'furnace_front' } };
+    return { elements: [cube(f as Record<Dir, FaceSpec>)], solid: true };
+  }
+  if (name === 'oak_fence') return { elements: [{ from: [6, 0, 6], to: [10, 16, 10], faces: all({ tex: 'oak_planks' }) }] };
+  if (name === 'torch') {
+    const side: FaceSpec = { tex: 'torch', uv: [7, 6, 9, 16] };
+    return { elements: [{ from: [7, 0, 7], to: [9, 10, 9], faces: { north: side, south: side, west: side, east: side, up: { tex: 'torch', uv: [7, 6, 9, 8] }, down: { tex: 'torch', uv: [7, 14, 9, 16] } } }] };
+  }
   if (name === 'oak_log') {
     const axis = props.axis ?? 'y';
     const side: FaceSpec = { tex: 'oak_log' }, end: FaceSpec = { tex: 'oak_log_top' };
@@ -102,7 +115,8 @@ export function blockModel(s: BlockState): BlockModel {
   if (name === 'oak_door') {
     // a leaf three sixteenths thick on the side of the block opposite to where it faces; the picture on both wide sides
     const tex = props.half === 'upper' ? 'oak_door_top' : 'oak_door_bottom';
-    const q = QUARTERS[props.facing ?? 'north'];
+    // an open door stands a quarter turn round
+    const q = QUARTERS[props.facing ?? 'north'] + (props.open === 'true' ? 1 : 0);
     const t = turn([0, 0, 13, 16, 16, 16], q);
     const wide: FaceSpec = { tex, uv: [0, 0, 16, 16] }, edge: FaceSpec = { tex, uv: [0, 0, 3, 16] }, cap: FaceSpec = { tex, uv: [0, 0, 16, 3] };
     const alongX = q % 2 === 0;
@@ -117,6 +131,11 @@ export function blockModel(s: BlockState): BlockModel {
       up: { tex: 'cake_top' }, down: { tex: 'cake_bottom' }, north: { tex: 'cake_side' }, south: { tex: 'cake_side' }, east: { tex: 'cake_side' },
       west: { tex: bites ? 'cake_inner' : 'cake_side' },
     } }] };
+  }
+  if (name === 'cake_slice') {
+    // a piece cut out of a cake: the cream on top, the crust outside, the cut sides
+    const inner: FaceSpec = { tex: 'cake_inner' };
+    return { elements: [{ from: [5, 0, 4], to: [11, 8, 12], faces: { up: { tex: 'cake_top' }, down: { tex: 'cake_bottom' }, north: { tex: 'cake_side' }, south: inner, west: inner, east: inner } }] };
   }
   if (name === 'cake_smashed') {
     // a dropped cake: a low broken half, a slice on its side, a puddle of cream and crumbs around
@@ -162,6 +181,33 @@ export class BlockGrid {
     for (const [x, y, z] of this.entries()) { min[0] = Math.min(min[0], x); min[1] = Math.min(min[1], y); min[2] = Math.min(min[2], z); max[0] = Math.max(max[0], x + 1); max[1] = Math.max(max[1], y + 1); max[2] = Math.max(max[2], z + 1); }
     return { min, max };
   }
+}
+
+/** Where one can stand: rectangles of cells [x0, z0, x1, z1] (inclusive) of solid cubes at height y with no solid cube
+ *  on top of them, merged greedily level by level. The library gives them to the ground check as boxes hidden inside
+ *  the blocks (the ground and a pit's floor in it, a hill's steps, the floor of a room under its ceiling). */
+export function groundRects(grid: BlockGrid): { x0: number; z0: number; x1: number; z1: number; y: number }[] {
+  const levels = new Map<number, [number, number][]>();
+  for (const [x, y, z, s] of grid.entries()) if (grid.model(s).solid && !grid.solid(x, y + 1, z)) levels.set(y, [...(levels.get(y) ?? []), [x, z]]);
+  const out: { x0: number; z0: number; x1: number; z1: number; y: number }[] = [];
+  for (const y of [...levels.keys()].sort((a, b) => a - b)) {
+    const cells = levels.get(y)!;
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (const [x, z] of cells) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z); }
+    const w = x1 - x0 + 1, d = z1 - z0 + 1;
+    const free = new Uint8Array(w * d);
+    for (const [x, z] of cells) free[(z - z0) * w + (x - x0)] = 1;
+    for (let z = 0; z < d; z++) for (let x = 0; x < w; x++) {
+      if (!free[z * w + x]) continue;
+      let xe = x;
+      while (xe + 1 < w && free[z * w + xe + 1]) xe++;
+      let ze = z;
+      grow: while (ze + 1 < d) { for (let i = x; i <= xe; i++) if (!free[(ze + 1) * w + i]) break grow; ze++; }
+      for (let j = z; j <= ze; j++) for (let i = x; i <= xe; i++) free[j * w + i] = 0;
+      out.push({ x0: x + x0, z0: z + z0, x1: xe + x0, z1: ze + z0, y });
+    }
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- tiles of the atlas

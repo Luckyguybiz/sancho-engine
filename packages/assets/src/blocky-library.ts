@@ -1,7 +1,8 @@
-// A library for a world of blocks (ADR 0012): one scene as a merged mesh with its atlas, the blocky heroes with their
-// skins and faces, the body metrics and props the core poses them with, a day light. The block textures come from a
-// folder the caller names (unpacked from the user's own copy of the game into a local cache, never into Git or an
-// installer); the heroes are painted by code.
+// A library for a world of blocks (ADR 0012): scenes as merged meshes with one atlas, the blocky heroes with their
+// skins, faces and extra boxes, the body metrics and props the core poses them with, a day and a sunset. The block
+// textures come from a folder the caller names (unpacked from the user's own copy of the game into a local cache,
+// never into Git or an installer); the heroes are painted by code, and a skin file of the caller's takes the place of
+// a painted one without a change of code.
 
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -12,10 +13,10 @@ import { angles, type CFrame } from './cframe.ts';
 import { libraryKey } from './keys.ts';
 import { writeManifest } from './manifest.ts';
 import { decodePng, encodePng, type Image } from './png.ts';
-import { BLOCK, PLAYER_SIZE, SKIN_PX, playerMotors, playerRigMetrics } from './blocky-player.ts';
-import { BlockGrid, atlasLayout, gridTiles, meshGrid, parseTileKey, type AtlasLayout, type BlockMesh, type Tint } from './blocky-mesh.ts';
-import { buildScene, cloudBoxes, type SceneDescription } from './blocky-scene.ts';
-import { blockyHeroes, FACE_NAMES, type Bitmap } from './blocky-skins.ts';
+import { BLOCK, PLAYER_SIZE, SKIN_PX, SKIN_SIZE, playerMotors, playerRigMetrics } from './blocky-player.ts';
+import { BlockGrid, atlasLayout, gridTiles, groundRects, meshGrid, parseTileKey, type AtlasLayout, type BlockMesh, type Tint } from './blocky-mesh.ts';
+import { buildScene, cloudBoxes, type SceneDescription, type ScenePropSpec } from './blocky-scene.ts';
+import { blockyHeroes, heroFaces, type Bitmap } from './blocky-skins.ts';
 
 /** Colours the game multiplies its grey grass and leaves by in the plains. */
 export const TINTS: Record<Tint, [number, number, number]> = { grass: [145, 189, 89], foliage: [119, 171, 47] };
@@ -93,9 +94,12 @@ export function atlasImage(layout: AtlasLayout, texDir: string): Image {
 const meshJson = (m: BlockMesh) => JSON.stringify({ positions: m.positions, normals: m.normals, uvs: m.uvs.map((v) => Math.round(v * 1e6) / 1e6), colors: m.colors, indices: m.indices });
 const png = (b: Bitmap) => encodePng({ width: b.width, height: b.height, channels: 4, data: b.data });
 const I: CFrame = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
+const at = (x: number, y: number, z: number): CFrame => [x, y, z, 1, 0, 0, 0, 1, 0, 0, 0, 1];
+
+type Sky = LightState & { skyGradient: number[][]; sunDisc: { radius: number; edge: number; color: number[] } };
 
 /** The day of a block world: a high sun, a blue sky paling to the horizon, a light haze, no bloom. */
-export const BLOCKY_DAY: LightState & { skyGradient: number[][]; sunDisc: { radius: number; edge: number; color: number[] } } = {
+export const BLOCKY_DAY: Sky = {
   preset: 'blocky-day', sunDirection: [-0.5, 0.62, 0.6], brightness: 3, ambient: [216, 222, 232], outdoorAmbient: [176, 196, 224], exposure: 0,
   envDiffuse: 0, envSpecular: 0, shadowSoftness: 0.3, clockTime: 13,
   colorCorrection: [{ brightness: 0, contrast: 0.06, saturation: 0.12, tint: [255, 255, 255] }],
@@ -104,89 +108,167 @@ export const BLOCKY_DAY: LightState & { skyGradient: number[][]; sunDisc: { radi
   sunDisc: { radius: 2.6, edge: 0.5, color: [255, 252, 236] },
 };
 
+/** The sunset: a low sun from the west, long shadows, a warm picture under an orange sky that turns violet above. */
+export const BLOCKY_SUNSET: Sky = {
+  preset: 'blocky-sunset', sunDirection: [-0.86, 0.26, 0.3], brightness: 2.5, ambient: [236, 200, 176], outdoorAmbient: [210, 160, 176], exposure: 0,
+  envDiffuse: 0, envSpecular: 0, shadowSoftness: 0.3, clockTime: 18.5,
+  colorCorrection: [{ brightness: 0, contrast: 0.08, saturation: 0.18, tint: [255, 226, 198] }],
+  atmosphere: { density: 0.22, offset: 0, color: [255, 190, 150], decay: [255, 190, 150], glare: 0, haze: 0 },
+  skyGradient: [[-10, 255, 196, 128], [0, 255, 190, 124], [5, 255, 166, 122], [14, 240, 138, 142], [30, 170, 118, 184], [55, 104, 96, 176], [90, 72, 78, 156]],
+  sunDisc: { radius: 4, edge: 0.8, color: [255, 240, 190] },
+};
+
 /** Look constants of the render for this library (World Tune): the light of three.js as it is, without the factors
- *  fitted to Roblox, a wide shadow area for an open scene. */
-export const BLOCKY_TUNE = { sun: 2.0, hemi: 1.0, ambient: 1.4, env: 0, bg: 1, exposure: 1, toneMapping: 'neutral', bloomScale: 0, fog: 0.0016, shadowRadius: 90, shadowMap: 4096, maxLights: 0, materialDetail: 0 };
+ *  fitted to Roblox, a wide shadow area for an open scene, the lamps of a scene as they are written. */
+export const BLOCKY_TUNE = { sun: 2.0, hemi: 1.0, ambient: 1.4, env: 0, bg: 1, exposure: 1, toneMapping: 'neutral', bloomScale: 0, fog: 0.0016, shadowRadius: 90, shadowMap: 4096, maxLights: 4, localLight: 1, materialDetail: 0 };
 
 export interface BlockyLibraryOptions {
   out: string;
-  scene: SceneDescription;
+  scenes: SceneDescription[];
   /** folder with the block textures (unpackBlockTextures) */
   textures: string;
   /** a library to take the pose files and the caption font from (the locked library of the engine) */
   from?: string;
+  /** folder with skins of the caller's own: <hero>.png (64x64) takes the place of the painted skin; <hero>.json may
+   *  say { "faceTop": rows of 32 from where the faces cover the skin's own face, "extras": false } */
+  skins?: string;
 }
 
-export interface BlockyLibrarySummary { out: string; zone: string; blocks: number; quads: number; atlas: number; tiles: number; heroes: string[]; bounds: ZoneChunk['bounds'] }
+export interface BlockyZoneSummary { zone: string; blocks: number; quads: number; ground: number; bounds: ZoneChunk['bounds'] }
+export interface BlockyLibrarySummary { out: string; zones: BlockyZoneSummary[]; atlas: number; tiles: number; heroes: { id: string; skin: 'painted' | 'file'; faces: number }[]; props: string[] }
+
+/** The angle the arms are held forward at when they carry (pose carry_front); the cake is made level for it. */
+export const CARRY_ARM = 55;
+
+/** How far a body sits down onto the ground: the legs' length less half their thickness, studs at scale 1. */
+const SIT_DROP = 10 * SKIN_PX;
+
+const part = (p: Partial<PartRecord> & Pick<PartRecord, 'shape' | 'cf' | 'size'>): PartRecord => ({ color: [255, 255, 255], material: 'Fabric', transparency: 0, reflectance: 0, castShadow: true, ...p });
 
 export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummary {
   const lib = path.resolve(o.out);
   for (const d of ['zones', 'meshes', 'images', 'characters', 'lighting', 'poses', 'props', 'fonts']) fs.mkdirSync(path.join(lib, d), { recursive: true });
   const write = (rel: string, body: string | Uint8Array) => fs.writeFileSync(path.join(lib, rel), body);
   const json = (rel: string, v: unknown) => write(rel, JSON.stringify(v));
-  const id = o.scene.id;
-  if (!/^[a-z0-9-]+$/.test(id)) throw new Error(`сцена: имя «${id}» должно быть из строчных букв, цифр и дефиса`);
+  if (!o.scenes.length) throw new Error('библиотека блочного мира: нет ни одной сцены');
+  const ids = new Set<string>();
+  for (const s of o.scenes) {
+    if (!/^[a-z0-9-]+$/.test(s.id)) throw new Error(`сцена: имя «${s.id}» должно быть из строчных букв, цифр и дефиса`);
+    if (ids.has(s.id)) throw new Error(`сцена «${s.id}» названа дважды`);
+    ids.add(s.id);
+  }
 
-  // the scene and the props share one atlas
-  const grid = buildScene(o.scene);
-  const cake = new BlockGrid();
-  cake.set(0, 0, 0, 'cake');
-  const layout = atlasLayout([...gridTiles(grid), ...gridTiles(cake)]);
-  const atlasId = `blocky/atlas-${id}`, meshId = `blocky/zone-${id}`, cakeMesh = 'blocky/prop-cake';
+  // every scene and every prop on one atlas
+  const grids = o.scenes.map((s) => buildScene(s));
+  const propSpecs: Record<string, ScenePropSpec> = { cake: { cells: [[0, 0, 0, 'cake']], origin: [0.5, 0.25, 0.5], carry: CARRY_ARM } };
+  for (const s of o.scenes) for (const [name, spec] of Object.entries(s.props ?? {})) {
+    if (!/^[a-z0-9_]+$/.test(name)) throw new Error(`предмет: имя «${name}» должно быть из строчных букв, цифр и подчёркивания`);
+    propSpecs[name] = spec;
+  }
+  const propGrids = Object.fromEntries(Object.entries(propSpecs).map(([name, spec]) => { const g = new BlockGrid(); for (const [x, y, z, b] of spec.cells) g.set(x, y, z, b); return [name, g]; }));
+  const layout = atlasLayout([...grids.flatMap((g) => gridTiles(g)), ...Object.values(propGrids).flatMap((g) => gridTiles(g))]);
+  const atlasId = 'blocky/atlas';
   write(`images/${libraryKey(atlasId)}.png`, encodePng(atlasImage(layout, o.textures)));
-  // the top of the ground (block y = 0) is the zero height of the zone
-  const mesh = meshGrid(grid, layout, { origin: [0, 1, 0] });
-  write(`meshes/${libraryKey(meshId)}.json`, meshJson(mesh));
-  const gb = grid.bounds();
-  const min: [number, number, number] = [gb.min[0] * BLOCK, (gb.min[1] - 1) * BLOCK, gb.min[2] * BLOCK], max: [number, number, number] = [gb.max[0] * BLOCK, (gb.max[1] - 1) * BLOCK, gb.max[2] * BLOCK];
-  const part = (p: Partial<PartRecord> & Pick<PartRecord, 'shape' | 'cf' | 'size'>): PartRecord => ({ color: [255, 255, 255], material: 'Fabric', transparency: 0, reflectance: 0, castShadow: true, ...p });
-  // the far ground: the colour of the grass from under the scene to the haze, and the ground the actors' check stands on
   const grassTile = tile(o.textures, 'grass_block_top', 'grass');
   const grass = [0, 1, 2].map((c) => { let s = 0; for (let i = 0; i < 256; i++) s += grassTile[i * 4 + c]; return Math.round(s / 256); }) as [number, number, number];
-  const parts: PartRecord[] = [
-    part({ path: `blocky.${id}.blocks`, shape: 'mesh', cf: I, size: [max[0] - min[0], max[1] - min[1], max[2] - min[2]], mesh: { id: meshId, scale: [1, 1, 1], offset: [0, 0, 0] }, textureId: atlasId }),
-    part({ path: `blocky.${id}.ground`, shape: 'box', cf: [(min[0] + max[0]) / 2, -1 - FAR_GROUND, (min[2] + max[2]) / 2, 1, 0, 0, 0, 1, 0, 0, 0, 1], size: [8000, 2, 8000], color: grass, material: 'Grass', castShadow: false }),
-  ];
-  if (o.scene.clouds) for (const [i, [x, y, z, w, h, d]] of cloudBoxes(o.scene.clouds).entries()) {
-    parts.push(part({ path: `blocky.${id}.cloud${i + 1}`, shape: 'box', cf: [(x + w / 2) * BLOCK, (y + h / 2) * BLOCK, (z + d / 2) * BLOCK, 1, 0, 0, 0, 1, 0, 0, 0, 1], size: [w * BLOCK, h * BLOCK, d * BLOCK], color: [255, 255, 255], material: 'Neon', castShadow: false }));
-  }
-  const bounds = { min, max };
-  const chunk: ZoneChunk = { id, source: { place: `blocky:${id}`, sha256: createHash('sha256').update(JSON.stringify(o.scene)).digest('hex') }, bounds, parts };
-  json(`zones/${id}.json`, chunk);
-  json('zones/index.json', [{ id, chunk: id, center: [(min[0] + max[0]) / 2, 0, (min[2] + max[2]) / 2], bounds, parts: parts.length, kind: 'outdoor', light: 'blocky-day' }]);
+
+  const zones: BlockyZoneSummary[] = [], index: unknown[] = [];
+  o.scenes.forEach((scene, si) => {
+    const grid = grids[si], id = scene.id, [ox, oz] = scene.offset ?? [0, 0];
+    const meshId = `blocky/zone-${id}`;
+    // the top of the ground (block y = 0) is the zero height of the zone; the scene's zero stands at its offset
+    const mesh = meshGrid(grid, layout, { origin: [-ox, 1, -oz] });
+    write(`meshes/${libraryKey(meshId)}.json`, meshJson(mesh));
+    const gb = grid.bounds();
+    const min: [number, number, number] = [(gb.min[0] + ox) * BLOCK, (gb.min[1] - 1) * BLOCK, (gb.min[2] + oz) * BLOCK], max: [number, number, number] = [(gb.max[0] + ox) * BLOCK, (gb.max[1] - 1) * BLOCK, (gb.max[2] + oz) * BLOCK];
+    const parts: PartRecord[] = [
+      part({ path: `blocky.${id}.blocks`, shape: 'mesh', cf: I, size: [max[0] - min[0], max[1] - min[1], max[2] - min[2]], mesh: { id: meshId, scale: [1, 1, 1], offset: [0, 0, 0] }, textureId: atlasId }),
+      // the far ground: the colour of the grass from under the scene's lowest blocks to the haze (lower than any pit)
+      part({ path: `blocky.${id}.far`, shape: 'box', cf: at((min[0] + max[0]) / 2, min[1] - 1 + 0.02, (min[2] + max[2]) / 2), size: [8000, 2, 8000], color: grass, material: 'Grass', castShadow: false }),
+    ];
+    // where one can stand, for the ground check: thin boxes hidden inside the top of the blocks
+    const rects = groundRects(grid);
+    for (const r of rects) {
+      const w = (r.x1 - r.x0 + 1) * BLOCK, d = (r.z1 - r.z0 + 1) * BLOCK;
+      parts.push(part({ path: `blocky.${id}.stand`, shape: 'box', cf: at((r.x0 + ox) * BLOCK + w / 2, r.y * BLOCK - 0.31, (r.z0 + oz) * BLOCK + d / 2), size: [w, 0.5, d], color: [134, 96, 67], castShadow: false }));
+    }
+    if (scene.clouds) for (const [i, [x, y, z, w, h, d]] of cloudBoxes(scene.clouds).entries()) {
+      parts.push(part({ path: `blocky.${id}.cloud${i + 1}`, shape: 'box', cf: at((x + ox + w / 2) * BLOCK, (y + h / 2) * BLOCK, (z + oz + d / 2) * BLOCK), size: [w * BLOCK, h * BLOCK, d * BLOCK], color: [255, 255, 255], material: 'Neon', castShadow: false }));
+    }
+    const bounds = { min, max };
+    const chunk: ZoneChunk = { id, source: { place: `blocky:${id}`, sha256: createHash('sha256').update(JSON.stringify(scene)).digest('hex') }, bounds, parts };
+    json(`zones/${id}.json`, chunk);
+    if (scene.lights?.length) {
+      json(`zones/${id}.lights.json`, scene.lights.map((l, i) => ({ kind: 'point', cf: at((l.at[0] + ox) * BLOCK, (l.at[1] - 1) * BLOCK, (l.at[2] + oz) * BLOCK), size: [0.5, 0.5, 0.5], color: l.color ?? [255, 200, 140], brightness: l.brightness ?? 10, range: l.range ?? 24, shadows: false, path: `blocky.${id}.light${i + 1}` })));
+    }
+    index.push({ id, chunk: id, center: [(min[0] + max[0]) / 2, 0, (min[2] + max[2]) / 2], bounds, parts: parts.length, kind: 'outdoor', light: 'blocky-day' });
+    zones.push({ zone: id, blocks: grid.size, quads: mesh.quads, ground: rects.length, bounds });
+  });
+  json('zones/index.json', index);
   json('lighting/blocky-day.json', BLOCKY_DAY);
+  json('lighting/blocky-sunset.json', BLOCKY_SUNSET);
   json('library.json', { zoneIndex: 'zones/index.json', lighting: 'lighting/blocky-day.json', look: { pixel: true, tune: BLOCKY_TUNE } });
 
-  // heroes: the skin, a face per emotion, the body of the player
+  // heroes: the skin (painted, or the caller's file), every face, the boxes the body wears, the body of the player
   const rigs: Record<string, ReturnType<typeof playerRigMetrics>> = {};
-  const heroes = blockyHeroes();
-  for (const h of heroes) {
-    const skin = `blocky/skin-${h.id}`;
-    write(`images/${libraryKey(skin)}.png`, png(h.skin));
-    const faces: Record<string, string> = {};
-    for (const n of FACE_NAMES) { faces[n] = `blocky/face-${h.id}-${n}`; write(`images/${libraryKey(faces[n])}.png`, png(h.faces[n])); }
-    const tone = [h.skin.data[(8 * 64 + 12) * 4], h.skin.data[(8 * 64 + 12) * 4 + 1], h.skin.data[(8 * 64 + 12) * 4 + 2]] as [number, number, number];
-    const asset: CharacterAsset & { skin: { image: string; layout: 'player-64' }; bodySizes: Record<R6Part, readonly number[]>; motors: ReturnType<typeof playerMotors> } = {
+  const heroes: BlockyLibrarySummary['heroes'] = [];
+  for (const h of blockyHeroes()) {
+    let skin = h.skin, faces = h.faces, extras = h.extras, from: 'painted' | 'file' = 'painted';
+    const file = o.skins ? path.join(o.skins, `${h.id}.png`) : '';
+    if (file && fs.existsSync(file)) {
+      const img = decodePng(fs.readFileSync(file));
+      if (img.width !== SKIN_SIZE || img.height !== SKIN_SIZE) throw new Error(`скин ${file}: ${img.width}x${img.height}, нужен ${SKIN_SIZE}x${SKIN_SIZE}`);
+      const data = new Uint8Array(SKIN_SIZE * SKIN_SIZE * 4);
+      for (let i = 0; i < SKIN_SIZE * SKIN_SIZE; i++) { for (let k = 0; k < 3; k++) data[i * 4 + k] = img.data[i * img.channels + k]; data[i * 4 + 3] = img.channels === 4 ? img.data[i * 4 + 3] : 255; }
+      skin = { width: SKIN_SIZE, height: SKIN_SIZE, data };
+      const cfgFile = path.join(o.skins!, `${h.id}.json`);
+      const cfg = fs.existsSync(cfgFile) ? (JSON.parse(fs.readFileSync(cfgFile, 'utf8')) as { faceTop?: number; extras?: boolean }) : {};
+      // the file's skin has a face of its own drawn on the head: the faces cover it with the skin's tone
+      faces = heroFaces(h.look, { skin, top: cfg.faceTop });
+      if (cfg.extras === false) extras = [];
+      from = 'file';
+    }
+    const skinId = `blocky/skin-${h.id}`;
+    write(`images/${libraryKey(skinId)}.png`, png(skin));
+    const faceIds: Record<string, string> = {};
+    for (const [n, b] of Object.entries(faces)) { faceIds[n] = `blocky/face-${h.id}-${n}`; write(`images/${libraryKey(faceIds[n])}.png`, png(b)); }
+    const extraRecords = extras.map((e) => { const image = `blocky/extra-${h.id}-${e.name}`; write(`images/${libraryKey(image)}.png`, png(e.image)); return { name: e.name, attach: e.attach, size: e.size, offset: e.offset, image }; });
+    const tone = [skin.data[(11 * 64 + 12) * 4], skin.data[(11 * 64 + 12) * 4 + 1], skin.data[(11 * 64 + 12) * 4 + 2]] as [number, number, number];
+    const asset: CharacterAsset & { skin: { image: string; layout: 'player-64' }; extras: typeof extraRecords; bodySizes: Record<R6Part, readonly number[]>; motors: ReturnType<typeof playerMotors> } = {
       id: h.id, name: h.name, rig: 'R6',
       bodyColors: { Head: tone, Torso: tone, 'Left Arm': tone, 'Right Arm': tone, 'Left Leg': tone, 'Right Leg': tone },
-      head: { kind: 'classic', scale: [1.25, 1.25, 1.25] }, faces, defaultFace: 'calm',
+      head: { kind: 'classic', scale: [1.25, 1.25, 1.25] }, faces: faceIds, defaultFace: 'calm',
       outfits: { 1: { shirt: null, pants: null, tshirt: null, accessories: [] } },
-      skin: { image: skin, layout: 'player-64' }, bodySizes: PLAYER_SIZE, motors: playerMotors(),
+      skin: { image: skinId, layout: 'player-64' }, extras: extraRecords, bodySizes: PLAYER_SIZE, motors: playerMotors(),
     };
     json(`characters/${h.id}.json`, asset);
     rigs[`${h.id}__1`] = playerRigMetrics();
+    heroes.push({ id: h.id, skin: from, faces: Object.keys(faces).length });
   }
   json('rigs.json', { _doc: 'Body metrics of the blocky heroes for the core (EvalContext.rigs), by role__outfit.', actors: rigs });
 
-  // a cake to carry on two arms held forward: its own up is the arm's side that looks up at CARRY_ARM degrees
-  const cm = meshGrid(cake, layout, { origin: [0.5, 0.25, 0.5], shade: false });
-  write(`meshes/${libraryKey(cakeMesh)}.json`, meshJson(cm));
-  const cw = 14 * SKIN_PX, ch = 8 * SKIN_PX;
-  json('props/cake.json', { id: 'cake', parts: [part({ path: 'blocky.props.cake', shape: 'mesh', cf: angles((-CARRY_ARM * Math.PI) / 180, 0, 0), size: [cw, ch, cw], mesh: { id: cakeMesh, scale: [1, 1, 1], offset: [0, 0, 0] }, textureId: atlasId })] });
-  // where the core puts a held prop: past the hand along the arm (1 stud from the arm's middle) and 0.2 in front of
-  // the palm; the grip moves the cake from there onto both forearms, in the middle of the body
-  const armX = 6 * SKIN_PX, onArms = 2 * SKIN_PX + ch / 2 + 0.02;
-  json('props/metrics.json', { _doc: 'Held props for the core (EvalContext.whProps).', props: { cake: { scale: 1, box_center: [0, 0, 0], box_size: [cw, 0, cw], grip: [armX, -(1 - 6 * SKIN_PX), onArms - 0.2], hold: true } } });
+  // props of blocks. One that is carried is made level for the angle its arms are held at: its own up is the side of
+  // the arm that looks up at that angle. The core puts a held prop past the hand along the arm (1 stud from the arm's
+  // middle) and 0.2 in front of the palm; the grip moves it from there onto both forearms in the middle of the body,
+  // or onto the one palm.
+  const metrics: Record<string, { scale: number; box_center: number[]; box_size: number[]; grip: number[] | null; hold: boolean }> = {};
+  for (const [name, spec] of Object.entries(propSpecs)) {
+    const g = propGrids[name], b = g.bounds();
+    const origin = spec.origin ?? [(b.min[0] + b.max[0]) / 2, b.min[1], (b.min[2] + b.max[2]) / 2];
+    const meshId = `blocky/prop-${name}`;
+    write(`meshes/${libraryKey(meshId)}.json`, meshJson(meshGrid(g, layout, { origin: origin as [number, number, number], shade: false })));
+    const size = [(b.max[0] - b.min[0]) * BLOCK, (b.max[1] - b.min[1]) * BLOCK, (b.max[2] - b.min[2]) * BLOCK];
+    const held = spec.carry ?? spec.hand;
+    json(`props/${name}.json`, { id: name, parts: [part({ path: `blocky.props.${name}`, shape: 'mesh', cf: held === undefined ? I : angles((-held * Math.PI) / 180, 0, 0), size: size as [number, number, number], mesh: { id: meshId, scale: [1, 1, 1], offset: [0, 0, 0] }, textureId: atlasId })] });
+    if (spec.carry !== undefined) {
+      // the cake's model is 8 px tall around its middle: it rests on both forearms
+      const half = 4 * SKIN_PX, onArms = 2 * SKIN_PX + half + 0.02;
+      metrics[name] = { scale: 1, box_center: [0, 0, 0], box_size: [size[0], 0, size[2]], grip: [6 * SKIN_PX, -(1 - 6 * SKIN_PX), onArms - 0.2], hold: true };
+    } else if (spec.hand !== undefined) {
+      metrics[name] = { scale: 1, box_center: [0, 0, 0], box_size: [size[0], 0, size[2]], grip: [0, -(1 - 6 * SKIN_PX), -0.2], hold: true };
+    }
+  }
+  json('props/metrics.json', { _doc: 'Held props for the core (EvalContext.whProps).', props: metrics });
 
   // poses: the engine's own from the library it was made with, and the few this body adds
   json('poses/blocky-poses.json', BLOCKY_POSES);
@@ -198,28 +280,39 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
     }
   }
   writeManifest(lib, { [`images/${libraryKey(atlasId)}.png`]: { source: 'textures/block of the user\'s own copy of the game', how: 'blocky-atlas' } });
-  return { out: lib, zone: id, blocks: grid.size, quads: mesh.quads, atlas: layout.size, tiles: Object.keys(layout.tiles).length, heroes: heroes.map((h) => h.id), bounds };
+  return { out: lib, zones, atlas: layout.size, tiles: Object.keys(layout.tiles).length, heroes, props: Object.keys(propSpecs) };
 }
 
-/** The angle the arms are held forward at when they carry (pose carry_front); the cake is made level for it. */
-export const CARRY_ARM = 55;
-
-/** How far a body sits down onto the ground: the legs' length less half their thickness, studs at scale 1. */
-const SIT_DROP = 10 * SKIN_PX;
-
-/** How far under the top of the blocks the far ground lies, studs: under a path (a sixteenth of a block lower than grass). */
-export const FAR_GROUND = 0.3;
+const SIT = { rhip: [90, 0, 0], lhip: [90, 0, 0], drop: SIT_DROP };
+/** The drop of a pose that takes a body from the ground to the bottom of a pit three blocks deep (the core lowers a
+ *  body by drop times its head height over 1.2). */
+const PIT_DROP = (3 * BLOCK) / (PLAYER_SIZE.Head[1] / 1.2);
 
 /** Poses this body adds to the engine's (same joints and signs as poses.json). */
 export const BLOCKY_POSES = {
   _doc: 'Poses of the blocky player on top of the engine poses: joints and signs as in poses.json. A sitting pose names every joint it needs: a change of pose mixes all joints.',
   carry_front: { rshoulder: [CARRY_ARM, 0, 0], lshoulder: [CARRY_ARM, 0, 0], use: 'несёт перед собой на двух руках (торт)' },
-  sit_ground: { rhip: [90, 0, 0], lhip: [90, 0, 0], rshoulder: [20, 0, 0], lshoulder: [20, 0, 0], drop: SIT_DROP, use: 'сидит на земле, ноги вперёд' },
-  sit_ground_sad: { rhip: [90, 0, 0], lhip: [90, 0, 0], rshoulder: [28, 0, 0], lshoulder: [28, 0, 0], torso: [6, 0, 0], neck: [8, 0, 0], drop: SIT_DROP, use: 'сидит на земле понуро, руки на коленях' },
-  sit_sob: { rhip: [90, 0, 0], lhip: [90, 0, 0], rshoulder: [36, 0, 0], lshoulder: [36, 0, 0], torso: [15, 0, 0], neck: [20, 0, 0], drop: SIT_DROP, use: 'сидит и всхлипывает: корпус и голова вниз' },
-  sit_cry_ground: { rhip: [90, 0, 0], lhip: [90, 0, 0], rshoulder: [150, 0, 34], lshoulder: [150, 0, 34], torso: [10, 0, 0], neck: [14, 0, 0], drop: SIT_DROP, use: 'сидит на земле и плачет в ладони' },
-  sit_look_left: { rhip: [90, 0, 0], lhip: [90, 0, 0], rshoulder: [26, 0, 0], lshoulder: [26, 0, 0], torso: [0, 14, 0], neck: [-14, 46, 0], drop: SIT_DROP, use: 'сидя смотрит влево и вверх на подошедшего' },
-  sit_look_right: { rhip: [90, 0, 0], lhip: [90, 0, 0], rshoulder: [26, 0, 0], lshoulder: [26, 0, 0], torso: [0, -14, 0], neck: [-8, -48, 0], drop: SIT_DROP, use: 'сидя смотрит вправо' },
-  sit_point: { rhip: [90, 0, 0], lhip: [90, 0, 0], rshoulder: [78, 34, 0], lshoulder: [24, 0, 0], torso: [4, -10, 0], neck: [8, -26, 0], drop: SIT_DROP, use: 'сидя показывает рукой вправо вперёд' },
+  carry_shield: { rshoulder: [96, 0, 0], lshoulder: [96, 0, 0], torso: [-6, 0, 0], use: 'выставил ношу перед собой как щит' },
+  hold_high: { rshoulder: [172, 0, 0], lshoulder: [14, 8, 0], use: 'держит добычу в поднятой руке' },
+  sit_ground: { ...SIT, rshoulder: [20, 0, 0], lshoulder: [20, 0, 0], use: 'сидит на земле, ноги вперёд' },
+  sit_ground_sad: { ...SIT, rshoulder: [28, 0, 0], lshoulder: [28, 0, 0], torso: [6, 0, 0], neck: [8, 0, 0], use: 'сидит на земле понуро, руки на коленях' },
+  sit_sob: { ...SIT, rshoulder: [36, 0, 0], lshoulder: [36, 0, 0], torso: [15, 0, 0], neck: [20, 0, 0], use: 'сидит и всхлипывает: корпус и голова вниз' },
+  sit_cry_ground: { ...SIT, rshoulder: [150, 0, 34], lshoulder: [150, 0, 34], torso: [10, 0, 0], neck: [14, 0, 0], use: 'сидит на земле и плачет в ладони' },
+  sit_look_left: { ...SIT, rshoulder: [26, 0, 0], lshoulder: [26, 0, 0], torso: [0, 14, 0], neck: [-14, 46, 0], use: 'сидя смотрит влево и вверх на подошедшего' },
+  sit_look_right: { ...SIT, rshoulder: [26, 0, 0], lshoulder: [26, 0, 0], torso: [0, -14, 0], neck: [-8, -48, 0], use: 'сидя смотрит вправо' },
+  sit_point: { ...SIT, rshoulder: [78, 34, 0], lshoulder: [24, 0, 0], torso: [4, -10, 0], neck: [8, -26, 0], use: 'сидя показывает рукой вправо вперёд' },
+  sit_dizzy: { ...SIT, rshoulder: [30, 40, 0], lshoulder: [30, 40, 0], torso: [-12, 0, 6], neck: [-10, 0, 14], use: 'сидит оглушённый после падения' },
   look_down_left: { rshoulder: [6, 8, 0], lshoulder: [6, 8, 0], torso: [6, 8, 0], neck: [24, 22, 0], use: 'стоя смотрит вниз и влево' },
+  look_down: { rshoulder: [8, 10, 0], lshoulder: [8, 10, 0], torso: [14, 0, 0], neck: [34, 0, 0], use: 'стоя смотрит вниз, в яму' },
+  trance_walk: { rshoulder: [84, 0, 0], lshoulder: [84, 0, 0], neck: [-6, 0, 8], use: 'идёт как заколдованный, руки вперёд' },
+  blow_kiss: { rshoulder: [112, 0, 30], lshoulder: [8, 14, 0], torso: [-4, 8, 0], neck: [-4, 0, -8], use: 'воздушный поцелуй: ладонь от губ вперёд' },
+  cast_hearts: { rshoulder: [92, 20, 0], lshoulder: [92, 20, 0], torso: [-4, 0, 0], neck: [-4, 0, 0], use: 'пускает сердечки двумя руками вперёд' },
+  hands_hips: { rshoulder: [10, 46, -30], lshoulder: [10, 46, -30], torso: [-4, 0, 0], use: 'руки в боки' },
+  dig: { rshoulder: [70, 0, 10], lshoulder: [50, 0, 10], torso: [22, 0, 0], neck: [10, 0, 0], use: 'копает: наклон вперёд, руки вниз' },
+  sneak: { rshoulder: [30, 0, 0], lshoulder: [-20, 0, 0], torso: [20, 0, 0], neck: [-12, 0, 0], rhip: [20, 0, 0], lhip: [-14, 0, 0], use: 'крадётся, пригнувшись' },
+  hug_tight: { rshoulder: [86, 0, 52], lshoulder: [86, 0, 52], torso: [6, 0, 0], neck: [6, 0, 10], use: 'обнимает (двое лицом друг к другу в 1,4 стада), голова к плечу' },
+  // a pit three blocks deep: the shot stands on its bottom (the place's ground y), who is above stands 7.5 studs up
+  pit_fall: { rshoulder: [10, 150, 0], lshoulder: [10, 150, 0], rhip: [20, 0, 0], lhip: [-20, 0, 0], drop: PIT_DROP, use: 'падает в яму глубиной три блока, руки вверх' },
+  pit_sit: { ...SIT, rshoulder: [30, 40, 0], lshoulder: [30, 40, 0], torso: [-12, 0, 6], neck: [-10, 0, 14], drop: PIT_DROP + SIT_DROP, use: 'сидит на дне ямы оглушённый' },
+  pit_look_up: { rshoulder: [6, 10, 0], lshoulder: [6, 10, 0], neck: [-38, 0, 0], drop: PIT_DROP, use: 'стоит на дне ямы и смотрит вверх' },
 };

@@ -1,5 +1,6 @@
-// The blocky player (ADR 0012): the proportions of the body, the skin's islands, the heroes painted by code, the
-// library of a block world written whole, the PNG reader with the transparent colour the game's grey textures use.
+// The blocky player (ADR 0012): the proportions of the body, the skin's islands, the heroes painted by code with
+// their faces and extra boxes, the library of a block world written whole (several scenes, props, a skin from a file),
+// the PNG reader with the transparent colour the game's grey textures use.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,8 +12,8 @@ import { R6_PARTS } from '../src/contract.ts';
 import { partCFrames } from '../src/r6.ts';
 import { verifyLibrary, zip } from '../src/pack.ts';
 import { decodePng, encodePng } from '../src/png.ts';
-import { BLOCK, BOX_FACES, PLAYER_PIVOT, PLAYER_PX, PLAYER_REST, PLAYER_SIZE, PLAYER_TORSO_Y, SKIN_PX, facePlane, playerMotors, playerRigMetrics, skinBox, skinRect } from '../src/blocky-player.ts';
-import { FACE_NAMES, FACE_SIZE, blockyHeroes } from '../src/blocky-skins.ts';
+import { BLOCK, BOX_FACES, PLAYER_PIVOT, PLAYER_PX, PLAYER_REST, PLAYER_SIZE, PLAYER_TORSO_Y, SKIN_PX, boxRect, extraBox, facePlane, playerMotors, playerRigMetrics, skinBox, skinRect } from '../src/blocky-player.ts';
+import { FACE_NAMES, FACE_SIZE, FACE_SPECS, HEART_EYE, blockyHeroes, faceKeys, faceTone, heroFaces, paintFace } from '../src/blocky-skins.ts';
 import { BLOCKY_POSES, CARRY_ARM, atlasImage, unpackBlockTextures, writeBlockyLibrary } from '../src/blocky-library.ts';
 import { atlasLayout } from '../src/blocky-mesh.ts';
 
@@ -56,6 +57,9 @@ test('the skin: the islands of all parts and both layers lie inside 64x64 and ne
   assert.deepEqual(skinRect('Torso', 'front'), [20, 20, 8, 12]);
   assert.deepEqual(skinRect('Right Arm', 'right'), [40, 20, 4, 12]);
   assert.deepEqual(skinRect('Left Leg', 'front', 'over'), [4, 52, 4, 12]);
+  // the island of a box of any size: 2 * (depth + width) wide, depth + height tall
+  assert.deepEqual(boxRect([10, 11, 3], [0, 0], 'back'), [16, 3, 10, 11]);
+  assert.deepEqual(boxRect([10, 11, 3], [0, 0], 'top'), [3, 0, 10, 3]);
 });
 
 test('the box of a part: six faces out, the front picture with the actor\'s right on its left, the second layer larger', () => {
@@ -65,50 +69,94 @@ test('the box of a part: six faces out, the front picture with the actor\'s righ
   const fi = b.normals.findIndex((_, i) => i % 3 === 2 && b.normals[i] === -1) - 2;
   assert.deepEqual([b.positions[fi], b.positions[fi + 1], b.positions[fi + 2]], [0.625, 0.625, -0.625]);
   assert.deepEqual([b.uvs[(fi / 3) * 2], b.uvs[(fi / 3) * 2 + 1]], [8 / 64, 8 / 64]);
-  for (let t = 0; t < b.indices.length; t += 3) {
-    const [p, q, r] = [b.indices[t], b.indices[t + 1], b.indices[t + 2]].map((i) => [b.positions[i * 3], b.positions[i * 3 + 1], b.positions[i * 3 + 2]]);
+  for (const box of [b, extraBox([10, 11, 3])]) for (let t = 0; t < box.indices.length; t += 3) {
+    const [p, q, r] = [box.indices[t], box.indices[t + 1], box.indices[t + 2]].map((i) => [box.positions[i * 3], box.positions[i * 3 + 1], box.positions[i * 3 + 2]]);
     const u = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], v = [r[0] - p[0], r[1] - p[1], r[2] - p[2]];
     const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-    const i = b.indices[t] * 3;
-    assert.ok(n[0] * b.normals[i] + n[1] * b.normals[i + 1] + n[2] * b.normals[i + 2] > 0, 'грань смотрит внутрь');
+    const i = box.indices[t] * 3;
+    assert.ok(n[0] * box.normals[i] + n[1] * box.normals[i + 1] + n[2] * box.normals[i + 2] > 0, 'грань смотрит внутрь');
   }
   const over = skinBox('Head', 'over', 0.5);
   assert.ok(near(Math.max(...over.positions), 4.5 * SKIN_PX));
-  assert.ok(near(over.uvs[0], (32 + 8 + 0) / 64) || over.uvs.some((u) => near(u, 40 / 64)));
+  // an extra box: its own picture from corner to corner
+  const shell = extraBox([10, 11, 3]);
+  assert.ok(near(Math.max(...shell.positions), 5.5 * SKIN_PX) && near(Math.max(...shell.uvs), 1) && near(Math.min(...shell.uvs), 0));
   const f = facePlane();
   assert.ok(f.positions.every((v, i) => (i % 3 === 2 ? v < -4 * SKIN_PX && v > -4.5 * SKIN_PX : Math.abs(v) === 4 * SKIN_PX)), 'лицо между головой и её вторым слоем');
 });
 
-test('the heroes: three skins with every base face painted, a face for every emotion, the same bytes each time', () => {
+test('the heroes: four skins with every base face painted, the boxes they wear, the same bytes each time', () => {
   const heroes = blockyHeroes();
-  assert.deepEqual(heroes.map((h) => h.id), ['jj', 'mikey', 'jj_sister']);
+  assert.deepEqual(heroes.map((h) => h.id), ['jj', 'mikey', 'jj_sister', 'love_curse']);
   for (const h of heroes) {
     assert.equal(h.skin.data.length, 64 * 64 * 4);
     for (const p of R6_PARTS) for (const f of BOX_FACES) {
       const [x, y, w, hh] = skinRect(p, f);
       for (let j = y; j < y + hh; j++) for (let i = x; i < x + w; i++) assert.equal(h.skin.data[(j * 64 + i) * 4 + 3], 255, `${h.id}: ${p} ${f} не закрашена`);
     }
-    const sums = new Set<string>();
-    for (const n of FACE_NAMES) {
-      const face = h.faces[n];
+    // an extra box: its picture is the island of its size, painted whole
+    for (const e of h.extras) {
+      assert.deepEqual([e.image.width, e.image.height], [2 * (e.size[2] + e.size[0]), e.size[2] + e.size[1]], `${h.id}/${e.name}`);
+      for (const f of BOX_FACES) { const [x, y, w, hh] = boxRect(e.size, [0, 0], f); for (let j = y; j < y + hh; j++) for (let i = x; i < x + w; i++) assert.equal(e.image.data[(j * e.image.width + i) * 4 + 3], 255, `${h.id}/${e.name}: ${f} не закрашена`); }
+    }
+  }
+  const by = (id: string) => heroes.find((h) => h.id === id)!;
+  // JJ's hoodie is red with a white stripe, Mikey is green with a yellow belly and a shell on his back, the sister's
+  // second layer of the head is a red hood with white, Love Curse has pink hair, two tails of it and a skirt
+  const at = (id: string, p: R6Part, f: 'front' | 'back' | 'top', x: number, y: number, layer: 'base' | 'over' = 'base') => { const [rx, ry] = skinRect(p, f, layer); const o = ((ry + y) * 64 + rx + x) * 4; return [...by(id).skin.data.subarray(o, o + 4)]; };
+  const jj = at('jj', 'Torso', 'front', 1, 5), stripe = at('jj', 'Torso', 'front', 3, 5), mk = at('mikey', 'Head', 'front', 2, 2), belly = at('mikey', 'Torso', 'front', 2, 2);
+  assert.ok(jj[0] > 170 && jj[1] < 70 && stripe[0] > 220 && stripe[1] > 220 && mk[1] > 160 && mk[0] < 130);
+  assert.ok(belly[0] > 200 && belly[1] > 180 && belly[2] < 150, `живот ${belly}`);
+  const hood = at('jj_sister', 'Head', 'back', 3, 3, 'over'), trim = at('jj_sister', 'Head', 'front', 3, 0, 'over'), hole = at('jj_sister', 'Head', 'front', 3, 4, 'over');
+  assert.ok(hood[0] > 170 && hood[1] < 70 && trim[0] > 220 && trim[2] > 220 && hole[3] === 0);
+  const pink = at('love_curse', 'Head', 'top', 3, 3);
+  assert.ok(pink[0] > 220 && pink[2] > 150 && pink[1] < 170, `волосы ${pink}`);
+  assert.deepEqual(by('mikey').extras.map((e) => [e.name, e.attach]), [['shell', 'Torso']]);
+  assert.ok(by('mikey').extras[0].offset[2] > 2, 'панцирь за спиной');
+  assert.deepEqual(by('love_curse').extras.map((e) => e.name), ['skirt', 'tail_r', 'tail_l', 'bow']);
+  assert.ok(by('jj_sister').extras.some((e) => e.name === 'skirt'));
+  assert.deepEqual(blockyHeroes().map((h) => Buffer.from(h.skin.data).toString('base64')), heroes.map((h) => Buffer.from(h.skin.data).toString('base64')));
+});
+
+test('the faces: every emotion with its mouths of speech and its blink, eyes as hearts, tears that run', () => {
+  const keys = faceKeys();
+  assert.equal(new Set(keys).size, keys.length);
+  assert.ok(['calm', 'calm.m1', 'calm.m2', 'calm.blink', 'calm.blink.m2', 'love', 'love.m1', 'cry2.m2'].every((k) => keys.includes(k)));
+  // eyes that are shut already have no blink
+  assert.ok(!keys.includes('joy.blink') && !keys.includes('cry.blink') && !keys.includes('love.blink') && !keys.includes('closed.blink'));
+  for (const h of blockyHeroes()) {
+    assert.deepEqual(Object.keys(h.faces).sort(), [...keys].sort(), h.id);
+    const sums = new Map<string, string>();
+    for (const [n, face] of Object.entries(h.faces)) {
       assert.equal(face.data.length, FACE_SIZE * FACE_SIZE * 4);
       let drawn = 0;
       for (let i = 3; i < face.data.length; i += 4) if (face.data[i]) drawn++;
-      assert.ok(drawn >= 8 && drawn < FACE_SIZE * FACE_SIZE / 2, `${h.id}/${n}: закрашено ${drawn}`);
-      sums.add(Buffer.from(face.data).toString('base64'));
+      assert.ok(drawn >= 20 && drawn < FACE_SIZE * FACE_SIZE * 0.5, `${h.id}/${n}: закрашено ${drawn}`);
+      sums.set(n, Buffer.from(face.data).toString('base64'));
     }
-    assert.equal(sums.size, FACE_NAMES.length, `${h.id}: лица эмоций различаются`);
-    // tears: the crying faces carry the blue of a tear, the calm one does not
-    const blue = (n: (typeof FACE_NAMES)[number]) => { let k = 0; const d = h.faces[n].data; for (let i = 0; i < d.length; i += 4) if (d[i + 3] && d[i + 2] > 220 && d[i] < 190) k++; return k; };
-    assert.ok(blue('cry') >= 8 && blue('cry2') >= 8 && blue('joy') === 0, `${h.id}: слёзы ${blue('cry')}, ${blue('cry2')}`);
+    // the emotions differ, a mouth of speech differs from the mouth at rest, a blink from open eyes
+    assert.equal(new Set(FACE_NAMES.map((n) => sums.get(n))).size, FACE_NAMES.length, `${h.id}: лица эмоций различаются`);
+    for (const n of FACE_NAMES) {
+      assert.notEqual(sums.get(`${n}.m1`), sums.get(`${n}.m2`), `${h.id}/${n}: рты речи`);
+      if (FACE_SPECS[n].blink) assert.notEqual(sums.get(`${n}.blink`), sums.get(n), `${h.id}/${n}: моргание`);
+    }
+    const count = (n: string, test: (r: number, g: number, b: number) => boolean) => { let k = 0; const d = h.faces[n].data; for (let i = 0; i < d.length; i += 4) if (d[i + 3] && test(d[i], d[i + 1], d[i + 2])) k++; return k; };
+    // tears: the crying faces carry the blue of a tear in another place each, the happy one none
+    const blue = (r: number, g: number, b: number) => b > 220 && r < 200;
+    assert.ok(count('cry', blue) >= 30 && count('cry2', blue) >= 30 && count('joy', blue) === 0, `${h.id}: слёзы`);
+    assert.notEqual(sums.get('cry'), sums.get('cry2'));
+    // eyes as hearts
+    const heart = (r: number, g: number, b: number) => r === HEART_EYE[0] && g === HEART_EYE[1] && b === HEART_EYE[2];
+    assert.ok(count('love', heart) >= 50 && count('calm', heart) === 0, `${h.id}: глаза-сердца ${count('love', heart)}`);
+    // an open eye has its white and a highlight
+    assert.ok(count('calm', (r, g, b) => r > 245 && g > 245 && b > 245) >= 20, `${h.id}: белок и блик`);
   }
-  // JJ's hoodie is red with a white stripe, Mikey is green, the sister's second layer of the head is a red hood with white
-  const at = (id: string, p: R6Part, f: 'front' | 'back', x: number, y: number, layer: 'base' | 'over' = 'base') => { const h = heroes.find((q) => q.id === id)!; const [rx, ry] = skinRect(p, f, layer); const o = ((ry + y) * 64 + rx + x) * 4; return [...h.skin.data.subarray(o, o + 4)]; };
-  const jj = at('jj', 'Torso', 'front', 1, 5), stripe = at('jj', 'Torso', 'front', 3, 5), mk = at('mikey', 'Head', 'front', 2, 2);
-  assert.ok(jj[0] > 170 && jj[1] < 70 && stripe[0] > 220 && stripe[1] > 220 && mk[1] > 160 && mk[0] < 130);
-  const hood = at('jj_sister', 'Head', 'back', 3, 3, 'over'), trim = at('jj_sister', 'Head', 'front', 3, 0, 'over'), hole = at('jj_sister', 'Head', 'front', 3, 4, 'over');
-  assert.ok(hood[0] > 170 && hood[1] < 70 && trim[0] > 220 && trim[2] > 220 && hole[3] === 0);
-  assert.deepEqual(blockyHeroes().map((h) => Buffer.from(h.skin.data).toString('base64')), heroes.map((h) => Buffer.from(h.skin.data).toString('base64')));
+  // a skin from a file has a face of its own: the faces cover it from their top row down with the skin's tone
+  const skin = blockyHeroes()[0].skin, tone = faceTone(skin);
+  const covered = heroFaces(blockyHeroes()[0].look, { skin, top: 12 }).calm;
+  assert.deepEqual([...covered.data.subarray((31 * 32 + 1) * 4, (31 * 32 + 1) * 4 + 4)], [...tone, 255]);
+  assert.equal(covered.data[(5 * 32 + 16) * 4 + 3], 0, 'над лицом скин виден');
+  assert.equal(paintFace('calm', blockyHeroes()[0].look).data[(31 * 32 + 1) * 4 + 3], 0, 'рисованный скин лицом не закрывается');
 });
 
 /** a 16x16 texture of one colour, or grey with the transparent colour of tRNS as the game stores its grass overlay */
@@ -143,10 +191,10 @@ test('PNG: the transparent colour of a grey picture (tRNS) is read as no cover',
 const TEXTURES: Record<string, [number, number, number]> = {
   dirt: [134, 96, 67], grass_block_top: [150, 150, 150], grass_block_side: [134, 96, 67], oak_planks: [162, 130, 78], oak_log: [102, 81, 51], oak_log_top: [150, 120, 70],
   glass: [200, 230, 240], poppy: [220, 30, 30], cake_top: [250, 250, 250], cake_side: [180, 90, 40], cake_bottom: [150, 70, 30], cake_inner: [200, 110, 60],
-  oak_leaves: [130, 130, 130], dirt_path_top: [150, 120, 70], dirt_path_side: [140, 100, 60],
+  oak_leaves: [130, 130, 130], dirt_path_top: [150, 120, 70], dirt_path_side: [140, 100, 60], red_wool: [170, 40, 40],
 };
 
-test('the library of a block world: zone, mesh, atlas, heroes, body metrics, props and poses, whole by its manifest', () => {
+test('the library of a block world: scenes, meshes, atlas, heroes, props and poses, whole by its manifest', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-blocky-'));
   try {
     // the game's archive: only the pictures of textures/block leave it
@@ -174,54 +222,101 @@ test('the library of a block world: zone, mesh, atlas, heroes, body metrics, pro
     assert.deepEqual(px('dirt', -3, -3), [134, 96, 67, 255], 'вокруг плитки она же');
     assert.throws(() => atlasImage(atlasLayout(['no_such_block']), tex), /нет no_such_block\.png/);
 
+    // a skin of the caller's own for one hero: a blue 64x64 picture
+    const skins = path.join(tmp, 'skins');
+    fs.mkdirSync(skins);
+    const blue = new Uint8Array(64 * 64 * 4);
+    for (let i = 0; i < 64 * 64; i++) blue.set([30, 60, 200, 255], i * 4);
+    fs.writeFileSync(path.join(skins, 'jj.png'), encodePng({ width: 64, height: 64, channels: 4, data: blue }));
+    fs.writeFileSync(path.join(skins, 'jj.json'), JSON.stringify({ faceTop: 8, extras: false }));
+
     const out = path.join(tmp, 'lib');
-    const s = writeBlockyLibrary({ out, textures: tex, scene: { id: 'yard', steps: [
-      { ground: { area: [-6, -6, 6, 6] } }, { path: { points: [[0, -4], [0, 4]], width: 1 } },
-      { layers: { at: [2, 1, 2], palette: { P: 'oak_planks', G: 'glass' }, rows: [['PP', 'PP'], ['PG', 'PP']] } },
-      { tree: [-3, 1, -3] }, { set: [3, 1, -2], block: 'poppy' }, { set: [-2, 1, 2], block: 'cake_smashed' },
-    ], clouds: { y: 30, area: [-20, -20, 20, 20], seed: 1, count: 2 } } });
-    assert.deepEqual([s.zone, s.heroes], ['yard', ['jj', 'mikey', 'jj_sister']]);
-    assert.ok(s.quads > 300 && s.blocks > 500);
+    const s = writeBlockyLibrary({ out, textures: tex, skins, scenes: [
+      { id: 'yard', steps: [
+        { ground: { area: [-6, -6, 6, 6] } }, { path: { points: [[0, -4], [0, 4]], width: 1 } },
+        { layers: { at: [2, 1, 2], palette: { P: 'oak_planks', G: 'glass' }, rows: [['PP', 'PP'], ['PG', 'PP']] } },
+        { tree: [-3, 1, -3] }, { set: [3, 1, -2], block: 'poppy' },
+        // a pit two blocks wide and three deep with its floor
+        { fill: [-5, -3, 2, -2, -3, 5], block: 'dirt' }, { fill: [-4, -2, 3, -3, 0, 4], block: 'air' },
+      ], clouds: { y: 30, area: [-20, -20, 20, 20], seed: 1, count: 2 },
+        props: { trap_carpet: { cells: [[0, 0, 0, 'red_carpet'], [1, 0, 0, 'red_carpet']] }, cake_slice: { cells: [[0, 0, 0, 'cake_slice']], origin: [0.5, 0, 0.5], hand: 172 } } },
+      // a room far to the east: a floor, a ceiling over it, a lamp
+      { id: 'room', offset: [100, 0], steps: [{ ground: { area: [-3, -3, 3, 3], block: 'oak_planks' } }, { fill: [-3, 4, -3, 3, 4, 3], block: 'oak_planks' }], lights: [{ at: [0, 3, 0] }] },
+    ] });
+    assert.deepEqual(s.zones.map((z) => z.zone), ['yard', 'room']);
+    assert.deepEqual(s.heroes.map((h) => [h.id, h.skin]), [['jj', 'file'], ['mikey', 'painted'], ['jj_sister', 'painted'], ['love_curse', 'painted']]);
+    assert.deepEqual(s.props, ['cake', 'trap_carpet', 'cake_slice']);
+    assert.ok(s.zones[0].quads > 300 && s.zones[0].blocks > 500 && s.zones[0].ground > 4);
     assert.deepEqual(verifyLibrary(out), []);
     const read = <T>(rel: string) => JSON.parse(fs.readFileSync(path.join(out, rel), 'utf8')) as T;
     const index = read<{ zoneIndex: string; lighting: string; look: { pixel: boolean; tune: Record<string, unknown> } }>('library.json');
     assert.ok(index.look.pixel && index.look.tune.toneMapping && fs.existsSync(path.join(out, index.zoneIndex)) && fs.existsSync(path.join(out, index.lighting)));
-    const zone = read<{ id: string; bounds: { min: number[]; max: number[] }; parts: { shape: string; path: string; mesh?: { id: string }; textureId?: string; cf: number[]; size: number[] }[] }>('zones/yard.json');
-    // the top of the ground is the zero height; the blocks are one mesh, the far ground lies under them, the clouds over
-    assert.ok(near(zone.bounds.min[0], -6 * BLOCK) && zone.bounds.max[1] > 5 * BLOCK);
+    assert.ok(fs.existsSync(path.join(out, 'lighting', 'blocky-sunset.json')));
+    type Part = { shape: string; path: string; mesh?: { id: string }; textureId?: string; cf: number[]; size: number[] };
+    const zone = read<{ id: string; bounds: { min: number[]; max: number[] }; parts: Part[] }>('zones/yard.json');
+    // the top of the ground is the zero height; the blocks are one mesh, the far ground lies under the lowest of them
+    assert.ok(near(zone.bounds.min[0], -6 * BLOCK) && zone.bounds.max[1] > 5 * BLOCK && near(zone.bounds.min[1], -4 * BLOCK));
     const blocks = zone.parts.find((p) => p.shape === 'mesh')!;
-    assert.ok(fs.existsSync(path.join(out, 'meshes', 'blocky_zone-yard.json')) && fs.existsSync(path.join(out, 'images', 'blocky_atlas-yard.png')));
-    assert.deepEqual([blocks.mesh!.id, blocks.textureId], ['blocky/zone-yard', 'blocky/atlas-yard']);
-    const ground = zone.parts.find((p) => p.path.endsWith('.ground'))!;
-    assert.ok(ground.cf[1] + ground.size[1] / 2 < -BLOCK / 16 && ground.cf[1] + ground.size[1] / 2 > -1, 'дальняя земля под тропинкой, но рядом');
+    assert.ok(fs.existsSync(path.join(out, 'meshes', 'blocky_zone-yard.json')) && fs.existsSync(path.join(out, 'images', 'blocky_atlas.png')));
+    assert.deepEqual([blocks.mesh!.id, blocks.textureId], ['blocky/zone-yard', 'blocky/atlas']);
+    const far = zone.parts.find((p) => p.path.endsWith('.far'))!;
+    assert.ok(far.cf[1] + far.size[1] / 2 < -3 * BLOCK, 'дальняя земля ниже дна ямы');
+    // where one can stand: the ground around the pit and the pit's floor, each just under the top of its blocks
+    const stand = zone.parts.filter((p) => p.path.endsWith('.stand'));
+    const topAt = (x: number, z: number) => stand.filter((p) => Math.abs(p.cf[0] - x) <= p.size[0] / 2 && Math.abs(p.cf[2] - z) <= p.size[2] / 2).map((p) => p.cf[1] + p.size[1] / 2);
+    assert.ok(topAt(4.5 * BLOCK, -2.5 * BLOCK).some((y) => y < 0 && y > -0.2), 'земля на поляне');
+    assert.ok(topAt(0.5 * BLOCK, -2.5 * BLOCK).every((y) => y < -BLOCK + 0.01), 'под тропинкой держит земля ниже неё');
+    assert.ok(topAt(-3 * BLOCK, 4 * BLOCK).every((y) => y < -3 * BLOCK + 0.01) && topAt(-3 * BLOCK, 4 * BLOCK).some((y) => y > -3 * BLOCK - 0.2), `дно ямы ${topAt(-3 * BLOCK, 4 * BLOCK)}`);
     assert.ok(zone.parts.filter((p) => p.path.includes('.cloud')).length >= 4);
     const mesh = read<{ positions: number[]; colors: number[]; uvs: number[] }>('meshes/blocky_zone-yard.json');
     assert.equal(mesh.positions.length, mesh.colors.length);
     assert.ok(Math.max(...mesh.positions.filter((_, i) => i % 3 === 1)) > 5 * BLOCK && mesh.uvs.every((v) => v >= 0 && v <= 1));
-    // a hero: a character asset with its skin, faces by emotion, the body's sizes; the core's metrics by role and outfit
-    const jj = read<{ rig: string; skin: { image: string }; faces: Record<string, string>; bodySizes: Record<string, number[]>; motors: Record<string, unknown>; outfits: Record<string, unknown> }>('characters/jj.json');
-    assert.deepEqual([jj.rig, jj.skin.image, Object.keys(jj.faces)], ['R6', 'blocky/skin-jj', [...FACE_NAMES]]);
-    assert.deepEqual(jj.bodySizes.Torso, PLAYER_SIZE.Torso);
-    assert.ok(jj.motors.Neck && jj.outfits['1']);
-    for (const n of FACE_NAMES) assert.ok(fs.existsSync(path.join(out, 'images', `blocky_face-jj-${n}.png`)));
-    assert.deepEqual(decodePng(fs.readFileSync(path.join(out, 'images', 'blocky_skin-mikey.png'))).width, 64);
+    // the second scene stands at its offset: its floor under its ceiling is ground too, its lamp hangs there
+    const room = read<{ bounds: { min: number[] }; parts: Part[] }>('zones/room.json');
+    assert.ok(near(room.bounds.min[0], 97 * BLOCK));
+    const floors = room.parts.filter((p) => p.path.endsWith('.stand')).map((p) => p.cf[1] + p.size[1] / 2);
+    assert.ok(floors.some((y) => y < 0 && y > -0.2) && floors.some((y) => y > 3 * BLOCK), `пол и потолок ${floors}`);
+    const lamps = read<{ kind: string; cf: number[]; range: number }[]>('zones/room.lights.json');
+    assert.deepEqual([lamps[0].kind, lamps[0].cf.slice(0, 3)], ['point', [100 * BLOCK, 2 * BLOCK, 0]]);
+    assert.equal(read<unknown[]>('zones/index.json').length, 2);
+    // a hero: a character asset with its skin, every face, the boxes it wears, the body's sizes
+    type Hero = { rig: string; skin: { image: string }; faces: Record<string, string>; extras: { name: string; image: string; attach: string }[]; bodySizes: Record<string, number[]>; motors: Record<string, unknown>; outfits: Record<string, unknown> };
+    const mikey = read<Hero>('characters/mikey.json');
+    assert.deepEqual([mikey.rig, mikey.skin.image, Object.keys(mikey.faces).sort()], ['R6', 'blocky/skin-mikey', faceKeys().sort()]);
+    assert.deepEqual(mikey.bodySizes.Torso, PLAYER_SIZE.Torso);
+    assert.ok(mikey.motors.Neck && mikey.outfits['1']);
+    assert.deepEqual(mikey.extras.map((e) => [e.name, e.attach, e.image]), [['shell', 'Torso', 'blocky/extra-mikey-shell']]);
+    assert.ok(fs.existsSync(path.join(out, 'images', 'blocky_extra-mikey-shell.png')));
+    for (const n of faceKeys()) assert.ok(fs.existsSync(path.join(out, 'images', `blocky_face-mikey-${n}.png`)), n);
+    // the skin from the file took the painted one's place; its faces cover the skin's own face, its boxes are off
+    const jj = read<Hero>('characters/jj.json');
+    const jjSkin = decodePng(fs.readFileSync(path.join(out, 'images', 'blocky_skin-jj.png')));
+    assert.deepEqual([jjSkin.width, ...jjSkin.data.subarray(0, 4)], [64, 30, 60, 200, 255]);
+    const jjFace = decodePng(fs.readFileSync(path.join(out, 'images', 'blocky_face-jj-calm.png')));
+    assert.deepEqual([...jjFace.data.subarray((31 * 32 + 1) * 4, (31 * 32 + 1) * 4 + 4)], [30, 60, 200, 255]);
+    assert.equal(jjFace.data[(4 * 32 + 16) * 4 + 3], 0);
+    assert.deepEqual(jj.extras, []);
+    assert.throws(() => { fs.writeFileSync(path.join(skins, 'mikey.png'), flat([1, 2, 3])); writeBlockyLibrary({ out: path.join(tmp, 'bad'), textures: tex, skins, scenes: [{ id: 'x', steps: [{ ground: { area: [0, 0, 1, 1] } }] }] }); }, /нужен 64x64/);
     const rigs = read<{ actors: Record<string, { pivots: Record<string, number[]>; torso_size: number[] }> }>('rigs.json').actors;
-    assert.deepEqual(Object.keys(rigs), ['jj__1', 'mikey__1', 'jj_sister__1']);
+    assert.deepEqual(Object.keys(rigs), ['jj__1', 'mikey__1', 'jj_sister__1', 'love_curse__1']);
     assert.ok(rigs.jj__1.pivots['Right Arm']);
-    // the cake a hero carries: level when the arms are held at the carry pose's angle
+    // the cake a hero carries: level when the arms are held at the carry pose's angle; a slice on a palm held up
     assert.deepEqual(BLOCKY_POSES.carry_front.rshoulder, [CARRY_ARM, 0, 0]);
-    const cake = read<{ parts: { cf: number[]; mesh: { id: string } }[] }>('props/cake.json').parts[0];
-    const a = (CARRY_ARM * Math.PI) / 180;
-    // the cake's own up (the second column of its rotation), turned with the arm by the carry angle, looks up
-    const up = [cake.cf[4], cake.cf[7], cake.cf[10]];
-    assert.ok(near(up[1] * Math.cos(a) - up[2] * Math.sin(a), 1, 1e-6), `верх торта ${up}`);
-    assert.ok(read<{ props: { cake: { grip: number[]; hold: boolean } } }>('props/metrics.json').props.cake.hold);
-    assert.ok(read<Record<string, unknown>>('poses/blocky-poses.json').sit_ground);
+    const upOf = (name: string) => { const c = read<{ parts: { cf: number[] }[] }>(`props/${name}.json`).parts[0].cf; return [c[4], c[7], c[10]]; };
+    const level = (name: string, deg: number) => { const a = (deg * Math.PI) / 180, up = upOf(name); return up[1] * Math.cos(a) - up[2] * Math.sin(a); };
+    assert.ok(near(level('cake', CARRY_ARM), 1, 1e-6) && near(level('cake_slice', 172), 1, 1e-6));
+    assert.deepEqual(upOf('trap_carpet'), [0, 1, 0], 'предмет места стоит как есть');
+    const held = read<{ props: Record<string, { grip: number[]; hold: boolean }> }>('props/metrics.json').props;
+    assert.deepEqual(Object.keys(held), ['cake', 'cake_slice']);
+    assert.ok(held.cake.grip[0] > 0.9 && held.cake_slice.grip[0] === 0);
+    const posesFile = read<Record<string, { drop?: number }>>('poses/blocky-poses.json');
+    assert.ok(posesFile.sit_ground && near(posesFile.pit_fall.drop! * (PLAYER_SIZE.Head[1] / 1.2), 3 * BLOCK), 'падение в яму на три блока');
     // nothing of the game but the atlas is in the library
     const files: string[] = [];
     const walk = (d: string) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.isDirectory()) walk(path.join(d, e.name)); else files.push(path.relative(out, path.join(d, e.name))); } };
     walk(out);
-    assert.deepEqual(files.filter((f) => /dirt|oak_planks|grass_block/.test(f)), []);
-    assert.throws(() => writeBlockyLibrary({ out, textures: tex, scene: { id: 'Bad Name', steps: [] } }), /имя/);
+    assert.deepEqual(files.filter((f) => /dirt|oak_planks|grass_block|red_wool/.test(f)), []);
+    assert.throws(() => writeBlockyLibrary({ out, textures: tex, scenes: [{ id: 'Bad Name', steps: [] }] }), /имя/);
+    assert.throws(() => writeBlockyLibrary({ out, textures: tex, scenes: [] }), /нет ни одной сцены/);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });

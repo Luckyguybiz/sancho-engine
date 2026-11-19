@@ -36,7 +36,7 @@ test('a block world and its player: a landscape frame whole, the face of the mom
   for (const [n, b] of Object.entries(TEXTURES)) fs.writeFileSync(path.join(tex, `${n}.png`), b);
   const lib = path.join(tmp, 'lib');
   // a lawn and a wall of chequered planks behind the place of the actor
-  writeBlockyLibrary({ out: lib, textures: tex, scene: { id: 'yard', steps: [{ ground: { area: [-10, -10, 10, 10] } }, { fill: [-4, 1, 3, 4, 2, 3], block: 'oak_planks' }] } });
+  writeBlockyLibrary({ out: lib, textures: tex, scenes: [{ id: 'yard', steps: [{ ground: { area: [-10, -10, 10, 10] } }, { fill: [-4, 1, 3, 4, 2, 3], block: 'oak_planks' }] }] });
   const W = 480, H = 270;
   const torso = (x: number): CFrame => [x, PLAYER_TORSO_Y, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
   const state = (face: string, o: { eye?: [number, number, number]; look?: [number, number, number]; actor?: boolean } = {}): SceneState => ({
@@ -85,9 +85,13 @@ test('a block world and its player: a landscape frame whole, the face of the mom
     let tears = 0;
     for (let y = d.y0; y <= d.y1; y++) for (let x = d.x0; x <= d.x1; x++) { const [R, G, B] = at(cry, x, y); if (B > 130 && B > R + 50 && G > R + 25) tears++; }
     assert.ok(tears > 4, `слёзы: ${tears} пикселей`);
-    // lids down: the closed face, another picture than the open one
+    // lids down: the same face blinking, another picture than the open one, in the head only; a mouth of speech
+    // changes the face again
     const lids = await r.render({ ...state('calm'), actors: state('calm').actors.map((a) => ({ ...a, eyes: 1 })) });
-    assert.ok(changed(calm.rgba, lids.rgba).n > 8 && lids.missing.length === 0);
+    const blink = changed(calm.rgba, lids.rgba);
+    assert.ok(blink.n > 8 && blink.y1 < body.y0 + (body.y1 - body.y0) * 0.32 && lids.missing.length === 0, `моргание ${JSON.stringify(blink)}`);
+    const talk = await r.render(state('calm.m2'));
+    assert.ok(changed(calm.rgba, talk.rgba).n > 4 && talk.missing.length === 0);
     // an unknown face is a gap of the frame, never a silent calm one
     assert.deepEqual((await r.render(state('grin'))).missing, ['face jj/grin']);
     // pixel art: the chequered wall seen close is squares of two tones with almost nothing between them
