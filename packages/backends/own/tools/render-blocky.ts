@@ -270,7 +270,7 @@ const res = await renderVideo({
 });
 process.stderr.write('\n');
 
-let loudness: { before: number; after: number; peak: number; gain: number; music?: number } | null = null;
+let loudness: { before: number; after: number; peak: number; gain: number; ceiling: number; music?: number } | null = null;
 try {
   // each line as a transparent picture of the frame's size, drawn by the page host with the library's font, laid over
   // its seconds by ffmpeg
@@ -317,8 +317,9 @@ try {
   }
   if (countFrames(titled) !== to - from) throw new Error(`после титров в ролике ${countFrames(titled)} кадров вместо ${to - from}`);
 
-  // sound: the music under everything, every cue at its moment, one static gain to about -14 LUFS, a ceiling on peaks
-  // (samples under -2.5 dB, so the peaks between them and the codec's own stay under -1 dB)
+  // sound: the music under everything, every cue at its moment, one static gain to about -14 LUFS, a ceiling on peaks.
+  // The true peak is measured on the finished file, after the codec (AAC adds peaks of its own): over -1 dB the ceiling
+  // goes down by the excess and the master is made again
   if (audio && (audio.music || audio.cues?.length)) {
     const len = t1s - t0s, inputs: string[] = [], chain: string[] = [], mix: string[] = [];
     const stereo = 'aresample=48000,aformat=channel_layouts=stereo';
@@ -342,7 +343,7 @@ try {
     chain.push(`${mix.join('')}amix=inputs=${mix.length}:normalize=0:duration=longest,atrim=0:${len.toFixed(3)},apad=whole_dur=${len.toFixed(3)}[a]`);
     runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...inputs, '-filter_complex', chain.join(';'), '-map', '[a]', '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s24le', raw]);
     const measure = (file: string) => {
-      const r = tryProgram('ffmpeg', ['-hide_banner', '-nostats', '-i', file, '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json', '-f', 'null', '-']);
+      const r = tryProgram('ffmpeg', ['-hide_banner', '-nostats', '-i', file, '-vn', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json', '-f', 'null', '-']);
       const m = /\{[^{}]*"input_i"[^{}]*\}/.exec(r.stderr);
       if (!m) throw new Error(`громкость не измерена: ${r.stderr.slice(-300)}`);
       const j = JSON.parse(m[0]) as { input_i: string; input_tp: string };
@@ -350,22 +351,30 @@ try {
     };
     const before = measure(raw);
     const mastered = path.join(work, 'master.wav');
-    // the ceiling takes a little loudness back from the loud moments: the gain is corrected by what was measured, twice at most
-    let gain = Number.isFinite(before.i) ? -14 - before.i : 0, after = before;
-    for (let pass = 0; pass < 3; pass++) {
-      runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', raw, '-af', `volume=${gain.toFixed(2)}dB,alimiter=limit=0.75:level=false:attack=4:release=60`, '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s24le', mastered]);
-      after = measure(mastered);
-      if (!Number.isFinite(after.i) || Math.abs(-14 - after.i) <= 0.3) break;
-      gain += -14 - after.i;
+    // the ceiling takes a little loudness back from the loud moments: the gain is corrected by what was measured, twice at
+    // most. The limiter works on a signal four times denser, so it sees the peaks between the samples too
+    const TP_MAX = -1;
+    let gain = Number.isFinite(before.i) ? -14 - before.i : 0, after = before, ceiling = -2;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      for (let pass = 0; pass < 3; pass++) {
+        runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', raw, '-af', `volume=${gain.toFixed(2)}dB,aresample=192000,alimiter=limit=${(10 ** (ceiling / 20)).toFixed(4)}:level=false:attack=4:release=60,aresample=48000`, '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s24le', mastered]);
+        after = measure(mastered);
+        if (!Number.isFinite(after.i) || Math.abs(-14 - after.i) <= 0.3) break;
+        gain += -14 - after.i;
+      }
+      runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', titled, '-i', mastered, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', outAbs]);
+      after = measure(outAbs);
+      if (!Number.isFinite(after.tp) || after.tp <= TP_MAX) break;
+      ceiling -= after.tp - TP_MAX + 0.3;
     }
-    loudness = { before: before.i, after: after.i, peak: after.tp, gain };
+    if (Number.isFinite(after.tp) && after.tp > TP_MAX) throw new Error(`истинный пик готового ролика ${after.tp.toFixed(1)} дБ, выше ${TP_MAX} дБ и после четырёх попыток`);
+    loudness = { before: before.i, after: after.i, peak: after.tp, gain, ceiling };
     if (audio.music) {
       // how loud the music alone sits in the finished mix (the stem's own loudness plus the master gain)
       const stem = path.join(work, 'music.wav');
       runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-stream_loop', '-1', '-i', audio.music.file, '-af', `atrim=${t0s.toFixed(3)}:${t1s.toFixed(3)},volume=${audio.music.gain ?? -14}dB`, '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s24le', stem]);
       loudness.music = measure(stem).i + gain;
     }
-    runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', titled, '-i', mastered, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', outAbs]);
   } else fs.copyFileSync(titled, outAbs);
   if (countFrames(outAbs) !== to - from) throw new Error(`в готовом ролике ${countFrames(outAbs)} кадров вместо ${to - from}`);
 } finally { fs.rmSync(work, { recursive: true, force: true }); }
@@ -382,6 +391,6 @@ console.log(JSON.stringify({
   id: plan.id, out: outAbs, size: `${W}x${H}`, fps, frames: res.frames, seconds: Number((t1s - t0s).toFixed(2)), shots: shots.length, codec: res.codec, quality, workers: res.workers,
   wallSeconds: Number(res.seconds.toFixed(1)), msPerDrawnFrame: Number(res.msPerFrame.toFixed(1)), framesPerSecond: res.msPerFrame ? Number((1000 / res.msPerFrame).toFixed(1)) : null,
   cached: res.shots.filter((s) => s.cached).length, drawn: drawn.length, lines: shown.length,
-  ...(loudness ? { lufs: Number(loudness.after.toFixed(1)), lufsBeforeGain: Number(loudness.before.toFixed(1)), masterGain: Number(loudness.gain.toFixed(1)), truePeak: Number(loudness.peak.toFixed(1)), ...(loudness.music !== undefined ? { musicLufs: Number(loudness.music.toFixed(1)) } : {}) } : { audio: 'нет' }),
+  ...(loudness ? { lufs: Number(loudness.after.toFixed(1)), lufsBeforeGain: Number(loudness.before.toFixed(1)), masterGain: Number(loudness.gain.toFixed(1)), truePeak: Number(loudness.peak.toFixed(1)), ceiling: Number(loudness.ceiling.toFixed(1)), ...(loudness.music !== undefined ? { musicLufs: Number(loudness.music.toFixed(1)) } : {}) } : { audio: 'нет' }),
   ...(sheet ? { sheet: path.resolve(sheet) } : {}),
 }, null, 1));
