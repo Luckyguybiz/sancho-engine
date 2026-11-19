@@ -119,6 +119,39 @@ export function skinBox(part: R6Part, layer: 'base' | 'over' = 'base', inflate =
   return uvBox(PLAYER_PX[part], SKIN_ORIGIN[part][layer], [SKIN_SIZE, SKIN_SIZE], inflate);
 }
 
+/** One half of an arm of a body with elbows (ADR 0012): the part of the arm's box above ("upper") or below ("lower")
+ *  its middle, in the arm's own frame (the elbow is its origin), with the same pixels of the skin on its sides as the
+ *  whole box has there. The cut end carries the picture of the arm's top (a sleeve stays a sleeve at the elbow); the
+ *  second layer has no cut end. Two halves with a straight elbow are the arm's box. */
+export function skinHalfBox(part: 'Right Arm' | 'Left Arm', half: 'upper' | 'lower', layer: 'base' | 'over' = 'base', inflate = 0): BoxMesh {
+  const size = PLAYER_PX[part], origin = SKIN_ORIGIN[part][layer];
+  const [w, h, d] = size;
+  const hx = (w / 2 + inflate) * SKIN_PX, hz = (d / 2 + inflate) * SKIN_PX;
+  const y1 = half === 'upper' ? (h / 2 + inflate) * SKIN_PX : 0, y0 = half === 'upper' ? 0 : -(h / 2 + inflate) * SKIN_PX;
+  const out: BoxMesh = { positions: [], normals: [], uvs: [], indices: [] };
+  const faces: Record<BoxFace, { n: Vec3; c: Vec3[] }> = {
+    front: { n: [0, 0, -1], c: [[hx, y1, -hz], [-hx, y1, -hz], [-hx, y0, -hz], [hx, y0, -hz]] },
+    back: { n: [0, 0, 1], c: [[-hx, y1, hz], [hx, y1, hz], [hx, y0, hz], [-hx, y0, hz]] },
+    right: { n: [1, 0, 0], c: [[hx, y1, hz], [hx, y1, -hz], [hx, y0, -hz], [hx, y0, hz]] },
+    left: { n: [-1, 0, 0], c: [[-hx, y1, -hz], [-hx, y1, hz], [-hx, y0, hz], [-hx, y0, -hz]] },
+    top: { n: [0, 1, 0], c: [[hx, y1, hz], [-hx, y1, hz], [-hx, y1, -hz], [hx, y1, -hz]] },
+    bottom: { n: [0, -1, 0], c: [[hx, y0, -hz], [-hx, y0, -hz], [-hx, y0, hz], [hx, y0, hz]] },
+  };
+  for (const f of BOX_FACES) {
+    const cut = (half === 'upper' && f === 'bottom') || (half === 'lower' && f === 'top');
+    if (cut && layer === 'over') continue;
+    let [x, y, rw, rh] = boxRect(size, origin, cut ? 'top' : f);
+    if (f !== 'top' && f !== 'bottom') { rh /= 2; if (half === 'lower') y += rh; }
+    const u0 = x / SKIN_SIZE, v0 = y / SKIN_SIZE, u1 = (x + rw) / SKIN_SIZE, v1 = (y + rh) / SKIN_SIZE;
+    const base = out.positions.length / 3;
+    const { n, c } = faces[f];
+    for (const q of c) { out.positions.push(q[0], q[1], q[2]); out.normals.push(n[0], n[1], n[2]); }
+    out.uvs.push(u0, v0, u1, v0, u1, v1, u0, v1);
+    out.indices.push(base, base + 2, base + 1, base, base + 3, base + 2);
+  }
+  return out;
+}
+
 /** A box a body wears beside its six parts, with its own picture (the island of boxRect from the corner). */
 export function extraBox(size: readonly number[]): BoxMesh {
   return uvBox(size, [0, 0], [2 * (size[2] + size[0]), size[2] + size[1]], 0);

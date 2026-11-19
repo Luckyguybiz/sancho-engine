@@ -137,8 +137,10 @@ export interface BlockyLibraryOptions {
 export interface BlockyZoneSummary { zone: string; blocks: number; quads: number; ground: number; bounds: ZoneChunk['bounds'] }
 export interface BlockyLibrarySummary { out: string; zones: BlockyZoneSummary[]; atlas: number; tiles: number; heroes: { id: string; skin: 'painted' | 'file'; faces: number }[]; props: string[] }
 
-/** The angle the arms are held forward at when they carry (pose carry_front); the cake is made level for it. */
+/** The angle the forearms are held forward at when they carry (pose carry_front); the cake is made level for it. */
 export const CARRY_ARM = 55;
+/** how far the upper arms go forward in the carry: the elbows bend the rest of CARRY_ARM */
+const CARRY_UPPER = 18;
 
 /** How far a body sits down onto the ground: the legs' length less half their thickness, studs at scale 1. */
 const SIT_DROP = 10 * SKIN_PX;
@@ -288,12 +290,21 @@ const SIT = { rhip: [90, 0, 0], lhip: [90, 0, 0], drop: SIT_DROP };
 /** The drop of a pose that takes a body from the ground to the bottom of a pit three blocks deep (the core lowers a
  *  body by drop times its head height over 1.2). */
 const PIT_DROP = (3 * BLOCK) / (PLAYER_SIZE.Head[1] / 1.2);
+/** how far a carpet over a pit gives under a body before it falls through: 0.9 of a stud */
+const PIT_SAG = 0.9 / (PLAYER_SIZE.Head[1] / 1.2);
 
 /** Poses this body adds to the engine's (same joints and signs as poses.json). */
 export const BLOCKY_POSES = {
   _doc: 'Poses of the blocky player on top of the engine poses: joints and signs as in poses.json. A sitting pose names every joint it needs: a change of pose mixes all joints.',
-  carry_front: { rshoulder: [CARRY_ARM, 0, 0], lshoulder: [CARRY_ARM, 0, 0], use: 'несёт перед собой на двух руках (торт)' },
-  carry_shield: { rshoulder: [96, 0, 0], lshoulder: [96, 0, 0], torso: [-6, 0, 0], use: 'выставил ношу перед собой как щит' },
+  // a carried thing is made level for forearms at CARRY_ARM from straight down: the upper arm and the elbow add up to it
+  carry_front: { rshoulder: [CARRY_UPPER, 0, 0], lshoulder: [CARRY_UPPER, 0, 0], relbow: CARRY_ARM - CARRY_UPPER, lelbow: CARRY_ARM - CARRY_UPPER, use: 'несёт перед собой на двух согнутых руках (торт)' },
+  carry_shield: { rshoulder: [64, 0, 0], lshoulder: [64, 0, 0], relbow: 32, lelbow: 32, torso: [-6, 0, 0], use: 'выставил ношу перед собой как щит' },
+  eat_bite: { rshoulder: [50, 0, 40], lshoulder: [10, 8, 0], relbow: 100, neck: [8, 0, 0], use: 'подносит кусок ко рту согнутой рукой' },
+  // an arm that wraps: raised to the side and turned forward (so the elbow folds the forearm across, level with the
+  // chest, not up to the face); the other arm goes round the back of the one who is hugged
+  hug_wrap: { rshoulder: [0, 76, 90], lshoulder: [0, 76, 90], relbow: 78, lelbow: 78, torso: [6, 0, 0], neck: [6, 0, 10], use: 'обнимает двумя согнутыми руками того, кто перед ним' },
+  hug_side_r: { rshoulder: [0, 76, 90], relbow: 74, lshoulder: [34, 72, 0], torso: [4, 0, -4], neck: [4, 0, -12], use: 'обнимает стоящего слева от него: правая рука спереди согнута, левая за его спиной' },
+  hug_side_l: { lshoulder: [0, 76, 90], lelbow: 74, rshoulder: [34, 72, 0], torso: [4, 0, 4], neck: [4, 0, 12], use: 'обнимает стоящего справа от него: левая рука спереди согнута, правая за его спиной' },
   hold_high: { rshoulder: [172, 0, 0], lshoulder: [14, 8, 0], use: 'держит добычу в поднятой руке' },
   sit_ground: { ...SIT, rshoulder: [20, 0, 0], lshoulder: [20, 0, 0], use: 'сидит на земле, ноги вперёд' },
   sit_ground_sad: { ...SIT, rshoulder: [28, 0, 0], lshoulder: [28, 0, 0], torso: [6, 0, 0], neck: [8, 0, 0], use: 'сидит на земле понуро, руки на коленях' },
@@ -313,6 +324,7 @@ export const BLOCKY_POSES = {
   sneak: { rshoulder: [30, 0, 0], lshoulder: [-20, 0, 0], torso: [20, 0, 0], neck: [-12, 0, 0], rhip: [20, 0, 0], lhip: [-14, 0, 0], use: 'крадётся, пригнувшись' },
   hug_tight: { rshoulder: [86, 0, 52], lshoulder: [86, 0, 52], torso: [6, 0, 0], neck: [6, 0, 10], use: 'обнимает (двое лицом друг к другу в 1,4 стада), голова к плечу' },
   // a pit three blocks deep: the shot stands on its bottom (the place's ground y), who is above stands 7.5 studs up
+  pit_sag: { rshoulder: [10, 62, 0], lshoulder: [10, 62, 0], neck: [32, 0, 0], drop: PIT_SAG, use: 'ковёр под ним просел: руки в стороны, смотрит вниз' },
   pit_fall: { rshoulder: [10, 150, 0], lshoulder: [10, 150, 0], rhip: [20, 0, 0], lhip: [-20, 0, 0], drop: PIT_DROP, use: 'падает в яму глубиной три блока, руки вверх' },
   pit_sit: { ...SIT, rshoulder: [30, 40, 0], lshoulder: [30, 40, 0], torso: [-12, 0, 6], neck: [-10, 0, 14], drop: PIT_DROP + SIT_DROP, use: 'сидит на дне ямы оглушённый' },
   pit_look_up: { rshoulder: [6, 10, 0], lshoulder: [6, 10, 0], neck: [-38, 0, 0], drop: PIT_DROP, use: 'стоит на дне ямы и смотрит вверх' },

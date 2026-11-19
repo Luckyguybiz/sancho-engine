@@ -15,14 +15,18 @@
 //
 // PLAN.json: { id, fps, width, height, cast, speakers: { <actor>: { color } },
 //   shots: [{ dur, at, actors, cam, fx, props, light }], lines: [{ t, who, text, dur?, color? }], captions: [{ t0, t1, text, color }],
-//   audio: { music: { file, gain?, fadeIn?, fadeOut? }, cues: [{ t, file, gain?, from?, dur? }] }, accept: [{ gap, why }] }.
+//   audio: { music: { file, gain?, fadeIn?, fadeOut? }, cues: [{ t, file, gain?, from?, dur? }] }, accept: [{ gap, why }],
+//   life: true | { breath, sway, look } }.
+// `life` is the profile of a horizontal cartoon: between its actions a body breathes (the head nods a little, free arms
+// swing a little), sways about its feet and turns its head to who speaks. Off unless the plan asks: the engine's rule
+// for the vertical videos (a body at rest is still) stays as it is. An actor of a shot with `life: false` stands still.
 // A shot's `light` names a lighting of the library (lighting/<name>.json) instead of its day. --stills draws single
 // frames (the middle of every shot, or --at: seconds, or shot@seconds into it) instead of the video.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { evaluate, inv, point, position, rad, resolveEpisode, rigMetricsOf, shotIndexAt, type EvalContext, type PoseLibrary, type RigMetrics, type Rules, type WarehouseProp } from '@sancho/core';
-import type { ActSpec, ActorInShot, CamSpec, CastEntry, Episode, FxSpec, LightState, R6Part, SceneState, ShotSpec, Vec3 } from '@sancho/schema';
+import { angles, at, chain, evaluate, inv, lookVector, mul, point, position, rad, resolveEpisode, rigMetricsOf, rotation, shotIndexAt, type EvalContext, type PoseLibrary, type RigMetrics, type Rules, type WarehouseProp } from '@sancho/core';
+import type { ActSpec, ActorInShot, CamSpec, CastEntry, CFrame, Episode, FxSpec, LightState, R6Part, SceneState, ShotSpec, Vec3 } from '@sancho/schema';
 import { encodePng, toRgb } from '@sancho/assets/png';
 import { groundBoxes, standsOnNothing } from '@sancho/assets/ground';
 import type { PartRecord } from '@sancho/schema';
@@ -46,6 +50,8 @@ interface BlockyPlan {
   captions?: Caption[];
   audio?: { music?: { file: string; gain?: number; fadeIn?: number; fadeOut?: number }; cues?: Cue[] };
   accept?: { gap: string; why: string }[];
+  /** life in the pauses (the horizontal cartoon's profile; off by default): true, or the share of each motion */
+  life?: boolean | { breath?: number; sway?: number; look?: number };
 }
 
 const a = process.argv.slice(2);
@@ -113,8 +119,89 @@ const ctx: EvalContext = {
 const fps = plan.fps, W = plan.width, H = plan.height;
 const lights = new Map<string, LightState>();
 const lightOf = (name: string) => { let l = lights.get(name); if (!l) { l = readLib<LightState>(`lighting/${name}.json`); lights.set(name, l); } return l; };
+// ---------------------------------------------------------------- life in the pauses
+const life = plan.life ? { breath: 1, sway: 1, look: 1, ...(typeof plan.life === 'object' ? plan.life : {}) } : null;
+/** an actor's own phase of a motion: every body breathes and sways at its own moment */
+const phase = (name: string, k: number) => { let h = 2166136261; for (const ch of `${name}/${k}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return ((h >>> 0) / 4294967296) * Math.PI * 2; };
+const smooth = (x: number) => { const v = Math.min(1, Math.max(0, x)); return v * v * (3 - 2 * v); };
+/** How still an actor of a shot stands at a moment of it: 0 while it walks, runs or is moved (its steps are its
+ *  motion), 1 at rest, a fifth of a second between the two. */
+function stillness(spec: ActorInShot, u: number, dur: number): number {
+  let w = 1;
+  for (const a of (spec.act ?? []) as (ActSpec & { walk?: unknown; enter?: unknown; move?: unknown; dur?: number })[]) {
+    if (!a.walk && !a.enter && !a.move) continue;
+    const t0 = a.t ?? 0, t1 = a.walk && a.dur === undefined ? dur : t0 + (a.dur ?? 0.22);
+    w = Math.min(w, 1 - smooth((u - t0 + 0.2) / 0.2) * (1 - smooth((u - t1) / 0.2)));
+  }
+  return w;
+}
+/** The state of a moment with the life of the pauses on it: the parts of the bodies turned a little about their own
+ *  pivots after the engine has posed them. What a body holds goes with the sway of the whole body; arms that hold
+ *  something or are bent do not swing. */
+function alive(s: SceneState, time: number): SceneState {
+  if (!life) return s;
+  const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], u = time - starts[si];
+  const line = (plan.lines ?? []).find((l) => time >= l.t - 0.05 && time < l.t + lineDur(l) + 0.25 && shotAt(l.t) === si && shot.actors[l.who]);
+  const byId = new Map(s.actors.map((a) => [a.id, a]));
+  const carried = new Map<string, CFrame>();
+  const yawOf = (v: Vec3) => Math.atan2(v[0], v[2]), wrap = (x: number) => Math.atan2(Math.sin(x), Math.cos(x));
+  const clampTo = (x: number, m: number) => Math.max(-m, Math.min(m, x));
+  const actors = s.actors.map((a) => {
+    const spec = shot.actors[a.id] as (ActorInShot & { life?: boolean }) | undefined;
+    const T = a.parts?.Torso;
+    if (!a.visible || !a.parts || !T || !spec || spec.life === false) return a;
+    // a body that lies, falls or is tipped over is left as the engine posed it
+    const calm = stillness(spec, u, shot.dur) * (T[7] > 0.9 ? 1 : 0);
+    if (calm <= 0) return a;
+    const rig = rigMetricsOf(ctx.rigs, plan.cast, a.id), k = a.scale;
+    if (!rig.pivots?.Head) return a;
+    const parts = { ...a.parts } as Record<R6Part, CFrame>;
+    const turn = (names: readonly R6Part[], pivot: Vec3, R: CFrame): CFrame => {
+      const M = chain(at(pivot), R, at([-pivot[0], -pivot[1], -pivot[2]]));
+      for (const n of names) if (parts[n]) parts[n] = mul(M, parts[n]);
+      return M;
+    };
+    const rotT = rotation(T), local = (R: CFrame) => chain(rotT, R, inv(rotT));
+    const pivotOf = (p: R6Part): Vec3 => { const v = rig.pivots![p]!; return point(T, [v[0] * k, v[1] * k, v[2] * k]); };
+    const holds = (spec.props ?? []).some((pr) => (pr.t0 === undefined || u >= pr.t0) && (pr.t1 === undefined || u < pr.t1)) || !!(a as { bend?: unknown }).bend;
+    // the head turns to who speaks: by 45 degrees at most, and never more than 65 off its own body
+    const speaker = line && line.who !== a.id ? byId.get(line.who) : undefined;
+    if (life.look && speaker?.visible && speaker.parts?.Head) {
+      const to: Vec3 = [speaker.parts.Head[0] - parts.Head[0], 0, speaker.parts.Head[2] - parts.Head[2]];
+      if (Math.hypot(to[0], to[2]) > 0.5) {
+        const fwd = lookVector(parts.Head), rel = wrap(yawOf(fwd) - yawOf(lookVector(T)));
+        const add = clampTo(clampTo(rel + wrap(yawOf(to) - yawOf(fwd)), rad(65)) - rel, rad(45));
+        const w = smooth((time - (line!.t - 0.05)) / 0.3) * (1 - smooth((time - (line!.t + lineDur(line!) - 0.1)) / 0.35));
+        turn(['Head'], pivotOf('Head'), angles(0, add * life.look * calm * w, 0));
+      }
+    }
+    // breathing: the head nods a little, free arms swing a little (as the game's own arms at rest)
+    const b = life.breath * calm, ph = phase(a.id, 1);
+    if (b) {
+      turn(['Head'], pivotOf('Head'), local(angles(rad(1.3 * b * Math.sin(time * 1.85 + ph)), 0, 0)));
+      if (!holds) {
+        for (const [arm, out] of [['Right Arm', 1], ['Left Arm', -1]] as const) {
+          turn([arm], pivotOf(arm), local(angles(rad(2.2 * b * Math.sin(time * 1.85 + ph + 0.7)), 0, rad(out * 1.2 * b * (1 + Math.sin(time * 1.4 + ph))))));
+        }
+      }
+    }
+    // sway: the whole body about the point under it, and what it holds with it
+    const w = life.sway * calm;
+    if (w) {
+      const foot: Vec3 = [T[0], T[1] - rig.torso_rel[1] * k, T[2]];
+      carried.set(a.id, turn(['Head', 'Torso', 'Right Arm', 'Left Arm', 'Right Leg', 'Left Leg'], foot, local(angles(rad(0.6 * w * Math.sin(time * 1.5 + phase(a.id, 2))), 0, rad(0.9 * w * Math.sin(time * 1.18 + phase(a.id, 3)))))));
+    }
+    return { ...a, parts, root: parts.Torso };
+  });
+  // a held prop is named after its actor (<actor><n><kind>): it goes with the body's sway
+  const props = s.props.map((p) => {
+    for (const [id, M] of carried) if (p.id.startsWith(id) && /^\d/.test(p.id.slice(id.length))) return { ...p, cf: mul(M, p.cf), ...(p.part ? { part: { ...p.part, cf: mul(M, p.part.cf) } } : {}) };
+    return p;
+  });
+  return { ...s, actors, props };
+}
 const state = (time: number): SceneState => {
-  const s = evaluate(ctx, time), light = plan.shots[shotIndexAt(resolved.shots, time)].light;
+  const s = alive(evaluate(ctx, time), time), light = plan.shots[shotIndexAt(resolved.shots, time)].light;
   return light ? { ...s, light: { ...lightOf(light), flash: s.light.flash } } : s;
 };
 const accept = (plan.accept ?? []).map((x) => x.gap);

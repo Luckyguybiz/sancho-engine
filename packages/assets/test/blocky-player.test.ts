@@ -12,7 +12,7 @@ import { R6_PARTS } from '../src/contract.ts';
 import { partCFrames } from '../src/r6.ts';
 import { verifyLibrary, zip } from '../src/pack.ts';
 import { decodePng, encodePng } from '../src/png.ts';
-import { BLOCK, BOX_FACES, PLAYER_PIVOT, PLAYER_PX, PLAYER_REST, PLAYER_SIZE, PLAYER_TORSO_Y, SKIN_PX, boxRect, extraBox, facePlane, playerMotors, playerRigMetrics, skinBox, skinRect } from '../src/blocky-player.ts';
+import { BLOCK, BOX_FACES, PLAYER_PIVOT, PLAYER_PX, PLAYER_REST, PLAYER_SIZE, PLAYER_TORSO_Y, SKIN_PX, boxRect, extraBox, facePlane, playerMotors, playerRigMetrics, skinBox, skinHalfBox, skinRect } from '../src/blocky-player.ts';
 import { FACE_NAMES, FACE_SIZE, FACE_SPECS, HEART_EYE, blockyHeroes, faceKeys, faceTone, heroFaces, paintFace } from '../src/blocky-skins.ts';
 import { BLOCKY_POSES, CARRY_ARM, atlasImage, unpackBlockTextures, writeBlockyLibrary } from '../src/blocky-library.ts';
 import { atlasLayout } from '../src/blocky-mesh.ts';
@@ -60,6 +60,32 @@ test('the skin: the islands of all parts and both layers lie inside 64x64 and ne
   // the island of a box of any size: 2 * (depth + width) wide, depth + height tall
   assert.deepEqual(boxRect([10, 11, 3], [0, 0], 'back'), [16, 3, 10, 11]);
   assert.deepEqual(boxRect([10, 11, 3], [0, 0], 'top'), [3, 0, 10, 3]);
+});
+
+test('an arm in two halves: together they are the arm, each with its half of the skin on the sides', () => {
+  const whole = skinBox('Right Arm'), up = skinHalfBox('Right Arm', 'upper'), low = skinHalfBox('Right Arm', 'lower');
+  const ys = (m: { positions: number[] }) => m.positions.filter((_, i) => i % 3 === 1);
+  const h = PLAYER_SIZE['Right Arm'][1] / 2;
+  assert.ok(near(Math.min(...ys(up)), 0) && near(Math.max(...ys(up)), h), 'верхняя половина от локтя до плеча');
+  assert.ok(near(Math.min(...ys(low)), -h) && near(Math.max(...ys(low)), 0), 'нижняя половина от кисти до локтя');
+  // the front face: 6 rows of the arm's 12 each, the upper rows above
+  const front = (m: { uvs: number[] }, face: number) => m.uvs.slice(face * 8, face * 8 + 8);
+  const fi = BOX_FACES.indexOf('front');
+  const [x, y, w, hh] = skinRect('Right Arm', 'front');
+  assert.deepEqual(front(up, fi).map((v) => Math.round(v * 64)), [x, y, x + w, y, x + w, y + hh / 2, x, y + hh / 2]);
+  assert.deepEqual(front(low, fi).map((v) => Math.round(v * 64)), [x, y + hh / 2, x + w, y + hh / 2, x + w, y + hh, x, y + hh]);
+  assert.deepEqual(front(whole, fi).map((v) => Math.round(v * 64)), [x, y, x + w, y, x + w, y + hh, x, y + hh]);
+  // the ends: the shoulder and the hand keep their pictures, the cut ends carry the top's (a sleeve at the elbow)
+  const top = skinRect('Right Arm', 'top'), bottom = skinRect('Right Arm', 'bottom');
+  const corner = (m: { uvs: number[] }, face: number) => [Math.round(m.uvs[face * 8] * 64), Math.round(m.uvs[face * 8 + 1] * 64)];
+  assert.deepEqual(corner(up, BOX_FACES.indexOf('top')), [top[0], top[1]]);
+  assert.deepEqual(corner(up, BOX_FACES.indexOf('bottom')), [top[0], top[1]], 'срез верхней половины');
+  assert.deepEqual(corner(low, BOX_FACES.indexOf('top')), [top[0], top[1]], 'срез нижней половины');
+  assert.deepEqual(corner(low, BOX_FACES.indexOf('bottom')), [bottom[0], bottom[1]]);
+  // the second layer has no cut end: five faces a half
+  assert.equal(skinHalfBox('Left Arm', 'upper', 'over', 0.25).indices.length, 5 * 6);
+  assert.equal(skinHalfBox('Left Arm', 'lower', 'over', 0.25).indices.length, 5 * 6);
+  assert.equal(up.indices.length, 6 * 6);
 });
 
 test('the box of a part: six faces out, the front picture with the actor\'s right on its left, the second layer larger', () => {
@@ -303,7 +329,9 @@ test('the library of a block world: scenes, meshes, atlas, heroes, props and pos
     assert.deepEqual(Object.keys(rigs), ['jj__1', 'mikey__1', 'jj_sister__1', 'love_curse__1']);
     assert.ok(rigs.jj__1.pivots['Right Arm']);
     // the cake a hero carries: level when the arms are held at the carry pose's angle; a slice on a palm held up
-    assert.deepEqual(BLOCKY_POSES.carry_front.rshoulder, [CARRY_ARM, 0, 0]);
+    // the forearms are what carries: the upper arm's angle and the elbow's bend add up to the carry angle
+    assert.equal(BLOCKY_POSES.carry_front.rshoulder[0] + BLOCKY_POSES.carry_front.relbow, CARRY_ARM);
+    assert.equal(BLOCKY_POSES.carry_front.lshoulder[0] + BLOCKY_POSES.carry_front.lelbow, CARRY_ARM);
     const upOf = (name: string) => { const c = read<{ parts: { cf: number[] }[] }>(`props/${name}.json`).parts[0].cf; return [c[4], c[7], c[10]]; };
     const level = (name: string, deg: number) => { const a = (deg * Math.PI) / 180, up = upOf(name); return up[1] * Math.cos(a) - up[2] * Math.sin(a); };
     assert.ok(near(level('cake', CARRY_ARM), 1, 1e-6) && near(level('cake_slice', 172), 1, 1e-6));

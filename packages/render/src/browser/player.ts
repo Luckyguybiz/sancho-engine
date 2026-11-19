@@ -1,14 +1,15 @@
 // The blocky player (ADR 0012): six boxes with a 64x64 skin on their faces, a second layer a little proud of each
 // (hair, a hood), the boxes a body wears beside them (a shell, a skirt, tails of hair), the face of the moment on the
 // front of the head. Posed from ActorState like the R6 character: the same joints, the body's own sizes and motors
-// from the asset.
+// from the asset. An arm is drawn in two halves: the lower one turns at the arm's middle by the elbow's bend the state
+// carries beside the schema's fields (`bend`, degrees a side); a straight elbow is the arm's own box.
 
 import * as THREE from 'three/webgpu';
-import { toMatrix, type CFrame } from '@sancho/assets/cframe';
+import { angles, mul, toMatrix, type CFrame } from '@sancho/assets/cframe';
 import type { ActorState, CharacterAsset, R6Part } from '@sancho/assets/contract';
 import { R6_PARTS } from '@sancho/assets/contract';
 import { partCFrames, type Motors } from '@sancho/assets/r6';
-import { PLAYER_SIZE, SKIN_PX, extraBox, facePlane, skinBox, type BoxMesh } from '@sancho/assets/blocky-player';
+import { PLAYER_SIZE, SKIN_PX, extraBox, facePlane, skinBox, skinHalfBox, type BoxMesh } from '@sancho/assets/blocky-player';
 import type { Library } from './library.ts';
 
 /** A box a body wears on a part: its size and the place of its centre from the part's centre in skin pixels (x to the
@@ -20,6 +21,9 @@ export const isPlayerAsset = (a: CharacterAsset): a is PlayerAsset => !!(a as Pa
 
 /** how far the second layer stands off the part, skin pixels: the head's more, as in the game */
 const OVER = { Head: 0.5, other: 0.25 };
+const ARMS = ['Right Arm', 'Left Arm'] as const;
+type Arm = (typeof ARMS)[number];
+const isArm = (p: R6Part): p is Arm => p === 'Right Arm' || p === 'Left Arm';
 
 function geometry(m: BoxMesh): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
@@ -37,6 +41,8 @@ export class PlayerView {
   private readonly lib: Library;
   private base = {} as Record<R6Part, THREE.Mesh>;
   private over = {} as Record<R6Part, THREE.Mesh>;
+  /** the lower halves of the arms: the parts' own meshes of an arm are its upper half */
+  private fore = {} as Record<Arm, { base: THREE.Mesh; over: THREE.Mesh }>;
   private faceMesh!: THREE.Mesh;
   private faceMat!: THREE.MeshStandardNodeMaterial;
   private faceId = '';
@@ -66,10 +72,14 @@ export class PlayerView {
       return mesh;
     };
     for (const p of R6_PARTS) {
-      this.base[p] = add(geometry(skinBox(p, 'base', 0)), mat, `${this.asset.id}.${p}`);
+      this.base[p] = add(geometry(isArm(p) ? skinHalfBox(p, 'upper', 'base', 0) : skinBox(p, 'base', 0)), mat, `${this.asset.id}.${p}`);
       // without a skin there is no second layer to cut out of it
-      this.over[p] = add(geometry(skinBox(p, 'over', p === 'Head' ? OVER.Head : OVER.other)), overMat, `${this.asset.id}.${p}.over`);
+      this.over[p] = add(geometry(isArm(p) ? skinHalfBox(p, 'upper', 'over', OVER.other) : skinBox(p, 'over', p === 'Head' ? OVER.Head : OVER.other)), overMat, `${this.asset.id}.${p}.over`);
       this.over[p].visible = !!skin;
+      if (isArm(p)) {
+        this.fore[p] = { base: add(geometry(skinHalfBox(p, 'lower', 'base', 0)), mat, `${this.asset.id}.${p}.fore`), over: add(geometry(skinHalfBox(p, 'lower', 'over', OVER.other)), overMat, `${this.asset.id}.${p}.fore.over`) };
+        this.fore[p].over.visible = !!skin;
+      }
     }
     for (const e of this.asset.extras ?? []) {
       const t = await this.lib.texture(e.image);
@@ -108,7 +118,7 @@ export class PlayerView {
     }
   }
 
-  update(s: ActorState & { parts?: Partial<Record<R6Part, CFrame>> }): void {
+  update(s: ActorState & { parts?: Partial<Record<R6Part, CFrame>>; bend?: Partial<Record<Arm, number>> }): void {
     this.group.visible = s.visible;
     const fk = partCFrames(s.root, s.joints, s.scale, this.asset.motors);
     const cfs = s.parts ? ({ ...fk, ...s.parts } as Record<R6Part, CFrame>) : fk;
@@ -117,6 +127,12 @@ export class PlayerView {
       const m = toMatrix(cfs[p], k, k, k);
       this.base[p].matrix.fromArray(m); this.over[p].matrix.fromArray(m);
       this.base[p].matrixWorldNeedsUpdate = this.over[p].matrixWorldNeedsUpdate = true;
+    }
+    for (const a of ARMS) {
+      const bend = s.bend?.[a] ?? 0;
+      const m = toMatrix(bend ? mul(cfs[a], angles((bend * Math.PI) / 180, 0, 0)) : cfs[a], k, k, k);
+      this.fore[a].base.matrix.fromArray(m); this.fore[a].over.matrix.fromArray(m);
+      this.fore[a].base.matrixWorldNeedsUpdate = this.fore[a].over.matrixWorldNeedsUpdate = true;
     }
     this.faceMesh.matrix.fromArray(toMatrix(cfs.Head, k, k, k));
     this.faceMesh.matrixWorldNeedsUpdate = true;
@@ -131,6 +147,7 @@ export class PlayerView {
       this.base[p].userData.idKey = `${prefix}/${p === 'Head' ? 'head' : 'body'}`;
       this.over[p].userData.idKey = `${prefix}/${p === 'Head' ? 'hat' : 'body'}`;
     }
+    for (const a of ARMS) this.fore[a].base.userData.idKey = this.fore[a].over.userData.idKey = `${prefix}/body`;
     this.faceMesh.userData.idKey = `${prefix}/head`;
     for (const e of this.extras) e.mesh.userData.idKey = `${prefix}/${e.attach === 'Head' ? 'hat' : 'body'}`;
   }

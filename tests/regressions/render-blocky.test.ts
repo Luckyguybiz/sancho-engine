@@ -1,6 +1,6 @@
 // A world of blocks on the own renderer (ADR 0012): a library built from a scene description and painted heroes draws
 // a landscape frame with nothing missing, the player stands on the ground in its skin, a face changes only the head,
-// an unknown face is a gap, textures stay sharp squares (pixel art, not a blur), the same state gives the same bytes.
+// a bent elbow only its arm, an unknown face is a gap, textures stay sharp squares (pixel art, not a blur), the same state gives the same bytes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -92,6 +92,12 @@ test('a block world and its player: a landscape frame whole, the face of the mom
     assert.ok(blink.n > 8 && blink.y1 < body.y0 + (body.y1 - body.y0) * 0.32 && lids.missing.length === 0, `моргание ${JSON.stringify(blink)}`);
     const talk = await r.render(state('calm.m2'));
     assert.ok(changed(calm.rgba, talk.rgba).n > 4 && talk.missing.length === 0);
+    // an elbow (the state's `bend` beside the schema's fields): the lower half of that arm turns, nothing else moves;
+    // the actor's right arm is on the left of the frame, the lens looks at its face. A straight elbow is the frame it was
+    const bent = (deg: number) => r.render({ ...state('calm'), actors: state('calm').actors.map((a) => ({ ...a, bend: { 'Right Arm': deg } })) as SceneState['actors'] });
+    const elbow = changed(calm.rgba, (await bent(90)).rgba);
+    assert.ok(elbow.n > 30 && elbow.x1 < W / 2 && elbow.y0 > body.y0 + (body.y1 - body.y0) * 0.3, `локоть: ${JSON.stringify(elbow)} при фигуре ${JSON.stringify(body)}`);
+    assert.equal(changed(calm.rgba, (await bent(0)).rgba).n, 0, 'прямой локоть ничего не меняет');
     // an unknown face is a gap of the frame, never a silent calm one
     assert.deepEqual((await r.render(state('grin'))).missing, ['face jj/grin']);
     // pixel art: the chequered wall seen close is squares of two tones with almost nothing between them
