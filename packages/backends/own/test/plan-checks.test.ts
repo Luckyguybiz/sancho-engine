@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { CFrame, R6Part, SceneState, Vec3 } from '@sancho/schema';
 import { STOPS_BODY, STOPS_SIGHT, Solids } from '@sancho/assets/blocky-solid';
-import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, lensIssues, lensMotion, longestRun, sightOf, soles } from '../src/plan-checks.ts';
+import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, forearmBoxes, headOverTop, lensIssues, lensMotion, longestRun, sightOf, soles } from '../src/plan-checks.ts';
 
 const at = (x: number, y: number, z: number): CFrame => [x, y, z, 1, 0, 0, 0, 1, 0, 0, 0, 1];
 const HALF: Partial<Record<R6Part, Vec3>> = { Head: [0.6, 0.6, 0.6], Torso: [0.6, 0.9, 0.3], 'Right Arm': [0.3, 0.9, 0.3], 'Left Arm': [0.3, 0.9, 0.3], 'Right Leg': [0.3, 0.9, 0.3], 'Left Leg': [0.3, 0.9, 0.3] };
@@ -69,4 +69,28 @@ test('the hero of a frame behind a body: a back between the lens and its head, a
   assert.equal(bodyBlocks(scene(south, [body('A', 0, 0), body('B', 0, 1)]), half, 'A'), null, 'вплотную к герою: объятие, руки у щёк');
   assert.equal(bodyBlocks(scene(south, [body('A', 0, 0), body('B', 0, 5, { visible: false })]), half, 'A'), null, 'кого нет в кадре, тот не закрывает');
   assert.equal(bodyBlocks(scene(south, [body('B', 0, 5)]), half, 'A'), null, 'героя нет');
+});
+
+
+test('the face of the hero of a frame: a forearm or a thing between it and the lens covers its share; the eyes over the top of the frame', () => {
+  // the body faces -Z (the front of its head looks to -Z); the lens stands before it at the height of the head
+  const front = at(0, 4.2, -10), half = () => HALF, turned: CFrame = [0, 4.2, -10, -1, 0, 0, 0, 1, 0, 0, 0, -1]; // looks to +Z
+  const lens = (cf: CFrame, actors: unknown[]) => ({ camera: { cf, fovY: 40 }, actors, props: [], fx: [] }) as never;
+  void front;
+  assert.deepEqual(faceCovered(lens(turned, [body('A', 0, 0)]), half, 'A', 16 / 9), { share: 0, by: '' });
+  // its own arm raised before the face: the forearm (the lower half of the arm) lies over a part of it
+  const parts = (body('A', 0, 0) as { parts: Record<string, CFrame> }).parts;
+  const raised = body('A', 0, 0, { parts: { ...parts, 'Right Arm': at(0.3, 4.9, -0.9) } });
+  assert.equal(forearmBoxes(raised, HALF).length, 2);
+  const c = faceCovered(lens(turned, [raised]), half, 'A', 16 / 9)!;
+  assert.ok(c.share > 0.1 && c.by === 'A Right Arm', JSON.stringify(c));
+  // a thing before the face covers it too; one behind the head does not
+  assert.ok(faceCovered(lens(turned, [body('A', 0, 0)]), half, 'A', 16 / 9, [{ name: 'cake', box: { cf: at(0, 4.2, -2), half: [1, 1, 0.3] } }])!.share > 0.9);
+  assert.equal(faceCovered(lens(turned, [body('A', 0, 0)]), half, 'A', 16 / 9, [{ name: 'cake', box: { cf: at(0, 4.2, 3), half: [1, 1, 0.3] } }])!.share, 0);
+  // seen from behind the face is not in the frame at all: nothing to cover
+  assert.equal(faceCovered(lens(at(0, 4.2, 10), [body('A', 0, 0)]), half, 'A', 16 / 9), null);
+  // the eyes: in the frame at the height of the lens, over its top when the lens stands so near and low that they leave it
+  assert.equal(headOverTop(lens(turned, [body('A', 0, 0)]), half, 'A'), 0);
+  assert.ok(headOverTop(lens([0, 3.4, -1.6, -1, 0, 0, 0, 1, 0, 0, 0, -1], [body('A', 0, 0)]), half, 'A')! > 0.2);
+  assert.equal(headOverTop(lens(turned, [body('A', 0, -20)]), half, 'A'), null, 'голова за объективом');
 });

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Stage, takeKey } from '../src/stager.ts';
+import { norm } from '../src/standard.ts';
 import { MOTION_GOALS, motionMisses, motionStats } from '../src/motion-metric.ts';
 import { loudnessSteps, readWavMono } from '../src/wav.ts';
 
@@ -119,6 +120,35 @@ test('the stager: a face under the end of a line of the shot before it is a face
   assert.equal(run(true).shots[1].cam.rig, 'face');
   assert.equal(run(false).shots[1].cam.rig, 'close');
   assert.match(run(false)._notes!.join(' '), /лицо без реплики дольше секунды/);
+});
+
+test('the stager: the effects of the map with the sounds of the game, the air of a scene, a step that goes on over a cut, a shout broken off', () => {
+  const keyOf = (t: string) => takeKey('voiceA', 'model', 0.5, 0.75, t), takes: Record<string, number> = { [keyOf('Out of the WAY!')]: 2.0, [keyOf('Oof!')]: 0.5 };
+  const st = new Stage({ id: 't', cast: { A: { role: 'a', outfit: 1 }, B: { role: 'b', outfit: 1 } }, speakers: { A: { color: '#55ff55', voice: 'voiceA' } }, voice: { model: 'model' },
+    take: (k) => (takes[k] ? { file: `/takes/${k}.wav`, seconds: takes[k] } : null), sound: (name) => `/game/${name}.ogg` });
+  st.scene([0, 0, 0, 0], { A: { place: [0, 0, -90], face: 'calm' }, B: { place: [20, 5, 90], pose: 'eat_bite', face: 'joy', props: [{ kind: 'cake_slice', hand: 'Right' }] } }, 'day', { ground: 'oak_planks', ambient: { fx: { type: 'petals', rate: 6 } } });
+  st.beat({ lens: 'wide', on: 'A', dur: 2, say: { who: 'A', text: 'Out of the WAY!', t: 0.1 }, more: [{ who: 'A', text: 'Oof!', t: 1.2 }], acts: { A: [{ t: 0, walk: [[12, 0]], gait: 'run', dur: 2 }] } })
+    // the next shot: the same run goes on; the other one jumps high and its face turns to fear
+    .beat({ lens: 'full', on: 'A', dur: 1.5, acts: { A: [{ t: 0, walk: [[24, 0]], gait: 'run', dur: 1.5 }], B: [{ t: 0.2, lift: 2.4, dur: 0.6 }, { t: 0.3, face: 'fear' }] } })
+    .beat({ lens: 'face', on: 'A', cast: [], dur: 1, effects: false, acts: { A: [{ t: 0.1, lift: 0.6, dur: 0.3 }, { t: 0.5, lift: 3, dur: 0.4 }] } });
+  type Fx = { type: string; key?: string; on?: string; t: number; tex?: string; seed?: number; dur?: number };
+  const plan = st.plan({ cues: [] }) as { shots: { fx?: Fx[]; cam: { push?: number }; actors: Record<string, { place: number[]; act?: { t: number; walk?: unknown; lift?: number; dur?: number }[] }> }[]; lines: { text: string; t: number; stop?: number }[]; audio: { cues: { t: number; file: string }[] } };
+  const fx = (i: number) => (plan.shots[i].fx ?? []).map((f) => `${f.key ?? '-'}:${f.type}:${f.on}`);
+  // the run raises the floor of the scene (planks), who stands eating takes a bite, the air of the scene is the game's petals
+  assert.deepEqual(fx(0), ['air:petals:A', 'run:crumbs:A', 'run:kick:A', 'eat:eat:B']);
+  assert.ok(plan.shots[0].fx!.filter((f) => f.key === 'run').every((f) => f.tex === 'oak_planks') && new Set(plan.shots[0].fx!.map((f) => f.seed)).size === 4, 'у каждого эффекта свой номер');
+  // a high jump lands with dust and the game's sound of a fall; fear throws its drops; the sounds lie where the game's do
+  assert.ok(fx(1).includes('land:land:B') && fx(1).includes('face fear:sweat:B'));
+  assert.ok(plan.audio.cues.some((c) => c.file === '/game/random/eat1.ogg') && plan.audio.cues.some((c) => c.file === '/game/damage/fallsmall.ogg' && Math.abs(c.t - 2.8) < 1e-6));
+  // the run of the second shot began before it and behind where the stage has the runner: it comes in at its pace
+  const run = plan.shots[1].actors.A.act!.find((x) => x.walk !== undefined)!;
+  assert.ok(run.t < 0 && Math.abs(run.t + 0.3) < 1e-6 && Math.abs(run.dur! - 1.8) < 1e-6 && plan.shots[1].actors.A.place[0] < 12 && plan.shots[1].actors.A.place[0] >= 10, JSON.stringify(plan.shots[1].actors.A));
+  // one voice never says two words at once: the shout is broken off where the same voice says its next line
+  assert.deepEqual(plan.lines.map((l) => [l.text, l.t, l.stop]), [['Out of the WAY!', 0.1, 1.1], ['Oof!', 1.2, undefined]]);
+  // a shot of a face: no effects of the map when the beat says so, its hero's small jump kept low, a flight left as it is, a short push
+  assert.deepEqual(fx(2), ['air:petals:A'], 'без эффектов карты; воздух сцены остаётся');
+  assert.deepEqual(plan.shots[2].actors.A.act!.filter((x) => x.lift !== undefined).map((x) => x.lift), [norm('headroom').face, 3]);
+  assert.ok((plan.shots[2].cam.push ?? 0) <= norm('headroom').push + 1e-9);
 });
 
 test('the measure of motion: cuts, the lengths of shots, the still stretches, what misses the goals', () => {

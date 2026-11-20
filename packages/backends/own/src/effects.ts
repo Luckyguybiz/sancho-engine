@@ -28,7 +28,8 @@ export const LAND_FROM = 0.5;
  *  Only what begins inside the shot (or runs into it) is named. */
 export function autoEffects(actors: Record<string, Acting>, dur: number, o: { ground?: string; continued?: boolean } = {}): { fx: AutoFx[]; snd: AutoSound[] } {
   const fx: AutoFx[] = [], snd: AutoSound[] = [], tex = o.ground ?? 'dirt';
-  const inShot = (t: number, d = 0) => t < dur - 0.02 && t + d > 0.02;
+  // (what happens at a moment belongs to the shot from its very start; what lasts, when a part of it is in the shot)
+  const inShot = (t: number, d = 0) => t < dur - 0.02 && (d > 0 ? t + d > 0.02 : t >= -1e-6);
   for (const [on, a] of Object.entries(actors)) {
     const acts = [...(a.act ?? [])].filter((x) => x.talk !== true).sort((p, q) => num(p.t, 0) - num(q.t, 0));
     const lifts = acts.filter((x) => typeof x.lift === 'number').map((x) => ({ t: num(x.t, 0), end: num(x.t, 0) + num(x.dur, 0.22), lift: x.lift as number }));
