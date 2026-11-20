@@ -55,19 +55,20 @@ const loud = (w: string) => { const letters = w.replace(/[^A-Za-z]/g, ''); retur
  *  a word, a jump and a strong pose on a word in capitals, the pose of a question on a word with «?», a jump on a word
  *  with «!», a small spring of the body on the other words, and its own pose back when the line ends. `from` is where
  *  the line starts in its shot. */
-export function speakActs(words: readonly Word[], style: Style, o: { base: string; seed: number; from: number; poses?: boolean }): GestureAct[] {
-  const out: GestureAct[] = [], poses = o.poses !== false;
+export function speakActs(words: readonly Word[], style: Style, o: { base: string; seed: number; from: number; poses?: boolean; avoid?: (pose: string) => boolean }): GestureAct[] {
+  const out: GestureAct[] = [], poses = o.poses !== false, bad = o.avoid ?? (() => false);
   let k = o.seed % style.talk.length, last = '', posed = -Infinity, moved = -Infinity;
-  const pose = (t: number, name: string, dur = 0.2) => { if (!poses || name === last) return; out.push({ t: r2(o.from + t), pose: name, dur }); last = name; posed = t; moved = t; };
+  // (a pose that would put a hand over the face for this lens is not taken: the body springs on that word instead)
+  const pose = (t: number, name: string, dur = 0.2) => { if (!poses || name === last || bad(name)) return; out.push({ t: r2(o.from + t), pose: name, dur }); last = name; posed = t; moved = t; };
   const hop = (t: number, h: number, dur = 0.3) => { out.push({ t: r2(o.from + t), lift: h, dur, ease: 'linear' }); moved = t; };
   /** a pose of a list that is not the one the body is in */
-  const other = (list: readonly string[], n: number) => (list[n % list.length] === last ? list[(n + 1) % list.length] : list[n % list.length]);
+  const other = (list: readonly string[], n: number) => { for (let k = 0; k < list.length; k++) { const p = list[(n + k) % list.length]; if (p !== last && !bad(p)) return p; } return list[n % list.length]; };
   for (const [i, w] of words.entries()) {
     // a pause inside the line (a comma, three dots) is not a pause of the body
     while (i > 0 && Number.isFinite(moved) && w.t0 - moved > 0.55) hop(moved + 0.4, style.spring, 0.25);
     if (loud(w.text)) { pose(w.t0, other(style.strong, o.seed + i), 0.16); hop(w.t0, style.hop); continue; }
     if (w.text.includes('?')) { pose(w.t0, other(style.ask, o.seed + i)); if (!poses) hop(w.t0, style.spring, 0.25); continue; }
-    if (i === 0 || w.t0 - posed >= style.step) { k = (k + 1) % style.talk.length; pose(w.t0, style.talk[k]); }
+    if (i === 0 || w.t0 - posed >= style.step) { for (let tries = 0; tries < style.talk.length; tries++) { k = (k + 1) % style.talk.length; if (!bad(style.talk[k])) break; } pose(w.t0, style.talk[k]); }
     if (w.text.includes('!')) hop(Math.max(w.t0, w.t1 - 0.2), style.hop * 0.7);
     else if (w.t0 - moved >= 0.3) hop(w.t0, style.spring, 0.25);
   }
@@ -79,8 +80,8 @@ export function speakActs(words: readonly Word[], style: Style, o: { base: strin
 /** What a hero does while it does not speak: it shifts its weight from one listening pose to another every `shift`
  *  seconds, and answers the end of every line it hears (a small jump and a new pose). `busy` are the stretches it
  *  speaks itself or is moved by the plan: nothing is added there. */
-export function listenActs(dur: number, style: Style, o: { base: string; seed: number; ends?: readonly number[]; busy?: readonly [number, number][]; poses?: boolean }): GestureAct[] {
-  const out: GestureAct[] = [], poses = o.poses !== false, len = Math.min(0.5, style.shift * 0.6);
+export function listenActs(dur: number, style: Style, o: { base: string; seed: number; ends?: readonly number[]; busy?: readonly [number, number][]; poses?: boolean; avoid?: (pose: string) => boolean }): GestureAct[] {
+  const out: GestureAct[] = [], poses = o.poses !== false, len = Math.min(0.5, style.shift * 0.6), bad = o.avoid ?? (() => false);
   // the stretches the body is free: the shot without the times it speaks or is moved, each from its own start (a body
   // that has just said its line shifts its weight at once, it does not wait for a beat of a clock)
   const busy = [...(o.busy ?? [])].map(([a, b]) => [a - 0.12, b + 0.08] as [number, number]).sort((p, q) => p[0] - q[0]), free: [number, number][] = [];
@@ -90,7 +91,7 @@ export function listenActs(dur: number, style: Style, o: { base: string; seed: n
   let k = o.seed % style.listen.length, n = 0;
   for (const [a, b] of free) {
     for (let t = a + (a === 0 ? 0.08 + (o.seed % 4) * 0.05 : 0.04); t < b - 0.22; t += style.shift) {
-      if (poses) { k = (k + 1) % style.listen.length; out.push({ t: r2(t), pose: n % 2 ? o.base : style.listen[k], dur: len, ease: 'smooth' }); }
+      if (poses) { for (let tries = 0; tries < style.listen.length; tries++) { k = (k + 1) % style.listen.length; if (!bad(style.listen[k])) break; } const p = n % 2 ? o.base : style.listen[k]; if (bad(p)) out.push({ t: r2(t), lift: style.spring, dur: len, ease: 'linear' }); else out.push({ t: r2(t), pose: p, dur: len, ease: 'smooth' }); }
       // a body that cannot change its pose (it sits, it carries) still breathes with its whole weight: a low hop
       else out.push({ t: r2(t), lift: style.spring, dur: len, ease: 'linear' });
       n++;
@@ -111,3 +112,19 @@ export function mergeActs<T extends { t?: number; pose?: unknown; lift?: unknown
 
 /** A pose that holds the body (it sits, lies, carries, digs, hides): the hero keeps it and only springs. */
 export const boundPose = (pose: string | undefined): boolean => !!pose && /^(sit|kneel|lying|lie_|carry|duck|hole|pit|dig|sneak|hug|squeezed|cheeks|trance|look_back|wave_walk|fall|flung|stuff|pull|reach|cower|sad_slump|eat|hold_high|cast_|dizzy|hand_behind|crouch|hide|push|run_|walk_)/.test(pose);
+
+/** The poses that put a hand over the face, and from which sides of the lens (degrees round the hero from its face, to
+ *  its left hand more than zero; a margin for a lens that moves is in the numbers). Measured by the check of a plan
+ *  (`hand`: over a tenth of the face behind a forearm) on every pose of the manners and of the stagings, by a lens at
+ *  a face, a chest and a waist from five sides (20 Nov 2026; the owner's words: «рука чтобы не перекрывал голову»).
+ *  Both hands at the face and a hand at the chin cover it from anywhere; a kiss and a hand on the chest from the
+ *  right hand's side. */
+export const COVERS: Record<string, [number, number]> = {
+  hands_to_face_shock: [-180, 180], hands_to_face: [-180, 180], thinking_chin: [-180, 180], sneeze: [-180, 180], sneeze_windup: [-40, 15],
+  blow_kiss: [-180, 35], hand_on_chest: [-180, -8], point_up: [-180, -30], throw_up_r: [-180, -30], eat_bite: [-180, -30],
+};
+/** Does a pose put a hand over the face for a lens at `az` degrees round the hero? */
+export function coversFace(pose: string, az: number): boolean {
+  const r = COVERS[pose];
+  return !!r && az >= r[0] && az <= r[1];
+}

@@ -23,12 +23,22 @@ import { blockyHeroes, heroFaces, skinHair, type Bitmap, type BlockyFaceLook } f
 export const TINTS: Record<Tint, [number, number, number]> = { grass: [145, 189, 89], foliage: [119, 171, 47] };
 
 const BLOCK_DIR = 'assets/minecraft/textures/block/';
+/** What leaves a game archive, and into which folder of the cache: the pictures of its blocks, of its particles (the
+ *  effects of a film are the game's own), of its things (the crumbs of what is eaten, the clock of a deadline), the
+ *  page of its font and the bars of a boss (the words and the counters over the frame are the game's own too). */
+export const GAME_DIRS: readonly [string, string, RegExp][] = [
+  [BLOCK_DIR, 'block', /^[a-z0-9_]+\.png$/],
+  ['assets/minecraft/textures/particle/', 'particle', /^[a-z0-9_]+\.png$/],
+  ['assets/minecraft/textures/item/', 'item', /^[a-z0-9_]+\.png$/],
+  ['assets/minecraft/textures/font/', 'font', /^ascii\.png$/],
+  ['assets/minecraft/textures/gui/sprites/boss_bar/', 'boss_bar', /^[a-z0-9_]+\.png$/],
+];
 
-/** The block textures of a game archive, unpacked once into `cacheDir` (a marker keeps the archive's size and time).
- *  Only the pictures of textures/block leave the archive. Returns the folder with the PNG files. */
+/** The pictures of a game archive, unpacked once into `cacheDir` (a marker keeps the archive's size and time): the
+ *  folders of GAME_DIRS and nothing else. Returns the folder with the block textures; the others lie beside it. */
 export function unpackBlockTextures(jar: string, cacheDir: string): string {
   const st = fs.statSync(jar);
-  const mark = `${path.basename(jar)}|${st.size}|${Math.round(st.mtimeMs)}`;
+  const mark = `${path.basename(jar)}|${st.size}|${Math.round(st.mtimeMs)}|2`;
   const out = path.join(cacheDir, 'block'), marker = path.join(cacheDir, 'source.txt');
   if (fs.existsSync(marker) && fs.readFileSync(marker, 'utf8') === mark) return out;
   const buf = fs.readFileSync(jar);
@@ -36,19 +46,18 @@ export function unpackBlockTextures(jar: string, cacheDir: string): string {
   if (endAt < 0) throw new Error(`архив игры ${jar}: нет каталога zip`);
   const n = buf.readUInt16LE(endAt + 10);
   if (n === 0xffff) throw new Error(`архив игры ${jar}: каталог zip64 не поддержан`);
-  fs.mkdirSync(out, { recursive: true });
+  for (const [, dir] of GAME_DIRS) fs.mkdirSync(path.join(cacheDir, dir), { recursive: true });
   let p = buf.readUInt32LE(endAt + 16), count = 0;
   for (let i = 0; i < n; i++) {
     const method = buf.readUInt16LE(p + 10), csize = buf.readUInt32LE(p + 20), nlen = buf.readUInt16LE(p + 28), elen = buf.readUInt16LE(p + 30), clen = buf.readUInt16LE(p + 32), lo = buf.readUInt32LE(p + 42);
     const name = buf.toString('utf8', p + 46, p + 46 + nlen);
     p += 46 + nlen + elen + clen;
-    if (!name.startsWith(BLOCK_DIR) || !name.endsWith('.png')) continue;
-    const stem = name.slice(BLOCK_DIR.length);
-    if (!/^[a-z0-9_]+\.png$/.test(stem)) continue;
+    const into = GAME_DIRS.find(([from, , ok]) => name.startsWith(from) && ok.test(name.slice(from.length)));
+    if (!into) continue;
     const lnlen = buf.readUInt16LE(lo + 26), lelen = buf.readUInt16LE(lo + 28);
     const body = buf.subarray(lo + 30 + lnlen + lelen, lo + 30 + lnlen + lelen + csize);
-    fs.writeFileSync(path.join(out, stem), method === 0 ? body : inflateRawSync(body));
-    count++;
+    fs.writeFileSync(path.join(cacheDir, into[1], name.slice(into[0].length)), method === 0 ? body : inflateRawSync(body));
+    if (into[1] === 'block') count++;
   }
   if (!count) throw new Error(`архив игры ${jar}: в нём нет ${BLOCK_DIR}`);
   fs.writeFileSync(marker, mark);
@@ -170,8 +179,12 @@ export const BLOCKY_TUNE = { sun: 2.0, hemi: 1.0, ambient: 1.4, env: 0, bg: 1, e
 export interface BlockyLibraryOptions {
   out: string;
   scenes: SceneDescription[];
-  /** folder with the block textures (unpackBlockTextures) */
+  /** folder with the block textures (unpackBlockTextures); the game's other pictures (particle, item, font,
+   *  boss_bar) are looked for beside it and go into the library when they are there */
   textures: string;
+  /** the things whose crumbs fly when they are eaten or broken (pictures of textures/item), besides every block of
+   *  the scenes */
+  crumbs?: string[];
   /** a library to take the pose files and the caption font from (the locked library of the engine) */
   from?: string;
   /** folder with skins of the caller's own: <hero>.png (64x64) takes the place of the painted skin; <hero>.json may
@@ -182,7 +195,14 @@ export interface BlockyLibraryOptions {
 }
 
 export interface BlockyZoneSummary { zone: string; blocks: number; quads: number; ground: number; bounds: ZoneChunk['bounds'] }
-export interface BlockyLibrarySummary { out: string; zones: BlockyZoneSummary[]; atlas: number; tiles: number; heroes: { id: string; skin: 'painted' | 'file'; faces: number }[]; props: string[] }
+export interface BlockyLibrarySummary { out: string; zones: BlockyZoneSummary[]; atlas: number; tiles: number; heroes: { id: string; skin: 'painted' | 'file'; faces: number }[]; props: string[]; game: GamePictures }
+/** the game's own pictures a library carries besides its atlas: how many of each kind */
+export interface GamePictures { particles: number; crumbs: number; ui: number }
+
+/** the library image of a picture of the game: `blocky/particle/heart`, `blocky/ui/font`, `blocky/crumb/dirt/2` */
+export const gameImage = (kind: 'particle' | 'ui' | 'crumb', name: string): string => `blocky/${kind}/${name}`;
+/** where the four crumbs of a 16 px picture are cut from (4x4 px each, as the game cuts the crumbs of a block) */
+export const CRUMB_AT: readonly [number, number][] = [[2, 2], [9, 3], [4, 9], [10, 10]];
 
 /** The angle the forearms are held forward at when they carry (pose carry_front); the cake is made level for it. */
 export const CARRY_ARM = 55;
@@ -334,8 +354,46 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
       fs.copyFileSync(src, path.join(lib, f));
     }
   }
-  writeManifest(lib, { [`images/${libraryKey(atlasId)}.png`]: { source: 'textures/block of the user\'s own copy of the game', how: 'blocky-atlas' } });
-  return { out: lib, zones, atlas: layout.size, tiles: Object.keys(layout.tiles).length, heroes, props: Object.keys(propSpecs) };
+  // the game's own pictures for what moves and is written over the frame: its particles, the crumbs of its blocks and
+  // things, the page of its font, the bars of a boss, the clock
+  const notes: Record<string, { source: string; how: string }> = { [`images/${libraryKey(atlasId)}.png`]: { source: 'textures/block of the user\'s own copy of the game', how: 'blocky-atlas' } };
+  const game: GamePictures = { particles: 0, crumbs: 0, ui: 0 };
+  const beside = (dir: string) => path.join(path.dirname(o.textures), dir);
+  const put = (kind: 'particle' | 'ui' | 'crumb', name: string, body: Uint8Array, source: string) => {
+    const rel = `images/${libraryKey(gameImage(kind, name))}.png`;
+    write(rel, body);
+    notes[rel] = { source: `${source} of the user's own copy of the game`, how: `blocky-${kind}` };
+    game[kind === 'particle' ? 'particles' : kind === 'crumb' ? 'crumbs' : 'ui']++;
+  };
+  if (fs.existsSync(beside('particle'))) for (const f of fs.readdirSync(beside('particle')).filter((x) => x.endsWith('.png')).sort()) put('particle', f.slice(0, -4), fs.readFileSync(path.join(beside('particle'), f)), 'textures/particle');
+  if (fs.existsSync(path.join(beside('font'), 'ascii.png'))) put('ui', 'font', fs.readFileSync(path.join(beside('font'), 'ascii.png')), 'textures/font');
+  if (fs.existsSync(beside('boss_bar'))) for (const f of fs.readdirSync(beside('boss_bar')).filter((x) => /_(background|progress)\.png$/.test(x)).sort()) put('ui', `bossbar_${f.slice(0, -4)}`, fs.readFileSync(path.join(beside('boss_bar'), f)), 'textures/gui/sprites/boss_bar');
+  if (fs.existsSync(beside('item'))) for (const f of fs.readdirSync(beside('item')).filter((x) => /^clock_\d\d\.png$/.test(x)).sort()) put('ui', f.slice(0, -4), fs.readFileSync(path.join(beside('item'), f)), 'textures/item');
+  // crumbs: four pieces of 4x4 px of every picture the scenes are built of (tinted as the atlas tints it) and of the
+  // things named
+  const crumbOf = (name: string, px: Uint8Array, source: string) => {
+    for (const [k, [cx, cy]] of CRUMB_AT.entries()) {
+      const data = new Uint8Array(4 * 4 * 4);
+      for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) data.set(px.subarray(((cy + y) * 16 + cx + x) * 4, ((cy + y) * 16 + cx + x) * 4 + 4), (y * 4 + x) * 4);
+      // a crumb that is all air (a corner of a flower) would be nothing to see: take the picture's middle instead
+      if (!data.some((v, i) => i % 4 === 3 && v > 0)) for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) data.set(px.subarray(((6 + y) * 16 + 6 + x) * 4, ((6 + y) * 16 + 6 + x) * 4 + 4), (y * 4 + x) * 4);
+      put('crumb', `${name}/${k}`, encodePng({ width: 4, height: 4, channels: 4, data }), source);
+    }
+  };
+  const crumbTex = new Map<string, Tint | undefined>();
+  for (const key of Object.keys(layout.tiles)) { const [texs, tint] = key.split('#') as [string, Tint | undefined]; const tex = texs.split('+')[0]; if (!crumbTex.has(tex)) crumbTex.set(tex, tint); }
+  for (const [tex, tint] of [...crumbTex].sort((p, q) => p[0].localeCompare(q[0]))) if (fs.existsSync(path.join(o.textures, `${tex}.png`))) crumbOf(tex, tile(o.textures, tex, tint), 'textures/block');
+  for (const name of o.crumbs ?? []) {
+    const f = path.join(beside('item'), `${name}.png`);
+    if (!fs.existsSync(f)) throw new Error(`крошки: в игре нет предмета ${name} (textures/item/${name}.png)`);
+    const img = decodePng(fs.readFileSync(f));
+    if (img.width !== 16 || img.height < 16) throw new Error(`крошки: картинка предмета ${name} не 16 px`);
+    const px = new Uint8Array(16 * 16 * 4);
+    for (let i = 0; i < 256; i++) { const s = i * img.channels; px.set([img.data[s], img.data[s + 1], img.data[s + 2], img.channels === 4 ? img.data[s + 3] : 255], i * 4); }
+    crumbOf(`item_${name}`, px, 'textures/item');
+  }
+  writeManifest(lib, notes);
+  return { out: lib, zones, atlas: layout.size, tiles: Object.keys(layout.tiles).length, heroes, props: Object.keys(propSpecs), game };
 }
 
 const SIT = { rhip: [90, 0, 0], lhip: [90, 0, 0], drop: SIT_DROP };

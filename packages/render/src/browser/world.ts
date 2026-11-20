@@ -500,10 +500,19 @@ export class World {
   private async addDecal(p: PartRecord, d: DecalRecord, into: THREE.Group): Promise<boolean> {
     const t = await this.lib.texture(d.image, { repeat: d.kind === 'texture' });
     if (!t) return false;
+    // a plain picture on a face is one material for every part that carries it in the same colour (the particles of
+    // an effect are hundreds of such plates a second: a material of its own for each would be built anew every frame)
+    const key = d.kind === 'decal' ? `${d.image}|${d.color.join(',')}|${d.transparency}|${p.material}|${d.lit === false ? 'u' : 'l'}` : '';
+    const kept = key ? this.decalMats.get(key) : undefined;
+    if (kept) { into.add(this.facePlane(p, d.face, kept)); return true; }
     const mat = new THREE.MeshStandardNodeMaterial({ roughness: look(p.material).roughness, metalness: 0, transparent: true, alphaTest: 0.02 });
+    if (key) { mat.userData.shared = true; this.decalMats.set(key, mat); }
     // a decal lies on its part, never in front of the sky: normal blending keeps its light (B20)
     mat.userData.finalMode = 'none';
     mat.color.setRGB(d.color[0] / 255, d.color[1] / 255, d.color[2] / 255, SRGB);
+    // a picture that the light of the scene does not shade (a particle of the game is as bright in a shadow as in the
+    // sun): its colour goes out as its own light, nothing is taken from the lamps
+    if (d.lit === false) { mat.emissive.copy(mat.color); mat.emissiveMap = t; mat.emissiveIntensity = 1; mat.color.setRGB(0, 0, 0); mat.roughness = 1; }
     mat.opacity = 1 - d.transparency;
     mat.polygonOffset = true; mat.polygonOffsetFactor = -1; mat.polygonOffsetUnits = -1;
     const plane = this.facePlane(p, d.face, mat);
@@ -519,6 +528,9 @@ export class World {
     into.add(plane);
     return true;
   }
+
+  /** the materials of plain pictures on faces, by picture, colour and clearness (kept over the frames) */
+  private readonly decalMats = new Map<string, THREE.Material>();
 
   private async addGuiText(p: PartRecord, face: FaceName, text: string, style: LabelState['style'], into: THREE.Group): Promise<THREE.Mesh> {
     const w = face === 'Left' || face === 'Right' ? p.size[2] : p.size[0];
@@ -986,6 +998,7 @@ function disposeTree(o: THREE.Object3D): void {
     const m = x as THREE.Mesh;
     m.geometry?.dispose?.();
     const mat = m.material as THREE.Material | THREE.Material[] | undefined;
-    if (Array.isArray(mat)) mat.forEach((y) => y.dispose()); else mat?.dispose?.();
+    // a material kept over the frames (the picture of a particle) is not thrown away with the frame's own things
+    if (Array.isArray(mat)) mat.forEach((y) => { if (!y.userData.shared) y.dispose(); }); else if (mat && !mat.userData.shared) mat.dispose?.();
   });
 }

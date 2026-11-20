@@ -33,7 +33,12 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { angles, at, chain, evaluate, inv, lookVector, mul, point, position, rad, resolveEpisode, rigMetricsOf, rotation, shotIndexAt, type EvalContext, type PoseLibrary, type RigMetrics, type Rules, type WarehouseProp } from '@sancho/core';
 import type { ActSpec, ActorInShot, CamSpec, CastEntry, CFrame, Episode, FxSpec, LightState, R6Part, SceneState, ShotSpec, Vec3 } from '@sancho/schema';
-import { encodePng, toRgb } from '@sancho/assets/png';
+import { decodePng, encodePng, toRgb } from '@sancho/assets/png';
+import { libraryKey } from '@sancho/assets/keys';
+import { gameImage } from '@sancho/assets/blocky-library';
+import { GAME_COLORS, gameFont, layOver, wordsImage, type GameUi, type Words } from '../src/game-text.ts';
+import { fxImages, particleParts, particles, type Body, type FxSpec as GameFx, type Particle } from '../src/particles.ts';
+import { missingEffects } from '../src/effects.ts';
 import { groundBoxes, standsOnNothing } from '@sancho/assets/ground';
 import type { PartRecord } from '@sancho/schema';
 import { runProgram, tryProgram } from '@sancho/platform';
@@ -44,16 +49,17 @@ import { countFrames } from '@sancho/render/node/encode';
 import { startServer } from '@sancho/render/node/server';
 import { renderVideo, segmentsDir, type ShotRange } from '../src/video.ts';
 import { Solids, type ZoneSolids } from '@sancho/assets/blocky-solid';
-import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, lateLines, lensIssues, lensMotion, lettersOf, lineCaptions, longestRun, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
+import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, lineCaptions, longestRun, lowerHalf, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
 import { norm, standardTable, type Measured } from '../src/standard.ts';
 import { motionMisses, motionOf } from '../src/motion-metric.ts';
 import { loudnessSteps, readWavMono } from '../src/wav.ts';
 
 /** a line of words on the picture: at the bottom (speech, a title), or a badge at the top with the icon of the sun
  *  (`sun`: how high it stands, 1 noon, 0 the horizon): a deadline that stays while the story goes on under it */
-interface Caption { t0: number; t1: number; text: string; color: string; at?: 'top'; icon?: 'sun'; sun?: number; row?: number }
+interface Caption { t0: number; t1: number; text: string; color: string; at?: 'top'; icon?: 'sun'; sun?: number; row?: number; /** the words of a line of a hero (not a title of a shot) */ line?: boolean }
 /** a line: `voice` is its recorded take (a wav): the line lasts as long as the take, the mouth opens with its sound */
-interface Line { t: number; who: string; text: string; dur?: number; color?: string; voice?: string; gain?: number; sub?: boolean }
+/** `stop`: the take is cut after so many seconds (a shout broken off by a blow: the same voice starts its next sound) */
+interface Line { t: number; who: string; text: string; dur?: number; color?: string; voice?: string; gain?: number; sub?: boolean; stop?: number }
 interface Cue { t: number; file: string; gain?: number; from?: number; dur?: number }
 /** a piece of music: from its second to the next piece's; `file: null` is silence; `from` where in the track it starts */
 interface Track { t: number; file: string | null; gain?: number; from?: number }
@@ -118,13 +124,54 @@ const takeOf = (l: Line) => {
   if (!x) { if (!fs.existsSync(l.voice)) throw new Error(`голос: нет файла ${l.voice}`); const w = readWavMono(l.voice); x = { seconds: w.x.length / w.rate, loud: loudnessSteps(w, 0.05) }; takes.set(l.voice, x); }
   return x;
 };
-const lineDur = (l: Line) => l.dur ?? takeOf(l)?.seconds ?? Math.min(4.2, Math.max(1.2, 0.5 + 0.06 * l.text.length));
+const lineDur = (l: Line) => { const d = l.dur ?? takeOf(l)?.seconds ?? Math.min(4.2, Math.max(1.2, 0.5 + 0.06 * l.text.length)); return l.stop !== undefined ? Math.min(d, l.stop) : d; };
 /** the mouths of speech over a line, one every 0.11 s: the emotion's own, half open, open */
 const MOUTHS = ['.m1', '.m2', '.m1', '', '.m2', '.m1', '.m2', ''];
 const captions: Caption[] = [...(plan.captions ?? [])];
 // the words of the lines at the bottom of the frame (plan-checks.ts, lineCaptions). `sub: false`: a line whose words a
 // title shows
-captions.push(...lineCaptions((plan.lines ?? []).filter((l) => l.sub !== false).map((l) => ({ t: l.t, dur: lineDur(l), text: l.text, color: l.color ?? plan.speakers?.[l.who]?.color ?? '#ffffff' })), (plan.captions ?? []).filter((p) => p.at === undefined)));
+captions.push(...lineCaptions((plan.lines ?? []).filter((l) => l.sub !== false).map((l) => ({ t: l.t, dur: lineDur(l), text: l.text, color: l.color ?? plan.speakers?.[l.who]?.color ?? '#ffffff' })), (plan.captions ?? []).filter((p) => p.at === undefined)).map((c) => ({ ...c, line: true })));
+/** what a caption of the plan is in the game's hand: a line of chat, a title, a card of time, a counter, a deadline */
+const wordsOf = (c: Caption): Words => ({ text: c.text, color: c.color, kind: c.line ? 'line' : c.at !== 'top' ? 'title' : c.icon === 'sun' ? 'deadline' : /^#?f{6}$/i.test(c.color) ? 'card' : 'counter', row: c.row, left: c.sun });
+/** the game's font, bars and clock from the library (the pictures of the user's own copy of the game) */
+const propBoxes = new Map<string, { cf: CFrame; half: Vec3 } | null>();
+/** the box of a thing of the library about its own points (studs at scale 1): where its model really is, from its mesh */
+function propBox(kind: string): { cf: CFrame; half: Vec3 } | null {
+  if (!propBoxes.has(kind)) {
+    const f = path.join(library, 'props', `${kind}.json`);
+    let box: { cf: CFrame; half: Vec3 } | null = null;
+    if (fs.existsSync(f)) {
+      const part = ((JSON.parse(fs.readFileSync(f, 'utf8')) as { parts?: { cf: CFrame; mesh?: { id: string } }[] }).parts ?? [])[0];
+      const mf = part?.mesh ? path.join(library, 'meshes', `${libraryKey(part.mesh.id)}.json`) : '';
+      if (part && mf && fs.existsSync(mf)) {
+        const pos = (JSON.parse(fs.readFileSync(mf, 'utf8')) as { positions: number[] }).positions, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+        for (let i = 0; i < pos.length; i++) { lo[i % 3] = Math.min(lo[i % 3], pos[i]); hi[i % 3] = Math.max(hi[i % 3], pos[i]); }
+        box = { cf: mul(part.cf, at([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2])), half: [(hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, (hi[2] - lo[2]) / 2] };
+      }
+    }
+    propBoxes.set(kind, box);
+  }
+  return propBoxes.get(kind)!;
+}
+let gameImagesOnce: Set<string> | undefined;
+/** the pictures of the library that are the game's own (the manifest names their source): the keys of their files */
+function gameImages(): Set<string> {
+  if (gameImagesOnce) return gameImagesOnce;
+  const mf = path.join(library, 'manifest.json'), out = new Set<string>();
+  if (fs.existsSync(mf)) for (const e of (JSON.parse(fs.readFileSync(mf, 'utf8')) as { entries: { path: string; source?: string }[] }).entries) if (/of the user's own copy of the game$/.test(e.source ?? '') && e.path.startsWith('images/')) out.add(e.path.slice(7).replace(/\.png$/, ''));
+  return (gameImagesOnce = out);
+}
+let uiOnce: GameUi | undefined;
+function gameUi(): GameUi {
+  if (uiOnce) return uiOnce;
+  const file = (n: string) => path.join(library, 'images', `${libraryKey(gameImage('ui', n))}.png`);
+  if (!fs.existsSync(file('font'))) throw new Error(`в библиотеке ${library} нет шрифта игры (${path.basename(file('font'))}): надписи рисуются шрифтом самой игры, собери библиотеку из её архива (cli-blocky --jar)`);
+  const img = (n: string) => decodePng(fs.readFileSync(file(n)));
+  const ui: GameUi = { font: gameFont(img('font')), bars: {}, clock: [] };
+  for (const c of ['yellow', 'red', 'pink', 'purple', 'blue', 'green', 'white'] as const) if (fs.existsSync(file(`bossbar_${c}_background`)) && fs.existsSync(file(`bossbar_${c}_progress`))) ui.bars[c] = { background: img(`bossbar_${c}_background`), progress: img(`bossbar_${c}_progress`) };
+  for (let i = 0; i < 64 && fs.existsSync(file(`clock_${String(i).padStart(2, '0')}`)); i++) ui.clock.push(img(`clock_${String(i).padStart(2, '0')}`));
+  return (uiOnce = ui);
+}
 for (const [n, l] of (plan.lines ?? []).entries()) {
   const d = lineDur(l), si = shotAt(l.t), shot = plan.shots[si];
   const spec = shot.actors[l.who];
@@ -155,7 +202,8 @@ const episode: Episode = {
   schema: 'sancho-episode/1', id: plan.id, fps: plan.fps, start: 0, end: total, lead: 0, hide: [], audio: {}, rules: false, hookCheck: false,
   words: starts.map((s, i) => ({ i, word: `shot${i + 1}`, start: s, end: s + 0.1 })),
   cast: plan.cast,
-  shots: plan.shots.map(({ dur: _dur, light: _light, ...s }, i) => ({ ...s, w: i }) as ShotSpec),
+  // the effects of a shot are not the core's: they are the game's own particles (particles.ts), laid in below
+  shots: plan.shots.map(({ dur: _dur, light: _light, fx: _fx, ...s }, i) => ({ ...s, w: i }) as ShotSpec),
 };
 const RULES = { hook: { seconds: 0, min_orbit: 0, physical_poses: [] }, crowd: { min_actors: 99 } } as unknown as Rules;
 const resolved = resolveEpisode(episode, RULES);
@@ -284,7 +332,46 @@ function worn(s: SceneState, time: number): SceneState {
   }
   return extra.length ? { ...s, props: [...s.props, ...extra] } : s;
 }
-const state = (time: number): SceneState => lit(worn(alive(evaluate(ctx, time), time), time), time);
+// ---------------------------------------------------------------- the game's particles
+/** where the bodies of a state are: the points the effects are born at */
+function bodiesOf(s: SceneState): Record<string, Body> {
+  const out: Record<string, Body> = {};
+  for (const a of s.actors as (SceneState['actors'][number] & { parts?: Partial<Record<R6Part, CFrame>>; bend?: Partial<Record<R6Part, number>> })[]) {
+    const head = a.parts?.Head, torso = a.parts?.Torso, half = a.visible && head && torso ? rigMetricsOf(ctx.rigs, plan.cast, a.id).half : undefined;
+    if (!head || !torso || !half?.Head) continue;
+    const hh = half.Head[1] * 2 * a.scale, hp = position(head), look: Vec3 = [-head[5], -head[8], -head[11]], front = half.Head[2] * a.scale + 0.12;
+    const hand = (side: 'Right' | 'Left'): Vec3 => { const pn = `${side} Arm` as R6Part, c = a.parts?.[pn], h = half[pn]; return c && h ? point(lowerHalf(c, pn, a.bend?.[pn] ?? 0), [0, -h[1] * a.scale, 0]) : position(torso); };
+    const feet = soles(a as never, half), fy = feet.length ? Math.min(...feet.map((f) => f.low)) : hp[1] - hh * 3.5;
+    out[a.id] = {
+      head: hp, top: [hp[0], hp[1] + hh * 0.75, hp[2]], chest: position(torso), k: hh / 1.25,
+      mouth: [hp[0] + look[0] * front, hp[1] - hh * 0.24 + look[1] * front, hp[2] + look[2] * front], eyes: [hp[0] + look[0] * front, hp[1] + hh * 0.06 + look[1] * front, hp[2] + look[2] * front],
+      feet: feet.length ? [(feet[0].at[0] + feet[feet.length - 1].at[0]) / 2, fy, (feet[0].at[2] + feet[feet.length - 1].at[2]) / 2] : [hp[0], fy, hp[2]],
+      hands: { Right: hand('Right'), Left: hand('Left') },
+    };
+  }
+  return out;
+}
+const shotFx = plan.shots.map((s) => (s.fx ?? []) as unknown as GameFx[]);
+const bodyCache = new Map<number, Record<string, Body>>();
+/** the bodies at a moment of the film, kept for the frames around it (a particle asks where its body was when it was born) */
+function bodiesAt(time: number): Record<string, Body> {
+  const key = Math.round(time * 1000);
+  let b = bodyCache.get(key);
+  if (!b) { if (bodyCache.size > 900) bodyCache.clear(); b = bodiesOf(evaluate(ctx, time)); bodyCache.set(key, b); }
+  return b;
+}
+/** the game's particles of the effects of the shot at a moment */
+function sparksAt(time: number, lens?: CFrame): Particle[] {
+  const si = shotIndexAt(resolved.shots, time), fx: readonly GameFx[] = shotFx[si];
+  if (!fx.length) return [];
+  const sat = plan.shots[si].at, origin = mul(at([sat[0], sat[1] ?? 0, sat[2]]), angles(0, rad(sat[3] ?? 0), 0)), end = starts[si] + plan.shots[si].dur - 1e-4;
+  return particles(fx, time - starts[si], { bodies: (w) => bodiesAt(Math.min(end, starts[si] + Math.round(w * 30) / 30)), world: (q) => point(origin, [q[0], q[1], q[2]]), seed: si + 1, ...(lens ? { right: [lens[3], lens[6], lens[9]] as Vec3 } : {}) });
+}
+function sparked(s: SceneState, time: number): SceneState {
+  const ps = sparksAt(time, s.camera.cf);
+  return ps.length ? { ...s, fx: [...s.fx, { id: `game${s.shot}`, kind: 'sparks', cf: at([0, 0, 0]), age: time, seed: 0, params: {}, instances: particleParts(ps, s.camera.cf) }] } : s;
+}
+const state = (time: number): SceneState => sparked(lit(worn(alive(evaluate(ctx, time), time), time), time), time);
 const accept = (plan.accept ?? []).map((x) => x.gap);
 /** a gap the plan knows of and explains: by its name everywhere, or as `<name>@<shot>` in one shot */
 /** the step of the script a shot belongs to (the plan of a stager carries where each step starts) */
@@ -305,7 +392,7 @@ const pageAccept = [...new Set(accept.map((x) => x.replace(/@(\d+|step \S+)$/, '
  *  hero in the frame may stand with nothing to do, seconds */
 /** how loud a finished video is, LUFS (the standard) */
 const LUFS = norm('loudness').lufs;
-const WALL_ALLOW = norm('wall').depth, SLIDE_ALLOW = norm('slide').studs, SLIDE_SHARE = norm('slide').share, PAUSE_S = norm('pause').seconds, IDLE_S = norm('idle').seconds, BLOCKED_S = norm('blocked').seconds, BLOCKED_SHARE = norm('blocked').share;
+const WALL_ALLOW = norm('wall').depth, SLIDE_ALLOW = norm('slide').studs, SLIDE_SHARE = norm('slide').share, PAUSE_S = norm('pause').seconds, IDLE_S = norm('idle').seconds, BLOCKED_S = norm('blocked').seconds, BLOCKED_SHARE = norm('blocked').share, NHAND = norm('hand'), NHEAD = norm('headroom'), NSTR = norm('stride'), NAIR = norm('air');
 /** the least way of a body part and of the lens between two frames that is a motion, studs; how high over the ground
  *  a sole still stands on it */
 const MOVES = 0.02, LENS_MOVES = 0.008, GROUNDED = 0.08;
@@ -334,6 +421,12 @@ function planCheck(f0: number, f1: number): PlanCheck {
   let quiet: boolean[] = [], idle = new Map<string, boolean[]>(), slid = new Map<string, { slid: number; way: number }>();
   // the frames where a body stands between the lens and the head of the hero of the shot, and whose body
   let hidden: boolean[] = [], hiddenBy = '';
+  // the frames where a hand or a thing covers the hero's face (and what does), and where its head is out of the frame
+  let masked: boolean[] = [], maskedBy = '', maskedMost = 0, cropped: boolean[] = [];
+  const norms2: string[] = [];
+  // who went through a cut and how fast before it: the pace is asked again a moment later (a step that starts anew)
+  const strides: { id: string; shot: number; before: number; at0: Vec3; frame: number; after?: number }[] = [];
+  let prevRoots = new Map<string, Vec3>(), speedWas = new Map<string, number>();
   const feet: PlanCheck['feet'] = [];
   const close = (si: number) => {
     if (si < 0) return;
@@ -346,11 +439,14 @@ function planCheck(f0: number, f1: number): PlanCheck {
     }
     const hero = plan.shots[si]?.cam.on as string | undefined, h = longestRun(hidden);
     if (hero && h && h.frames > BLOCKED_S * fps && !accepted(`blocked ${hero}`, si + 1)) lines.push(`blocked ${hero}: план ${si + 1}, героя плана ${(h.frames / fps).toFixed(2)} с закрывает тело ${hiddenBy} (с ${at(h.from)} с плана): объектив за чужой спиной или в чужом теле`);
+    const mk = longestRun(masked), cr = longestRun(cropped);
+    if (hero && mk && mk.frames > NHAND.seconds * fps + 1e-6 && !accepted(`hand ${hero}`, si + 1)) norms2.push(`hand ${hero}: план ${si + 1}, лицо героя плана ${(mk.frames / fps).toFixed(2)} с закрыто до ${Math.round(maskedMost * 100)}% (${maskedBy}; с ${at(mk.from)} с плана), норма до ${Math.round(NHAND.share * 100)}%`);
+    if (hero && cr && cr.frames > NHEAD.seconds * fps + 1e-6 && !accepted(`headroom ${hero}`, si + 1)) norms2.push(`headroom ${hero}: план ${si + 1}, глаза героя плана ${(cr.frames / fps).toFixed(2)} с за верхом кадра (с ${at(cr.from)} с плана): прыжок или поза выносят голову`);
     for (const [id, x] of slid) {
       feet.push({ shot: si + 1, actor: id, slid: x.slid, way: x.way });
       if (x.slid > SLIDE_ALLOW && x.slid > SLIDE_SHARE * x.way && !accepted(`slide ${id}`, si + 1)) lines.push(`slide ${id}: план ${si + 1}, ступни проехали по земле ${x.slid.toFixed(2)} стада на ногу при пути тела ${x.way.toFixed(2)}`);
     }
-    quiet = []; idle = new Map(); slid = new Map(); hidden = []; hiddenBy = '';
+    quiet = []; idle = new Map(); slid = new Map(); hidden = []; hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = [];
   };
   // the standard (decision 38): how fast every body in sight goes, frame by frame of its shot; how large the hero is;
   // whether a face changes; how far a body walks
@@ -405,12 +501,35 @@ function planCheck(f0: number, f1: number): PlanCheck {
     const by = typeof shot.cam.on === 'string' ? bodyBlocks(s, halfOf, shot.cam.on, BLOCKED_SHARE) : null;
     hidden.push(by !== null);
     if (by) hiddenBy = by;
+    // a hand, a forearm or a thing over the hero's face; its head out of the top of the frame
+    if (typeof shot.cam.on === 'string') {
+      const things = s.props.filter((q) => q.visible && q.asset.startsWith('wh:') && propBox(q.asset.slice(3))).map((q) => {
+        const b = propBox(q.asset.slice(3))!, k = q.scale ?? 1, local = [b.cf[0] * k, b.cf[1] * k, b.cf[2] * k, ...b.cf.slice(3)] as unknown as CFrame;
+        return { name: q.asset.slice(3), box: { cf: mul(q.cf, local), half: [b.half[0] * k, b.half[1] * k, b.half[2] * k] as Vec3 } };
+      });
+      const cover = faceCovered(s, halfOf, shot.cam.on, W / H, things);
+      masked.push(!!cover && cover.share > NHAND.share);
+      if (cover && cover.share > maskedMost) { maskedMost = cover.share; maskedBy = cover.by; }
+      // (a lens set by hand on a thing or a place frames what its author meant; the rule is for the lenses that frame the hero)
+      const over = shot.cam.rig !== undefined ? headOverTop(s, halfOf, shot.cam.on) : null;
+      cropped.push(over !== null && over > NHEAD.share);
+    }
+    // a step across a cut: who walked before the cut and stands where it stood is asked how fast it goes on
+    const roots = new Map<string, Vec3>(raw.actors.filter((x) => x.visible).map((x) => [x.id, position(x.root)]));
+    if (cut && i > f0) for (const [id, was] of speedWas) {
+      const now = roots.get(id), old = prevRoots.get(id), fresh = ((shot.actors[id]?.act ?? []) as { t?: number; walk?: unknown }[]).some((x) => x.walk !== undefined && (x.t ?? 0) >= -1e-6 && (x.t ?? 0) <= 0.2);
+      // (who was stopped by the cut on purpose, a blow, a fall, does not start a walk in the next shot)
+      if (now && old && fresh && was > NSTR.speed && Math.hypot(now[0] - old[0], now[2] - old[2]) < 1.5) strides.push({ id, shot: si + 1, before: was, at0: now, frame: i });
+    }
+    for (const st of strides) if (st.after === undefined && i - st.frame === Math.round(0.2 * fps)) { const now = roots.get(st.id); if (now && shotIndexAt(resolved.shots, time) + 1 === st.shot) st.after = (Math.hypot(now[0] - st.at0[0], now[2] - st.at0[2]) / (i - st.frame)) * fps; }
+    if (!cut) { speedWas = new Map(); for (const [id, now] of roots) { const old = prevRoots.get(id); if (old) speedWas.set(id, Math.hypot(now[0] - old[0], now[2] - old[2]) * fps); } }
+    prevRoots = roots;
     // the pauses, on the states without the life of the pauses: what the plan itself makes happen
     const speaks = (plan.lines ?? []).filter((l) => time >= l.t - 1e-6 && time < l.t + lineDur(l));
     // a thing of the place that moves (a cake that shakes, a lid that flies) is an action of the shot as a body's is
     const thing = !!prevRaw && raw.props.some((p, k) => { const o = prevRaw!.props[k]; return !o || o.id !== p.id || o.visible !== p.visible || p.cf.some((v, j) => Math.abs(v - o.cf[j]) > 1e-3); });
     if (thing) thingFrames.set(si, (thingFrames.get(si) ?? 0) + 1);
-    let happens = cut || speaks.length > 0 || !prevRaw || lensMotion(prevRaw, raw) > LENS_MOVES || raw.fx.some((f) => (f.instances?.length ?? 0) > 0) || thing;
+    let happens = cut || speaks.length > 0 || !prevRaw || lensMotion(prevRaw, raw) > LENS_MOVES || sparksAt(time).length > 0 || thing;
     for (const a of raw.actors) {
       const half = a.visible && a.parts ? halfOf(a.id) : undefined;
       if (!half) continue;
@@ -545,6 +664,24 @@ function planCheck(f0: number, f1: number): PlanCheck {
   }
   frozen.sort((p, q) => q.len - p.len);
   for (const f of frozen) norms.push(`frozen ${f.id}: план ${f.shot}, ${f.len.toFixed(2)} с подряд неподвижен (с ${f.from.toFixed(2)} с плана), норма до ${NF.max}`);
+  norms.push(...norms2);
+  // a step that starts anew after a cut: who walked into the cut goes on at under half its pace
+  for (const st of strides) if (st.after !== undefined && st.after < st.before * NSTR.share && !accepted(`stride ${st.id}`, st.shot)) norms.push(`stride ${st.id}: план ${st.shot}, до склейки шёл ${st.before.toFixed(1)} стада в секунду, после неё ${st.after.toFixed(1)}: шаг начат заново`);
+  // an action the map knows has its effect of the game; every picture of an effect is the game's own in the library
+  const lost: string[] = [], noImage = new Set<string>();
+  let fxCount = 0;
+  for (const si of inRange) {
+    const sh = plan.shots[si];
+    fxCount += shotFx[si].filter((f) => (f.t ?? 0) >= 0 && (f.t ?? 0) < sh.dur).length;
+    for (const m of missingEffects({ dur: sh.dur, actors: sh.actors as never, fx: shotFx[si], continued: sh.continued === true })) if (!accepted(`effect ${m.key} ${m.on}`, si + 1) && !accepted('effect', si + 1)) lost.push(`effect ${m.key} ${m.on}: план ${si + 1}, на ${(m.t ?? 0).toFixed(2)} с действие «${m.key}» без эффекта игры (${m.type})`);
+    for (const image of fxImages(shotFx[si])) if (!gameImages().has(libraryKey(image))) noImage.add(image);
+  }
+  norms.push(...lost);
+  // the words over the frame are in the game's own hand: its colours of chat, its font in the library
+  const palette = new Set(Object.values(GAME_COLORS)), odd = [...new Set(captions.map((c) => c.color.toLowerCase()).filter((c) => !palette.has(c)))];
+  if (whole) for (const c of odd) if (!accepted('words', 0)) norms.push(`words: цвет надписи ${c} не из палитры чата игры (${Object.entries(GAME_COLORS).map(([k, v]) => `${k} ${v}`).join(', ')})`);
+  if (whole && captions.length && !fs.existsSync(path.join(library, 'images', `${libraryKey(gameImage('ui', 'font'))}.png`))) norms.push(`words: в библиотеке нет шрифта игры: надписи рисуются только им (собери библиотеку из архива игры)`);
+  for (const image of noImage) norms.push(`fx source: картинки ${image} нет среди текстур игры в библиотеке (собери библиотеку из архива игры)`);
   // the lines that start late
   const late = lateLines(said, starts, { cut: norm('late').cut, line: norm('late').line }).filter((x) => x.line.t >= f0 / fps - 1e-6 && x.line.t < f1 / fps && !accepted(`late ${x.line.who}`, shotAt(x.line.t) + 1));
   for (const x of late) norms.push(`late ${x.line.who}: план ${shotAt(x.line.t) + 1}, «${x.line.text}» начинается через ${x.late.toFixed(2)} с после ${x.after === 'cut' ? 'склейки' : 'прежней реплики'}, норма до ${x.after === 'cut' ? norm('late').cut : norm('late').line}`);
@@ -552,7 +689,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const NP = norm('pace'), paced = (plan.lines ?? []).filter((l) => takeOf(l) && lettersOf(l.text) >= NP.letters), twice = (l: Line) => { try { return ((JSON.parse(fs.readFileSync(l.voice!.replace(/\.wav$/, '.json'), 'utf8')) as { takes?: number }).takes ?? 1) >= 2; } catch { return false; } },
     // a take that is already the faster of two holds the rule: the voice is never sped up, the take is not ordered a third time
     slow = paced.filter((l) => lettersOf(l.text) / takeOf(l)!.seconds < NP.min && !twice(l) && !accepted(`pace ${l.who}`, shotAt(l.t) + 1));
-  for (const l of slow) if (l.t >= f0 / fps - 1e-6 && l.t < f1 / fps) norms.push(`pace ${l.who}: план ${shotAt(l.t) + 1}, дубль «${l.text}» идёт ${(lettersOf(l.text) / takeOf(l)!.seconds).toFixed(1)} буквы в секунду, норма от ${NP.min}: перезаказать один раз и взять тот, что быстрее`);
+  // (a reference since 20 Nov 2026: these voices do not give the pace asked; a slow take is ordered once more when the
+  // voices are ordered, and a plan is not refused for it)
   const count = (k: string) => gaps.filter((g) => g.startsWith(`${k} `) || g.startsWith(`${k}:`)).length;
   if (whole) {
     const sp = speechStats(said, total), NW = norm('wpm'), NM = norm('wpm minute'), NSP = norm('speech'), NSI = norm('silence'), n = plan.shots.length;
@@ -568,16 +706,32 @@ function planCheck(f0: number, f1: number): PlanCheck {
     const tracks = Array.isArray(plan.audio?.music) ? (plan.audio!.music as Track[]) : [];
     const music = musicIssues(tracks, starts, total, norm('music') as { min: number; max: number }, 1 / fps).filter((x) => !accepted('music', shotAt(x.at) + 1));
     for (const x of music) norms.push(`music: план ${shotAt(x.at) + 1}, ${x.why}`);
+    // the music is given air: a stretch without speech at every change of the track, and at the end (the cliff of an act)
+    const airless: string[] = [];
+    for (const T of tracks.slice(1).map((x) => x.t).filter((t) => t > 0.5 && t < total - 0.5)) {
+      const near = sp.silences.filter((x) => x.from < T + NAIR.near && x.from + x.len > T - NAIR.near).sort((p, q) => q.len - p.len)[0];
+      if ((!near || near.len < NAIR.min - 1e-6) && !accepted('air', shotAt(T) + 1)) airless.push(`air: план ${shotAt(T) + 1}, смена музыки на ${T.toFixed(1)} с: рядом без речи ${near ? near.len.toFixed(1) : '0'} с, нужно от ${NAIR.min} (музыке не слышно смены)`);
+    }
+    const lastWord = said.reduce((m, l) => Math.max(m, l.end), 0);
+    if (said.length && total - lastWord < NAIR.min - 1e-6 && !accepted('air', plan.shots.length)) airless.push(`air: план ${plan.shots.length}, конец: после последней реплики ${Math.max(0, total - lastWord).toFixed(1)} с, нужно от ${NAIR.min} (обрыв акта без речи, музыка в полный уровень)`);
+    norms.push(...airless);
+    const kinds2 = (k: string) => norms.filter((g) => g.startsWith(`${k} `) || g.startsWith(`${k}:`)).length;
     measured.push(
       { id: 'wall', value: `${count('wall')} случаев`, ok: count('wall') === 0 }, { id: 'slide', value: `${count('slide')} планов`, ok: count('slide') === 0 },
       { id: 'pause', value: `${count('pause')} планов`, ok: count('pause') === 0 }, { id: 'idle', value: `${count('idle')} случаев`, ok: count('idle') === 0 },
       { id: 'blocked', value: `${count('blocked')} планов`, ok: count('blocked') === 0 },
+      { id: 'hand', value: `${kinds2('hand')} планов`, ok: kinds2('hand') === 0 }, { id: 'headroom', value: `${kinds2('headroom')} планов`, ok: kinds2('headroom') === 0 },
+      { id: 'stride', value: `${kinds2('stride')} склеек`, ok: kinds2('stride') === 0 },
+      { id: 'words', value: `${kinds2('words')} замечаний на ${captions.length} надписей`, ok: kinds2('words') === 0 },
+      { id: 'effects', value: `${kinds2('effect')} действий без эффекта`, ok: kinds2('effect') === 0 }, { id: 'fx source', value: `${noImage.size} чужих или пропавших`, ok: noImage.size === 0 },
+      { id: 'fx rate', value: `${(fxCount / (total / 60)).toFixed(0)} (всего ${fxCount})`, ok: null },
+      { id: 'air', value: tracks.length ? `${airless.length} мест без воздуха на ${Math.max(0, tracks.length - 1)} смен и конец` : 'расписания нет', ok: tracks.length ? airless.length === 0 : null },
       { id: 'wpm', value: sp.wpm.toFixed(0), ok: sp.wpm >= NW.min },
       { id: 'wpm minute', value: sp.minutes.length ? `от ${Math.min(...sp.minutes)} до ${Math.max(...sp.minutes)}` : 'нет полной минуты', ok: sp.minutes.length ? Math.min(...sp.minutes) >= NM.min : null },
       { id: 'speech', value: pct(sp.share), ok: sp.share >= NSP.min },
       { id: 'silence', value: `${sp.silences.filter((x) => x.len > NSI.max).length} пауз дольше нормы, самая долгая ${(sp.silences[0]?.len ?? 0).toFixed(1)} с`, ok: (sp.silences[0]?.len ?? 0) <= NSI.max },
       { id: 'late', value: `${late.length} реплик из ${said.length}`, ok: late.length === 0 },
-      { id: 'pace', value: paced.length ? `${slow.length} дублей из ${paced.length} медленнее и не перезаказаны, медиана ${med(paced.map((l) => lettersOf(l.text) / takeOf(l)!.seconds)).toFixed(1)}` : 'дублей нет', ok: paced.length ? slow.length === 0 : null },
+      { id: 'pace', value: paced.length ? `${slow.length} дублей из ${paced.length} медленнее и не перезаказаны, медиана ${med(paced.map((l) => lettersOf(l.text) / takeOf(l)!.seconds)).toFixed(1)}` : 'дублей нет', ok: null },
       { id: 'empty', value: `${empty.length} планов из ${n}`, ok: empty.length === 0 },
       { id: 'faces', value: `${pct(faceShare)} (${closeN} из ${n})`, ok: faceShare <= NFACE.max },
       { id: 'face pair', value: `${pairs.length} пар`, ok: pairs.length === 0 }, { id: 'hang', value: `${hangs.length} реплик`, ok: hangs.length === 0 },
@@ -742,7 +896,10 @@ if (stillsDir) {
     for (const m of moments) {
       const f = await r.render(state(m));
       const name = `t${m.toFixed(2).replace('.', '_')}.png`;
-      fs.writeFileSync(path.join(stillsDir, name), encodePng(toRgb({ width: f.width, height: f.height, channels: 4, data: f.rgba })));
+      // the words of the moment over the still, as the film shows them (--bare: the picture alone)
+      const still = { width: f.width, height: f.height, channels: 4 as const, data: f.rgba };
+      if (!a.includes('--bare')) for (const c of captions.filter((c) => c.t0 <= m + 1e-6 && m < c.t1 - 1e-6)) layOver(still, wordsImage(f.width, f.height, gameUi(), wordsOf(c)));
+      fs.writeFileSync(path.join(stillsDir, name), encodePng(toRgb(still)));
       const si = shotIndexAt(resolved.shots, m);
       console.log(name, `план ${si + 1} (+${(m - starts[si]).toFixed(2)} с)`, a.includes('--timing') ? `кадр ${f.timing.totalMs.toFixed(0)} мс (GPU ${f.timing.gpuMs.toFixed(0)}, сцена ${f.timing.setupMs.toFixed(0)}, передача ${f.timing.postMs.toFixed(0)})` : '');
     }
@@ -789,70 +946,16 @@ process.on('exit', () => fs.rmSync(work, { recursive: true, force: true }));
 const clean = path.join(work, 'picture.mp4');
 const master = a.includes('--master');
 const quality = master || a.includes('--final') ? 'final' : 'draft';
-// every line of words is a transparent picture of the frame's size, drawn by the page host with the library's font; the
-// run that encodes a shot lays them over its frames, so the picture is compressed once. A line stands on the frames of
-// [t0, t1): the frame of its last moment already belongs to what comes next (a cut, the next line)
+// every piece of words is a transparent picture of the frame's size in the game's own hand (game-text.ts: its font, a
+// line of chat, a title, the bar of a boss); the run that encodes a shot lays them over its frames, so the picture is
+// compressed once. A piece stands on the frames of [t0, t1): the frame of its last moment already belongs to what
+// comes next (a cut, the next line)
 const overlays: { file: string; from: number; to: number }[] = [];
-if (shown.length) {
-  const server = await startServer({ library });
-  const page = await renderHost().open({ width: 640, height: 360 });
-  try {
-    await page.goto(`${server.url}/`);
-    const draw = (c: Caption) => `(async () => {
-      // loaded once a page; FontFaceSet.check is no test here: it says yes for a family it has never heard of
-      if (!window.blockyCaptionFont) { const f = new FontFace('BlockyCaption', 'url(/lib/fonts/Montserrat-Black.ttf)'); await f.load(); document.fonts.add(f); window.blockyCaptionFont = true; }
-      const cv = document.createElement('canvas'); cv.width = ${W}; cv.height = ${H};
-      const g = cv.getContext('2d');
-      const text = ${JSON.stringify(c.text)};
-      if (${c.at === 'top' && c.icon !== 'sun' ? 'true' : 'false'}) {
-        // a counter: a plate at the top with the words alone, larger than a badge
-        const size = Math.round(${H} * 0.064);
-        g.font = size + 'px BlockyCaption';
-        const tw = g.measureText(text).width, pad = size * 0.6, w = tw + pad * 2, h = size * 1.7, x0 = (${W} - w) / 2, y0 = Math.round(${H} * 0.045);
-        g.fillStyle = 'rgba(14,12,22,0.8)'; g.beginPath(); g.roundRect(x0, y0, w, h, h * 0.28); g.fill();
-        g.fillStyle = ${JSON.stringify(c.color)}; g.fillRect(x0 + pad * 0.5, y0 + h - size * 0.2, w - pad, Math.max(3, size * 0.09));
-        g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
-        g.strokeStyle = 'rgba(12,12,16,0.95)'; g.lineWidth = Math.round(size * 0.2); g.strokeText(text, ${W} / 2, y0 + h * 0.46);
-        g.fillStyle = ${JSON.stringify(c.color)}; g.fillText(text, ${W} / 2, y0 + h * 0.46);
-        return cv.toDataURL('image/png');
-      }
-      if (${c.at === 'top' ? 'true' : 'false'}) {
-        // a badge: a dark plate at the top, the sun on its left (lower and redder as the day goes), the words beside
-        const size = Math.round(${H} * 0.05), sun = ${c.sun ?? 0.6};
-        g.font = size + 'px BlockyCaption';
-        const tw = g.measureText(text).width, r = size * 0.62, pad = size * 0.5, w = tw + r * 2 + pad * 3.4, h = size * 1.9, x0 = (${W} - w) / 2, y0 = Math.round(${H} * 0.045);
-        g.fillStyle = 'rgba(14,12,22,0.78)'; g.beginPath(); g.roundRect(x0, y0, w, h, h * 0.3); g.fill();
-        const cx = x0 + pad * 1.4 + r, cy = y0 + h * (0.72 - 0.3 * sun);
-        g.save(); g.beginPath(); g.rect(x0, y0, w, h * 0.8); g.clip();
-        const warm = 'rgb(255,' + Math.round(120 + 110 * sun) + ',' + Math.round(40 + 40 * sun) + ')';
-        g.strokeStyle = warm; g.lineWidth = size * 0.11; g.lineCap = 'round';
-        for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; g.beginPath(); g.moveTo(cx + Math.cos(a) * r * 0.78, cy + Math.sin(a) * r * 0.78); g.lineTo(cx + Math.cos(a) * r * 1.12, cy + Math.sin(a) * r * 1.12); g.stroke(); }
-        g.fillStyle = warm; g.beginPath(); g.arc(cx, cy, r * 0.6, 0, Math.PI * 2); g.fill();
-        g.restore();
-        // the horizon the sun goes down to
-        g.fillStyle = 'rgba(255,255,255,0.55)'; g.fillRect(x0 + pad, y0 + h * 0.8, r * 2 + pad * 0.8, Math.max(2, size * 0.06));
-        g.textAlign = 'left'; g.textBaseline = 'middle'; g.lineJoin = 'round';
-        g.strokeStyle = 'rgba(12,12,16,0.95)'; g.lineWidth = Math.round(size * 0.2); g.strokeText(text, cx + r + pad * 1.2, y0 + h / 2);
-        g.fillStyle = ${JSON.stringify(c.color)}; g.fillText(text, cx + r + pad * 1.2, y0 + h / 2);
-        return cv.toDataURL('image/png');
-      }
-      let size = Math.round(${H} * 0.062);
-      g.font = size + 'px BlockyCaption';
-      while (g.measureText(text).width > ${W} * 0.86 && size > 20) { size -= 2; g.font = size + 'px BlockyCaption'; }
-      g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
-      const x = ${W} / 2, y = Math.round(${H} * (0.905 - 0.082 * ${c.row ?? 0}));
-      g.strokeStyle = 'rgba(12,12,16,0.95)'; g.lineWidth = Math.round(size * 0.22); g.strokeText(text, x, y + Math.round(size * 0.05));
-      g.fillStyle = ${JSON.stringify(c.color)}; g.fillText(text, x, y);
-      return cv.toDataURL('image/png');
-    })()`;
-    for (const [i, c] of shown.entries()) {
-      const url = await page.evaluate<string>(draw(c), 60000);
-      const file = path.join(work, `caption-${i + 1}.png`);
-      fs.writeFileSync(file, Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'));
-      const f0 = Math.max(0, Math.ceil((c.t0 - t0s) * fps - 1e-6)), f1 = Math.min(to - from, Math.ceil((c.t1 - t0s) * fps - 1e-6));
-      if (f1 > f0) overlays.push({ file, from: f0, to: f1 });
-    }
-  } finally { await page.close(); await server.close(); }
+for (const [i, c] of shown.entries()) {
+  const file = path.join(work, `caption-${i + 1}.png`);
+  fs.writeFileSync(file, encodePng(wordsImage(W, H, gameUi(), wordsOf(c)), 3));
+  const f0 = Math.max(0, Math.ceil((c.t0 - t0s) * fps - 1e-6)), f1 = Math.min(to - from, Math.ceil((c.t1 - t0s) * fps - 1e-6));
+  if (f1 > f0) overlays.push({ file, from: f0, to: f1 });
 }
 let last = 0;
 const res = await renderVideo({
@@ -907,7 +1010,9 @@ try {
     for (const l of voiced) {
       const ms = Math.round((l.t - t0s) * 1000);
       inputs.push('-i', l.voice!);
-      chain.push(`[${n}:a]${stereo},volume=${l.gain ?? 0}dB,adelay=${ms}|${ms}[v${n}]`);
+      // a line broken off (`stop`) ends there with a fade of a twentieth of a second, not with a click
+      const broken = l.stop !== undefined ? `atrim=0:${l.stop.toFixed(3)},afade=t=out:st=${Math.max(0, l.stop - 0.05).toFixed(3)}:d=0.05,` : '';
+      chain.push(`[${n}:a]${broken}${stereo},volume=${l.gain ?? 0}dB,adelay=${ms}|${ms}[v${n}]`);
       voices.push(`[v${n}]`); n++;
     }
     if (pieces.length) {

@@ -223,17 +223,27 @@ const TEXTURES: Record<string, [number, number, number]> = {
 test('the library of a block world: scenes, meshes, atlas, heroes, props and poses, whole by its manifest', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-blocky-'));
   try {
-    // the game's archive: only the pictures of textures/block leave it
+    // the game's archive: only its pictures leave it (blocks, things, particles, the font page, the boss bars)
     const jar = path.join(tmp, 'game.jar');
     fs.writeFileSync(jar, zip([
       ...Object.entries(TEXTURES).map(([n, c]) => ({ name: `assets/minecraft/textures/block/${n}.png`, data: flat(c) })),
       { name: 'assets/minecraft/textures/block/grass_block_side_overlay.png', data: greyWithKey(180) },
       { name: 'assets/minecraft/textures/item/apple.png', data: flat([255, 0, 0]) },
+      { name: 'assets/minecraft/textures/item/clock_00.png', data: flat([200, 160, 40]) },
+      { name: 'assets/minecraft/textures/particle/heart.png', data: flat([220, 30, 60]) },
+      { name: 'assets/minecraft/textures/font/ascii.png', data: flat([255, 255, 255]) },
+      { name: 'assets/minecraft/textures/font/accented.png', data: flat([255, 255, 255]) },
+      { name: 'assets/minecraft/textures/gui/sprites/boss_bar/yellow_progress.png', data: flat([230, 220, 40]) },
+      { name: 'assets/minecraft/textures/gui/sprites/hud/heart/full.png', data: flat([255, 0, 0]) },
       { name: 'assets/minecraft/textures/block/water_still.png.mcmeta', data: Buffer.from('{}') },
       { name: 'net/minecraft/Main.class', data: Buffer.from('x') },
     ]));
     const tex = unpackBlockTextures(jar, path.join(tmp, 'cache'));
     assert.deepEqual(fs.readdirSync(tex).sort(), [...Object.keys(TEXTURES), 'grass_block_side_overlay'].map((n) => `${n}.png`).sort());
+    // beside the blocks: the game's things, particles, font and boss bars, each in its folder; nothing else of the archive
+    assert.deepEqual(fs.readdirSync(path.join(tmp, 'cache')).sort(), ['block', 'boss_bar', 'font', 'item', 'particle', 'source.txt']);
+    assert.deepEqual(fs.readdirSync(path.join(tmp, 'cache', 'item')).sort(), ['apple.png', 'clock_00.png']);
+    assert.deepEqual([fs.readdirSync(path.join(tmp, 'cache', 'font')), fs.readdirSync(path.join(tmp, 'cache', 'boss_bar')), fs.readdirSync(path.join(tmp, 'cache', 'particle'))], [['ascii.png'], ['yellow_progress.png'], ['heart.png']]);
     const stamp = fs.statSync(path.join(tex, 'dirt.png')).mtimeMs;
     unpackBlockTextures(jar, path.join(tmp, 'cache'));
     assert.equal(fs.statSync(path.join(tex, 'dirt.png')).mtimeMs, stamp, 'the same archive is not unpacked again');
@@ -341,11 +351,19 @@ test('the library of a block world: scenes, meshes, atlas, heroes, props and pos
     assert.ok(held.cake.grip[0] > 0.9 && held.cake_slice.grip[0] === 0);
     const posesFile = read<Record<string, { drop?: number }>>('poses/blocky-poses.json');
     assert.ok(posesFile.sit_ground && near(posesFile.pit_fall.drop! * (PLAYER_SIZE.Head[1] / 1.2), 3 * BLOCK), 'падение в яму на три блока');
-    // nothing of the game but the atlas is in the library
+    // of the game the library carries its atlas, the crumbs of its blocks (4x4 px each), and the pictures of what moves
+    // and is written over the frame (particles, the font page, a boss bar, the clock), each with its source in the
+    // manifest; no block texture lies in it whole
     const files: string[] = [];
-    const walk = (d: string) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.isDirectory()) walk(path.join(d, e.name)); else files.push(path.relative(out, path.join(d, e.name))); } };
+    const walk = (d: string) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.isDirectory()) walk(path.join(d, e.name)); else files.push(path.relative(out, path.join(d, e.name)).split(path.sep).join('/')); } };
     walk(out);
-    assert.deepEqual(files.filter((f) => /dirt|oak_planks|grass_block|red_wool/.test(f)), []);
+    assert.deepEqual(files.filter((f) => /dirt|oak_planks|grass_block|red_wool/.test(f) && !/^images\/blocky_crumb_/.test(f)), []);
+    const crumb = decodePng(fs.readFileSync(path.join(out, 'images', 'blocky_crumb_dirt_0.png')));
+    assert.deepEqual([crumb.width, crumb.height], [4, 4]);
+    assert.deepEqual(s.game, { particles: 1, crumbs: files.filter((f) => /^images\/blocky_crumb_/.test(f)).length, ui: 3 });
+    assert.ok(s.game.crumbs >= 8 && s.game.crumbs % 4 === 0);
+    for (const f of ['images/blocky_particle_heart.png', 'images/blocky_ui_font.png', 'images/blocky_ui_bossbar_yellow_progress.png', 'images/blocky_ui_clock_00.png', 'images/blocky_crumb_dirt_0.png'])
+      assert.match(read<{ entries: { path: string; source?: string }[] }>('manifest.json').entries.find((e) => e.path === f)?.source ?? '', /of the user's own copy of the game$/, f);
     assert.throws(() => writeBlockyLibrary({ out, textures: tex, scenes: [{ id: 'Bad Name', steps: [] }] }), /имя/);
     assert.throws(() => writeBlockyLibrary({ out, textures: tex, scenes: [] }), /нет ни одной сцены/);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }

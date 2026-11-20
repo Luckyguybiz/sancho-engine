@@ -1,0 +1,85 @@
+// The game's own particles as the effects of a film (ADR 0012, decision 44): a recipe gives the same particles for the
+// same shot and moment, each a picture of the game with its flight, its frames by its age and its end; the map of
+// actions names the effect of an action and the check finds an action left without one.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { FX_KINDS, fxImages, particleParts, particles, rnd, type Body, type FxSpec, type Scene } from '../src/particles.ts';
+import { autoEffects, missingEffects } from '../src/effects.ts';
+
+const body = (x: number, z: number): Body => ({ head: [x, 4.2, z], top: [x, 5.1, z], mouth: [x, 3.9, z - 0.7], eyes: [x, 4.3, z - 0.7], chest: [x, 2.8, z], feet: [x, 0, z], hands: { Right: [x + 0.9, 2, z], Left: [x - 0.9, 2, z] }, k: 1 });
+/** A walks along +X at 4 studs a second; B stands */
+const scene: Scene = { bodies: (u) => ({ A: body(4 * u, 0), B: body(10, 0) }), world: (p) => [p[0] + 100, p[1], p[2]], seed: 7, right: [1, 0, 0] };
+const at = (fx: FxSpec[], u: number) => particles(fx, u, scene);
+
+test('a recipe of particles: the same for the same shot and moment, born at its moment, gone after its life', () => {
+  const dust: FxSpec[] = [{ type: 'dust', on: 'A', t: 0.5, tex: 'dirt' }];
+  assert.deepEqual(at(dust, 0.4), [], 'до своего момента ничего');
+  const a = at(dust, 0.6), b = at(dust, 0.6);
+  assert.deepEqual(a, b);
+  assert.ok(a.length >= 6, 'крошки и облачко');
+  assert.deepEqual(at(dust, 3), [], 'жизнь частиц кончилась');
+  // crumbs of the block named (one of its four pieces), and the eight frames of the game's cloud tinted like dust
+  assert.ok(a.some((p) => /^blocky\/crumb\/dirt\/[0-3]$/.test(p.image)) && a.some((p) => /^blocky\/particle\/generic_[0-7]$/.test(p.image)));
+  // born where the body was at 0.5 s (x = 2), not where it is now
+  assert.ok(a.every((p) => Math.abs(p.at[0] - 2) < 2.5));
+  // a crumb is thrown up, falls and stays on the ground (never under it); another shot throws other crumbs
+  const one = (u: number) => at([{ type: 'crumbs', at: [0, 0, 0], t: 0, tex: 'dirt', count: 1 }], u)[0];
+  assert.ok(one(0.1).at[1] > 0.15 && one(0.1).at[0] > 98.5 && one(0.1).at[0] < 101.5, `в точке места, переведённой в мир: ${one(0.1).at}`);
+  for (let u = 0.05; u < 1; u += 0.05) { const p = one(u); if (p) assert.ok(p.at[1] >= -1e-6); }
+  assert.notDeepEqual(particles(dust, 0.6, { ...scene, seed: 8 }), a);
+  // an effect that keeps its own number is the same particles in another shot (the second part of a shot cut in two)
+  assert.deepEqual(particles([{ ...dust[0], seed: 99 }], 0.6, { ...scene, seed: 8 }), particles([{ ...dust[0], seed: 99 }], 0.6, scene));
+});
+
+test('the kinds of effects: every one makes particles of the pictures of the game; a stream leaves its particles behind who moves', () => {
+  for (const type of Object.keys(FX_KINDS)) {
+    const fx: FxSpec[] = [{ type, on: 'A', to: 'B', t: 0, dur: 1, tex: 'dirt' }];
+    const ps = [0.05, 0.3, 0.6, 0.9].flatMap((u) => at(fx, u));
+    assert.ok(ps.length > 0, `эффект ${type} даёт частицы`);
+    assert.ok(ps.every((p) => /^blocky\/(particle|crumb)\//.test(p.image) && p.size > 0 && p.alpha >= 0 && p.alpha <= 1 && p.at.every(Number.isFinite)), type);
+    assert.ok(fxImages(fx).length > 0 && ps.every((p) => fxImages(fx).includes(p.image)), `картинки эффекта ${type} названы для проверки библиотеки`);
+  }
+  // the crumbs of a drag stay where they were kicked up while the body goes on
+  const drag = at([{ type: 'drag', on: 'A', t: 0, dur: 2 }], 1.5).filter((p) => p.image.includes('crumb'));
+  assert.ok(drag.some((p) => p.at[0] < 5.2) && drag.every((p) => p.at[0] < 8.5), 'частицы отстают от идущего');
+  // a heart, a star of an idea and the storm of anger stand beside the head as the lens sees it, not over the face
+  for (const type of ['hearts', 'sparkles', 'angry']) for (const p of at([{ type, on: 'B', t: 0, dur: 0.6 }], 0.3)) assert.ok(Math.abs(p.at[0] - 10) >= 0.9, `${type} сбоку от лица`);
+  // a volley flies from the hand to its aim; a heart of the game the whole way
+  const shot = at([{ type: 'heart_shot', on: 'A', to: 'B', t: 0, count: 1, flight: 1 }], 0.5).find((p) => p.image === 'blocky/particle/heart')!;
+  assert.ok(shot.at[0] > 1 && shot.at[0] < 10);
+  assert.ok(rnd(1, 2) === rnd(1, 2) && rnd(1, 2) !== rnd(2, 1) && rnd(5) >= 0 && rnd(5) < 1);
+});
+
+test('particles as parts for a renderer: a clear plate turned to the lens that carries the picture, unlit', () => {
+  const [p] = particleParts([{ at: [1, 2, 3], size: 0.5, image: 'blocky/particle/heart', color: [255, 0, 0], alpha: 0.74 }], [0, 0, 10, 1, 0, 0, 0, 1, 0, 0, 0, 1]);
+  assert.deepEqual([p.shape, p.transparency, p.size, p.castShadow], ['box', 1, [0.5, 0.5, 0.02], false]);
+  // the lens looks along -Z: the plate's front (-Z of its own) looks back at the lens, its X is the lens's left
+  assert.deepEqual(p.cf, [1, 2, 3, -1, 0, -0, -0, 1, -0, -0, 0, -1]);
+  assert.deepEqual(p.decals, [{ kind: 'decal', face: 'Front', image: 'blocky/particle/heart', color: [255, 0, 0], transparency: 0.3, lit: false }]);
+});
+
+test('the map of actions: a run, a drag, a landing, a bite, a dig and a strong face name their effect and the sound of the game', () => {
+  const r = autoEffects({
+    A: { face: 'calm', act: [{ t: 0.2, walk: [[9, 0]], gait: 'run', dur: 1.2 }, { t: 1.6, lift: 1.8, dur: 0.5 }, { t: 2.2, face: 'anger' }, { t: 2.3, lift: 0.2, dur: 0.2 }] },
+    B: { pose: 'rest', props: [{ kind: 'cake_slice' }], act: [{ t: 0.3, pose: 'eat_bite' }, { t: 0.9, pose: 'rest' }, { t: 1.2, pose: 'eat_bite' }, { t: 1.5, move: [-4, 0, 0], dur: 1 }, { t: 2.6, pose: 'dig' }, { t: 2.7, face: 'cry' }] },
+    C: { act: [{ t: 0, walk: [[3, 0]], dur: 2 }, { t: 0.5, face: 'joy' }, { t: 0.6, face: 'joy' }, { t: 1, face: 'laugh' }, { t: 1.5, face: 'joy' }, { t: 9, face: 'fear' }] },
+  }, 3, { ground: 'oak_planks' });
+  const keys = (on: string) => r.fx.filter((f) => f.on === on).map((f) => `${f.key}:${f.type}@${f.t}`);
+  // a run: the ground from under the first step, crumbs at the steps, a puff where it brakes; a jump of 1.8 lands with
+  // dust and the game's sound of a fall (a spring of a gesture does not); anger over the head
+  assert.deepEqual(keys('A'), ['run:crumbs@0.25', 'run:kick@0.35', 'brake:dust@1.4', 'land:land@2.1', 'face anger:angry@2.2']);
+  assert.ok(r.fx.filter((f) => f.on === 'A' && ['crumbs', 'kick', 'dust', 'land'].includes(f.type)).every((f) => f.tex === 'oak_planks'), 'крошится пол сцены');
+  // two bites of what is in the hand, a burp after them; a drag along the ground; a dig; tears
+  assert.deepEqual(keys('B'), ['eat:eat@0.4', 'eat:eat@1.3', 'drag:drag@1.5', 'dig:crumbs@2.65', 'face cry:tears@2.7']);
+  assert.equal(r.fx.find((f) => f.type === 'eat')!.tex, 'cake_side');
+  assert.deepEqual(r.snd.map((x) => `${x[1]}@${x[0]} ${x[3]}`).filter((x) => /eat|burp|fall/.test(x)), ['random/eat1@0.4 B', 'random/eat2@1.3 B', 'random/burp@1.9 B', 'damage/fallsmall@2.1 A']);
+  assert.ok(r.snd.some((x) => /^dig\/gravel/.test(x[1]) && x[3] === 'B'), 'волочение шуршит');
+  // a walk raises nothing; joy once (a face held or a laugh between is not joy anew); what is after the shot is not named
+  assert.deepEqual(keys('C'), ['face joy:sparkles@0.5']);
+  // the check: a shot whose staging forgot the effects lacks them; with them (or its own of the same kind) it does not;
+  // the second part of a shot cut in two does not start a meal anew
+  const shot = { dur: 3, actors: { B: { pose: 'eat_bite', act: [{ t: 1, lift: 2, dur: 0.5 }] } } };
+  assert.deepEqual(missingEffects(shot).map((f) => f.key), ['eat', 'land']);
+  assert.deepEqual(missingEffects({ ...shot, fx: [{ type: 'eat', on: 'B', t: 0.3 }, { type: 'land', on: 'B', t: 1.5, key: 'land' }] }), []);
+  assert.deepEqual(missingEffects({ ...shot, continued: true }).map((f) => f.key), ['land']);
+});

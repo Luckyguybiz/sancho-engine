@@ -78,7 +78,7 @@ test('the stager: the props a scene keeps, a badge at the top of the frame', () 
   st.scene([0, 0, 0, 0], { A: { place: [0, 0, 0] } }).beat({ lens: 'close', on: 'A', dur: 1 });
   const plan = st.plan() as { shots: { props?: { kind: string }[] }[]; captions: Record<string, unknown>[] };
   assert.deepEqual(plan.shots.map((s) => (s.props ?? []).map((p) => p.kind)), [['plug'], ['plug', 'cake'], [], []], 'свои предметы у сцены, без них у вставки, новая сцена начинает с пустого');
-  assert.deepEqual(plan.captions, [{ t0: 2.5, t1: 3.5, text: 'WEDDING AT SUNSET', color: '#ffe14d', at: 'top', icon: 'sun', sun: 0.8 }]);
+  assert.deepEqual(plan.captions, [{ t0: 2.5, t1: 3.5, text: 'WEDDING AT SUNSET', color: '#ffff55', at: 'top', icon: 'sun', sun: 0.8 }]);
 });
 
 test('the stager: a tight dialogue: a shot as long as its line, a cut before the last sound, a badge that stays over a cut', () => {

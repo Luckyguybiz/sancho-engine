@@ -5,7 +5,8 @@
 // render-blocky draws. Pure: the takes are looked up through a function the caller gives.
 import { createHash } from 'node:crypto';
 import { norm } from './standard.ts';
-import { STYLES, boundPose, listenActs, mergeActs, seedOf, speakActs, wordsOfTake, type Alignment, type GestureAct, type Word } from './gestures.ts';
+import { STYLES, boundPose, coversFace, listenActs, mergeActs, seedOf, speakActs, wordsOfTake, type Alignment, type GestureAct, type Word } from './gestures.ts';
+import { autoEffects, type Acting } from './effects.ts';
 import { cutBreaks, splitShot, type PlanShot } from './split.ts';
 
 type Act = Record<string, unknown> & { t?: number };
@@ -32,6 +33,8 @@ export interface Beat {
   /** further lines of the same shot, in their order: each starts when the one before it ends (a breath of a dialogue),
    *  at its own `t`, or `over` seconds after the start of the one before it (a chase talks over itself) */
   more?: Say[];
+  /** false: no effects of the map by themselves in this shot (a freeze: nothing moves) */
+  effects?: boolean;
   /** false: no gestures by themselves in this shot (a freeze, a pose held on purpose) */
   auto?: boolean;
   /** what the actors do in the beat: actions with times from its start */
@@ -65,7 +68,7 @@ const NEXT: Record<Lens, Lens> = { wide: 'full', full: 'medium', medium: 'close'
 export interface Say { who: string; text: string; t?: number; over?: number; sub?: boolean }
 /** something small that moves in the air of a scene while the heroes do not fill the frame (butterflies, petals,
  *  hearts): `count` things of a `kind` of the library, at `height` over the ground, of a `scale` */
-export interface Ambient { kind: string; count?: number; scale?: number; height?: [number, number] }
+export interface Ambient { kind?: string; count?: number; scale?: number; height?: [number, number]; /** an effect of the game in every shot of the scene instead (`{ type: 'petals', rate: 7 }`) */ fx?: Record<string, unknown> & { type: string } }
 
 interface LensRecipe { rig?: string; dist: number; aim?: number; az: number; move: Move; amount: number; dur: number }
 /** distance is in shares of the rig's own; the default motion is what keeps the frame alive */
@@ -92,6 +95,8 @@ export interface StageOptions {
   voice?: { model: string; stability?: number; similarity?: number };
   /** the take of a key, when it is recorded */
   take?: (key: string) => Take | null;
+  /** where a sound of the game lies, by its name in the game (`random/eat1`): the effects of the map bring their sounds */
+  sound?: (name: string) => string | null | undefined;
   life?: boolean; steps?: boolean;
   /** how lively the lens is: every amount of motion (of a recipe or of a beat) times this (default 1) */
   motion?: number;
@@ -136,6 +141,10 @@ export class Stage {
   private readonly captions: Record<string, unknown>[] = [];
   /** when the last line said so far ends */
   private heard = -Infinity;
+  /** who walked to the end of the beat before, and at which gait */
+  private readonly walked = new Map<string, string>();
+  /** the last line of every speaker and when it ends */
+  private readonly lastLine = new Map<string, { rec: Record<string, unknown>; end: number }>();
   private readonly cues: Record<string, unknown>[] = [];
   /** the lines whose takes are not recorded yet: for the file voice-lines.ts takes */
   readonly wanted: { id: string; voice: string; text: string; label: string }[] = [];
@@ -144,6 +153,8 @@ export class Stage {
   private n = 0;
   private stepOf: { id: string; t: number }[] = [];
   private ambient: Ambient | undefined;
+  /** the block the ground of the scene crumbles into under a run, a landing, a drag */
+  private ground = 'dirt';
   private faces = 0;
   private lastFace: { voiced: boolean } | null = null;
   /** what the stage changed by the rules of the standard, in words */
@@ -152,7 +163,8 @@ export class Stage {
   constructor(o: StageOptions) { this.o = o; }
 
   /** a new place: where it stands in the world, its light, who stands where (the stage is cleared) */
-  scene(at: number[], who: Record<string, Standing>, light?: string, o: { ambient?: Ambient } = {}): this {
+  scene(at: number[], who: Record<string, Standing>, light?: string, o: { ambient?: Ambient; ground?: string } = {}): this {
+    this.ground = o.ground ?? 'dirt';
     this.at = at; this.light = light; this.base = []; this.actors = new Map(Object.entries(who).map(([k, v]) => [k, { ...v }]));
     this.ambient = o.ambient;
     return this;
@@ -169,6 +181,8 @@ export class Stage {
   step(id: string): this { this.stepOf.push({ id, t: this.t }); return this; }
 
   beat(b: Beat): this {
+    // the faces before the beat sets its own: a face the beat changes carries its effect (anger, fear, love)
+    const facesBefore = new Map([...this.actors].map(([k, v]) => [k, v.face]));
     if (b.set) this.put(b.set);
     const hero = this.actors.get(b.on);
     if (!hero) throw new Error(`план ${this.shots.length + 1}: героя ${b.on} нет на сцене`);
@@ -192,7 +206,13 @@ export class Stage {
       spoken.push({ who: say.who, t0, end: t0 + seconds, words: wordsOfTake(say.text, seconds, take?.alignment), text: say.text });
       lineDur = Math.max(lineDur, t0 + seconds + (this.o.breath ?? 0.3));
       this.heard = Math.max(this.heard, this.t + t0 + seconds);
-      this.lines.push({ t: r3(this.t + t0), who: say.who, text: say.text, ...(take ? { voice: take.file } : {}), ...(say.sub === false ? { sub: false } : {}) });
+      // one voice never says two words at once: a line of a hero that starts while its own line before still sounds
+      // breaks that line off there (a shout cut by a blow)
+      const mine = this.lastLine.get(say.who), startAt = r3(this.t + t0);
+      if (mine && mine.end > startAt + 0.02) mine.rec.stop = r3(startAt - (mine.rec.t as number));
+      const rec: Record<string, unknown> = { t: startAt, who: say.who, text: say.text, ...(take ? { voice: take.file } : {}), ...(say.sub === false ? { sub: false } : {}) };
+      this.lines.push(rec);
+      this.lastLine.set(say.who, { rec, end: this.t + t0 + seconds });
     }
     // the rules of the shots (the standard): a face is for a line or for a short reaction, never for a body in action,
     // never twice in a row with one of the two silent, and not more often than the share of faces lets
@@ -223,11 +243,28 @@ export class Stage {
     // other beat, so two shots of one kind do not look the same), moving unless told to stand
     const cam = this.lensCam(lens, b.on, k, { az: b.az, move: beat.move, amount: beat.amount, eye: b.eye, look: b.look, fov: b.fov, cam: b.cam });
     const names = b.cast ? [b.on, ...b.cast.filter((x) => x !== b.on)] : [...this.actors.keys()];
-    const actors: Record<string, unknown> = {};
+    const actors: Record<string, unknown> = {}, paceOn = new Map<string, string>();
     for (const name of names) {
       const a = this.actors.get(name);
       if (!a) throw new Error(`план ${this.shots.length + 1}: актёра ${name} нет на сцене`);
-      const own = [...(b.acts?.[name] ?? [])].sort((p, q) => (p.t ?? 0) - (q.t ?? 0));
+      let own = [...(b.acts?.[name] ?? [])].sort((p, q) => (p.t ?? 0) - (q.t ?? 0));
+      // a step goes on over a cut: who walked or ran to the end of the shot before and goes on at once in this one
+      // comes into it already at its pace. Its way starts a little behind where it stands and a little before the
+      // shot, so at the first frame it is where the stage has it and moving (the engine speeds a walk up over its
+      // first 15%: a walk begun on the cut would start from a standstill)
+      const went = this.walked.get(name), first = own.find((x) => x.walk !== undefined);
+      // (a walk without a length takes the time its gait needs: the engine's 8 studs a second at a walk, 15 at a run)
+      const wayOf = (x: Act) => { const w = x.walk as number[] | number[][], pts = (Array.isArray(w[0]) ? w : [w]) as number[][]; let len = 0, px = a.place[0], pz = a.place[1]; for (const q of pts) { len += Math.hypot(q[0] - px, q[1] - pz); px = q[0]; pz = q[1]; } return { pts, len, dur: typeof x.dur === 'number' ? x.dur : len / (x.gait === 'run' ? 15 : 8) }; };
+      if (went && first && (first.t ?? 0) <= 0.2 && ((first.gait as string | undefined) ?? 'walk') === went && b.set?.[name]?.place === undefined) {
+        const { pts, len, dur: wd } = wayOf(first), dx = pts[0][0] - a.place[0], dz = pts[0][1] - a.place[1], seg = Math.hypot(dx, dz);
+        const lead = 0.3, f = lead / (wd + lead), vmax = 1 / (1 - 0.15 / 2 - 0.2 / 2), share = f < 0.15 ? (vmax * f * f) / 0.3 : vmax * (0.075 + (f - 0.15)), back = (share * len) / (1 - share);
+        if (seg > 1e-6 && back > 0.05 && back < len) {
+          a.place = [r3(a.place[0] - (dx / seg) * back), r3(a.place[1] - (dz / seg) * back), a.place[2], a.place[3]];
+          own = own.map((x) => (x === first ? { ...x, t: r3((first.t ?? 0) - lead), dur: r3(wd + lead) } : x));
+        }
+      }
+      // who goes to the end of this beat (or all but) hands its pace on to the next one
+      for (const x of own) if (x.walk !== undefined && (x.t ?? 0) + wayOf(x).dur >= dur - 0.15) paceOn.set(name, (x.gait as string | undefined) ?? 'walk');
       // gestures by themselves: who speaks moves with its words, who does not shifts its weight and answers the lines.
       // A body the plan moves itself (a walk, a pose after a pose) keeps what the author wrote, with a spring at most
       const style = STYLES[this.o.gestures?.[name] ?? ''];
@@ -238,17 +275,24 @@ export class Stage {
         const inCarry = (t: number) => carried.some(([p, q]) => t >= p - 0.1 && t < q + 0.05);
         const poses = !boundPose(a.pose) && !(a.props?.length) && !own.some((x) => x.pose !== undefined) && !carried.length, base = a.pose ?? 'rest';
         const mine = spoken.filter((l) => l.who === name), seed = seedOf(`${name}${this.shots.length}`);
-        for (const l of mine) auto.push(...speakActs(l.words, style, { base, seed: seedOf(l.text), from: l.t0, poses }));
-        auto.push(...listenActs(dur, style, { base, seed, ends: spoken.filter((l) => l.who !== name).map((l) => l.end), busy: [...mine.map((l) => [l.t0, l.end] as [number, number]), ...carried], poses: poses && !mine.length }));
+        // no gesture of the hero of the shot brings a hand over its face for the side the lens stands on (with the
+        // turn the lens makes round it during the shot)
+        const azNow = (cam.az as number | undefined) ?? 0, turn = Math.abs((cam.orbit as number | undefined) ?? 0);
+        const avoid = name === b.on ? (p: string) => coversFace(p, azNow) || coversFace(p, azNow - turn) || coversFace(p, azNow + turn) : undefined;
+        for (const l of mine) auto.push(...speakActs(l.words, style, { base, seed: seedOf(l.text), from: l.t0, poses, avoid }));
+        auto.push(...listenActs(dur, style, { base, seed, ends: spoken.filter((l) => l.who !== name).map((l) => l.end), busy: [...mine.map((l) => [l.t0, l.end] as [number, number]), ...carried], poses: poses && !mine.length, avoid }));
         auto = auto.filter((g) => !inCarry(g.t));
       }
-      const acts = (auto.length ? mergeActs(own, auto.filter((g) => g.t < dur - 0.05)) : own) as Act[];
+      let acts = (auto.length ? mergeActs(own, auto.filter((g) => g.t < dur - 0.05)) : own) as Act[];
+      // in a shot of a face a jump of its hero is a low one: a high one takes the head out of the frame
+      const cap = name === b.on && lens === 'face' ? norm('headroom').face : name === b.on && lens === 'close' ? norm('headroom').close : 0;
+      if (cap) acts = acts.map((x) => (typeof x.lift === 'number' && x.lift > cap && x.lift < 1 ? { ...x, lift: cap } : x));
       actors[name] = { place: a.place[3] === undefined || a.place[3] === null ? a.place.slice(0, 3) : a.place, ...(a.pose ? { pose: a.pose } : {}), face: a.face ?? 'calm', ...(a.props?.length ? { props: a.props } : {}), ...(a.wear?.length ? { wear: a.wear } : {}), ...(a.life === false ? { life: false } : {}), ...(acts.length ? { act: acts } : {}) };
     }
     const props = [...(b.bare ? [] : this.base), ...(b.props ?? [])];
     // the air of the scene lives where the heroes do not fill the frame: a few small things fly about the hero
-    if (this.ambient && !b.bare && !isFace(lens) && lens !== 'medium') {
-      const am = this.ambient, [h0, h1] = am.height ?? [1.5, 5];
+    if (this.ambient?.kind && !b.bare && !isFace(lens) && lens !== 'medium') {
+      const am = this.ambient as Ambient & { kind: string }, [h0, h1] = am.height ?? [1.5, 5];
       let x = seedOf(`${this.shots.length}${am.kind}`);
       const rnd = () => { x = (Math.imul(x ^ (x >>> 15), 2246822507) ^ Math.imul(x ^ (x >>> 13), 3266489909)) >>> 0; return x / 4294967296; };
       for (let i = 0; i < (am.count ?? 3); i++) {
@@ -256,7 +300,23 @@ export class Stage {
         props.push({ kind: am.kind, at: from, scale: am.scale ?? 0.1, to: [from[0] + (rnd() * 2 - 1) * 7, h0 + rnd() * (h1 - h0), from[2] + (rnd() * 2 - 1) * 5], tm: 0, dur, arc: 0.5 + rnd(), spin: 160, ease: 'linear' });
       }
     }
-    const whole = { dur, at: this.at, actors, cam, ...(b.fx ? { fx: b.fx } : {}), ...(props.length ? { props } : {}), ...(b.light ?? this.light ? { light: b.light ?? this.light } : {}) } as PlanShot;
+    // the effects: the ones the beat names, and the ones the map of actions asks for (a run, a drag, a landing, a
+    // bite, a dig, a strong face), each with the game's sound. A face the beat has just set counts as a change of it
+    const map: Record<string, Acting> = {};
+    for (const [name, spec] of Object.entries(actors as Record<string, Acting>)) {
+      const was = facesBefore.get(name), now = spec.face;
+      map[name] = was !== undefined && now !== undefined && was !== now ? { ...spec, face: was, act: [{ t: 0.05, face: now }, ...(spec.act ?? [])] } : spec;
+    }
+    const auto = b.effects === false ? { fx: [], snd: [] } : autoEffects(map, dur, { ground: this.ground });
+    const GROUNDED = new Set(['dust', 'crumbs', 'land', 'kick', 'drag', 'explosion']);
+    // (what the beat stages itself is not doubled: its own hearts over a head, its own bites with their sounds)
+    const own = (type: string, on: unknown) => (b.fx ?? []).some((g) => g.type === type && g.on === on);
+    // the air of the scene as the game's particles (the petals of a wedding) is in every shot of it, round its hero
+    const air = this.ambient?.fx && !b.bare ? [{ ...this.ambient.fx, on: b.on, t: 0, dur, key: 'air' }] : [];
+    const fx = ([...(b.fx ?? []), ...air, ...auto.fx.filter((f) => !((f.type === 'hearts' || f.type === 'eat') && own(f.type, f.on)))] as Record<string, unknown>[])
+      .map((f, i) => ({ ...(GROUNDED.has(f.type as string) && f.tex === undefined ? { tex: this.ground } : {}), ...f, seed: (this.shots.length + 1) * 131 + i }));
+    for (const [u, name, gain, on, key] of auto.snd) { const file = key === 'eat' && own('eat', on) ? null : this.o.sound?.(name); if (file) this.cues.push({ t: r3(this.t + u), file, gain }); }
+    const whole = { dur, at: this.at, actors, cam, ...(fx.length ? { fx } : {}), ...(props.length ? { props } : {}), ...(b.light ?? this.light ? { light: b.light ?? this.light } : {}) } as PlanShot;
     // a second angle inside the shot: the ones the beat names, or the stage's own where a shot with a line is long
     const pieces: PlanShot[] = [whole];
     let from = 0, lensNow = lens;
@@ -284,7 +344,7 @@ export class Stage {
       let last: Record<string, unknown> | undefined;
       for (const c of this.captions) if (c.icon === 'sun') last = c;
       if (last && last.text === text && t0 - (last.t1 as number) < 0.05) last.t1 = t1;
-      else this.captions.push({ t0, t1, text, color: '#ffe14d', at: 'top', icon: 'sun', sun: sun ?? 0.6 });
+      else this.captions.push({ t0, t1, text, color: '#ffff55', at: 'top', icon: 'sun', sun: sun ?? 0.6 });
     }
     for (const [u0, u1, text, color] of b.tag ?? []) this.captions.push({ t0: r3(this.t + u0), t1: r3(this.t + u1), text, color: color ?? '#ffffff', at: 'top' });
     // what the beat leaves behind: where a walk ended and how it faced, the last pose and face
@@ -303,6 +363,8 @@ export class Stage {
         if (typeof x.face === 'string') a.face = x.face;
       }
     }
+    this.walked.clear();
+    for (const [name, gait] of paceOn) this.walked.set(name, gait);
     this.frames += count;
     this.t = this.frames / GRID;
     return this;
@@ -312,7 +374,9 @@ export class Stage {
    *  every other shot, so two shots of one kind do not look the same), moving unless told to stand. */
   private lensCam(lens: Lens, on: string, k: number, o: { az?: number; move?: Move; amount?: number; eye?: number[]; look?: number[]; fov?: number; cam?: Record<string, unknown> }): Record<string, unknown> {
     const rec = lens === 'point' ? null : LENSES[lens];
-    const flip = k % 2 ? -1 : 1, move = o.move ?? rec?.move ?? 'push', amount = (o.amount ?? rec?.amount ?? 0.12) * (this.o.motion ?? 1);
+    const flip = k % 2 ? -1 : 1, move = o.move ?? rec?.move ?? 'push';
+    // (a lens at a face comes nearer only a little: the head already fills the frame, a long push takes the eyes out of it)
+    const amount = lens === 'face' && move !== 'orbit' ? Math.min(norm('headroom').push, (o.amount ?? rec?.amount ?? 0.12) * (this.o.motion ?? 1)) : (o.amount ?? rec?.amount ?? 0.12) * (this.o.motion ?? 1);
     const swing = this.o.swing ? { orbit: this.o.swing * flip } : {};
     const motion = move === 'push' ? { push: amount, ...swing, ease: 'smooth' } : move === 'pull' ? { push: -amount, ...swing, ease: 'smooth' } : move === 'orbit' ? { orbit: amount * flip, push: 0.05 } : {};
     return rec

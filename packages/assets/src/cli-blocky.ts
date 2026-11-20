@@ -1,7 +1,7 @@
 // Builds a library of a block world (ADR 0012) from scene descriptions.
 //
 //   node packages/assets/src/cli-blocky.ts --scene SCENE.json [--scene MORE.json ...] --out LIB_DIR
-//        (--textures DIR | --jar GAME.jar [--cache DIR]) [--from LIB] [--skins DIR]
+//        (--textures DIR | --jar GAME.jar [--cache DIR]) [--from LIB] [--skins DIR] [--crumbs cake,bread]
 //
 // --jar is the user's own copy of the game: its block textures are unpacked once into --cache (default: .cache/blocky
 // of the checkout, never Git or an installer) and only the tiles the scenes use go into the atlas. --from is a library
@@ -27,5 +27,6 @@ if (!from) { try { const d = libraryDir(); if (fs.existsSync(path.join(d, 'poses
 const s = writeBlockyLibrary({
   out: path.resolve(out), scenes: scenes.map((f) => JSON.parse(fs.readFileSync(path.resolve(f), 'utf8')) as SceneDescription), textures, from,
   skins: opt('--skins') ? path.resolve(opt('--skins')!) : undefined,
+  crumbs: opt('--crumbs') ? opt('--crumbs')!.split(',').filter(Boolean) : undefined,
 });
 console.log(JSON.stringify(s, null, 1));

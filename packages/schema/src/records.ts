@@ -40,6 +40,8 @@ export interface DecalRecord {
   transparency: number;
   studsPerTile?: [number, number];
   offset?: [number, number];
+  /** false: the picture shows in its own colours whatever the light of the scene (a particle of an effect) */
+  lit?: boolean;
 }
 
 export interface GuiRecord {
