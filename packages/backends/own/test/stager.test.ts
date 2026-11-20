@@ -35,6 +35,19 @@ test('the stager: a lens from a recipe that moves, a stage that remembers, a lin
   assert.throws(() => st.beat({ lens: 'close', on: 'Nobody' }), /нет на сцене/);
 });
 
+test('the stager: who walks is never shot from straight above; what an actor wears goes into the plan', () => {
+  const st = new Stage({ id: 't', cast: { A: { role: 'a', outfit: 1 } } });
+  st.scene([0, 0, 0, 0], { A: { place: [0, 0, 0], wear: [{ kind: 'bowtie', part: 'Torso', at: [0, 0.3, -0.4], scale: 0.08 }] } });
+  const go = { A: [{ t: 0, walk: [[5, 0]], gait: 'run' }] };
+  assert.throws(() => st.beat({ lens: 'top', on: 'A', acts: go }), /строго сверху/);
+  assert.throws(() => st.beat({ lens: 'point', on: 'A', eye: [0, 30, 3], look: [0, 0, 0], acts: go }), /строго сверху/);
+  // a high lens at an angle, and a top lens over who stands, are fine
+  st.beat({ lens: 'high', on: 'A', acts: go }).beat({ lens: 'top', on: 'A' }).beat({ lens: 'point', on: 'A', eye: [0, 12, 14], look: [0, 0, 0], acts: { A: [{ t: 0, walk: [[9, 0]] }] } });
+  const plan = st.plan() as { shots: { actors: Record<string, { wear?: { kind: string }[] }> }[] };
+  assert.equal(plan.shots.length, 3);
+  assert.deepEqual(plan.shots[0].actors.A.wear?.map((w) => w.kind), ['bowtie']);
+});
+
 test('the measure of motion: cuts, the lengths of shots, the still stretches, what misses the goals', () => {
   // four frames a second: a cut every 1.5 s over a moving picture, then two seconds of nothing
   const diffs: number[] = [];
