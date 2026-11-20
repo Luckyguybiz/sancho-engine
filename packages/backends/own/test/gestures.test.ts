@@ -31,6 +31,8 @@ test('a speaker: a pose at the first word, a jump and a strong pose on a word in
   for (let i = 1; i < moments.length; i++) assert.ok(moments[i] - moments[i - 1] <= 0.61, `между движениями ${(moments[i] - moments[i - 1]).toFixed(2)} с`);
   // a body that holds its pose (it sits, it carries) only springs
   assert.ok(speakActs(words, st, { base: 'sit_ground', seed: 7, from: 0, poses: false }).every((a) => a.pose === undefined && a.lift !== undefined));
+  // a line that is one question, said by a body that holds its pose: a spring, and no endless loop
+  assert.deepEqual(speakActs([{ text: 'Me?', t0: 0, t1: 0.4 }, { text: 'Really', t0: 1.2, t1: 1.6 }], st, { base: 'sit_ground', seed: 1, from: 0, poses: false }).map((x) => x.t), [0, 0.4, 0.8, 1.2]);
   assert.ok(boundPose('sit_chair_tied') && boundPose('carry_front') && !boundPose('rest') && !boundPose(undefined));
 });
 

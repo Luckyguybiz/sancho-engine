@@ -96,8 +96,12 @@ export interface StageOptions {
   rules?: boolean;
   /** where a line starts in its shot when the beat does not say (default 0.15; the standard lets 0.2) */
   lineAt?: number;
-  /** the breath after the last line of a shot before the cut (default 0.3) */
+  /** the breath after the last line of a shot before the cut (default 0.3); less than zero: the cut comes that long
+   *  before the line ends and its last sound goes over the next shot (a dialogue without pauses); the line of the next
+   *  shot still waits for that sound to end */
   breath?: number;
+  /** a shot with a line lasts as long as its lines, not as long as the recipe of its lens would hold it */
+  tight?: boolean;
 }
 
 export const takeKey = (voiceId: string, model: string, stability: number, similarity: number, text: string): string =>
@@ -117,6 +121,8 @@ export class Stage {
   private readonly shots: Record<string, unknown>[] = [];
   private readonly lines: Record<string, unknown>[] = [];
   private readonly captions: Record<string, unknown>[] = [];
+  /** when the last line said so far ends */
+  private heard = -Infinity;
   private readonly cues: Record<string, unknown>[] = [];
   /** the lines whose takes are not recorded yet: for the file voice-lines.ts takes */
   readonly wanted: { id: string; voice: string; text: string; label: string }[] = [];
@@ -159,7 +165,9 @@ export class Stage {
     const spoken: { who: string; t0: number; end: number; words: Word[]; text: string }[] = [];
     for (const [i, say] of [...(b.say ? [b.say] : []), ...(b.more ?? [])].entries()) {
       const sp = this.o.speakers?.[say.who], v = this.o.voice, before = spoken[i - 1];
-      const t0 = say.t ?? (!before ? this.o.lineAt ?? 0.15 : say.over !== undefined ? before.t0 + say.over : before.end + 0.12);
+      // (the first line of a shot never starts under the last sound of the shot before it: a cut that comes before a line
+      // ends moves the picture, not the voices, and one voice never says two words at once)
+      const t0 = say.t ?? (!before ? Math.max(this.o.lineAt ?? 0.15, r3(this.heard - this.t + 0.02)) : say.over !== undefined ? before.t0 + say.over : before.end + 0.12);
       let take: Take | null = null;
       if (sp?.voice && v) {
         const key = takeKey(sp.voice, v.model, v.stability ?? 0.5, v.similarity ?? 0.75, say.text);
@@ -169,6 +177,7 @@ export class Stage {
       const seconds = take?.seconds ?? Math.min(4.2, Math.max(1.0, 0.4 + 0.06 * say.text.length));
       spoken.push({ who: say.who, t0, end: t0 + seconds, words: wordsOfTake(say.text, seconds, take?.alignment), text: say.text });
       lineDur = Math.max(lineDur, t0 + seconds + (this.o.breath ?? 0.3));
+      this.heard = Math.max(this.heard, this.t + t0 + seconds);
       this.lines.push({ t: r3(this.t + t0), who: say.who, text: say.text, ...(take ? { voice: take.file } : {}), ...(say.sub === false ? { sub: false } : {}) });
     }
     // the rules of the shots (the standard): a face is for a line or for a short reaction, never for a body in action,
@@ -191,7 +200,8 @@ export class Stage {
     const steep = lens === 'top' || (lens === 'point' && !!b.eye && !!b.look && Math.atan2(b.eye[1] - b.look[1], Math.hypot(b.eye[0] - b.look[0], b.eye[2] - b.look[2])) > (norm('top walk').degrees * Math.PI) / 180);
     if (goes && steep) throw new Error(`план ${this.shots.length + 1}: идущих и бегущих строго сверху не снимаем (выглядят лежащими): возьми объектив high или точку под углом до ${norm('top walk').degrees} градусов`);
     // a length the beat names is rounded to the grid of frames; one taken from a line is rounded up (the take fits)
-    const count = Math.max(1, b.dur !== undefined ? Math.round(b.dur * GRID) : Math.ceil(Math.max(lineDur, rec?.dur ?? 1.6) * GRID - 1e-6));
+    const least = this.o.tight && spoken.length ? 0.7 : rec?.dur ?? 1.6;
+    const count = Math.max(1, b.dur !== undefined ? Math.round(b.dur * GRID) : Math.ceil(Math.max(lineDur, least) * GRID - 1e-6));
     const dur = count / GRID;
     // the lens: the recipe's rig round the hero, on the side the beat names or the recipe's own (mirrored every
     // other beat, so two shots of one kind do not look the same), moving unless told to stand
@@ -211,12 +221,15 @@ export class Stage {
       // A body the plan moves itself (a walk, a pose after a pose) keeps what the author wrote, with a spring at most
       const style = STYLES[this.o.gestures?.[name] ?? ''];
       let auto: GestureAct[] = [];
-      if (style && b.auto !== false && a.life !== false && !own.some((x) => x.walk !== undefined || x.enter !== undefined || x.move !== undefined)) {
-        const poses = !boundPose(a.pose) && !(a.props?.length) && !own.some((x) => x.pose !== undefined), base = a.pose ?? 'rest';
+      if (style && b.auto !== false && a.life !== false) {
+        // while the plan itself carries the body (a walk, a slide) nothing is added; before and after it the body lives
+        const carried = own.filter((x) => x.walk !== undefined || x.enter !== undefined || x.move !== undefined).map((x) => [x.t ?? 0, (x.t ?? 0) + (typeof x.dur === 'number' ? x.dur : dur)] as [number, number]);
+        const inCarry = (t: number) => carried.some(([p, q]) => t >= p - 0.1 && t < q + 0.05);
+        const poses = !boundPose(a.pose) && !(a.props?.length) && !own.some((x) => x.pose !== undefined) && !carried.length, base = a.pose ?? 'rest';
         const mine = spoken.filter((l) => l.who === name), seed = seedOf(`${name}${this.shots.length}`);
         for (const l of mine) auto.push(...speakActs(l.words, style, { base, seed: seedOf(l.text), from: l.t0, poses }));
-        auto.push(...listenActs(dur, style, { base, seed, ends: spoken.filter((l) => l.who !== name).map((l) => l.end), busy: mine.map((l) => [l.t0, l.end]), poses: poses && !mine.length }));
-        if (!poses || mine.length) auto = auto.filter((g) => g.pose === undefined || mine.length > 0);
+        auto.push(...listenActs(dur, style, { base, seed, ends: spoken.filter((l) => l.who !== name).map((l) => l.end), busy: [...mine.map((l) => [l.t0, l.end] as [number, number]), ...carried], poses: poses && !mine.length }));
+        auto = auto.filter((g) => !inCarry(g.t));
       }
       const acts = (auto.length ? mergeActs(own, auto.filter((g) => g.t < dur - 0.05)) : own) as Act[];
       actors[name] = { place: a.place[3] === undefined || a.place[3] === null ? a.place.slice(0, 3) : a.place, ...(a.pose ? { pose: a.pose } : {}), face: a.face ?? 'calm', ...(a.props?.length ? { props: a.props } : {}), ...(a.wear?.length ? { wear: a.wear } : {}), ...(a.life === false ? { life: false } : {}), ...(acts.length ? { act: acts } : {}) };
@@ -235,7 +248,15 @@ export class Stage {
     this.shots.push({ dur, at: this.at, actors, cam, ...(b.fx ? { fx: b.fx } : {}), ...(props.length ? { props } : {}), ...(b.light ?? this.light ? { light: b.light ?? this.light } : {}) });
     for (const [u, file, gain] of b.snd ?? []) this.cues.push({ t: r3(this.t + u), file, gain: gain ?? -8 });
     for (const [u0, u1, text, color] of b.title ?? []) this.captions.push({ t0: r3(this.t + u0), t1: r3(this.t + u1), text, color: color ?? '#ffffff' });
-    for (const [u0, u1, text, sun] of b.badge ?? []) this.captions.push({ t0: r3(this.t + u0), t1: r3(this.t + u1), text, color: '#ffe14d', at: 'top', icon: 'sun', sun: sun ?? 0.6 });
+    // a badge does not outlive its shot, and the same badge over the next shot is one badge that stays (it does not
+    // blink at the cut)
+    for (const [u0, u1, text, sun] of b.badge ?? []) {
+      const t0 = r3(this.t + u0), t1 = r3(this.t + Math.min(u1, dur));
+      let last: Record<string, unknown> | undefined;
+      for (const c of this.captions) if (c.icon === 'sun') last = c;
+      if (last && last.text === text && t0 - (last.t1 as number) < 0.05) last.t1 = t1;
+      else this.captions.push({ t0, t1, text, color: '#ffe14d', at: 'top', icon: 'sun', sun: sun ?? 0.6 });
+    }
     for (const [u0, u1, text, color] of b.tag ?? []) this.captions.push({ t0: r3(this.t + u0), t1: r3(this.t + u1), text, color: color ?? '#ffffff', at: 'top' });
     // what the beat leaves behind: where a walk ended and how it faced, the last pose and face
     for (const [name, acts] of Object.entries(b.acts ?? {})) {

@@ -44,7 +44,7 @@ import { countFrames } from '@sancho/render/node/encode';
 import { startServer } from '@sancho/render/node/server';
 import { renderVideo, segmentsDir, type ShotRange } from '../src/video.ts';
 import { Solids, type ZoneSolids } from '@sancho/assets/blocky-solid';
-import { bodyBoxes, bodyHits, bodyMotion, lateLines, lensIssues, lensMotion, lettersOf, longestRun, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
+import { bodyBoxes, bodyHits, bodyMotion, lateLines, lensIssues, lensMotion, lettersOf, lineCaptions, longestRun, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
 import { norm, standardTable, type Measured } from '../src/standard.ts';
 import { motionMisses, motionOf } from '../src/motion-metric.ts';
 import { loudnessSteps, readWavMono } from '../src/wav.ts';
@@ -120,18 +120,9 @@ const lineDur = (l: Line) => l.dur ?? takeOf(l)?.seconds ?? Math.min(4.2, Math.m
 /** the mouths of speech over a line, one every 0.11 s: the emotion's own, half open, open */
 const MOUTHS = ['.m1', '.m2', '.m1', '', '.m2', '.m1', '.m2', ''];
 const captions: Caption[] = [...(plan.captions ?? [])];
-// the words of the lines at the bottom of the frame. A line that starts while another is still spoken (a chase talks
-// over itself) goes a row higher; a line that starts after the one before it has been said takes its place at once
-// (a dialogue without pauses leaves no time to hold the old words). `sub: false`: a line whose words a title shows
-const rows: (Caption & { said: number })[] = [];
-for (const l of [...(plan.lines ?? [])].sort((p, q) => p.t - q.t)) {
-  if (l.sub === false) continue;
-  const d = lineDur(l), busy = (r: number) => rows.some((c) => (c.row ?? 0) === r && c.said > l.t + 0.05), row = busy(0) && !busy(1) ? 1 : 0;
-  for (const c of rows) if ((c.row ?? 0) === row && c.t1 > l.t && c.said <= l.t + 0.05) c.t1 = l.t;
-  const c = { t0: l.t, t1: r3(l.t + d + 0.3), text: l.text, color: l.color ?? plan.speakers?.[l.who]?.color ?? '#ffffff', ...(row ? { row } : {}), said: l.t + d };
-  rows.push(c);
-}
-for (const { said: _said, ...c } of rows) if (c.t1 > c.t0 + 1e-6) captions.push(c);
+// the words of the lines at the bottom of the frame (plan-checks.ts, lineCaptions). `sub: false`: a line whose words a
+// title shows
+captions.push(...lineCaptions((plan.lines ?? []).filter((l) => l.sub !== false).map((l) => ({ t: l.t, dur: lineDur(l), text: l.text, color: l.color ?? plan.speakers?.[l.who]?.color ?? '#ffffff' })), (plan.captions ?? []).filter((p) => p.at === undefined)));
 for (const [n, l] of (plan.lines ?? []).entries()) {
   const d = lineDur(l), si = shotAt(l.t), shot = plan.shots[si];
   const spec = shot.actors[l.who];
@@ -532,6 +523,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
   }
   // --energy: how the speeds of the bodies are spread (to set the thresholds of the standard by a known video)
   if (a.includes('--energy')) for (const [id, by] of energy) {
+    // where the body stands: the shots with the most still time
+    const worst = [...by].map(([si, v]) => ({ si, still: v.filter((x) => x !== null && x < NS.energy).length / fps, seen: v.filter((x) => x !== null).length / fps })).filter((x) => x.still > 0.3).sort((p, q) => q.still - p.still).slice(0, 8);
+    console.log(`  стоит ${id}: ${worst.map((x) => `план ${x.si + 1} ${x.still.toFixed(1)} с из ${x.seen.toFixed(1)}`).join('; ')}`);
     const all = [...by.values()].flat().filter((x): x is number => x !== null).sort((p, q) => p - q), at = (q: number) => (all.length ? all[Math.floor(q * (all.length - 1))] : 0);
     console.log(`  энергия ${id.padEnd(8)} кадров ${String(all.length).padStart(5)}: 10% ${at(0.1).toFixed(2)}, 25% ${at(0.25).toFixed(2)}, 50% ${at(0.5).toFixed(2)}, 75% ${at(0.75).toFixed(2)}, 90% ${at(0.9).toFixed(2)}; ниже 0.05: ${pct(all.filter((x) => x < 0.05).length / Math.max(1, all.length))}, 0.1: ${pct(all.filter((x) => x < 0.1).length / Math.max(1, all.length))}, 0.2: ${pct(all.filter((x) => x < 0.2).length / Math.max(1, all.length))}, 0.35: ${pct(all.filter((x) => x < 0.35).length / Math.max(1, all.length))}, 0.6: ${pct(all.filter((x) => x < 0.6).length / Math.max(1, all.length))}, 1.0: ${pct(all.filter((x) => x < 1).length / Math.max(1, all.length))}, 2.0: ${pct(all.filter((x) => x < 2).length / Math.max(1, all.length))}`);
   }

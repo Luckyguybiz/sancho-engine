@@ -35,7 +35,7 @@ export interface Series {
   sounds: Record<string, string>;
   music: Track[];
   /** how a stage of the series is set (the options of the stager) */
-  stage: { motion?: number; swing?: number; breath?: number; lineAt?: number; rules?: boolean };
+  stage: { motion?: number; swing?: number; breath?: number; lineAt?: number; rules?: boolean; tight?: boolean };
   /** where the takes of the voices, the copy of the game's sounds and the music are, when not beside */
   folders?: { voice?: string; sounds?: string; music?: string };
 }

@@ -175,6 +175,24 @@ export function lateLines(lines: readonly Said[], starts: readonly number[], wai
   }
   return out;
 }
+/** The words of a line at the bottom of the frame */
+export interface LineCaption { t0: number; t1: number; text: string; color: string; row?: number }
+/** The words of the lines at the bottom of the frame. A line that starts while another is still spoken (a chase talks
+ *  over itself) goes a row higher; a line that starts after the one before it has been said takes its place at once (a
+ *  dialogue without pauses leaves no time to hold the old words). A line that starts on the last breath of the one
+ *  before it (up to `answer` seconds) is a quick answer, not a line over a line: the old words give way. A title of a
+ *  shot at the bottom (`titles`) takes the place of the words of the line before it. `hold`: how long the words stay
+ *  after the line when nothing takes their place. */
+export function lineCaptions(lines: readonly { t: number; dur: number; text: string; color: string }[], titles: readonly { t0: number }[] = [], o: { answer?: number; hold?: number } = {}): LineCaption[] {
+  const answer = o.answer ?? 0.4, hold = o.hold ?? 0.3, rows: (LineCaption & { said: number })[] = [];
+  for (const l of [...lines].sort((p, q) => p.t - q.t)) {
+    const busy = (r: number) => rows.some((c) => (c.row ?? 0) === r && c.said > l.t + answer), row = busy(0) && !busy(1) ? 1 : 0;
+    for (const c of rows) if ((c.row ?? 0) === row && c.t1 > l.t && c.said <= l.t + answer) c.t1 = l.t;
+    rows.push({ t0: l.t, t1: Math.round((l.t + l.dur + hold) * 1000) / 1000, text: l.text, color: l.color, ...(row ? { row } : {}), said: l.t + l.dur });
+  }
+  for (const c of rows) for (const p of titles) if (p.t0 > c.t0 && p.t0 < c.t1) c.t1 = p.t0;
+  return rows.filter((c) => c.t1 > c.t0 + 1e-6).map(({ said: _said, ...c }) => c);
+}
 /** What the schedule of the music misses: a piece shorter or longer than the standard lets it be (the first and the
  *  last of a plan may be short: an act is a part of a film), a change that does not stand on a cut. */
 export function musicIssues(tracks: readonly { t: number; file: string | null }[], starts: readonly number[], total: number, n: { min: number; max: number }, frame: number): { at: number; why: string }[] {

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { STANDARD, norm, rule, standardTable } from '../src/standard.ts';
-import { lateLines, lettersOf, musicIssues, smoothed, speechStats, wordsOf, type Said } from '../src/plan-checks.ts';
+import { lateLines, lettersOf, lineCaptions, musicIssues, smoothed, speechStats, wordsOf, type Said } from '../src/plan-checks.ts';
 import { MOTION_GOALS } from '../src/motion-metric.ts';
 
 test('the standard: every rule has its key once, its numbers, its norm in words, its source and its check', () => {
@@ -62,4 +62,17 @@ test('the music: a piece too long, a middle piece too short, a change that is no
 
 test('a measure over half a second: the mean of what is there, nothing where the actor is not in sight', () => {
   assert.deepEqual(smoothed([0, 0, 3, 0, 0, null, 6], 1), [0, 1, 1, 1, 0, null, 6]);
+});
+
+test('the words of the lines: a line after a line takes its place, a quick answer too, a line over a line goes a row higher', () => {
+  const L = (t: number, dur: number, text: string) => ({ t, dur, text, color: '#fff' });
+  // one after another: the old words give way the moment the new line starts; the last ones stay 0.3 s after the line
+  assert.deepEqual(lineCaptions([L(0, 2, 'a'), L(2.02, 1, 'b')]).map((c) => [c.t0, c.t1, c.row ?? 0]), [[0, 2.02, 0], [2.02, 3.32, 0]]);
+  // an answer on the last breath of the line before it (0.3 s): still one row, never two captions at once
+  assert.deepEqual(lineCaptions([L(0, 2, 'a'), L(1.7, 1, 'b')]).map((c) => [c.t0, c.t1, c.row ?? 0]), [[0, 1.7, 0], [1.7, 3, 0]]);
+  // a line over a line (a scream while the other still talks for a second): the second row, the first stays
+  assert.deepEqual(lineCaptions([L(0, 2, 'a'), L(1, 0.6, 'b')]).map((c) => [c.t0, c.t1, c.row ?? 0]), [[0, 2.3, 0], [1, 1.9, 1]]);
+  // a title of a shot at the bottom takes the place of the words; the answer window can be set
+  assert.deepEqual(lineCaptions([L(0, 2, 'a')], [{ t0: 1.5 }]).map((c) => [c.t0, c.t1]), [[0, 1.5]]);
+  assert.deepEqual(lineCaptions([L(0, 2, 'a'), L(1.7, 1, 'b')], [], { answer: 0.1 }).map((c) => c.row ?? 0), [0, 1]);
 });

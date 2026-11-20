@@ -81,6 +81,30 @@ test('the stager: the props a scene keeps, a badge at the top of the frame', () 
   assert.deepEqual(plan.captions, [{ t0: 2.5, t1: 3.5, text: 'WEDDING AT SUNSET', color: '#ffe14d', at: 'top', icon: 'sun', sun: 0.8 }]);
 });
 
+test('the stager: a tight dialogue: a shot as long as its line, a cut before the last sound, a badge that stays over a cut', () => {
+  const k = (t: string) => takeKey('voiceA', 'model', 0.5, 0.75, t), takes: Record<string, number> = { [k('One two three.')]: 2.0, [k('Four!')]: 0.6 };
+  const run = (o: object) => {
+    const st = new Stage({ id: 't', cast: { A: { role: 'a', outfit: 1 } }, speakers: { A: { color: '#fff', voice: 'voiceA' } }, voice: { model: 'model' }, take: (key) => (takes[key] ? { file: `/takes/${key}.wav`, seconds: takes[key] } : null), ...o });
+    st.scene([0, 0, 0, 0], { A: { place: [0, 0, 0] } });
+    st.beat({ lens: 'wide', on: 'A', say: { who: 'A', text: 'One two three.' }, badge: [[0.5, 99, 'SOON', 0.5]] }).beat({ lens: 'wide', on: 'A', say: { who: 'A', text: 'Four!' }, badge: [[0, 99, 'SOON', 0.5]] })
+      .beat({ lens: 'wide', on: 'A', dur: 1, badge: [[0.2, 0.8, 'LATER', 0.2]] });
+    return st.plan() as { shots: { dur: number }[]; lines: { t: number }[]; captions: { t0: number; t1: number; text: string }[] };
+  };
+  const loose = run({}), tight = run({ breath: -0.1, lineAt: 0.1, tight: true }), near = (x: number, y: number) => assert.ok(Math.abs(x - y) < 1e-6, `${x} не ${y}`);
+  // by default a shot holds its line and a breath, and a short line does not make a shot shorter than its lens holds it
+  near(loose.shots[0].dur, 74 / 30);
+  assert.ok(loose.shots[1].dur >= 1.6);
+  // tight: the cut comes 0.1 s before the line ends, a short line is a short shot (not under 0.7 s)
+  near(tight.shots[0].dur, 2.0);
+  near(tight.shots[1].dur, 0.7);
+  // the next line waits for the last sound of the line before it: one voice never says two words at once
+  near(tight.lines[0].t, 0.1);
+  near(tight.lines[1].t, 2.12);
+  assert.ok(tight.lines[1].t >= tight.lines[0].t + 2.0);
+  // the same badge over the next shot is one badge (it does not blink at the cut) and ends with its last shot
+  assert.deepEqual(tight.captions.map((c) => [c.t0, c.t1, c.text]), [[0.5, 2.7, 'SOON'], [2.9, 3.5, 'LATER']]);
+});
+
 test('the measure of motion: cuts, the lengths of shots, the still stretches, what misses the goals', () => {
   // four frames a second: a cut every 1.5 s over a moving picture, then two seconds of nothing
   const diffs: number[] = [];
