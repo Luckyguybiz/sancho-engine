@@ -402,6 +402,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
         for (const [k, q] of now.entries()) {
           const p = was[k], top = solids.floor(q.at), topWas = p ? solids.floor(p.at) : null;
           if (!p || top === null || topWas === null || q.low - top > GROUNDED || p.low - topWas > GROUNDED) continue;
+          // who sits or lies (the thigh far from upright) kicks its legs, it does not walk: its soles are not counted
+          const thigh = a.parts[`${q.side} Leg`], thighWas = before.parts[`${q.side} Leg`];
+          if (thigh && thighWas && Math.abs(thigh[7]) < 0.6 && Math.abs(thighWas[7]) < 0.6) continue;
           x.slid += Math.hypot(q.at[0] - p.at[0], q.at[2] - p.at[2]) / Math.max(1, now.length);
         }
         slid.set(a.id, x);

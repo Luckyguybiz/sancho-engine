@@ -357,7 +357,7 @@ export const BLOCKY_POSES = {
   sit_chair_struggle_l: { rhip: [78, 0, 0], lhip: [100, 0, 0], rknee: 70, lknee: 104, rshoulder: [-16, 0, 26], lshoulder: [-16, 0, 26], torso: [-6, 16, 8], neck: [-14, 18, 0], drop: CHAIR_DROP, use: 'рвётся со стула влево' },
   sit_chair_struggle_r: { rhip: [100, 0, 0], lhip: [78, 0, 0], rknee: 104, lknee: 70, rshoulder: [-16, 0, 26], lshoulder: [-16, 0, 26], torso: [-6, -16, -8], neck: [-14, -18, 0], drop: CHAIR_DROP, use: 'рвётся со стула вправо' },
   sit_wave: { ...SIT, rshoulder: [150, 0, 24], relbow: 30, lshoulder: [22, 0, 0], torso: [0, 12, 0], neck: [-6, 14, 0], use: 'сидя на земле машет рукой' },
-  wave_walk: { rshoulder: [156, 0, 20], relbow: 24, lshoulder: [6, 6, 0], neck: [-6, -40, 0], torso: [0, -10, 0], use: 'идёт, машет кому-то в стороне и не смотрит вперёд' },
+  wave_walk: { rshoulder: [156, 0, 20], relbow: 24, lshoulder: [6, 6, 0], neck: [-6, 42, 0], torso: [0, 10, 0], use: 'идёт, машет правой рукой и смотрит влево, не вперёд' },
   look_back_run: { rshoulder: [172, 0, 0], lshoulder: [14, 8, 0], torso: [0, 24, 0], neck: [0, 60, 0], use: 'бежит с добычей в поднятой руке и оглядывается назад' },
   hand_behind: { rshoulder: [-62, 0, 34], relbow: 96, lshoulder: [14, 8, 0], torso: [2, -14, 0], neck: [4, -30, 0], use: 'заводит руку за спину, к панцирю' },
   flung_back: { rshoulder: [40, 80, 0], lshoulder: [40, 80, 0], rhip: [50, 0, 0], lhip: [30, 0, 0], rknee: 40, lknee: 20, torso: [-28, 0, 0], neck: [-20, 0, 0], use: 'отлетает назад после удара: руки в стороны, ноги вперёд' },
