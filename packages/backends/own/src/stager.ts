@@ -32,6 +32,10 @@ export interface Beat {
   set?: Record<string, Partial<Standing>>;
   fx?: Record<string, unknown>[]; props?: Record<string, unknown>[]; light?: string;
   snd?: [number, string, number?][]; title?: [number, number, string, string?][];
+  /** a badge at the top of the frame: from, to, the words, how high the sun of its icon stands (1 noon, 0 the horizon) */
+  badge?: [number, number, string, number?][];
+  /** without the props the scene keeps in every shot (an insert in another corner of the place) */
+  bare?: boolean;
   /** an explicit lens for `point`: the eye and the look in the place, the angle of view */
   eye?: [number, number, number]; look?: [number, number, number]; fov?: number;
   /** more fields of the camera as the engine takes them (shake, punch) */
@@ -75,6 +79,7 @@ export class Stage {
   private readonly o: StageOptions;
   private at: number[] = [0, 0, 0, 0];
   private light: string | undefined;
+  private base: Record<string, unknown>[] = [];
   private actors = new Map<string, Standing>();
   private readonly shots: Record<string, unknown>[] = [];
   private readonly lines: Record<string, unknown>[] = [];
@@ -90,9 +95,11 @@ export class Stage {
 
   /** a new place: where it stands in the world, its light, who stands where (the stage is cleared) */
   scene(at: number[], who: Record<string, Standing>, light?: string): this {
-    this.at = at; this.light = light; this.actors = new Map(Object.entries(who).map(([k, v]) => [k, { ...v }]));
+    this.at = at; this.light = light; this.base = []; this.actors = new Map(Object.entries(who).map(([k, v]) => [k, { ...v }]));
     return this;
   }
+  /** the props every shot of the scene has from now on (the grass over a pit not yet dug, then its carpet) */
+  keep(props: Record<string, unknown>[]): this { this.base = props; return this; }
   /** a change of standing between beats */
   put(who: Record<string, Partial<Standing> | null>): this {
     for (const [k, v] of Object.entries(who)) { if (v === null) this.actors.delete(k); else this.actors.set(k, { ...(this.actors.get(k) ?? { place: [0, 0, 0] }), ...v } as Standing); }
@@ -142,9 +149,11 @@ export class Stage {
       const acts = [...(b.acts?.[name] ?? [])].sort((p, q) => (p.t ?? 0) - (q.t ?? 0));
       actors[name] = { place: a.place[3] === undefined || a.place[3] === null ? a.place.slice(0, 3) : a.place, ...(a.pose ? { pose: a.pose } : {}), face: a.face ?? 'calm', ...(a.props?.length ? { props: a.props } : {}), ...(a.wear?.length ? { wear: a.wear } : {}), ...(a.life === false ? { life: false } : {}), ...(acts.length ? { act: acts } : {}) };
     }
-    this.shots.push({ dur, at: this.at, actors, cam, ...(b.fx ? { fx: b.fx } : {}), ...(b.props ? { props: b.props } : {}), ...(b.light ?? this.light ? { light: b.light ?? this.light } : {}) });
+    const props = [...(b.bare ? [] : this.base), ...(b.props ?? [])];
+    this.shots.push({ dur, at: this.at, actors, cam, ...(b.fx ? { fx: b.fx } : {}), ...(props.length ? { props } : {}), ...(b.light ?? this.light ? { light: b.light ?? this.light } : {}) });
     for (const [u, file, gain] of b.snd ?? []) this.cues.push({ t: r3(this.t + u), file, gain: gain ?? -8 });
     for (const [u0, u1, text, color] of b.title ?? []) this.captions.push({ t0: r3(this.t + u0), t1: r3(this.t + u1), text, color: color ?? '#ffffff' });
+    for (const [u0, u1, text, sun] of b.badge ?? []) this.captions.push({ t0: r3(this.t + u0), t1: r3(this.t + u1), text, color: '#ffe14d', at: 'top', icon: 'sun', sun: sun ?? 0.6 });
     // what the beat leaves behind: where a walk ended and how it faced, the last pose and face
     for (const [name, acts] of Object.entries(b.acts ?? {})) {
       const a = this.actors.get(name);

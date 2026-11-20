@@ -44,7 +44,9 @@ import { bodyBoxes, bodyHits, bodyMotion, lensIssues, lensMotion, longestRun, si
 import { motionMisses, motionOf } from '../src/motion-metric.ts';
 import { loudnessSteps, readWavMono } from '../src/wav.ts';
 
-interface Caption { t0: number; t1: number; text: string; color: string }
+/** a line of words on the picture: at the bottom (speech, a title), or a badge at the top with the icon of the sun
+ *  (`sun`: how high it stands, 1 noon, 0 the horizon): a deadline that stays while the story goes on under it */
+interface Caption { t0: number; t1: number; text: string; color: string; at?: 'top'; icon?: 'sun'; sun?: number }
 /** a line: `voice` is its recorded take (a wav): the line lasts as long as the take, the mouth opens with its sound */
 interface Line { t: number; who: string; text: string; dur?: number; color?: string; voice?: string; gain?: number }
 interface Cue { t: number; file: string; gain?: number; from?: number; dur?: number }
@@ -414,11 +416,14 @@ function planCheck(f0: number, f1: number): PlanCheck {
   }
   close(prevShot);
   // two captions on the screen at once lie one over the other (a line still shown when the next one starts)
-  const shown = captions.filter((c) => c.t1 > f0 / fps && c.t0 < f1 / fps).sort((p, q) => p.t0 - q.t0);
   const over: string[] = [];
-  for (let i = 1; i < shown.length; i++) {
+  // a badge at the top and a line at the bottom do not lie on each other: each place of the frame is told apart
+  for (const place of ['top', undefined] as const) {
+    const shown = captions.filter((c) => c.at === place && c.t1 > f0 / fps && c.t0 < f1 / fps).sort((p, q) => p.t0 - q.t0);
+    for (let i = 1; i < shown.length; i++) {
     const p = shown[i - 1], q = shown[i];
     if (q.t0 < p.t1 - 1e-6) over.push(`caption «${q.text}» поверх «${p.text}»: план ${shotAt(q.t0) + 1}, ${(p.t1 - q.t0).toFixed(2)} с вместе`);
+    }
   }
   const kept = [...found].map(([gap, list]) => [gap, list.filter((x) => !accepted(gap, x.shot))] as const).filter(([, list]) => list.length);
   const gaps = [
@@ -624,6 +629,26 @@ try {
         const cv = document.createElement('canvas'); cv.width = ${W}; cv.height = ${H};
         const g = cv.getContext('2d');
         const text = ${JSON.stringify(c.text)};
+        if (${c.at === 'top' ? 'true' : 'false'}) {
+          // a badge: a dark plate at the top, the sun on its left (lower and redder as the day goes), the words beside
+          const size = Math.round(${H} * 0.05), sun = ${c.sun ?? 0.6};
+          g.font = size + 'px BlockyCaption';
+          const tw = g.measureText(text).width, r = size * 0.62, pad = size * 0.5, w = tw + r * 2 + pad * 3.4, h = size * 1.9, x0 = (${W} - w) / 2, y0 = Math.round(${H} * 0.045);
+          g.fillStyle = 'rgba(14,12,22,0.78)'; g.beginPath(); g.roundRect(x0, y0, w, h, h * 0.3); g.fill();
+          const cx = x0 + pad * 1.4 + r, cy = y0 + h * (0.72 - 0.3 * sun);
+          g.save(); g.beginPath(); g.rect(x0, y0, w, h * 0.8); g.clip();
+          const warm = 'rgb(255,' + Math.round(120 + 110 * sun) + ',' + Math.round(40 + 40 * sun) + ')';
+          g.strokeStyle = warm; g.lineWidth = size * 0.11; g.lineCap = 'round';
+          for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; g.beginPath(); g.moveTo(cx + Math.cos(a) * r * 0.78, cy + Math.sin(a) * r * 0.78); g.lineTo(cx + Math.cos(a) * r * 1.12, cy + Math.sin(a) * r * 1.12); g.stroke(); }
+          g.fillStyle = warm; g.beginPath(); g.arc(cx, cy, r * 0.6, 0, Math.PI * 2); g.fill();
+          g.restore();
+          // the horizon the sun goes down to
+          g.fillStyle = 'rgba(255,255,255,0.55)'; g.fillRect(x0 + pad, y0 + h * 0.8, r * 2 + pad * 0.8, Math.max(2, size * 0.06));
+          g.textAlign = 'left'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+          g.strokeStyle = 'rgba(12,12,16,0.95)'; g.lineWidth = Math.round(size * 0.2); g.strokeText(text, cx + r + pad * 1.2, y0 + h / 2);
+          g.fillStyle = ${JSON.stringify(c.color)}; g.fillText(text, cx + r + pad * 1.2, y0 + h / 2);
+          return cv.toDataURL('image/png');
+        }
         let size = Math.round(${H} * 0.062);
         g.font = size + 'px BlockyCaption';
         while (g.measureText(text).width > ${W} * 0.86 && size > 20) { size -= 2; g.font = size + 'px BlockyCaption'; }

@@ -302,6 +302,8 @@ const PIT_DROP = (3 * BLOCK) / (PLAYER_SIZE.Head[1] / 1.2);
 const HOLE_DROP = 6.2 / (PLAYER_SIZE.Head[1] / 1.2), HOLE_PEEK = 3.3 / (PLAYER_SIZE.Head[1] / 1.2);
 /** the drop of who sits on a chair with its shins down: half the legs' length */
 const CHAIR_DROP = (6 * SKIN_PX) / (PLAYER_SIZE.Head[1] / 1.2);
+/** the drop of who kneels: the shins lie back along the ground, the hips come down by their length less half a shin's thickness */
+const KNEEL_DROP = (4 * SKIN_PX) / (PLAYER_SIZE.Head[1] / 1.2);
 /** how far a carpet over a pit gives under a body before it falls through: 0.9 of a stud */
 const PIT_SAG = 0.9 / (PLAYER_SIZE.Head[1] / 1.2);
 
@@ -361,5 +363,11 @@ export const BLOCKY_POSES = {
   look_back_run: { rshoulder: [172, 0, 0], lshoulder: [14, 8, 0], torso: [0, 24, 0], neck: [0, 60, 0], use: 'бежит с добычей в поднятой руке и оглядывается назад' },
   hand_behind: { rshoulder: [-62, 0, 34], relbow: 96, lshoulder: [14, 8, 0], torso: [2, -14, 0], neck: [4, -30, 0], use: 'заводит руку за спину, к панцирю' },
   flung_back: { rshoulder: [40, 80, 0], lshoulder: [40, 80, 0], rhip: [50, 0, 0], lhip: [30, 0, 0], rknee: 40, lknee: 20, torso: [-28, 0, 0], neck: [-20, 0, 0], use: 'отлетает назад после удара: руки в стороны, ноги вперёд' },
+  pull_back: { rshoulder: [84, 0, 0], lshoulder: [84, 0, 0], torso: [-22, 0, 0], neck: [14, 0, 0], use: 'тянет на себя двумя руками, отклонившись назад' },
+  dizzy_sway: { rshoulder: [20, 50, 0], lshoulder: [20, 50, 0], torso: [4, 0, 12], neck: [-8, 0, -18], use: 'шатается оглушённо, руки в стороны' },
+  kneel_cry: { rhip: [0, 0, 0], lhip: [0, 0, 0], rknee: 104, lknee: 104, rshoulder: [150, 0, 34], lshoulder: [150, 0, 34], torso: [12, 0, 0], neck: [16, 0, 0], drop: KNEEL_DROP, use: 'упала на колени и плачет в ладони' },
+  kneel_shout: { rhip: [0, 0, 0], lhip: [0, 0, 0], rknee: 104, lknee: 104, rshoulder: [20, 70, 0], lshoulder: [20, 70, 0], torso: [-8, 0, 0], neck: [-24, 0, 0], drop: KNEEL_DROP, use: 'на коленях кричит в небо, руки в стороны' },
+  cheeks_grab: { rshoulder: [92, 0, 16], lshoulder: [92, 0, 16], relbow: 20, lelbow: 20, torso: [8, 0, 0], neck: [-6, 0, 0], use: 'берёт стоящего напротив за щёки двумя руками' },
+  squeezed: { rshoulder: [10, 30, 0], lshoulder: [10, 30, 0], torso: [-10, 0, 0], neck: [-14, 0, 0], use: 'его держат за щёки: отклонился, руки в стороны' },
   stuff_back: { rshoulder: [-50, 0, 60], relbow: 80, lshoulder: [14, 8, 0], torso: [4, 18, 0], neck: [0, 26, 0], use: 'суёт руку за спину, в панцирь' },
 };
