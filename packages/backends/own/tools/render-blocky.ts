@@ -562,7 +562,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
     const quietRuns = sp.silences.filter((x) => x.len > NSI.max + 1e-6 && !accepted('silence', shotAt(x.from) + 1));
     for (const x of quietRuns) norms.push(`silence: план ${shotAt(x.from) + 1}, ${x.len.toFixed(1)} с без голоса (с ${x.from.toFixed(1)} с ролика), норма до ${NSI.max}`);
     const closeN = inRange.filter((si) => closeShot.get(si)).length, faceShare = closeN / n, actShare = acting.length / n;
-    if (faceShare > NFACE.max && !accepted('faces', 0)) norms.push(`faces: крупных и по грудь ${closeN} из ${n} (${pct(faceShare)}), норма до ${pct(NFACE.max)}`);
+    // (which shots are the faces is told with the miss: the author sees which ones to open)
+    if (faceShare > NFACE.max && !accepted('faces', 0)) norms.push(`faces: крупных и по грудь ${closeN} из ${n} (${pct(faceShare)}), норма до ${pct(NFACE.max)}: планы ${inRange.filter((si) => closeShot.get(si)).map((si) => si + 1).join(', ')}`);
     if (actShare < NA.min && !accepted('action', 0)) norms.push(`action: средних и общих планов с телом в действии ${acting.length} из ${n} (${pct(actShare)}), норма от ${pct(NA.min)}`);
     const tracks = Array.isArray(plan.audio?.music) ? (plan.audio!.music as Track[]) : [];
     const music = musicIssues(tracks, starts, total, norm('music') as { min: number; max: number }, 1 / fps).filter((x) => !accepted('music', shotAt(x.at) + 1));
@@ -570,6 +571,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
     measured.push(
       { id: 'wall', value: `${count('wall')} случаев`, ok: count('wall') === 0 }, { id: 'slide', value: `${count('slide')} планов`, ok: count('slide') === 0 },
       { id: 'pause', value: `${count('pause')} планов`, ok: count('pause') === 0 }, { id: 'idle', value: `${count('idle')} случаев`, ok: count('idle') === 0 },
+      { id: 'blocked', value: `${count('blocked')} планов`, ok: count('blocked') === 0 },
       { id: 'wpm', value: sp.wpm.toFixed(0), ok: sp.wpm >= NW.min },
       { id: 'wpm minute', value: sp.minutes.length ? `от ${Math.min(...sp.minutes)} до ${Math.max(...sp.minutes)}` : 'нет полной минуты', ok: sp.minutes.length ? Math.min(...sp.minutes) >= NM.min : null },
       { id: 'speech', value: pct(sp.share), ok: sp.share >= NSP.min },

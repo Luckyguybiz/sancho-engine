@@ -175,6 +175,7 @@ export class Stage {
     const k = this.n++;
     // the lines and their takes: the first at its moment, each next when the one before it ends (or over it)
     let lineDur = 0;
+    const heardBefore = this.heard;
     const spoken: { who: string; t0: number; end: number; words: Word[]; text: string }[] = [];
     for (const [i, say] of [...(b.say ? [b.say] : []), ...(b.more ?? [])].entries()) {
       const sp = this.o.speakers?.[say.who], v = this.o.voice, before = spoken[i - 1];
@@ -198,13 +199,15 @@ export class Stage {
     const bodyActs = Object.values(b.acts ?? {}).some((acts) => acts.some((x) => x.walk !== undefined || x.enter !== undefined || x.move !== undefined || (typeof x.lift === 'number' && Math.abs(x.lift) >= 1)) || acts.filter((x) => x.pose !== undefined).length >= 3);
     let lens = b.lens, beat = b;
     const isFace = (l: Lens) => l === 'face' || l === 'close';
+    // (a line of the shot before that still sounds under this one is its voice too: a face that listens to its end)
+    const voiced = spoken.length > 0 || heardBefore > this.t + 0.4;
     if (this.o.rules && isFace(lens)) {
       const cap = norm('faces').max - 0.03, n = this.shots.length;
-      const why = bodyActs ? 'в плане действие тела' : this.lastFace && (!spoken.length || !this.lastFace.voiced) ? 'второе лицо подряд, одно из двух без реплики'
-        : n >= 6 && (this.faces + 1) / (n + 1) > cap ? `лиц уже ${this.faces} из ${n}, больше доли стандарта` : !spoken.length && (b.dur ?? LENSES[lens as 'face'].dur) > norm('empty').reaction + 1e-6 ? 'лицо без реплики дольше секунды' : '';
+      const why = bodyActs ? 'в плане действие тела' : this.lastFace && (!voiced || !this.lastFace.voiced) ? 'второе лицо подряд, одно из двух без реплики'
+        : n >= 6 && (this.faces + 1) / (n + 1) > cap ? `лиц уже ${this.faces} из ${n}, больше доли стандарта` : !voiced && (b.dur ?? LENSES[lens as 'face'].dur) > norm('empty').reaction + 1e-6 ? 'лицо без реплики дольше секунды' : '';
       if (why) { this.notes.push(`план ${n + 1}: объектив ${lens} заменён на medium: ${why}`); lens = 'medium'; const { move: _m, amount: _a, ...rest } = b; beat = rest as Beat; }
     }
-    this.lastFace = isFace(lens) ? { voiced: spoken.length > 0 } : null;
+    this.lastFace = isFace(lens) ? { voiced } : null;
     if (isFace(lens)) this.faces++;
     const rec = lens === 'point' ? null : LENSES[lens];
     // who walks or runs is never shot from straight above: a body seen on its head reads as lying on the ground

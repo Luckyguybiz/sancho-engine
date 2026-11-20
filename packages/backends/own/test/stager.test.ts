@@ -105,6 +105,22 @@ test('the stager: a tight dialogue: a shot as long as its line, a cut before the
   assert.deepEqual(tight.captions.map((c) => [c.t0, c.t1, c.text]), [[0.5, 2.7, 'SOON'], [2.9, 3.5, 'LATER']]);
 });
 
+test('the stager: a face under the end of a line of the shot before it is a face with a voice', () => {
+  const key = takeKey('voiceA', 'model', 0.5, 0.75, 'A long line that goes on.');
+  const run = (heardOver: boolean) => {
+    const st = new Stage({ id: 't', rules: true, cast: { A: { role: 'a', outfit: 1 }, B: { role: 'b', outfit: 1 } }, speakers: { A: { color: '#fff', voice: 'voiceA' } }, voice: { model: 'model' },
+      take: (k) => (k === key ? { file: '/takes/a.wav', seconds: 3 } : null) });
+    st.scene([0, 0, 0, 0], { A: { place: [0, 0, 180] }, B: { place: [3, 0, 180] } });
+    // the line is 3 s long; its shot is cut after 1.2 s (or holds it whole), then the face of who listens for 1.5 s
+    st.beat({ lens: 'medium', on: 'A', cast: [], dur: heardOver ? 1.2 : 3.4, cut: false, say: { who: 'A', text: 'A long line that goes on.' } }).beat({ lens: 'face', on: 'B', cast: [], dur: 1.5 });
+    return st.plan() as { shots: { cam: { rig: string } }[]; _notes?: string[] };
+  };
+  // under the rest of the line the face stays a face; in silence a face longer than a second is opened to a medium shot
+  assert.equal(run(true).shots[1].cam.rig, 'face');
+  assert.equal(run(false).shots[1].cam.rig, 'close');
+  assert.match(run(false)._notes!.join(' '), /лицо без реплики дольше секунды/);
+});
+
 test('the measure of motion: cuts, the lengths of shots, the still stretches, what misses the goals', () => {
   // four frames a second: a cut every 1.5 s over a moving picture, then two seconds of nothing
   const diffs: number[] = [];
