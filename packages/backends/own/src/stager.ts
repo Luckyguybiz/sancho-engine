@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto';
 import { norm } from './standard.ts';
 import { STYLES, boundPose, listenActs, mergeActs, seedOf, speakActs, wordsOfTake, type Alignment, type GestureAct, type Word } from './gestures.ts';
+import { cutBreaks, splitShot, type PlanShot } from './split.ts';
 
 type Act = Record<string, unknown> & { t?: number };
 type Place = [number, number, number, number?];
@@ -49,7 +50,16 @@ export interface Beat {
   eye?: [number, number, number]; look?: [number, number, number]; fov?: number;
   /** more fields of the camera as the engine takes them (shake, punch) */
   cam?: Record<string, unknown>;
+  /** a second angle inside the shot: the moment and the lens of it (or several). Without it a shot with a line that is
+   *  longer than the standard lets is cut by the stage itself, on a word, by a lens of another size; `false`: this
+   *  shot is never cut (a freeze, a flight in one piece) */
+  cut?: false | Cut | Cut[];
 }
+/** a second angle inside a shot: `at` seconds from its start (default: a word near the middle), the lens (default: a
+ *  step nearer or wider than the first), its hero (default: who speaks at that moment) */
+export interface Cut { at?: number; lens?: Lens; on?: string; az?: number; move?: Move; amount?: number; eye?: [number, number, number]; look?: [number, number, number]; fov?: number; cam?: Record<string, unknown> }
+/** the lens of a second angle by the lens of the first: a step nearer, or back from a face */
+const NEXT: Record<Lens, Lens> = { wide: 'full', full: 'medium', medium: 'close', close: 'medium', face: 'medium', low: 'medium', worm: 'medium', high: 'full', top: 'full', side: 'medium', behind: 'medium', point: 'medium' };
 
 /** `sub: false`: the words are not written at the bottom (a title of the shot shows them) */
 export interface Say { who: string; text: string; t?: number; over?: number; sub?: boolean }
@@ -102,6 +112,9 @@ export interface StageOptions {
   breath?: number;
   /** a shot with a line lasts as long as its lines, not as long as the recipe of its lens would hold it */
   tight?: boolean;
+  /** a shot with a line longer than this many seconds is cut in two by a second angle (default with `rules`: the
+   *  standard's `split`; 0: never) */
+  split?: number;
 }
 
 export const takeKey = (voiceId: string, model: string, stability: number, similarity: number, text: string): string =>
@@ -205,12 +218,7 @@ export class Stage {
     const dur = count / GRID;
     // the lens: the recipe's rig round the hero, on the side the beat names or the recipe's own (mirrored every
     // other beat, so two shots of one kind do not look the same), moving unless told to stand
-    const flip = k % 2 ? -1 : 1, move = beat.move ?? rec?.move ?? 'push', amount = (beat.amount ?? rec?.amount ?? 0.12) * (this.o.motion ?? 1);
-    const swing = this.o.swing ? { orbit: this.o.swing * flip } : {};
-    const motion = move === 'push' ? { push: amount, ...swing, ease: 'smooth' } : move === 'pull' ? { push: -amount, ...swing, ease: 'smooth' } : move === 'orbit' ? { orbit: amount * flip, push: 0.05 } : {};
-    const cam = rec
-      ? { on: b.on, rig: rec.rig, auto: false, az: b.az ?? rec.az * flip, dist: rec.dist, ...(rec.aim !== undefined ? { aim: rec.aim } : {}), ...motion, ...(b.cam ?? {}) }
-      : { on: b.on, eye: b.eye, look: b.look, fov: b.fov ?? 40, ...motion, ...(b.cam ?? {}) };
+    const cam = this.lensCam(lens, b.on, k, { az: b.az, move: beat.move, amount: beat.amount, eye: b.eye, look: b.look, fov: b.fov, cam: b.cam });
     const names = b.cast ? [b.on, ...b.cast.filter((x) => x !== b.on)] : [...this.actors.keys()];
     const actors: Record<string, unknown> = {};
     for (const name of names) {
@@ -245,7 +253,25 @@ export class Stage {
         props.push({ kind: am.kind, at: from, scale: am.scale ?? 0.1, to: [from[0] + (rnd() * 2 - 1) * 7, h0 + rnd() * (h1 - h0), from[2] + (rnd() * 2 - 1) * 5], tm: 0, dur, arc: 0.5 + rnd(), spin: 160, ease: 'linear' });
       }
     }
-    this.shots.push({ dur, at: this.at, actors, cam, ...(b.fx ? { fx: b.fx } : {}), ...(props.length ? { props } : {}), ...(b.light ?? this.light ? { light: b.light ?? this.light } : {}) });
+    const whole = { dur, at: this.at, actors, cam, ...(b.fx ? { fx: b.fx } : {}), ...(props.length ? { props } : {}), ...(b.light ?? this.light ? { light: b.light ?? this.light } : {}) } as PlanShot;
+    // a second angle inside the shot: the ones the beat names, or the stage's own where a shot with a line is long
+    const pieces: PlanShot[] = [whole];
+    let from = 0, lensNow = lens;
+    for (const c of this.cutsOf(b, whole, spoken)) {
+      const said = spoken.find((l) => l.t0 <= c.at + 0.12 && l.end > c.at + 0.12), on = c.on ?? (said && actors[said.who] ? said.who : b.on);
+      let next = c.lens ?? NEXT[lensNow];
+      // the share of faces holds here too: a second angle goes to a face only while the standard lets it
+      if (this.o.rules && !c.lens && isFace(next) && (isFace(lensNow) || (this.faces + 1) / (this.shots.length + pieces.length + 1) > norm('faces').max - 0.03)) next = lensNow === 'medium' ? 'full' : 'medium';
+      // (the pieces stand on the grid of frames, as every shot does)
+      const cutAt = Math.round(c.at * GRID), was = Math.round(from * GRID);
+      const [a, rest] = splitShot(pieces.pop()!, (cutAt - was) / GRID, this.lensCam(next, on, this.n++, { az: c.az, move: c.move, amount: c.amount, eye: c.eye, look: c.look, fov: c.fov, cam: c.cam }));
+      pieces.push({ ...a, dur: (cutAt - was) / GRID }, { ...rest, dur: (count - cutAt) / GRID });
+      if (!b.cut) this.notes.push(`план ${this.shots.length + pieces.length - 1}: длинный план с репликой разрезан на ${c.at.toFixed(2)} с вторым ракурсом ${next}`);
+      if (isFace(next)) this.faces++;
+      this.lastFace = isFace(next) ? { voiced: true } : null;
+      from = c.at; lensNow = next;
+    }
+    this.shots.push(...pieces);
     for (const [u, file, gain] of b.snd ?? []) this.cues.push({ t: r3(this.t + u), file, gain: gain ?? -8 });
     for (const [u0, u1, text, color] of b.title ?? []) this.captions.push({ t0: r3(this.t + u0), t1: r3(this.t + u1), text, color: color ?? '#ffffff' });
     // a badge does not outlive its shot, and the same badge over the next shot is one badge that stays (it does not
@@ -277,6 +303,45 @@ export class Stage {
     this.frames += count;
     this.t = this.frames / GRID;
     return this;
+  }
+
+  /** The lens of a shot by its recipe: the rig round the hero, on the side the beat names or the recipe's own (mirrored
+   *  every other shot, so two shots of one kind do not look the same), moving unless told to stand. */
+  private lensCam(lens: Lens, on: string, k: number, o: { az?: number; move?: Move; amount?: number; eye?: number[]; look?: number[]; fov?: number; cam?: Record<string, unknown> }): Record<string, unknown> {
+    const rec = lens === 'point' ? null : LENSES[lens];
+    const flip = k % 2 ? -1 : 1, move = o.move ?? rec?.move ?? 'push', amount = (o.amount ?? rec?.amount ?? 0.12) * (this.o.motion ?? 1);
+    const swing = this.o.swing ? { orbit: this.o.swing * flip } : {};
+    const motion = move === 'push' ? { push: amount, ...swing, ease: 'smooth' } : move === 'pull' ? { push: -amount, ...swing, ease: 'smooth' } : move === 'orbit' ? { orbit: amount * flip, push: 0.05 } : {};
+    return rec
+      ? { on, rig: rec.rig, auto: false, az: o.az ?? rec.az * flip, dist: rec.dist, ...(rec.aim !== undefined ? { aim: rec.aim } : {}), ...motion, ...(o.cam ?? {}) }
+      : { on, eye: o.eye, look: o.look, fov: o.fov ?? 40, ...motion, ...(o.cam ?? {}) };
+  }
+
+  /** Where a shot is cut by a second angle: at the moments the beat names, or, for a shot with a line longer than the
+   *  standard lets, at a word near each even share of it (the start of a next line first), never inside a flight and
+   *  never leaving a piece too short to read. */
+  private cutsOf(b: Beat, shot: PlanShot, spoken: readonly { t0: number; end: number; words: Word[] }[]): (Cut & { at: number })[] {
+    if (b.cut === false) return [];
+    const dur = shot.dur, least = norm('split').piece, grid = (x: number) => Math.round(x * GRID) / GRID;
+    const named = b.cut ? (Array.isArray(b.cut) ? b.cut : [b.cut]) : null, limit = this.o.split ?? (this.o.rules ? norm('split').max : 0);
+    const n = named ? named.length + 1 : limit > 0 && spoken.length && dur > limit + 1e-6 ? Math.ceil(dur / limit - 1e-6) : 1;
+    // the moments a cut reads well: a breath before a word, best before the first word of a next line
+    const words = spoken.flatMap((l, i) => l.words.map((w, j) => ({ t: l.t0 + w.t0 - 0.05, line: i > 0 && j === 0 }))).filter((w) => w.t > least && w.t < dur - least);
+    const out: (Cut & { at: number })[] = [];
+    let last = 0;
+    for (let i = 1; i < n; i++) {
+      const c = named?.[i - 1] ?? {}, target = c.at ?? (dur * i) / n;
+      let at = c.at !== undefined ? grid(c.at) : NaN;
+      if (c.at === undefined) {
+        const fits = (t: number) => t - last >= least - 1e-6 && dur - t >= least - 1e-6 && !cutBreaks(shot, t);
+        const near = words.map((w) => ({ t: grid(w.t), far: Math.abs(w.t - target) - (w.line ? 0.3 : 0) })).filter((w) => fits(w.t) && Math.abs(w.t - target) <= (dur / n) * 0.45).sort((p, q) => p.far - q.far)[0];
+        at = near ? near.t : fits(grid(target)) ? grid(target) : NaN;
+      }
+      if (!(at > last + 1e-6 && at < dur - 1e-6)) continue;
+      out.push({ ...c, at });
+      last = at;
+    }
+    return out;
   }
 
   /** The plan for render-blocky, with the audio the caller gives (music, steps, sources) and its known gaps. */

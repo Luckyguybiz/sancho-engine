@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { CFrame, R6Part, SceneState, Vec3 } from '@sancho/schema';
 import { STOPS_BODY, STOPS_SIGHT, Solids } from '@sancho/assets/blocky-solid';
-import { bodyBoxes, bodyHits, bodyMotion, lensIssues, lensMotion, longestRun, sightOf, soles } from '../src/plan-checks.ts';
+import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, lensIssues, lensMotion, longestRun, sightOf, soles } from '../src/plan-checks.ts';
 
 const at = (x: number, y: number, z: number): CFrame => [x, y, z, 1, 0, 0, 0, 1, 0, 0, 0, 1];
 const HALF: Partial<Record<R6Part, Vec3>> = { Head: [0.6, 0.6, 0.6], Torso: [0.6, 0.9, 0.3], 'Right Arm': [0.3, 0.9, 0.3], 'Left Arm': [0.3, 0.9, 0.3], 'Right Leg': [0.3, 0.9, 0.3], 'Left Leg': [0.3, 0.9, 0.3] };
@@ -59,4 +59,14 @@ test('the soles, the motion of a body and of a lens, the longest quiet run', () 
   assert.ok(lensMotion(cam, scene(at(0.2, 3, 10), [])) > 0.19);
   assert.deepEqual(longestRun([false, true, true, false, true, true, true, false]), { from: 4, frames: 3 });
   assert.equal(longestRun([false, false]), null);
+});
+
+test('the hero of a frame behind a body: a back between the lens and its head, a lens inside a body; a hug does not count', () => {
+  const south = at(0, 4.2, 10), half = () => HALF; // the lens at the height of a head, looks to -Z
+  assert.equal(bodyBlocks(scene(south, [body('A', 0, 0), body('B', 3, 0)]), half, 'A'), null, 'другой стоит рядом');
+  assert.equal(bodyBlocks(scene(south, [body('A', 0, 0), body('B', 0, 5)]), half, 'A'), 'B', 'другой стоит между объективом и героем');
+  assert.equal(bodyBlocks(scene(south, [body('A', 0, 0), body('B', 0, 9.8)]), half, 'A'), 'B', 'объектив в чужой голове');
+  assert.equal(bodyBlocks(scene(south, [body('A', 0, 0), body('B', 0, 1)]), half, 'A'), null, 'вплотную к герою: объятие, руки у щёк');
+  assert.equal(bodyBlocks(scene(south, [body('A', 0, 0), body('B', 0, 5, { visible: false })]), half, 'A'), null, 'кого нет в кадре, тот не закрывает');
+  assert.equal(bodyBlocks(scene(south, [body('B', 0, 5)]), half, 'A'), null, 'героя нет');
 });

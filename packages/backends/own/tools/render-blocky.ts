@@ -44,7 +44,7 @@ import { countFrames } from '@sancho/render/node/encode';
 import { startServer } from '@sancho/render/node/server';
 import { renderVideo, segmentsDir, type ShotRange } from '../src/video.ts';
 import { Solids, type ZoneSolids } from '@sancho/assets/blocky-solid';
-import { bodyBoxes, bodyHits, bodyMotion, lateLines, lensIssues, lensMotion, lettersOf, lineCaptions, longestRun, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
+import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, lateLines, lensIssues, lensMotion, lettersOf, lineCaptions, longestRun, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
 import { norm, standardTable, type Measured } from '../src/standard.ts';
 import { motionMisses, motionOf } from '../src/motion-metric.ts';
 import { loudnessSteps, readWavMono } from '../src/wav.ts';
@@ -79,6 +79,8 @@ interface BlockyPlan {
     sources?: { catalogs?: string[]; game?: string; voice?: string };
   };
   accept?: { gap: string; why: string }[];
+  /** where each step of the script starts (a plan of the stager) */
+  _steps?: { id: string; t: number }[];
   /** life in the pauses (the horizontal cartoon's profile; off by default): true, or the share of each motion */
   life?: boolean | { breath?: number; sway?: number; look?: number };
   /** planted steps (off by default): feet that stand where they stepped, knees, a turn before the way, arcs at corners */
@@ -285,10 +287,14 @@ function worn(s: SceneState, time: number): SceneState {
 const state = (time: number): SceneState => lit(worn(alive(evaluate(ctx, time), time), time), time);
 const accept = (plan.accept ?? []).map((x) => x.gap);
 /** a gap the plan knows of and explains: by its name everywhere, or as `<name>@<shot>` in one shot */
-const accepted = (gap: string, shot: number) => accept.includes(gap) || accept.includes(`${gap}@${shot}`);
+/** the step of the script a shot belongs to (the plan of a stager carries where each step starts) */
+const stepAt = (shot: number) => { let id = ''; for (const s of plan._steps ?? []) if (s.t <= starts[shot - 1] + 1e-6) id = s.id; return id; };
+// a known gap is named whole, by its shot (`slide Sister@41`), or by the step of the script (`slide Sister@step 1.14`:
+// it holds when the shots of the step are cut another way)
+const accepted = (gap: string, shot: number) => accept.includes(gap) || accept.includes(`${gap}@${shot}`) || accept.includes(`${gap}@step ${stepAt(shot)}`);
 /** the page that draws knows a gap by its name alone: one explained for a shot is let through there, the check of
  *  the plan before the picture has already held it to its shot */
-const pageAccept = [...new Set(accept.map((x) => x.replace(/@\d+$/, '')))];
+const pageAccept = [...new Set(accept.map((x) => x.replace(/@(\d+|step \S+)$/, '')))];
 
 // ---------------------------------------------------------------- the check before any picture
 /** What the frames of the plan would lack, found without a render: an actor over nothing (the same check the page
@@ -299,7 +305,7 @@ const pageAccept = [...new Set(accept.map((x) => x.replace(/@\d+$/, '')))];
  *  hero in the frame may stand with nothing to do, seconds */
 /** how loud a finished video is, LUFS (the standard) */
 const LUFS = norm('loudness').lufs;
-const WALL_ALLOW = norm('wall').depth, SLIDE_ALLOW = norm('slide').studs, SLIDE_SHARE = norm('slide').share, PAUSE_S = norm('pause').seconds, IDLE_S = norm('idle').seconds;
+const WALL_ALLOW = norm('wall').depth, SLIDE_ALLOW = norm('slide').studs, SLIDE_SHARE = norm('slide').share, PAUSE_S = norm('pause').seconds, IDLE_S = norm('idle').seconds, BLOCKED_S = norm('blocked').seconds, BLOCKED_SHARE = norm('blocked').share;
 /** the least way of a body part and of the lens between two frames that is a motion, studs; how high over the ground
  *  a sole still stands on it */
 const MOVES = 0.02, LENS_MOVES = 0.008, GROUNDED = 0.08;
@@ -326,6 +332,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const lines: string[] = [];
   // per shot: the frames where nothing happens, the frames each hero in sight does nothing, how far the feet slid
   let quiet: boolean[] = [], idle = new Map<string, boolean[]>(), slid = new Map<string, { slid: number; way: number }>();
+  // the frames where a body stands between the lens and the head of the hero of the shot, and whose body
+  let hidden: boolean[] = [], hiddenBy = '';
   const feet: PlanCheck['feet'] = [];
   const close = (si: number) => {
     if (si < 0) return;
@@ -336,11 +344,13 @@ function planCheck(f0: number, f1: number): PlanCheck {
       const r = longestRun(flags);
       if (r && r.frames > IDLE_S * fps && !accepted(`idle ${id}`, si + 1)) lines.push(`idle ${id}: план ${si + 1}, ${(r.frames / fps).toFixed(2)} с стоит в кадре без дела (с ${at(r.from)} с плана)`);
     }
+    const hero = plan.shots[si]?.cam.on as string | undefined, h = longestRun(hidden);
+    if (hero && h && h.frames > BLOCKED_S * fps && !accepted(`blocked ${hero}`, si + 1)) lines.push(`blocked ${hero}: план ${si + 1}, героя плана ${(h.frames / fps).toFixed(2)} с закрывает тело ${hiddenBy} (с ${at(h.from)} с плана): объектив за чужой спиной или в чужом теле`);
     for (const [id, x] of slid) {
       feet.push({ shot: si + 1, actor: id, slid: x.slid, way: x.way });
       if (x.slid > SLIDE_ALLOW && x.slid > SLIDE_SHARE * x.way && !accepted(`slide ${id}`, si + 1)) lines.push(`slide ${id}: план ${si + 1}, ступни проехали по земле ${x.slid.toFixed(2)} стада на ногу при пути тела ${x.way.toFixed(2)}`);
     }
-    quiet = []; idle = new Map(); slid = new Map();
+    quiet = []; idle = new Map(); slid = new Map(); hidden = []; hiddenBy = '';
   };
   // the standard (decision 38): how fast every body in sight goes, frame by frame of its shot; how large the hero is;
   // whether a face changes; how far a body walks
@@ -391,6 +401,10 @@ function planCheck(f0: number, f1: number): PlanCheck {
       }
       for (const issue of lensIssues(solids, s, W / H, shot.cam.on as string | undefined)) note(issue, time);
     }
+    // the hero of the shot behind another body (a second angle the stage sets by itself may land behind a back)
+    const by = typeof shot.cam.on === 'string' ? bodyBlocks(s, halfOf, shot.cam.on, BLOCKED_SHARE) : null;
+    hidden.push(by !== null);
+    if (by) hiddenBy = by;
     // the pauses, on the states without the life of the pauses: what the plan itself makes happen
     const speaks = (plan.lines ?? []).filter((l) => time >= l.t - 1e-6 && time < l.t + lineDur(l));
     // a thing of the place that moves (a cake that shakes, a lid that flies) is an action of the shot as a body's is

@@ -79,6 +79,37 @@ export function lensIssues(solids: Solids, s: SceneState, aspect: number, subjec
   return out;
 }
 
+/** Where a segment from `a` to `b` enters a box, as a share of its length (0 at `a`); null when it misses the box. */
+function segmentBox(a: Vec3, b: Vec3, box: Obb): number | null {
+  const m = inv(box.cf), p = point(m, a), q = point(m, b);
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 3; i++) {
+    const d = q[i] - p[i], h = box.half[i];
+    if (Math.abs(d) < 1e-9) { if (Math.abs(p[i]) > h) return null; continue; }
+    const t0 = (-h - p[i]) / d, t1 = (h - p[i]) / d;
+    lo = Math.max(lo, Math.min(t0, t1)); hi = Math.min(hi, Math.max(t0, t1));
+    if (lo > hi) return null;
+  }
+  return lo;
+}
+
+/** Whose body stands between the lens and the head of the hero of a frame: another actor whose body the straight way
+ *  from the lens to the middle of the hero's head goes through before `share` of that way (a lens set behind a back,
+ *  or inside a body). A body right at the hero (a hug, hands on its cheeks) is past that share and does not count.
+ *  Null: the way is free, or the hero has no head in the frame. */
+export function bodyBlocks(s: SceneState, halfOf: (id: string) => Half | undefined, subject: string, share = 0.75): string | null {
+  const hero = (s.actors as Posed[]).find((a) => a.id === subject), head = hero?.visible ? hero.parts?.Head : undefined;
+  if (!head) return null;
+  const eye = position(s.camera.cf), to = position(head);
+  for (const a of s.actors as Posed[]) {
+    if (a.id === subject || !a.visible || !a.parts) continue;
+    const half = halfOf(a.id);
+    if (!half) continue;
+    for (const { box } of bodyBoxes(a, half)) { const t = segmentBox(eye, to, box); if (t !== null && t < share) return a.id; }
+  }
+  return null;
+}
+
 /** The soles of a body: the middle of the bottom of each leg (of its lower half when the knee is bent) and the lowest
  *  point of that bottom, in the world. */
 export function soles(a: Posed, half: Half): { side: 'Right' | 'Left'; at: Vec3; low: number }[] {
