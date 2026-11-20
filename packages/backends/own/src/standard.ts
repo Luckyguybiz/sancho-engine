@@ -20,8 +20,9 @@ export interface Rule {
   /** where the rule comes from */
   source: string;
   /** what holds it: `plan` (render-blocky --check, before a frame is drawn), `file` (the finished video), `sound` (the
-   *  master), `stager` (the plan cannot be built), `voice` (the order of the takes) */
-  check: 'plan' | 'file' | 'sound' | 'stager' | 'voice';
+   *  master), `stager` (the plan cannot be built), `voice` (the order of the takes), `script` (the script as data,
+   *  before anything is staged) */
+  check: 'plan' | 'file' | 'sound' | 'stager' | 'voice' | 'script';
 }
 
 const NIKITA_V4 = 'слова Никиты 20.11.2026 о версии 4';
@@ -48,7 +49,7 @@ export const STANDARD: readonly Rule[] = [
   { id: 'speech', what: 'речь занимает времени', n: { min: 0.6 }, norm: 'от 60%', source: `${NIKITA_ACT1}: «темп озвучки»; поручение координатора 20.11.2026`, check: 'plan' },
   { id: 'silence', what: 'без голоса подряд', n: { max: 2.5 }, norm: 'не дольше 2,5 с', source: `${NIKITA_ACT1}: «есть ещё тихие места»`, check: 'plan' },
   { id: 'late', what: 'реплика начинается после склейки или после прежней реплики', n: { cut: 0.2, line: 0.25 }, norm: 'не позже 0,2 с от склейки, 0,25 с между репликами', source: 'поручение координатора 20.11.2026 (темп диалога)', check: 'plan' },
-  { id: 'pace', what: 'темп дубля, букв в секунду (реплики от 15 букв)', n: { min: 11, letters: 15 }, norm: 'от 11', source: 'поручение координатора 20.11.2026; голос не ускоряем (правило Никиты), медленный дубль перезаказывается один раз', check: 'voice' },
+  { id: 'pace', what: 'темп дубля, букв в секунду (реплики от 15 букв)', n: { min: 11, letters: 15 }, norm: 'от 11, либо быстрейший из двух дублей', source: 'поручение координатора 20.11.2026; голос не ускоряем (правило Никиты), медленный дубль перезаказывается один раз', check: 'voice' },
   // ---- what a shot holds
   { id: 'empty', what: 'пустой план', n: { reaction: 1.0, voice: 0.15, thing: 0.3 }, norm: 'в плане реплика, голосовая реакция или действие тела (предмета) со звуком; лицо без реплики только реакцией до 1,0 с со сменой выражения и звуком', source: `${NIKITA_ACT1}: «тихие места, где просто показывается лицо, и ничего не происходит»`, check: 'plan' },
   { id: 'faces', what: 'крупных и по грудь планов', n: { max: 0.35, head: 0.475 }, norm: 'не больше 35% планов', source: `${NIKITA_ACT1}: «просто показывается лицо»; замер акта 1: 52% планов`, check: 'plan' },
@@ -64,10 +65,17 @@ export const STANDARD: readonly Rule[] = [
   { id: 'action', what: 'средние и общие планы с телом в действии', n: { min: 0.45, energy: 2.0, gesture: 1.0, share: 0.4 }, norm: 'не меньше 45% планов', source: `${NIKITA_ACT1}: «не хватает движений»; у Chapapa всё держится на действии`, check: 'plan' },
   // ---- the sound
   { id: 'sound', what: 'источник каждого звука', n: {}, norm: 'каталог лицензий, установленная игра или дубль голоса', source: `${NIKITA_V4}: «не было ии звуков»`, check: 'plan' },
-  { id: 'music', what: 'музыка меняется', n: { min: 60, max: 90 }, norm: 'каждые 60-90 с, на склейке', source: `${NIKITA_V4}: «музыка ... менялась каждую минуту-полторы»`, check: 'plan' },
+  // (the owner's «every minute or minute and a half» is held as the longest a piece may last; the script changes the
+  // music with the picture, every 20-45 s, so the shortest a piece may last is the script's own «every 20-30 s»)
+  { id: 'music', what: 'музыка меняется', n: { min: 20, max: 90 }, norm: 'не реже чем раз в 90 с и не чаще чем раз в 20 с, на склейке', source: `${NIKITA_V4}: «музыка ... менялась каждую минуту-полторы»; нижняя граница по сценарию 20.11.2026 (смена рисунка каждые 20-30 с)`, check: 'plan' },
   { id: 'loudness', what: 'громкость ролика', n: { lufs: -14, tol: 0.5 }, norm: '-14 LUFS ±0,5', source: 'поручение координатора 20.11.2026 (норма YouTube)', check: 'sound' },
   { id: 'peak', what: 'истинный пик', n: { max: -1 }, norm: 'не выше -1 дБ', source: 'поручение координатора 20.11.2026', check: 'sound' },
   { id: 'voice speed', what: 'скорость голоса', n: { speed: 1 }, norm: 'дубль не ускоряется', source: 'правило Никиты (C2)', check: 'voice' },
+  // ---- the script, before anything is staged (the same norms of the speech are held to its words and its seconds)
+  { id: 'script hook', what: 'хук в начале ролика', n: { seconds: 12 }, norm: 'первые 12 с: самая громкая сцена с репликой и вопросом', source: 'слова Никиты 20.11.2026: «хук должен быть, и психологические хуки во всем видео»', check: 'script' },
+  { id: 'script cliff', what: 'обрыв в конце акта', n: {}, norm: 'у каждого акта, кроме последнего', source: 'слова Никиты 20.11.2026: «психологические хуки во всем видео»; обрывы стоят там, где YouTube ставит рекламу', check: 'script' },
+  { id: 'script scene', what: 'смена рисунка (место, гэг, музыка)', n: { max: 45, typical: 30 }, norm: 'каждые 20-30 с, сцена не дольше 45 с', source: 'сценарий 20.11.2026, крючок 6; замер референса: ни одна сцена не длится дольше 45 с', check: 'script' },
+  { id: 'script voice', what: 'голос в каждом шаге', n: {}, norm: 'реплика или голосовая реакция; тишину называет сценарий', source: `${NIKITA_ACT1}: «есть ещё тихие места»`, check: 'script' },
 ];
 
 const BY_ID = new Map(STANDARD.map((r) => [r.id, r]));

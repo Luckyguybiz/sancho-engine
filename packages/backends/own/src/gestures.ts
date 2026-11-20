@@ -1,0 +1,105 @@
+// Gestures by themselves (ADR 0012, decision 39; the standard's rules `still`, `frozen`, `hang`): who speaks moves with
+// its words, who listens shifts its weight and answers the end of a line, so no body in a shot stands while a face
+// talks. The moments come from the take of the voice (the times of its letters); the manner is the hero's own. Pure:
+// words and numbers in, actions of a plan out.
+
+/** the times of the letters of a take, as the voice service gives them */
+export interface Alignment { characters: string[]; starts: number[]; ends: number[] }
+export interface Word { text: string; t0: number; t1: number }
+export interface GestureAct { t: number; pose?: string; lift?: number; dur?: number; ease?: string }
+
+/** The words of a line with their moments: by the letters of the take, or spread evenly by their length when the take
+ *  has no times (or is not recorded yet). */
+export function wordsOfTake(text: string, seconds: number, al?: Alignment | null): Word[] {
+  const out: Word[] = [];
+  if (al && al.characters.length === al.starts.length && al.characters.join('') === text) {
+    let from = -1;
+    for (let i = 0; i <= al.characters.length; i++) {
+      const space = i === al.characters.length || /\s/.test(al.characters[i]);
+      if (!space && from < 0) from = i;
+      if (space && from >= 0) { out.push({ text: al.characters.slice(from, i).join(''), t0: al.starts[from], t1: al.ends[i - 1] }); from = -1; }
+    }
+    return out;
+  }
+  const parts = text.split(/\s+/).filter(Boolean), total = parts.reduce((s, p) => s + p.length + 1, 0);
+  let t = 0;
+  for (const p of parts) { const d = (seconds * (p.length + 1)) / Math.max(1, total); out.push({ text: p, t0: t, t1: t + d * 0.85 }); t += d; }
+  return out;
+}
+
+/** The manner of a hero: the poses it talks with, the ones for a shout and for a question, how it listens, how often it
+ *  changes the pose (seconds), how high it hops on a loud word and how high its body springs on the others. */
+export interface Style { talk: string[]; strong: string[]; ask: string[]; listen: string[]; step: number; hop: number; spring: number; shift: number }
+export const STYLES: Record<string, Style> = {
+  // fusses: many small jumps, hands up and to the face, a new pose on almost every word
+  fidgety: { talk: ['open_palms_explain', 'scared_hands_up', 'hand_on_chest', 'shrug', 'point_forward', 'hands_to_face_shock'], strong: ['scream_arms_up', 'fist_pump', 'scared_hands_up'], ask: ['shrug', 'head_tilt_curious'],
+    listen: ['head_tilt_curious', 'stand_worried', 'hands_on_hips', 'idle_relaxed'], step: 0.42, hop: 0.6, spring: 0.16, shift: 0.7 },
+  // commands with its hands: points, fists on the hips, a finger up
+  commanding: { talk: ['point_forward', 'hands_hips', 'open_palms_explain', 'point_up', 'angry_fists'], strong: ['angry_shout_point', 'fist_pump', 'point_up'], ask: ['open_palms_explain', 'hands_hips'],
+    listen: ['arms_crossed', 'hands_on_hips', 'head_tilt_curious', 'stand_neutral'], step: 0.5, hop: 0.5, spring: 0.12, shift: 0.85 },
+  // calm and wide: open arms, a shrug, slow changes
+  calm: { talk: ['open_palms_explain', 'shrug', 'proud_hands_hips', 'point_forward', 'wave_hi'], strong: ['power_spread', 'fist_pump', 'cheer_arms_up'], ask: ['shrug', 'head_tilt_curious'],
+    listen: ['hands_on_hips', 'idle_relaxed', 'head_tilt_curious', 'arms_crossed'], step: 0.58, hop: 0.45, spring: 0.1, shift: 0.95 },
+  // floats and sways: arms up, a kiss, a slow hop like a wave
+  floating: { talk: ['hold_high', 'hands_hips', 'blow_kiss', 'open_palms_explain', 'cheer_arms_up'], strong: ['cheer_arms_up', 'power_spread', 'cast_hearts'], ask: ['head_tilt_curious', 'blow_kiss'],
+    listen: ['hands_hips', 'head_tilt_curious', 'hand_on_chest', 'idle_relaxed'], step: 0.5, hop: 0.5, spring: 0.2, shift: 0.8 },
+  plain: { talk: ['open_palms_explain', 'shrug', 'point_forward', 'hands_on_hips'], strong: ['fist_pump', 'cheer_arms_up'], ask: ['shrug'], listen: ['idle_relaxed', 'head_tilt_curious', 'hands_on_hips'], step: 0.5, hop: 0.5, spring: 0.12, shift: 0.85 },
+};
+
+const r2 = (x: number) => Math.round(x * 100) / 100;
+/** a number of a text that does not change from run to run */
+export function seedOf(text: string): number { let h = 2166136261; for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619); return h >>> 0; }
+const loud = (w: string) => { const letters = w.replace(/[^A-Za-z]/g, ''); return letters.length >= 2 && letters === letters.toUpperCase(); };
+
+/** What a hero does while it says a line: a pose of its own at the start, another every `step` seconds on the start of
+ *  a word, a jump and a strong pose on a word in capitals, the pose of a question on a word with «?», a jump on a word
+ *  with «!», a small spring of the body on the other words, and its own pose back when the line ends. `from` is where
+ *  the line starts in its shot. */
+export function speakActs(words: readonly Word[], style: Style, o: { base: string; seed: number; from: number; poses?: boolean }): GestureAct[] {
+  const out: GestureAct[] = [], poses = o.poses !== false;
+  let k = o.seed % style.talk.length, last = '', posed = -Infinity, moved = -Infinity;
+  const pose = (t: number, name: string, dur = 0.2) => { if (!poses || name === last) return; out.push({ t: r2(o.from + t), pose: name, dur }); last = name; posed = t; moved = t; };
+  const hop = (t: number, h: number, dur = 0.3) => { out.push({ t: r2(o.from + t), lift: h, dur, ease: 'linear' }); moved = t; };
+  /** a pose of a list that is not the one the body is in */
+  const other = (list: readonly string[], n: number) => (list[n % list.length] === last ? list[(n + 1) % list.length] : list[n % list.length]);
+  for (const [i, w] of words.entries()) {
+    // a pause inside the line (a comma, three dots) is not a pause of the body
+    while (i > 0 && w.t0 - moved > 0.55) hop(moved + 0.4, style.spring, 0.25);
+    if (loud(w.text)) { pose(w.t0, other(style.strong, o.seed + i), 0.16); hop(w.t0, style.hop); continue; }
+    if (w.text.includes('?')) { pose(w.t0, other(style.ask, o.seed + i)); continue; }
+    if (i === 0 || w.t0 - posed >= style.step) { k = (k + 1) % style.talk.length; pose(w.t0, style.talk[k]); }
+    if (w.text.includes('!')) hop(Math.max(w.t0, w.t1 - 0.2), style.hop * 0.7);
+    else if (w.t0 - moved >= 0.3) hop(w.t0, style.spring, 0.25);
+  }
+  const end = words.length ? words[words.length - 1].t1 : 0;
+  if (poses && last && last !== o.base) out.push({ t: r2(o.from + end + 0.1), pose: o.base, dur: 0.25 });
+  return out;
+}
+
+/** What a hero does while it does not speak: it shifts its weight from one listening pose to another every `shift`
+ *  seconds, and answers the end of every line it hears (a small jump and a new pose). `busy` are the stretches it
+ *  speaks itself or is moved by the plan: nothing is added there. */
+export function listenActs(dur: number, style: Style, o: { base: string; seed: number; ends?: readonly number[]; busy?: readonly [number, number][]; poses?: boolean }): GestureAct[] {
+  const out: GestureAct[] = [], free = (t: number) => !(o.busy ?? []).some(([a, b]) => t >= a - 0.15 && t < b + 0.1), poses = o.poses !== false;
+  let k = o.seed % style.listen.length, n = 0;
+  for (let t = 0.12 + (o.seed % 5) * 0.06; t < dur - 0.2; t += style.shift) {
+    if (!free(t)) continue;
+    if (poses) { k = (k + 1) % style.listen.length; out.push({ t: r2(t), pose: n % 2 ? o.base : style.listen[k], dur: Math.min(0.5, style.shift * 0.6), ease: 'smooth' }); }
+    // a body that cannot change its pose (it sits, it carries) still breathes with its whole weight: a low hop
+    else out.push({ t: r2(t), lift: style.spring, dur: Math.min(0.5, style.shift * 0.6), ease: 'linear' });
+    n++;
+  }
+  for (const e of o.ends ?? []) if (e > 0.1 && e < dur - 0.25 && free(e + 0.05)) out.push({ t: r2(e + 0.05), lift: style.spring * 1.4, dur: 0.28, ease: 'linear' });
+  return out.sort((p, q) => p.t - q.t);
+}
+
+/** The author's actions and the automatic ones together: what the author wrote stays as it is; an automatic pose near
+ *  an author's pose (0.35 s) and an automatic jump near an author's jump or walk are dropped. */
+export function mergeActs<T extends { t?: number; pose?: unknown; lift?: unknown; walk?: unknown; move?: unknown }>(own: readonly T[], auto: readonly GestureAct[]): (T | GestureAct)[] {
+  const near = (t: number, pick: (a: T) => boolean, within: number) => own.some((a) => pick(a) && Math.abs((a.t ?? 0) - t) < within);
+  const kept = auto.filter((g) => (g.pose !== undefined ? !near(g.t, (a) => a.pose !== undefined, 0.35) : !near(g.t, (a) => a.lift !== undefined || a.walk !== undefined || a.move !== undefined, 0.4)));
+  return [...own, ...kept].sort((p, q) => (p.t ?? 0) - (q.t ?? 0));
+}
+
+/** A pose that holds the body (it sits, lies, carries, digs, hides): the hero keeps it and only springs. */
+export const boundPose = (pose: string | undefined): boolean => !!pose && /^(sit|kneel|lying|lie_|carry|duck|hole|pit|dig|sneak|hug|squeezed|cheeks|trance|look_back|wave_walk|fall|flung|stuff|pull|reach|cower|sad_slump|eat|hold_high|cast_|dizzy|hand_behind|crouch|hide|push|run_|walk_)/.test(pose);

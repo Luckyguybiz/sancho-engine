@@ -5,6 +5,7 @@
 // render-blocky draws. Pure: the takes are looked up through a function the caller gives.
 import { createHash } from 'node:crypto';
 import { norm } from './standard.ts';
+import { STYLES, boundPose, listenActs, mergeActs, seedOf, speakActs, wordsOfTake, type Alignment, type GestureAct, type Word } from './gestures.ts';
 
 type Act = Record<string, unknown> & { t?: number };
 type Place = [number, number, number, number?];
@@ -25,8 +26,13 @@ export interface Beat {
   /** the side of the lens in degrees round the hero from its face (to its left hand more than zero) */
   az?: number;
   move?: Move; amount?: number;
-  /** a line: who says what; `t` when in the beat (default 0.15) */
-  say?: { who: string; text: string; t?: number };
+  /** a line: who says what; `t` when in the beat (default: the stage's `lineAt`) */
+  say?: Say;
+  /** further lines of the same shot, in their order: each starts when the one before it ends (a breath of a dialogue),
+   *  at its own `t`, or `over` seconds after the start of the one before it (a chase talks over itself) */
+  more?: Say[];
+  /** false: no gestures by themselves in this shot (a freeze, a pose held on purpose) */
+  auto?: boolean;
   /** what the actors do in the beat: actions with times from its start */
   acts?: Record<string, Act[]>;
   /** a change of standing at the start of the beat (a new pose, a face, a place, what is held) */
@@ -45,6 +51,12 @@ export interface Beat {
   cam?: Record<string, unknown>;
 }
 
+/** `sub: false`: the words are not written at the bottom (a title of the shot shows them) */
+export interface Say { who: string; text: string; t?: number; over?: number; sub?: boolean }
+/** something small that moves in the air of a scene while the heroes do not fill the frame (butterflies, petals,
+ *  hearts): `count` things of a `kind` of the library, at `height` over the ground, of a `scale` */
+export interface Ambient { kind: string; count?: number; scale?: number; height?: [number, number] }
+
 interface LensRecipe { rig?: string; dist: number; aim?: number; az: number; move: Move; amount: number; dur: number }
 /** distance is in shares of the rig's own; the default motion is what keeps the frame alive */
 const LENSES: Record<Exclude<Lens, 'point'>, LensRecipe> = {
@@ -62,7 +74,7 @@ const LENSES: Record<Exclude<Lens, 'point'>, LensRecipe> = {
   behind: { rig: 'medium', dist: 1.15, az: 158, move: 'push', amount: 0.14, dur: 1.8 },
 };
 
-export interface Take { file: string; seconds: number }
+export interface Take { file: string; seconds: number; alignment?: Alignment | null }
 export interface StageOptions {
   id: string; fps?: number; width?: number; height?: number;
   cast: Record<string, unknown>; speakers?: Record<string, { color: string; voice?: string }>;
@@ -76,6 +88,16 @@ export interface StageOptions {
   /** degrees a lens that pushes or pulls also turns round what it looks at, to one side and the other by turns: the
    *  ground behind a hero slides, so a shot of a line does not stand (the measure of motion counts it) */
   swing?: number;
+  /** the manner of every hero (a name of gestures.ts STYLES): with it, who speaks moves with its words and who listens
+   *  shifts its weight and answers the lines, by themselves (the standard: no body stands while a face talks) */
+  gestures?: Record<string, string>;
+  /** hold the standard's rules of the shots while building: a face asked for a shot with an action of a body, for the
+   *  second face in a row with one of them silent, or past the share of faces, becomes a shot to the waist (`notes`) */
+  rules?: boolean;
+  /** where a line starts in its shot when the beat does not say (default 0.15; the standard lets 0.2) */
+  lineAt?: number;
+  /** the breath after the last line of a shot before the cut (default 0.3) */
+  breath?: number;
 }
 
 export const takeKey = (voiceId: string, model: string, stability: number, similarity: number, text: string): string =>
@@ -102,12 +124,18 @@ export class Stage {
   private frames = 0;
   private n = 0;
   private stepOf: { id: string; t: number }[] = [];
+  private ambient: Ambient | undefined;
+  private faces = 0;
+  private lastFace: { voiced: boolean } | null = null;
+  /** what the stage changed by the rules of the standard, in words */
+  readonly notes: string[] = [];
 
   constructor(o: StageOptions) { this.o = o; }
 
   /** a new place: where it stands in the world, its light, who stands where (the stage is cleared) */
-  scene(at: number[], who: Record<string, Standing>, light?: string): this {
+  scene(at: number[], who: Record<string, Standing>, light?: string, o: { ambient?: Ambient } = {}): this {
     this.at = at; this.light = light; this.base = []; this.actors = new Map(Object.entries(who).map(([k, v]) => [k, { ...v }]));
+    this.ambient = o.ambient;
     return this;
   }
   /** the props every shot of the scene has from now on (the grass over a pit not yet dug, then its carpet) */
@@ -126,31 +154,48 @@ export class Stage {
     const hero = this.actors.get(b.on);
     if (!hero) throw new Error(`план ${this.shots.length + 1}: героя ${b.on} нет на сцене`);
     const k = this.n++;
-    // the line and its take
+    // the lines and their takes: the first at its moment, each next when the one before it ends (or over it)
     let lineDur = 0;
-    if (b.say) {
-      const sp = this.o.speakers?.[b.say.who], v = this.o.voice, t0 = b.say.t ?? 0.15;
+    const spoken: { who: string; t0: number; end: number; words: Word[]; text: string }[] = [];
+    for (const [i, say] of [...(b.say ? [b.say] : []), ...(b.more ?? [])].entries()) {
+      const sp = this.o.speakers?.[say.who], v = this.o.voice, before = spoken[i - 1];
+      const t0 = say.t ?? (!before ? this.o.lineAt ?? 0.15 : say.over !== undefined ? before.t0 + say.over : before.end + 0.12);
       let take: Take | null = null;
       if (sp?.voice && v) {
-        const key = takeKey(sp.voice, v.model, v.stability ?? 0.5, v.similarity ?? 0.75, b.say.text);
+        const key = takeKey(sp.voice, v.model, v.stability ?? 0.5, v.similarity ?? 0.75, say.text);
         take = this.o.take?.(key) ?? null;
-        if (!take) this.wanted.push({ id: `${this.shots.length + 1}-${b.say.who}`, voice: sp.voice, text: b.say.text, label: b.say.who });
+        if (!take) this.wanted.push({ id: `${this.shots.length + 1}-${say.who}`, voice: sp.voice, text: say.text, label: say.who });
       }
-      lineDur = t0 + (take?.seconds ?? Math.min(4.2, Math.max(1.0, 0.4 + 0.06 * b.say.text.length))) + 0.3;
-      this.lines.push({ t: r3(this.t + t0), who: b.say.who, text: b.say.text, ...(take ? { voice: take.file } : {}) });
+      const seconds = take?.seconds ?? Math.min(4.2, Math.max(1.0, 0.4 + 0.06 * say.text.length));
+      spoken.push({ who: say.who, t0, end: t0 + seconds, words: wordsOfTake(say.text, seconds, take?.alignment), text: say.text });
+      lineDur = Math.max(lineDur, t0 + seconds + (this.o.breath ?? 0.3));
+      this.lines.push({ t: r3(this.t + t0), who: say.who, text: say.text, ...(take ? { voice: take.file } : {}), ...(say.sub === false ? { sub: false } : {}) });
     }
-    const rec = b.lens === 'point' ? null : LENSES[b.lens];
+    // the rules of the shots (the standard): a face is for a line or for a short reaction, never for a body in action,
+    // never twice in a row with one of the two silent, and not more often than the share of faces lets
+    const bodyActs = Object.values(b.acts ?? {}).some((acts) => acts.some((x) => x.walk !== undefined || x.enter !== undefined || x.move !== undefined || (typeof x.lift === 'number' && Math.abs(x.lift) >= 1)) || acts.filter((x) => x.pose !== undefined).length >= 3);
+    let lens = b.lens, beat = b;
+    const isFace = (l: Lens) => l === 'face' || l === 'close';
+    if (this.o.rules && isFace(lens)) {
+      const cap = norm('faces').max - 0.03, n = this.shots.length;
+      const why = bodyActs ? 'в плане действие тела' : this.lastFace && (!spoken.length || !this.lastFace.voiced) ? 'второе лицо подряд, одно из двух без реплики'
+        : n >= 6 && (this.faces + 1) / (n + 1) > cap ? `лиц уже ${this.faces} из ${n}, больше доли стандарта` : !spoken.length && (b.dur ?? LENSES[lens as 'face'].dur) > norm('empty').reaction + 1e-6 ? 'лицо без реплики дольше секунды' : '';
+      if (why) { this.notes.push(`план ${n + 1}: объектив ${lens} заменён на medium: ${why}`); lens = 'medium'; const { move: _m, amount: _a, ...rest } = b; beat = rest as Beat; }
+    }
+    this.lastFace = isFace(lens) ? { voiced: spoken.length > 0 } : null;
+    if (isFace(lens)) this.faces++;
+    const rec = lens === 'point' ? null : LENSES[lens];
     // who walks or runs is never shot from straight above: a body seen on its head reads as lying on the ground
     // (the coordinator's note to the pilot). A high lens at an angle shows the same way and the legs with it
     const goes = Object.values(b.acts ?? {}).some((acts) => acts.some((x) => x.walk !== undefined || x.enter !== undefined));
-    const steep = b.lens === 'top' || (b.lens === 'point' && !!b.eye && !!b.look && Math.atan2(b.eye[1] - b.look[1], Math.hypot(b.eye[0] - b.look[0], b.eye[2] - b.look[2])) > (norm('top walk').degrees * Math.PI) / 180);
+    const steep = lens === 'top' || (lens === 'point' && !!b.eye && !!b.look && Math.atan2(b.eye[1] - b.look[1], Math.hypot(b.eye[0] - b.look[0], b.eye[2] - b.look[2])) > (norm('top walk').degrees * Math.PI) / 180);
     if (goes && steep) throw new Error(`план ${this.shots.length + 1}: идущих и бегущих строго сверху не снимаем (выглядят лежащими): возьми объектив high или точку под углом до ${norm('top walk').degrees} градусов`);
     // a length the beat names is rounded to the grid of frames; one taken from a line is rounded up (the take fits)
     const count = Math.max(1, b.dur !== undefined ? Math.round(b.dur * GRID) : Math.ceil(Math.max(lineDur, rec?.dur ?? 1.6) * GRID - 1e-6));
     const dur = count / GRID;
     // the lens: the recipe's rig round the hero, on the side the beat names or the recipe's own (mirrored every
     // other beat, so two shots of one kind do not look the same), moving unless told to stand
-    const flip = k % 2 ? -1 : 1, move = b.move ?? rec?.move ?? 'push', amount = (b.amount ?? rec?.amount ?? 0.12) * (this.o.motion ?? 1);
+    const flip = k % 2 ? -1 : 1, move = beat.move ?? rec?.move ?? 'push', amount = (beat.amount ?? rec?.amount ?? 0.12) * (this.o.motion ?? 1);
     const swing = this.o.swing ? { orbit: this.o.swing * flip } : {};
     const motion = move === 'push' ? { push: amount, ...swing, ease: 'smooth' } : move === 'pull' ? { push: -amount, ...swing, ease: 'smooth' } : move === 'orbit' ? { orbit: amount * flip, push: 0.05 } : {};
     const cam = rec
@@ -161,10 +206,32 @@ export class Stage {
     for (const name of names) {
       const a = this.actors.get(name);
       if (!a) throw new Error(`план ${this.shots.length + 1}: актёра ${name} нет на сцене`);
-      const acts = [...(b.acts?.[name] ?? [])].sort((p, q) => (p.t ?? 0) - (q.t ?? 0));
+      const own = [...(b.acts?.[name] ?? [])].sort((p, q) => (p.t ?? 0) - (q.t ?? 0));
+      // gestures by themselves: who speaks moves with its words, who does not shifts its weight and answers the lines.
+      // A body the plan moves itself (a walk, a pose after a pose) keeps what the author wrote, with a spring at most
+      const style = STYLES[this.o.gestures?.[name] ?? ''];
+      let auto: GestureAct[] = [];
+      if (style && b.auto !== false && a.life !== false && !own.some((x) => x.walk !== undefined || x.enter !== undefined || x.move !== undefined)) {
+        const poses = !boundPose(a.pose) && !(a.props?.length) && !own.some((x) => x.pose !== undefined), base = a.pose ?? 'rest';
+        const mine = spoken.filter((l) => l.who === name), seed = seedOf(`${name}${this.shots.length}`);
+        for (const l of mine) auto.push(...speakActs(l.words, style, { base, seed: seedOf(l.text), from: l.t0, poses }));
+        auto.push(...listenActs(dur, style, { base, seed, ends: spoken.filter((l) => l.who !== name).map((l) => l.end), busy: mine.map((l) => [l.t0, l.end]), poses: poses && !mine.length }));
+        if (!poses || mine.length) auto = auto.filter((g) => g.pose === undefined || mine.length > 0);
+      }
+      const acts = (auto.length ? mergeActs(own, auto.filter((g) => g.t < dur - 0.05)) : own) as Act[];
       actors[name] = { place: a.place[3] === undefined || a.place[3] === null ? a.place.slice(0, 3) : a.place, ...(a.pose ? { pose: a.pose } : {}), face: a.face ?? 'calm', ...(a.props?.length ? { props: a.props } : {}), ...(a.wear?.length ? { wear: a.wear } : {}), ...(a.life === false ? { life: false } : {}), ...(acts.length ? { act: acts } : {}) };
     }
     const props = [...(b.bare ? [] : this.base), ...(b.props ?? [])];
+    // the air of the scene lives where the heroes do not fill the frame: a few small things fly about the hero
+    if (this.ambient && !b.bare && !isFace(lens) && lens !== 'medium') {
+      const am = this.ambient, [h0, h1] = am.height ?? [1.5, 5];
+      let x = seedOf(`${this.shots.length}${am.kind}`);
+      const rnd = () => { x = (Math.imul(x ^ (x >>> 15), 2246822507) ^ Math.imul(x ^ (x >>> 13), 3266489909)) >>> 0; return x / 4294967296; };
+      for (let i = 0; i < (am.count ?? 3); i++) {
+        const from = [hero.place[0] + (rnd() * 2 - 1) * 9, h0 + rnd() * (h1 - h0), hero.place[1] + (rnd() * 2 - 1) * 7];
+        props.push({ kind: am.kind, at: from, scale: am.scale ?? 0.1, to: [from[0] + (rnd() * 2 - 1) * 7, h0 + rnd() * (h1 - h0), from[2] + (rnd() * 2 - 1) * 5], tm: 0, dur, arc: 0.5 + rnd(), spin: 160, ease: 'linear' });
+      }
+    }
     this.shots.push({ dur, at: this.at, actors, cam, ...(b.fx ? { fx: b.fx } : {}), ...(props.length ? { props } : {}), ...(b.light ?? this.light ? { light: b.light ?? this.light } : {}) });
     for (const [u, file, gain] of b.snd ?? []) this.cues.push({ t: r3(this.t + u), file, gain: gain ?? -8 });
     for (const [u0, u1, text, color] of b.title ?? []) this.captions.push({ t0: r3(this.t + u0), t1: r3(this.t + u1), text, color: color ?? '#ffffff' });
@@ -200,7 +267,7 @@ export class Stage {
       life: this.o.life ?? true, ...(this.o.steps ?? true ? { steps: true } : {}),
       shots: this.shots, lines: this.lines, captions: this.captions,
       audio: { ...rest, cues: [...cues, ...this.cues].sort((p, q) => (p.t as number) - (q.t as number)) },
-      accept, _steps: this.stepOf,
+      accept, _steps: this.stepOf, ...(this.notes.length ? { _notes: this.notes } : {}),
     };
   }
   get seconds(): number { return this.t; }

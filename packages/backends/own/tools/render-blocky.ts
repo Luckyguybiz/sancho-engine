@@ -51,9 +51,9 @@ import { loudnessSteps, readWavMono } from '../src/wav.ts';
 
 /** a line of words on the picture: at the bottom (speech, a title), or a badge at the top with the icon of the sun
  *  (`sun`: how high it stands, 1 noon, 0 the horizon): a deadline that stays while the story goes on under it */
-interface Caption { t0: number; t1: number; text: string; color: string; at?: 'top'; icon?: 'sun'; sun?: number }
+interface Caption { t0: number; t1: number; text: string; color: string; at?: 'top'; icon?: 'sun'; sun?: number; row?: number }
 /** a line: `voice` is its recorded take (a wav): the line lasts as long as the take, the mouth opens with its sound */
-interface Line { t: number; who: string; text: string; dur?: number; color?: string; voice?: string; gain?: number }
+interface Line { t: number; who: string; text: string; dur?: number; color?: string; voice?: string; gain?: number; sub?: boolean }
 interface Cue { t: number; file: string; gain?: number; from?: number; dur?: number }
 /** a piece of music: from its second to the next piece's; `file: null` is silence; `from` where in the track it starts */
 interface Track { t: number; file: string | null; gain?: number; from?: number }
@@ -120,9 +120,20 @@ const lineDur = (l: Line) => l.dur ?? takeOf(l)?.seconds ?? Math.min(4.2, Math.m
 /** the mouths of speech over a line, one every 0.11 s: the emotion's own, half open, open */
 const MOUTHS = ['.m1', '.m2', '.m1', '', '.m2', '.m1', '.m2', ''];
 const captions: Caption[] = [...(plan.captions ?? [])];
+// the words of the lines at the bottom of the frame. A line that starts while another is still spoken (a chase talks
+// over itself) goes a row higher; a line that starts after the one before it has been said takes its place at once
+// (a dialogue without pauses leaves no time to hold the old words). `sub: false`: a line whose words a title shows
+const rows: (Caption & { said: number })[] = [];
+for (const l of [...(plan.lines ?? [])].sort((p, q) => p.t - q.t)) {
+  if (l.sub === false) continue;
+  const d = lineDur(l), busy = (r: number) => rows.some((c) => (c.row ?? 0) === r && c.said > l.t + 0.05), row = busy(0) && !busy(1) ? 1 : 0;
+  for (const c of rows) if ((c.row ?? 0) === row && c.t1 > l.t && c.said <= l.t + 0.05) c.t1 = l.t;
+  const c = { t0: l.t, t1: r3(l.t + d + 0.3), text: l.text, color: l.color ?? plan.speakers?.[l.who]?.color ?? '#ffffff', ...(row ? { row } : {}), said: l.t + d };
+  rows.push(c);
+}
+for (const { said: _said, ...c } of rows) if (c.t1 > c.t0 + 1e-6) captions.push(c);
 for (const [n, l] of (plan.lines ?? []).entries()) {
   const d = lineDur(l), si = shotAt(l.t), shot = plan.shots[si];
-  captions.push({ t0: l.t, t1: r3(l.t + d + 0.3), text: l.text, color: l.color ?? plan.speakers?.[l.who]?.color ?? '#ffffff' });
   const spec = shot.actors[l.who];
   if (!spec) continue; // the speaker is off the frame: a caption alone
   const acts = (spec.act ??= []);
@@ -445,8 +456,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
   // two captions on the screen at once lie one over the other (a line still shown when the next one starts)
   const over: string[] = [];
   // a badge at the top and a line at the bottom do not lie on each other: each place of the frame is told apart
-  for (const place of ['top', undefined] as const) {
-    const shown = captions.filter((c) => c.at === place && c.t1 > f0 / fps && c.t0 < f1 / fps).sort((p, q) => p.t0 - q.t0);
+  for (const place of ['top', 0, 1] as const) {
+    const shown = captions.filter((c) => (place === 'top' ? c.at === 'top' : c.at === undefined && (c.row ?? 0) === place) && c.t1 > f0 / fps && c.t0 < f1 / fps).sort((p, q) => p.t0 - q.t0);
     for (let i = 1; i < shown.length; i++) {
     const p = shown[i - 1], q = shown[i];
     if (q.t0 < p.t1 - 1e-6) over.push(`caption «${q.text}» поверх «${p.text}»: план ${shotAt(q.t0) + 1}, ${(p.t1 - q.t0).toFixed(2)} с вместе`);
@@ -502,6 +513,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
   for (const [id, by] of energy) {
     let seenN = 0, stillN = 0;
     for (const [si, v] of by) {
+      // a body held still on purpose (hidden in a barrel, a freeze of the frame): the plan names it, it is not counted
+      if (accepted(`frozen ${id}`, si + 1)) continue;
       const flags = v.map((x) => x !== null && x < NS.energy);
       seenN += v.filter((x) => x !== null).length; stillN += flags.filter(Boolean).length;
       let from = -1;
@@ -528,7 +541,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const late = lateLines(said, starts, { cut: norm('late').cut, line: norm('late').line }).filter((x) => x.line.t >= f0 / fps - 1e-6 && x.line.t < f1 / fps && !accepted(`late ${x.line.who}`, shotAt(x.line.t) + 1));
   for (const x of late) norms.push(`late ${x.line.who}: план ${shotAt(x.line.t) + 1}, «${x.line.text}» начинается через ${x.late.toFixed(2)} с после ${x.after === 'cut' ? 'склейки' : 'прежней реплики'}, норма до ${x.after === 'cut' ? norm('late').cut : norm('late').line}`);
   // a take that drags its words
-  const NP = norm('pace'), paced = (plan.lines ?? []).filter((l) => takeOf(l) && lettersOf(l.text) >= NP.letters), slow = paced.filter((l) => lettersOf(l.text) / takeOf(l)!.seconds < NP.min && !accepted(`pace ${l.who}`, shotAt(l.t) + 1));
+  const NP = norm('pace'), paced = (plan.lines ?? []).filter((l) => takeOf(l) && lettersOf(l.text) >= NP.letters), twice = (l: Line) => { try { return ((JSON.parse(fs.readFileSync(l.voice!.replace(/\.wav$/, '.json'), 'utf8')) as { takes?: number }).takes ?? 1) >= 2; } catch { return false; } },
+    // a take that is already the faster of two holds the rule: the voice is never sped up, the take is not ordered a third time
+    slow = paced.filter((l) => lettersOf(l.text) / takeOf(l)!.seconds < NP.min && !twice(l) && !accepted(`pace ${l.who}`, shotAt(l.t) + 1));
   for (const l of slow) if (l.t >= f0 / fps - 1e-6 && l.t < f1 / fps) norms.push(`pace ${l.who}: план ${shotAt(l.t) + 1}, дубль «${l.text}» идёт ${(lettersOf(l.text) / takeOf(l)!.seconds).toFixed(1)} буквы в секунду, норма от ${NP.min}: перезаказать один раз и взять тот, что быстрее`);
   const count = (k: string) => gaps.filter((g) => g.startsWith(`${k} `) || g.startsWith(`${k}:`)).length;
   if (whole) {
@@ -552,7 +567,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
       { id: 'speech', value: pct(sp.share), ok: sp.share >= NSP.min },
       { id: 'silence', value: `${sp.silences.filter((x) => x.len > NSI.max).length} пауз дольше нормы, самая долгая ${(sp.silences[0]?.len ?? 0).toFixed(1)} с`, ok: (sp.silences[0]?.len ?? 0) <= NSI.max },
       { id: 'late', value: `${late.length} реплик из ${said.length}`, ok: late.length === 0 },
-      { id: 'pace', value: paced.length ? `${slow.length} дублей из ${paced.length} медленнее, медиана ${med(paced.map((l) => lettersOf(l.text) / takeOf(l)!.seconds)).toFixed(1)}` : 'дублей нет', ok: paced.length ? slow.length === 0 : null },
+      { id: 'pace', value: paced.length ? `${slow.length} дублей из ${paced.length} медленнее и не перезаказаны, медиана ${med(paced.map((l) => lettersOf(l.text) / takeOf(l)!.seconds)).toFixed(1)}` : 'дублей нет', ok: paced.length ? slow.length === 0 : null },
       { id: 'empty', value: `${empty.length} планов из ${n}`, ok: empty.length === 0 },
       { id: 'faces', value: `${pct(faceShare)} (${closeN} из ${n})`, ok: faceShare <= NFACE.max },
       { id: 'face pair', value: `${pairs.length} пар`, ok: pairs.length === 0 }, { id: 'hang', value: `${hangs.length} реплик`, ok: hangs.length === 0 },
@@ -581,7 +596,7 @@ if (a.includes('--check')) {
   const kindsN = new Map<string, number>();
   for (const g of norms) { const k = g.split(/[ :]/)[0]; kindsN.set(k, (kindsN.get(k) ?? 0) + 1); }
   console.log(norms.length ? `стандарт: промахи (${norms.length}: ${[...kindsN].map(([k, n]) => `${k} ${n}`).join(', ')}):\n  ${norms.join('\n  ')}` : 'стандарт: выполнен');
-  if (a.includes('--table')) {
+  if (a.includes('--table') || opt('--measures')) {
     const video = opt('--video'), rows = [...measured];
     if (video) {
       const m = motionOf(path.resolve(video)), N = { cuts: norm('cuts'), med: norm('shot median'), p90: norm('shot p90'), ch: norm('change'), st: norm('still picture') };
@@ -589,7 +604,9 @@ if (a.includes('--check')) {
         { id: 'shot p90', value: `${m.shotLen.p90} с`, ok: (m.shotLen.p90 ?? 0) <= N.p90.max }, { id: 'change', value: String(m.diff.p50), ok: m.diff.p50 >= N.ch.min },
         { id: 'still picture', value: `${m.stillRuns}${m.longestStill.length ? `, до ${m.longestStill[0][1]} с` : ''}`, ok: m.stillRuns / Math.max(1, m.seconds / 60) <= N.st.perMin && (m.longestStill[0]?.[1] ?? 0) <= N.st.max });
     }
-    console.log(standardTable(rows, { only: video ? ['file', 'plan', 'voice'] : ['plan', 'voice'] }));
+    if (a.includes('--table')) console.log(standardTable(rows, { only: video ? ['file', 'plan', 'voice'] : ['plan', 'voice'] }));
+    // --measures: the same as data, for the registry of a series
+    if (opt('--measures')) fs.writeFileSync(path.resolve(opt('--measures')!), JSON.stringify({ id: plan.id, plan: planHash, seconds: total, shots: plan.shots.length, gaps: gaps.length, norms: norms.length, measured: rows }, null, 1) + '\n');
   }
   process.exit(gaps.length || norms.length ? 1 : 0);
 }
@@ -813,7 +830,7 @@ if (shown.length) {
       g.font = size + 'px BlockyCaption';
       while (g.measureText(text).width > ${W} * 0.86 && size > 20) { size -= 2; g.font = size + 'px BlockyCaption'; }
       g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
-      const x = ${W} / 2, y = Math.round(${H} * 0.905);
+      const x = ${W} / 2, y = Math.round(${H} * (0.905 - 0.082 * ${c.row ?? 0}));
       g.strokeStyle = 'rgba(12,12,16,0.95)'; g.lineWidth = Math.round(size * 0.22); g.strokeText(text, x, y + Math.round(size * 0.05));
       g.fillStyle = ${JSON.stringify(c.color)}; g.fillText(text, x, y);
       return cv.toDataURL('image/png');

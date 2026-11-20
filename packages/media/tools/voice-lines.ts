@@ -3,12 +3,15 @@
 // The key is read from the system key store at the moment of a request and is never printed or written.
 //
 //   node packages/media/tools/voice-lines.ts LINES.json VOICE_DIR [--dry] [--budget 2000] [--account]
-//        [--join OUT.mp3 [--gap 0.7]]
+//        [--retake-below 11] [--join OUT.mp3 [--gap 0.7]]
 //
 // LINES.json: { model, stability?, similarity?, lines: [{ id, voice, text, label? }] }
 // VOICE_DIR gets <key>.wav (48 kHz mono) and <key>.json (the text, the voice, the letters' times) for every line, and
 // spend.json (what was sent, in characters). --dry counts what a run would send and sends nothing. --budget is the most
 // one run may send. --account tells what the account has left and which of the plan's voices and models it knows.
+// --retake-below N: a take that drags its words (fewer than N letters a second, lines of 15 letters and more) is
+// ordered once more and the faster of the two is kept (the voice is never sped up: the pace comes from the take); the
+// take remembers that it is the better of two, so it is not ordered a third time.
 // --join lays the lines one after another, in the order of the file, with a gap of silence, and writes the order beside
 // (OUT.txt).
 import fs from 'node:fs';
@@ -53,18 +56,40 @@ if (argv.includes('--account')) {
 }
 
 const todo = plan.lines.filter((l) => !fs.existsSync(path.join(dir, `${keyOf(l)}.wav`)));
-const chars = todo.reduce((s, l) => s + l.text.length, 0);
+// the takes that drag their words and have not been taken twice yet
+const paceMin = Number(opt('retake-below', '0')), letters = (t: string) => (t.match(/[A-Za-z]/g) ?? []).length;
+const metaOf = (l: Line) => { const f = path.join(dir, `${keyOf(l)}.json`); return fs.existsSync(f) ? (JSON.parse(fs.readFileSync(f, 'utf8')) as { seconds: number; takes?: number }) : null; };
+const slowNow = (l: Line) => { const m = metaOf(l); return !!m && paceMin > 0 && letters(l.text) >= 15 && (m.takes ?? 1) < 2 && letters(l.text) / m.seconds < paceMin; };
+const again = [...new Map(plan.lines.filter((l) => !todo.includes(l) && slowNow(l)).map((l) => [keyOf(l), l])).values()];
+const chars = todo.reduce((s, l) => s + l.text.length, 0) + again.reduce((s, l) => s + l.text.length, 0);
 const budget = Number(opt('budget', '2000'));
-console.log(`реплик ${plan.lines.length}: в кэше ${plan.lines.length - todo.length}, заказать ${todo.length} (${chars} символов); по этой папке уже отправлено ${spend.chars}`);
+console.log(`реплик ${plan.lines.length}: в кэше ${plan.lines.length - todo.length}, заказать ${todo.length}${paceMin ? `, перезаказать медленных ${again.length} (новые медленные дубли перезакажутся тоже, до ${todo.filter((l) => letters(l.text) >= 15).reduce((s, l) => s + l.text.length, 0)} символов сверх)` : ''} (${chars} символов); по этой папке уже отправлено ${spend.chars}`);
 if (argv.includes('--dry')) process.exit(0);
 if (chars > budget) throw new Error(`заказ ${chars} символов больше предела запуска ${budget} (--budget)`);
-for (const l of todo) {
-  const key = keyOf(l), take = await api.generate(l.text, settings(l.voice));
+const order = async (l: Line) => { const take = await api.generate(l.text, settings(l.voice)); spend.chars += l.text.length; spend.requests++; fs.writeFileSync(spendFile, JSON.stringify(spend)); return take; };
+const keep = (l: Line, take: Awaited<ReturnType<typeof order>>, takes: number) => {
+  const key = keyOf(l);
   writeWav(path.join(dir, `${key}.wav`), { rate: take.rate, ch: [take.pcm] }, 'pcm16');
-  fs.writeFileSync(path.join(dir, `${key}.json`), JSON.stringify({ id: l.id, voice: l.voice, model: plan.model, text: l.text, seconds: take.pcm.length / take.rate, alignment: take.alignment }));
-  spend.chars += l.text.length; spend.requests++;
-  fs.writeFileSync(spendFile, JSON.stringify(spend));
+  fs.writeFileSync(path.join(dir, `${key}.json`), JSON.stringify({ id: l.id, voice: l.voice, model: plan.model, text: l.text, seconds: take.pcm.length / take.rate, ...(takes > 1 ? { takes } : {}), alignment: take.alignment }));
+};
+let retaken = 0, faster = 0;
+for (const l of todo) {
+  let take = await order(l), takes = 1;
+  // a new take that drags its words: one more, the faster of the two stays
+  if (paceMin > 0 && letters(l.text) >= 15 && letters(l.text) / (take.pcm.length / take.rate) < paceMin && chars + l.text.length <= budget * 2) {
+    const second = await order(l);
+    takes = 2; retaken++;
+    if (second.pcm.length / second.rate < take.pcm.length / take.rate) { take = second; faster++; }
+  }
+  keep(l, take, takes);
 }
+for (const l of again) {
+  const was = metaOf(l)!, second = await order(l);
+  retaken++;
+  if (second.pcm.length / second.rate < was.seconds) { keep(l, second, 2); faster++; }
+  else fs.writeFileSync(path.join(dir, `${keyOf(l)}.json`), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(dir, `${keyOf(l)}.json`), 'utf8')), takes: 2 }));
+}
+if (paceMin) console.log(`медленных дублей перезаказано ${retaken}, быстрее вышло ${faster}`);
 for (const l of plan.lines) {
   const key = keyOf(l), f = path.join(dir, `${key}.wav`);
   console.log(`  ${l.id.padEnd(14)} ${key}  ${(readWav(f).ch[0].length / SR).toFixed(2).padStart(5)} с  ${todo.includes(l) ? 'записано' : 'из кэша '}  ${l.label ?? ''}`);

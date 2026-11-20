@@ -10,7 +10,7 @@ test('the standard: every rule has its key once, its numbers, its norm in words,
   assert.equal(new Set(STANDARD.map((r) => r.id)).size, STANDARD.length, 'ключи правил не повторяются');
   for (const r of STANDARD) {
     assert.ok(r.what && r.norm && r.source.length > 10, `у правила ${r.id} есть мерка, норма и источник`);
-    assert.ok(['plan', 'file', 'sound', 'stager', 'voice'].includes(r.check));
+    assert.ok(['plan', 'file', 'sound', 'stager', 'voice', 'script'].includes(r.check));
     for (const v of Object.values(r.n)) assert.ok(Number.isFinite(v), `число правила ${r.id}`);
   }
   // the rules of 20 Nov 2026 (the owner's words about act 1) are there with their numbers
