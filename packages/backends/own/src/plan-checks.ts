@@ -285,6 +285,26 @@ export function musicIssues(tracks: readonly { t: number; file: string | null }[
   }
   return out;
 }
+/** What the music of a plan plays that its tracks do not hold (the coordinator's measure of 20 Nov 2026: a piece ran
+ *  past the end of its track, the music fell silent for 3.6 s and the track started again). `loop`: a piece asks for
+ *  more of its track than the file has from the point it starts at, so the track would be played round. `quiet`: the
+ *  track's own silence (its tail, a pause inside) lies in the piece for longer than `gap` seconds, so the music is
+ *  silent in the film where the script names no silence. `sound(file)` gives the length of a file and its silent
+ *  stretches, in the track's own seconds. */
+export function musicGaps(tracks: readonly { t: number; file: string | null; from?: number }[], total: number, sound: (file: string) => { seconds: number; quiet: readonly (readonly [number, number])[] } | null, gap = 1): { at: number; kind: 'loop' | 'quiet'; why: string }[] {
+  const out: { at: number; kind: 'loop' | 'quiet'; why: string }[] = [], list = [...tracks].sort((p, q) => p.t - q.t);
+  for (const [i, tr] of list.entries()) {
+    if (!tr.file) continue; // a silence is named by the script
+    const end = Math.min(total, list[i + 1]?.t ?? total), len = end - tr.t, from = tr.from ?? 0, s = sound(tr.file);
+    if (!s) continue;
+    if (from + len > s.seconds + 0.05) out.push({ at: tr.t + Math.max(0, s.seconds - from), kind: 'loop', why: `кусок с ${tr.t.toFixed(1)} с просит ${(from + len).toFixed(1)} с трека, в файле ${s.seconds.toFixed(1)} с: трек пошёл бы по кругу` });
+    for (const [a, b] of s.quiet) {
+      const a0 = Math.max(a, from), b0 = Math.min(b, from + len, s.seconds);
+      if (b0 - a0 > gap + 1e-6) out.push({ at: tr.t + a0 - from, kind: 'quiet', why: `музыка молчит ${(b0 - a0).toFixed(1)} с (с ${(tr.t + a0 - from).toFixed(1)} с): тишина самого трека` });
+    }
+  }
+  return out;
+}
 /** A measure over half a second round every frame: the mean of the values that are there (null: the actor is not in
  *  sight, or the frame is the first of its shot). */
 export function smoothed(values: readonly (number | null)[], half: number): (number | null)[] {

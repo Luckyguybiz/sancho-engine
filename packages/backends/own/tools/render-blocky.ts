@@ -49,7 +49,7 @@ import { countFrames } from '@sancho/render/node/encode';
 import { startServer } from '@sancho/render/node/server';
 import { renderVideo, segmentsDir, type ShotRange } from '../src/video.ts';
 import { Solids, type ZoneSolids } from '@sancho/assets/blocky-solid';
-import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, lineCaptions, longestRun, lowerHalf, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
+import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, lineCaptions, longestRun, lowerHalf, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
 import { norm, standardTable, type Measured } from '../src/standard.ts';
 import { motionMisses, motionOf } from '../src/motion-metric.ts';
 import { loudnessSteps, readWavMono } from '../src/wav.ts';
@@ -706,6 +706,24 @@ function planCheck(f0: number, f1: number): PlanCheck {
     const tracks = Array.isArray(plan.audio?.music) ? (plan.audio!.music as Track[]) : [];
     const music = musicIssues(tracks, starts, total, norm('music') as { min: number; max: number }, 1 / fps).filter((x) => !accepted('music', shotAt(x.at) + 1));
     for (const x of music) norms.push(`music: план ${shotAt(x.at) + 1}, ${x.why}`);
+    // a track played round and the track's own silence inside a piece: the files of the music are measured once
+    const heard = new Map<string, { seconds: number; quiet: [number, number][] } | null>();
+    const soundOf = (file: string) => {
+      if (!heard.has(file)) {
+        const r = fs.existsSync(file) ? tryProgram('ffmpeg', ['-hide_banner', '-nostats', '-i', file, '-vn', '-af', 'silencedetect=noise=-50dB:d=0.5', '-f', 'null', '-']) : null;
+        const dur = r ? /Duration: (\d+):(\d+):(\d+(?:\.\d+)?)/.exec(r.stderr) : null;
+        if (!r || !dur) heard.set(file, null);
+        else {
+          const seconds = Number(dur[1]) * 3600 + Number(dur[2]) * 60 + Number(dur[3]), quiet: [number, number][] = [];
+          const starts2 = [...r.stderr.matchAll(/silence_start: (-?[\d.]+)/g)].map((m) => Math.max(0, Number(m[1]))), ends2 = [...r.stderr.matchAll(/silence_end: ([\d.]+)/g)].map((m) => Number(m[1]));
+          starts2.forEach((a, k) => quiet.push([a, ends2[k] ?? seconds]));
+          heard.set(file, { seconds, quiet });
+        }
+      }
+      return heard.get(file) ?? null;
+    };
+    const gaps = musicGaps(tracks, total, soundOf, (norm('music quiet') as { max: number }).max).filter((x) => !accepted(x.kind === 'loop' ? 'music loop' : 'music quiet', shotAt(x.at) + 1));
+    for (const x of gaps) norms.push(`${x.kind === 'loop' ? 'music loop' : 'music quiet'}: план ${shotAt(x.at) + 1}, ${x.why}`);
     // the music is given air: a stretch without speech at every change of the track, and at the end (the cliff of an act)
     const airless: string[] = [];
     for (const T of tracks.slice(1).map((x) => x.t).filter((t) => t > 0.5 && t < total - 0.5)) {
@@ -738,7 +756,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
       { id: 'still', value: stillBy.join(', ') || 'актёров нет', ok: stillWorst <= NS.share },
       { id: 'frozen', value: `${frozen.length} раз, дольше всего ${(frozen[0]?.len ?? 0).toFixed(1)} с`, ok: frozen.length === 0 },
       { id: 'action', value: `${pct(actShare)} (${acting.length} из ${n})`, ok: actShare >= NA.min },
-      { id: 'sound', value: `${count('sound')} чужих`, ok: count('sound') === 0 }, { id: 'music', value: tracks.length ? `${music.length} замечаний на ${tracks.length} кусков` : 'расписания нет', ok: tracks.length ? music.length === 0 : null },
+      { id: 'sound', value: `${count('sound')} чужих`, ok: count('sound') === 0 }, { id: 'music loop', value: `${gaps.filter((x) => x.kind === 'loop').length} кусков`, ok: gaps.every((x) => x.kind !== 'loop') }, { id: 'music quiet', value: `${gaps.filter((x) => x.kind === 'quiet').length} мест`, ok: gaps.every((x) => x.kind !== 'quiet') },
+      { id: 'music', value: tracks.length ? `${music.length} замечаний на ${tracks.length} кусков` : 'расписания нет', ok: tracks.length ? music.length === 0 : null },
     );
   }
   return { gaps, norms, measured, feet };

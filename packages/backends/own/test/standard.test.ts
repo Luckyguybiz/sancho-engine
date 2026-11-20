@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { STANDARD, norm, rule, standardTable } from '../src/standard.ts';
-import { lateLines, lettersOf, lineCaptions, musicIssues, smoothed, speechStats, wordsOf, type Said } from '../src/plan-checks.ts';
+import { lateLines, lettersOf, lineCaptions, musicGaps, musicIssues, smoothed, speechStats, wordsOf, type Said } from '../src/plan-checks.ts';
 import { MOTION_GOALS } from '../src/motion-metric.ts';
 
 test('the standard: every rule has its key once, its numbers, its norm in words, its source and its check', () => {
@@ -75,4 +75,18 @@ test('the words of the lines: a line after a line takes its place, a quick answe
   // a title of a shot at the bottom takes the place of the words; the answer window can be set
   assert.deepEqual(lineCaptions([L(0, 2, 'a')], [{ t0: 1.5 }]).map((c) => [c.t0, c.t1]), [[0, 1.5]]);
   assert.deepEqual(lineCaptions([L(0, 2, 'a'), L(1.7, 1, 'b')], [], { answer: 0.1 }).map((c) => c.row ?? 0), [0, 1]);
+});
+
+test('a track is not played round and does not fall silent inside its piece (the film of 20 Nov 2026 at 3:07)', () => {
+  // «Scheming Weasel faster»: 89.13 s of file, the music itself ends at 85.93 s
+  const sound = (file: string) => (file === 'weasel' ? { seconds: 89.13, quiet: [[85.93, 89.13]] as [number, number][] } : { seconds: 300, quiet: [] });
+  // as it was: the piece from 102.57 to 192.47 asks for 90.9 s of the track: the track starts again, and 3.2 s of its tail are silent
+  const was = musicGaps([{ t: 12.6, file: 'monkeys', from: 2 }, { t: 102.57, file: 'weasel', from: 1 }, { t: 192.47, file: 'snitch', from: 2 }], 343, sound);
+  assert.deepEqual(was.map((x) => x.kind), ['loop', 'quiet']);
+  assert.ok(Math.abs(was[0].at - 190.7) < 0.01 && Math.abs(was[1].at - 187.5) < 0.01);
+  // as it is: the next track comes in at the cut of 190.67, nothing is played round; the track's silent tail stays (a gap a plan accepts with its reason)
+  const now = musicGaps([{ t: 12.6, file: 'monkeys', from: 2 }, { t: 102.57, file: 'weasel', from: 1 }, { t: 190.67, file: 'snitch', from: 2 }], 343, sound);
+  assert.deepEqual(now.map((x) => [x.kind, Number(x.at.toFixed(1))]), [['quiet', 187.5]]);
+  // a silence named by the script is not a gap; a short pause of a piece neither
+  assert.deepEqual(musicGaps([{ t: 0, file: 'a' }, { t: 50, file: null }, { t: 52, file: 'b' }], 100, () => ({ seconds: 300, quiet: [[20, 20.6]] })), []);
 });

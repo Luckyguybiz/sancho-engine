@@ -77,6 +77,8 @@ export const STANDARD: readonly Rule[] = [
   // (the owner's «every minute or minute and a half» is held as the longest a piece may last; the script changes the
   // music with the picture, every 20-45 s, so the shortest a piece may last is the script's own «every 20-30 s»)
   { id: 'music', what: 'музыка меняется', n: { min: 45, max: 90 }, norm: 'кусок от 45 до 90 с, смена на склейке; хук и хвост короче', source: `${NIKITA_V4}: «музыка ... менялась каждую минуту-полторы»; решение координатора 20.11.2026`, check: 'plan' },
+  { id: 'music loop', what: 'трек музыки по кругу', n: {}, norm: 'кусок не длиннее своего трека от точки старта: петли нет', source: 'замер координатора 20.11.2026: пьеса кончилась раньше куска и началась заново', check: 'plan' },
+  { id: 'music quiet', what: 'музыка молчит', n: { max: 1 }, norm: 'не дольше 1 с вне тишин, названных сценарием', source: 'замер координатора 20.11.2026: 3,6 с без музыки под двумя репликами', check: 'plan' },
   { id: 'air', what: 'музыке дан воздух', n: { min: 1.5, near: 2 }, norm: 'на каждой смене трека и на обрыве акта от 1,5 с без речи', source: 'решение координатора 20.11.2026: речь занимает почти всё время, музыка всё время приглушена и её смены не слышны', check: 'plan' },
   { id: 'loudness', what: 'громкость ролика', n: { lufs: -14, tol: 0.5 }, norm: '-14 LUFS ±0,5', source: 'поручение координатора 20.11.2026 (норма YouTube)', check: 'sound' },
   { id: 'peak', what: 'истинный пик', n: { max: -1 }, norm: 'не выше -1 дБ', source: 'поручение координатора 20.11.2026', check: 'sound' },
