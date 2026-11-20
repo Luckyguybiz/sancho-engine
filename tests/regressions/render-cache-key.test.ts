@@ -10,7 +10,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { rendererKey, rendererSources } from '@sancho/backend-own/video';
 import { pageModules } from '@sancho/render/node/server';
-import { concat } from '@sancho/render/node/encode';
+import { Encoder, codecArgs, concat } from '@sancho/render/node/encode';
+import { encodePng } from '@sancho/assets/png';
 import { hasProgram, programPath } from '@sancho/platform';
 
 const lib = () => {
@@ -81,5 +82,34 @@ test('segments of different encoders do not join by stream copy', { skip: haveFf
     assert.ok(fs.existsSync(path.join(d, 'ok.mp4')));
     assert.throws(() => concat([a, c], path.join(d, 'bad.mp4'), path.join(d, 'list2.txt')), /разного формата/);
     assert.ok(!fs.existsSync(path.join(d, 'bad.mp4')), 'файл склейки не появился');
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test('a master: libx264 by a constant quality whatever the machine encodes with; the settings are in the key', () => {
+  const args = codecArgs({ quality: 'final', hardware: true, x264: { crf: 18, preset: 'slow' } });
+  assert.deepEqual(args.slice(0, 6), ['-c:v', 'libx264', '-preset', 'slow', '-crf', '18']);
+  const d = lib();
+  try {
+    const v = { browser: 'Chrome 1', ffmpeg: 'ffmpeg 1', three: '1' };
+    assert.notEqual(rendererKey(d, { ...v, encoder: args.join(' ') }), rendererKey(d, { ...v, encoder: codecArgs({ quality: 'final', hardware: true, x264: { crf: 20, preset: 'slow' } }).join(' ') }));
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test('the words of a picture go over its frames in the run that encodes them, each on its own frames', { skip: haveFfmpeg ? false : 'нет ffmpeg' }, async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-words-'));
+  try {
+    const W = 32, H = 32, red = new Uint8Array(W * H * 4);
+    for (let i = 0; i < W * H; i++) { red[i * 4] = 255; red[i * 4 + 3] = 255; }
+    const png = path.join(d, 'red.png'), out = path.join(d, 'out.mp4');
+    fs.writeFileSync(png, encodePng({ width: W, height: H, channels: 4, data: red }));
+    const enc = new Encoder({ out, width: W, height: H, fps: 30, quality: 'final', x264: { crf: 18, preset: 'veryfast' }, overlays: [{ file: png, from: 2, to: 4 }] });
+    assert.equal(enc.codec, 'libx264');
+    const black = new Uint8Array(W * H * 4);
+    for (let i = 0; i < W * H; i++) black[i * 4 + 3] = 255;
+    for (let f = 0; f < 6; f++) await enc.write(black);
+    assert.equal((await enc.finish()).frames, 6);
+    const raw = execFileSync(programPath('ffmpeg'), ['-hide_banner', '-loglevel', 'error', '-i', out, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 1 << 24 });
+    const reds = Array.from({ length: 6 }, (_, f) => raw[f * W * H * 3 + (H / 2) * W * 3 + (W / 2) * 3]);
+    assert.ok(reds[0] < 40 && reds[1] < 40 && reds[2] > 200 && reds[3] > 200 && reds[4] < 40 && reds[5] < 40, `красный по кадрам: ${reds.join(' ')}`);
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });

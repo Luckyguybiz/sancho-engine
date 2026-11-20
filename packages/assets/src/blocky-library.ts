@@ -119,6 +119,50 @@ export const BLOCKY_SUNSET: Sky = {
   sunDisc: { radius: 4, edge: 0.8, color: [255, 240, 190] },
 };
 
+/** The steps of a day that runs out (a story with a deadline at sunset): the afternoon a shade pinker than the day, the
+ *  golden hour, a pink sky before the sunset, and the dark of a pit after it. Each is a whole light of its own. */
+export const BLOCKY_LATE: Sky = {
+  preset: 'blocky-late', sunDirection: [-0.66, 0.5, 0.5], brightness: 2.9, ambient: [228, 216, 216], outdoorAmbient: [192, 186, 214], exposure: 0,
+  envDiffuse: 0, envSpecular: 0, shadowSoftness: 0.3, clockTime: 16,
+  colorCorrection: [{ brightness: 0, contrast: 0.06, saturation: 0.14, tint: [255, 244, 236] }],
+  atmosphere: { density: 0.18, offset: 0, color: [226, 212, 236], decay: [226, 212, 236], glare: 0, haze: 0 },
+  skyGradient: [[-10, 244, 214, 222], [0, 240, 212, 226], [8, 214, 204, 240], [25, 164, 184, 248], [55, 132, 164, 244], [90, 118, 152, 238]],
+  sunDisc: { radius: 3, edge: 0.6, color: [255, 248, 222] },
+};
+export const BLOCKY_GOLDEN: Sky = {
+  preset: 'blocky-golden', sunDirection: [-0.8, 0.36, 0.4], brightness: 2.7, ambient: [240, 212, 180], outdoorAmbient: [214, 178, 170], exposure: 0,
+  envDiffuse: 0, envSpecular: 0, shadowSoftness: 0.3, clockTime: 17.5,
+  colorCorrection: [{ brightness: 0, contrast: 0.07, saturation: 0.16, tint: [255, 234, 204] }],
+  atmosphere: { density: 0.2, offset: 0, color: [255, 208, 164], decay: [255, 208, 164], glare: 0, haze: 0 },
+  skyGradient: [[-10, 255, 216, 150], [0, 255, 212, 152], [6, 255, 198, 162], [16, 242, 182, 182], [32, 186, 162, 220], [55, 134, 142, 224], [90, 106, 124, 212]],
+  sunDisc: { radius: 3.4, edge: 0.7, color: [255, 244, 200] },
+};
+export const BLOCKY_PINK: Sky = {
+  preset: 'blocky-pink', sunDirection: [-0.84, 0.3, 0.34], brightness: 2.6, ambient: [244, 202, 208], outdoorAmbient: [224, 166, 198], exposure: 0,
+  envDiffuse: 0, envSpecular: 0, shadowSoftness: 0.3, clockTime: 18,
+  colorCorrection: [{ brightness: 0, contrast: 0.08, saturation: 0.2, tint: [255, 222, 228] }],
+  atmosphere: { density: 0.22, offset: 0, color: [255, 172, 198], decay: [255, 172, 198], glare: 0, haze: 0 },
+  skyGradient: [[-10, 255, 180, 172], [0, 255, 172, 178], [6, 255, 152, 192], [16, 246, 132, 202], [32, 204, 118, 212], [55, 142, 102, 198], [90, 98, 86, 172]],
+  sunDisc: { radius: 3.8, edge: 0.8, color: [255, 232, 214] },
+};
+export const BLOCKY_DARK: Sky = {
+  preset: 'blocky-dark', sunDirection: [-0.3, 0.7, 0.3], brightness: 0.55, ambient: [84, 86, 124], outdoorAmbient: [58, 62, 104], exposure: 0,
+  envDiffuse: 0, envSpecular: 0, shadowSoftness: 0.3, clockTime: 20,
+  colorCorrection: [{ brightness: 0, contrast: 0.1, saturation: 0.1, tint: [206, 210, 255] }],
+  atmosphere: { density: 0.3, offset: 0, color: [34, 30, 62], decay: [34, 30, 62], glare: 0, haze: 0 },
+  skyGradient: [[-10, 66, 44, 86], [0, 60, 42, 88], [20, 38, 32, 74], [90, 18, 18, 46]],
+  sunDisc: { radius: 1.6, edge: 0.6, color: [220, 224, 255] },
+};
+/** Under the ground: no sun and no sky, a warm dim air; the lamps of the place (torches) do the rest. */
+export const BLOCKY_CAVE: Sky = {
+  preset: 'blocky-cave', sunDirection: [0.1, 0.9, 0.4], brightness: 0.25, ambient: [176, 148, 122], outdoorAmbient: [150, 122, 100], exposure: 0,
+  envDiffuse: 0, envSpecular: 0, shadowSoftness: 0.3, clockTime: 12,
+  colorCorrection: [{ brightness: 0, contrast: 0.08, saturation: 0.1, tint: [255, 232, 206] }],
+  atmosphere: { density: 0.3, offset: 0, color: [30, 20, 14], decay: [30, 20, 14], glare: 0, haze: 0 },
+  skyGradient: [[-10, 34, 22, 16], [0, 30, 20, 14], [90, 20, 14, 10]],
+  sunDisc: { radius: 0.1, edge: 0.1, color: [40, 30, 20] },
+};
+
 /** Look constants of the render for this library (World Tune): the light of three.js as it is, without the factors
  *  fitted to Roblox, a wide shadow area for an open scene, the lamps of a scene as they are written. */
 export const BLOCKY_TUNE = { sun: 2.0, hemi: 1.0, ambient: 1.4, env: 0, bg: 1, exposure: 1, toneMapping: 'neutral', bloomScale: 0, fog: 0.0016, shadowRadius: 90, shadowMap: 4096, maxLights: 4, localLight: 1, materialDetail: 0 };
@@ -215,6 +259,7 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
   json('zones/index.json', index);
   json('lighting/blocky-day.json', BLOCKY_DAY);
   json('lighting/blocky-sunset.json', BLOCKY_SUNSET);
+  for (const sky of [BLOCKY_LATE, BLOCKY_GOLDEN, BLOCKY_PINK, BLOCKY_DARK, BLOCKY_CAVE]) json(`lighting/${sky.preset}.json`, sky);
   json('library.json', { zoneIndex: 'zones/index.json', lighting: 'lighting/blocky-day.json', look: { pixel: true, tune: BLOCKY_TUNE } });
 
   // heroes: the skin (painted, or the caller's file), every face, the boxes the body wears, the body of the player

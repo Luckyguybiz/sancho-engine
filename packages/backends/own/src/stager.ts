@@ -34,6 +34,8 @@ export interface Beat {
   snd?: [number, string, number?][]; title?: [number, number, string, string?][];
   /** a badge at the top of the frame: from, to, the words, how high the sun of its icon stands (1 noon, 0 the horizon) */
   badge?: [number, number, string, number?][];
+  /** a counter at the top of the frame (HIDING SPOT #1, PLAN A): from, to, the words, the colour; a plate without the sun */
+  tag?: [number, number, string, string?][];
   /** without the props the scene keeps in every shot (an insert in another corner of the place) */
   bare?: boolean;
   /** an explicit lens for `point`: the eye and the look in the place, the angle of view */
@@ -68,12 +70,20 @@ export interface StageOptions {
   /** the take of a key, when it is recorded */
   take?: (key: string) => Take | null;
   life?: boolean; steps?: boolean;
+  /** how lively the lens is: every amount of motion (of a recipe or of a beat) times this (default 1) */
+  motion?: number;
+  /** degrees a lens that pushes or pulls also turns round what it looks at, to one side and the other by turns: the
+   *  ground behind a hero slides, so a shot of a line does not stand (the measure of motion counts it) */
+  swing?: number;
 }
 
 export const takeKey = (voiceId: string, model: string, stability: number, similarity: number, text: string): string =>
   createHash('sha256').update(JSON.stringify([voiceId, model, stability, similarity, 1, text])).digest('hex').slice(0, 20);
 
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
+/** every shot lasts a whole count of frames of this rate, so a cut stands on the same moment whatever rate the film is
+ *  drawn at (30 or 60), and a line of words that ends with its shot never shows on the first frame of the next */
+export const GRID = 30;
 
 export class Stage {
   private readonly o: StageOptions;
@@ -88,6 +98,7 @@ export class Stage {
   /** the lines whose takes are not recorded yet: for the file voice-lines.ts takes */
   readonly wanted: { id: string; voice: string; text: string; label: string }[] = [];
   private t = 0;
+  private frames = 0;
   private n = 0;
   private stepOf: { id: string; t: number }[] = [];
 
@@ -133,11 +144,14 @@ export class Stage {
     const goes = Object.values(b.acts ?? {}).some((acts) => acts.some((x) => x.walk !== undefined || x.enter !== undefined));
     const steep = b.lens === 'top' || (b.lens === 'point' && !!b.eye && !!b.look && Math.atan2(b.eye[1] - b.look[1], Math.hypot(b.eye[0] - b.look[0], b.eye[2] - b.look[2])) > (58 * Math.PI) / 180);
     if (goes && steep) throw new Error(`план ${this.shots.length + 1}: идущих и бегущих строго сверху не снимаем (выглядят лежащими): возьми объектив high или точку под углом до 58 градусов`);
-    const dur = r3(b.dur ?? Math.max(lineDur, rec?.dur ?? 1.6));
+    // a length the beat names is rounded to the grid of frames; one taken from a line is rounded up (the take fits)
+    const count = Math.max(1, b.dur !== undefined ? Math.round(b.dur * GRID) : Math.ceil(Math.max(lineDur, rec?.dur ?? 1.6) * GRID - 1e-6));
+    const dur = count / GRID;
     // the lens: the recipe's rig round the hero, on the side the beat names or the recipe's own (mirrored every
     // other beat, so two shots of one kind do not look the same), moving unless told to stand
-    const flip = k % 2 ? -1 : 1, move = b.move ?? rec?.move ?? 'push', amount = b.amount ?? rec?.amount ?? 0.12;
-    const motion = move === 'push' ? { push: amount, ease: 'smooth' } : move === 'pull' ? { push: -amount, ease: 'smooth' } : move === 'orbit' ? { orbit: amount * flip, push: 0.05 } : {};
+    const flip = k % 2 ? -1 : 1, move = b.move ?? rec?.move ?? 'push', amount = (b.amount ?? rec?.amount ?? 0.12) * (this.o.motion ?? 1);
+    const swing = this.o.swing ? { orbit: this.o.swing * flip } : {};
+    const motion = move === 'push' ? { push: amount, ...swing, ease: 'smooth' } : move === 'pull' ? { push: -amount, ...swing, ease: 'smooth' } : move === 'orbit' ? { orbit: amount * flip, push: 0.05 } : {};
     const cam = rec
       ? { on: b.on, rig: rec.rig, auto: false, az: b.az ?? rec.az * flip, dist: rec.dist, ...(rec.aim !== undefined ? { aim: rec.aim } : {}), ...motion, ...(b.cam ?? {}) }
       : { on: b.on, eye: b.eye, look: b.look, fov: b.fov ?? 40, ...motion, ...(b.cam ?? {}) };
@@ -154,6 +168,7 @@ export class Stage {
     for (const [u, file, gain] of b.snd ?? []) this.cues.push({ t: r3(this.t + u), file, gain: gain ?? -8 });
     for (const [u0, u1, text, color] of b.title ?? []) this.captions.push({ t0: r3(this.t + u0), t1: r3(this.t + u1), text, color: color ?? '#ffffff' });
     for (const [u0, u1, text, sun] of b.badge ?? []) this.captions.push({ t0: r3(this.t + u0), t1: r3(this.t + u1), text, color: '#ffe14d', at: 'top', icon: 'sun', sun: sun ?? 0.6 });
+    for (const [u0, u1, text, color] of b.tag ?? []) this.captions.push({ t0: r3(this.t + u0), t1: r3(this.t + u1), text, color: color ?? '#ffffff', at: 'top' });
     // what the beat leaves behind: where a walk ended and how it faced, the last pose and face
     for (const [name, acts] of Object.entries(b.acts ?? {})) {
       const a = this.actors.get(name);
@@ -170,7 +185,8 @@ export class Stage {
         if (typeof x.face === 'string') a.face = x.face;
       }
     }
-    this.t = r3(this.t + dur);
+    this.frames += count;
+    this.t = this.frames / GRID;
     return this;
   }
 

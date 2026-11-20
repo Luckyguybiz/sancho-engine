@@ -174,3 +174,22 @@ test('the knees of a pose reach the renderer; who sits turns its shoulders and i
   // the shoulders did turn
   assert.ok(Math.abs(turned.parts.Torso[3] - straight.parts.Torso[3]) > 0.1);
 });
+
+test('a shot from behind on purpose (cam.back): the hero does not turn its head to the lens', () => {
+  const make = (back: boolean): EvalContext => {
+    const episode: Episode = {
+      schema: 'sancho-episode/1', id: 't/back', fps: 30, start: 0, end: 2, lead: 0, hide: [], audio: {}, rules: false, hookCheck: false,
+      words: [{ i: 0, word: 'go', start: 0, end: 0.2 }], cast: { A: { role: 'a', outfit: 1 } },
+      shots: [{ w: 0, at: [0, 0, 0, 0], actors: { A: { place: [0, 0, 0] } }, cam: { on: 'A', eye: [3, 4, 10], look: [0, 3, 0], fov: 40, ...(back ? { back: true } : {}) } }] as Episode['shots'],
+    };
+    return { episode, resolved: resolveEpisode(episode, RULES), poses: POSES, rigs: { a__1: r6 }, frame: { top: 0, head_target: 0.2, hero_target: 0.3 } };
+  };
+  /** degrees between where the head looks and the way to the lens, on the ground plane */
+  const away = (ctx: EvalContext): number => {
+    const st = evaluate(ctx, 1), h = (st.actors[0] as unknown as Walker).parts.Head;
+    const look = [-h[5], -h[11]], to = [st.camera.cf[0] - h[0], st.camera.cf[2] - h[2]];
+    return (Math.acos((look[0] * to[0] + look[1] * to[1]) / (Math.hypot(look[0], look[1]) * Math.hypot(to[0], to[1]))) * 180) / Math.PI;
+  };
+  assert.ok(away(make(false)) < 36, `без пометки герой доворачивается к объективу: ${away(make(false)).toFixed(1)}`);
+  assert.ok(away(make(true)) > 150, `с пометкой смотрит, куда смотрел: ${away(make(true)).toFixed(1)}`);
+});

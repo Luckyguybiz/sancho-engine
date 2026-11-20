@@ -1,15 +1,24 @@
 // Frame encoder: raw RGBA rows into ffmpeg's stdin, H.264 out. Hardware encoder of the machine (VideoToolbox on Mac,
 // NVENC on Windows) for drafts and segments, libx264 for the final when asked. Frame count is checked after encoding:
 // an incomplete file never passes as done.
+//
+// A master (`x264`) is the one lossy generation of a picture: libx264 by a constant quality, and the words of the
+// picture (`overlays`, pictures of the frame's size with a transparent ground) are laid over the frames in the same
+// run, before the codec. A segment made so joins into the finished film by a copy of the stream.
 
 import fs from 'node:fs';
 import { ffmpegVersion as platformFfmpegVersion, hardwareEncoder, runProgram, spawnProgram } from '@sancho/platform';
 
 export type Quality = 'final' | 'draft';
 
-export interface EncoderOptions { out: string; width: number; height: number; fps: number; quality?: Quality; hardware?: boolean }
+/** libx264 by a constant quality instead of the machine's encoder (a master) */
+export interface X264 { crf: number; preset: string }
+/** a picture laid over the frames [from, to) of a stream, counted from the stream's first frame */
+export interface Overlay { file: string; from: number; to: number }
+export interface EncoderOptions { out: string; width: number; height: number; fps: number; quality?: Quality; hardware?: boolean; x264?: X264 | null; overlays?: Overlay[] }
 
-export function codecArgs(o: { quality: Quality; hardware: boolean }): string[] {
+export function codecArgs(o: { quality: Quality; hardware: boolean; x264?: X264 | null }): string[] {
+  if (o.x264) return ['-c:v', 'libx264', '-preset', o.x264.preset, '-crf', String(o.x264.crf), '-profile:v', 'high'];
   const hw = o.hardware ? hardwareEncoder() : null;
   if (hw === 'h264_videotoolbox') return ['-c:v', hw, '-b:v', o.quality === 'final' ? '24M' : '12M', '-profile:v', 'high', '-allow_sw', '1'];
   if (hw === 'h264_nvenc') return ['-c:v', hw, '-preset', 'p5', '-rc', 'vbr', '-cq', o.quality === 'final' ? '17' : '21', '-b:v', '0', '-profile:v', 'high'];
@@ -26,11 +35,21 @@ export class Encoder {
   readonly codec: string;
 
   constructor(o: EncoderOptions) {
-    this.opts = { quality: 'draft', hardware: true, ...o };
-    const args = codecArgs({ quality: this.opts.quality, hardware: this.opts.hardware });
+    this.opts = { quality: 'draft', hardware: true, x264: null, overlays: [], ...o };
+    const args = codecArgs({ quality: this.opts.quality, hardware: this.opts.hardware, x264: this.opts.x264 });
     this.codec = args[args.indexOf('-c:v') + 1];
+    // the words go over the frames while they are still RGB (no colour of a letter is thinned before the codec), each
+    // on its own frames by their number: nothing here knows the rate
+    const over = this.opts.overlays, inputs: string[] = [], chain: string[] = [];
+    let prev = '0:v';
+    for (const [i, v] of over.entries()) {
+      inputs.push('-i', v.file);
+      chain.push(`[${prev}][${i + 1}:v]overlay=0:0:format=rgb:enable='between(n,${v.from},${v.to - 1})'[v${i + 1}]`);
+      prev = `v${i + 1}`;
+    }
     this.proc = spawnProgram('ffmpeg', [
       '-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${o.width}x${o.height}`, '-r', String(o.fps), '-i', 'pipe:0',
+      ...inputs, ...(over.length ? ['-filter_complex', chain.join(';'), '-map', `[${prev}]`] : []),
       ...args, '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
       '-r', String(o.fps), '-movflags', '+faststart', o.out,
     ], { stdio: ['pipe', 'ignore', 'pipe'] });

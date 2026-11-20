@@ -68,6 +68,8 @@ const CUBES: Record<string, Record<Dir, FaceSpec>> = {
   dirt: all({ tex: 'dirt' }), stone: all({ tex: 'stone' }), cobblestone: all({ tex: 'cobblestone' }), oak_planks: all({ tex: 'oak_planks' }),
   spruce_planks: all({ tex: 'spruce_planks' }), stone_bricks: all({ tex: 'stone_bricks' }), bricks: all({ tex: 'bricks' }), white_wool: all({ tex: 'white_wool' }),
   gold_block: all({ tex: 'gold_block' }), diamond_block: all({ tex: 'diamond_block' }), redstone_block: all({ tex: 'redstone_block' }), snow_block: all({ tex: 'snow' }),
+  iron_block: all({ tex: 'iron_block' }), coal_block: all({ tex: 'coal_block' }), lapis_block: all({ tex: 'lapis_block' }), emerald_block: all({ tex: 'emerald_block' }),
+  obsidian: all({ tex: 'obsidian' }), sand: all({ tex: 'sand' }), glowstone: all({ tex: 'glowstone' }), packed_ice: all({ tex: 'packed_ice' }),
   hay_block: column('hay_block_side', 'hay_block_top'), bookshelf: column('bookshelf', 'oak_planks'),
   barrel: { ...all({ tex: 'barrel_side' }), up: { tex: 'barrel_top' }, down: { tex: 'barrel_bottom' } },
   crafting_table: { ...all({ tex: 'crafting_table_side' }), up: { tex: 'crafting_table_top' }, down: { tex: 'oak_planks' }, north: { tex: 'crafting_table_front' }, south: { tex: 'crafting_table_front' } },
@@ -85,7 +87,7 @@ export function blockModel(s: BlockState): BlockModel {
   if (CUBES[name]) return { elements: [cube(CUBES[name])], solid: true };
   if (PLANTS[name]) return { cross: PLANTS[name] };
   // wool of any colour, and a carpet of it: a sixteenth of a block thick
-  const wool = /^([a-z_]+)_wool$/.exec(name), carpet = /^([a-z_]+)_carpet$/.exec(name);
+  const wool = /^([a-z_]+)_(wool|concrete|terracotta)$/.exec(name), carpet = /^([a-z_]+)_carpet$/.exec(name);
   if (wool) return { elements: [cube(all({ tex: name }))], solid: true };
   if (carpet) return { elements: [{ from: [0, 0, 0], to: [16, 1, 16], faces: all({ tex: `${carpet[1]}_wool` }) }] };
   if (name === 'furnace') {

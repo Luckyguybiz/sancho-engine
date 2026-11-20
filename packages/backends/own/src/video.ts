@@ -13,7 +13,7 @@ import { HeadlessRenderer } from '@sancho/render/node/headless';
 import type { Tune } from '@sancho/render/browser/world';
 import '@sancho/render/node/chrome'; // the default render host when the program registers none
 import { renderHost } from '@sancho/render/node/host';
-import { Encoder, codecArgs, concat, countFrames, ffmpegVersion, type Quality } from '@sancho/render/node/encode';
+import { Encoder, codecArgs, concat, countFrames, ffmpegVersion, type Overlay, type Quality, type X264 } from '@sancho/render/node/encode';
 import { budget, waitForBudget } from '@sancho/render/node/resources';
 import { pageModules } from '@sancho/render/node/server';
 import { heavySlot, webgpuFlags } from '@sancho/platform';
@@ -37,6 +37,12 @@ export interface VideoJob {
   out: string;
   cacheDir: string;
   quality?: Quality;
+  /** a master: libx264 by a constant quality instead of the machine's encoder; the segments are the film's one lossy
+   *  generation and join by a copy of the stream */
+  x264?: X264;
+  /** words of the picture (pictures of the frame's size with a transparent ground), each over the frames [from, to) of
+   *  the whole video; laid over the frames in the run that encodes a segment, so they are part of the segment's key */
+  overlays?: Overlay[];
   workers?: number;
   width?: number;
   height?: number;
@@ -120,7 +126,7 @@ function untilStopped<T>(p: Promise<T>, signal: AbortSignal | undefined, late: (
   });
 }
 
-export function shotKey(states: SceneState[], base: string, extra: string): string {
+export function shotKey(states: Iterable<SceneState>, base: string, extra: string): string {
   const h = createHash('sha256').update(base).update(extra);
   for (const s of states) h.update(JSON.stringify(s));
   return h.digest('hex').slice(0, 20);
@@ -131,28 +137,36 @@ export async function renderVideo(job: VideoJob): Promise<VideoResult> {
   const width = job.width ?? 1080, height = job.height ?? 1920, quality = job.quality ?? 'draft';
   fs.mkdirSync(job.cacheDir, { recursive: true });
   const mode = job.mode ?? 'final';
-  const encoder = codecArgs({ quality, hardware: true }).join(' ');
+  const encoder = codecArgs({ quality, hardware: true, x264: job.x264 }).join(' ');
+  const overlayHash = new Map<string, string>();
+  const hashOf = (file: string) => { let h = overlayHash.get(file); if (!h) { h = createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 16); overlayHash.set(file, h); } return h; };
+  /** what of the words falls on a shot, in the shot's own frames */
+  const over = (s: ShotRange): Overlay[] => (job.overlays ?? []).filter((v) => v.to > s.start && v.from < s.end).map((v) => ({ file: v.file, from: Math.max(v.from, s.start) - s.start, to: Math.min(v.to, s.end) - s.start }));
   const fonts = job.fonts ?? DEFAULT_FONTS;
   const base = rendererKey(job.library, { browser: await renderHost().version(), ffmpeg: ffmpegVersion(), encoder });
   const covered = job.shots.reduce((s, x) => s + (x.end - x.start), 0);
   if (covered !== job.frames || job.shots.some((s, i) => i && s.start !== job.shots[i - 1].end)) throw new Error('планы не покрывают ролик подряд');
   const plan = job.shots.map((s) => {
-    const states = Array.from({ length: s.end - s.start }, (_, k) => job.state(s.start + k));
-    const more = job.accept?.length || job.tune ? `|${(job.accept ?? []).join(',')}|${JSON.stringify(job.tune ?? {})}` : '';
-    const key = shotKey(states, base, `${width}x${height}|${job.fps}|${quality}|${mode}|${(job.hide ?? []).join(',')}|${JSON.stringify(fonts)}${more}`);
+    // the states of a shot are made twice, for its key and for its frames, and never kept: a long film at a high rate
+    // is tens of thousands of them
+    const count = s.end - s.start;
+    const states = function* () { for (let k = s.start; k < s.end; k++) yield job.state(k); };
+    const words = over(s);
+    const more = (job.accept?.length || job.tune ? `|${(job.accept ?? []).join(',')}|${JSON.stringify(job.tune ?? {})}` : '') + (words.length ? `|words ${words.map((v) => `${hashOf(v.file)}:${v.from}-${v.to}`).join(',')}` : '');
+    const key = shotKey(states(), base, `${width}x${height}|${job.fps}|${quality}|${mode}|${(job.hide ?? []).join(',')}|${JSON.stringify(fonts)}${more}`);
     const file = path.join(job.cacheDir, `${key}.mp4`);
     let cached = false;
-    if (fs.existsSync(file)) { try { cached = countFrames(file) === states.length; } catch { cached = false; } }
-    return { shot: s, states, file, cached };
+    if (fs.existsSync(file)) { try { cached = countFrames(file) === count; } catch { cached = false; } }
+    return { shot: s, states, count, file, cached, words };
   });
   const todo = plan.filter((p) => !p.cached);
   const room = { want: job.workers, dir: path.dirname(path.resolve(job.out)), freeGB: job.freeGB };
   let b = budget(room);
   let n = Math.max(1, Math.min(b.workers, todo.length || 1));
   const done: VideoResult['shots'] = [];
-  let framesDone = plan.filter((p) => p.cached).reduce((s, p) => s + p.states.length, 0);
+  let framesDone = plan.filter((p) => p.cached).reduce((s, p) => s + p.count, 0);
   let codec = 'кэш';
-  for (const p of plan.filter((x) => x.cached)) done.push({ id: p.shot.id, frames: p.states.length, cached: true, seconds: 0, file: p.file });
+  for (const p of plan.filter((x) => x.cached)) done.push({ id: p.shot.id, frames: p.count, cached: true, seconds: 0, file: p.file });
   const queue = [...todo];
   const stopped = () => { if (job.signal?.aborted) throw job.signal.reason; };
   const worker = async () => {
@@ -163,10 +177,10 @@ export async function renderVideo(job: VideoJob): Promise<VideoResult> {
         stopped();
         const ts = performance.now();
         const tmp = p.file.replace(/\.mp4$/, `.part-${process.pid}.mp4`);
-        const enc = new Encoder({ out: tmp, width, height, fps: job.fps, quality });
+        const enc = new Encoder({ out: tmp, width, height, fps: job.fps, quality, x264: job.x264, overlays: p.words });
         codec = enc.codec;
         try {
-          for (const s of p.states) {
+          for (const s of p.states()) {
             stopped();
             // final mode: render() throws 4.2 on a missing asset, the segment is dropped and never cached
             const f = await r.render(s);
@@ -181,7 +195,7 @@ export async function renderVideo(job: VideoJob): Promise<VideoResult> {
           throw e;
         }
         fs.renameSync(tmp, p.file);
-        done.push({ id: p.shot.id, frames: p.states.length, cached: false, seconds: (performance.now() - ts) / 1000, file: p.file });
+        done.push({ id: p.shot.id, frames: p.count, cached: false, seconds: (performance.now() - ts) / 1000, file: p.file });
       }
     } finally {
       await r.close();

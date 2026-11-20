@@ -424,7 +424,10 @@ function faceAway(st: SceneState, who: string): number | null {
 export function evaluate(ctx: EvalContext, t: number): SceneState {
   const st = evaluateRaw(ctx, t, 0);
   if (ctx.compat) return st;
-  const subj = ctx.resolved.shots[Number(st.shot) - 1]?.cam.on;
+  const cam = ctx.resolved.shots[Number(st.shot) - 1]?.cam;
+  // a shot from behind on purpose (`back`: what a hero hides behind its back is the point of the frame): no cheat
+  if (cam?.back === true) return st;
+  const subj = cam?.on;
   // a face turned up or down (arms up to the sky, lying) tilts back towards the lens, the neck up to 35 degrees: a tiny
   // one cheering at the sky showed its chin (5.4)
   const away = faceAway(st, subj);

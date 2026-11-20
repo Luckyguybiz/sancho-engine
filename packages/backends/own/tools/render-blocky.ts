@@ -4,9 +4,13 @@
 // sounds mixed to about -14 LUFS; a contact sheet. No voice, no finish, no gates (those are laid out for the portrait
 // frame).
 //
-//   node packages/backends/own/tools/render-blocky.ts PLAN.json OUT.mp4 --lib BLOCKY_LIB [--final] [--workers N]
-//        [--shots 2-4] [--sheet OUT.jpg [--sheet-step 2]] [--no-audio]
+//   node packages/backends/own/tools/render-blocky.ts PLAN.json OUT.mp4 --lib BLOCKY_LIB [--final | --master]
+//        [--fps 60] [--workers N] [--shots 2-4] [--sheet OUT.jpg [--sheet-step 2]] [--no-audio]
 //        [--stills DIR [--at 1.5,12@0.4] [--tune '{"sun":2}']] [--timing] [--check [--feet]] [--sizes]
+//
+// --master is the film's one lossy generation: libx264 by a constant quality (CRF 18, slow) with the words laid over the
+// frames in the same run, the sound in AAC at 320 kbit/s. --fps draws the same plan at another rate: every moment of a
+// plan is told in seconds, so the film is the same and only has more frames.
 //
 // --check finds what the frames would lack without drawing them (an actor over nothing, a face or a prop the library
 // does not have, two captions on the screen at once); a video does the same check first and does not start on a gap.
@@ -36,7 +40,7 @@ import { runProgram, tryProgram } from '@sancho/platform';
 import '@sancho/render/node/chrome';
 import { renderHost } from '@sancho/render/node/host';
 import { HeadlessRenderer } from '@sancho/render/node/headless';
-import { codecArgs, countFrames } from '@sancho/render/node/encode';
+import { countFrames } from '@sancho/render/node/encode';
 import { startServer } from '@sancho/render/node/server';
 import { renderVideo, segmentsDir, type ShotRange } from '../src/video.ts';
 import { Solids, type ZoneSolids } from '@sancho/assets/blocky-solid';
@@ -88,6 +92,7 @@ if (!planFile || !out || !lib) { console.log('render-blocky.ts PLAN.json OUT.mp4
 const library = path.resolve(lib);
 const planText = fs.readFileSync(path.resolve(planFile), 'utf8');
 const plan = JSON.parse(planText) as BlockyPlan;
+if (opt('--fps')) { plan.fps = Number(opt('--fps')); if (!(plan.fps >= 12 && plan.fps <= 120)) throw new Error(`--fps ${opt('--fps')}: частота кадров от 12 до 120`); }
 /** which plan was drawn: a plan edited while its render waits in the queue is told from the one the render read */
 const planHash = createHash('sha256').update(planText).digest('hex').slice(0, 12);
 const readLib = <T>(rel: string): T => JSON.parse(fs.readFileSync(path.join(library, rel), 'utf8')) as T;
@@ -95,7 +100,8 @@ const strip = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
 
 let t = 0;
-const starts = plan.shots.map((s) => { const t0 = t; t = r3(t + s.dur); return t0; });
+// a shot's length may be a whole count of frames (a third of a second has no end in decimals): the sum keeps nine places
+const starts = plan.shots.map((s) => { const t0 = t; t = Math.round((t + s.dur) * 1e9) / 1e9; return t0; });
 const total = t;
 const shotAt = (time: number) => { let i = 0; while (i + 1 < starts.length && time >= starts[i + 1] - 1e-9) i++; return i; };
 
@@ -600,14 +606,82 @@ for (let i = from; i < to; i++) {
 const early = planGaps(from, to);
 if (early.length) { console.error(`план ${plan.id}: рендер не начат, пропуски (${early.length}):\n  ${early.join('\n  ')}`); process.exit(1); }
 const outAbs = path.resolve(out), t0s = from / fps, t1s = to / fps;
-const quality = a.includes('--final') ? 'final' : 'draft';
 const shown = captions.filter((c) => c.t1 > t0s && c.t0 < t1s).sort((p, q) => p.t0 - q.t0);
 const audio = a.includes('--no-audio') ? undefined : plan.audio;
 const work = fs.mkdtempSync(path.join(path.dirname(outAbs), '.blocky-'));
+process.on('exit', () => fs.rmSync(work, { recursive: true, force: true }));
 const clean = path.join(work, 'picture.mp4');
+const master = a.includes('--master');
+const quality = master || a.includes('--final') ? 'final' : 'draft';
+// every line of words is a transparent picture of the frame's size, drawn by the page host with the library's font; the
+// run that encodes a shot lays them over its frames, so the picture is compressed once. A line stands on the frames of
+// [t0, t1): the frame of its last moment already belongs to what comes next (a cut, the next line)
+const overlays: { file: string; from: number; to: number }[] = [];
+if (shown.length) {
+  const server = await startServer({ library });
+  const page = await renderHost().open({ width: 640, height: 360 });
+  try {
+    await page.goto(`${server.url}/`);
+    const draw = (c: Caption) => `(async () => {
+      // loaded once a page; FontFaceSet.check is no test here: it says yes for a family it has never heard of
+      if (!window.blockyCaptionFont) { const f = new FontFace('BlockyCaption', 'url(/lib/fonts/Montserrat-Black.ttf)'); await f.load(); document.fonts.add(f); window.blockyCaptionFont = true; }
+      const cv = document.createElement('canvas'); cv.width = ${W}; cv.height = ${H};
+      const g = cv.getContext('2d');
+      const text = ${JSON.stringify(c.text)};
+      if (${c.at === 'top' && c.icon !== 'sun' ? 'true' : 'false'}) {
+        // a counter: a plate at the top with the words alone, larger than a badge
+        const size = Math.round(${H} * 0.064);
+        g.font = size + 'px BlockyCaption';
+        const tw = g.measureText(text).width, pad = size * 0.6, w = tw + pad * 2, h = size * 1.7, x0 = (${W} - w) / 2, y0 = Math.round(${H} * 0.045);
+        g.fillStyle = 'rgba(14,12,22,0.8)'; g.beginPath(); g.roundRect(x0, y0, w, h, h * 0.28); g.fill();
+        g.fillStyle = ${JSON.stringify(c.color)}; g.fillRect(x0 + pad * 0.5, y0 + h - size * 0.2, w - pad, Math.max(3, size * 0.09));
+        g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+        g.strokeStyle = 'rgba(12,12,16,0.95)'; g.lineWidth = Math.round(size * 0.2); g.strokeText(text, ${W} / 2, y0 + h * 0.46);
+        g.fillStyle = ${JSON.stringify(c.color)}; g.fillText(text, ${W} / 2, y0 + h * 0.46);
+        return cv.toDataURL('image/png');
+      }
+      if (${c.at === 'top' ? 'true' : 'false'}) {
+        // a badge: a dark plate at the top, the sun on its left (lower and redder as the day goes), the words beside
+        const size = Math.round(${H} * 0.05), sun = ${c.sun ?? 0.6};
+        g.font = size + 'px BlockyCaption';
+        const tw = g.measureText(text).width, r = size * 0.62, pad = size * 0.5, w = tw + r * 2 + pad * 3.4, h = size * 1.9, x0 = (${W} - w) / 2, y0 = Math.round(${H} * 0.045);
+        g.fillStyle = 'rgba(14,12,22,0.78)'; g.beginPath(); g.roundRect(x0, y0, w, h, h * 0.3); g.fill();
+        const cx = x0 + pad * 1.4 + r, cy = y0 + h * (0.72 - 0.3 * sun);
+        g.save(); g.beginPath(); g.rect(x0, y0, w, h * 0.8); g.clip();
+        const warm = 'rgb(255,' + Math.round(120 + 110 * sun) + ',' + Math.round(40 + 40 * sun) + ')';
+        g.strokeStyle = warm; g.lineWidth = size * 0.11; g.lineCap = 'round';
+        for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; g.beginPath(); g.moveTo(cx + Math.cos(a) * r * 0.78, cy + Math.sin(a) * r * 0.78); g.lineTo(cx + Math.cos(a) * r * 1.12, cy + Math.sin(a) * r * 1.12); g.stroke(); }
+        g.fillStyle = warm; g.beginPath(); g.arc(cx, cy, r * 0.6, 0, Math.PI * 2); g.fill();
+        g.restore();
+        // the horizon the sun goes down to
+        g.fillStyle = 'rgba(255,255,255,0.55)'; g.fillRect(x0 + pad, y0 + h * 0.8, r * 2 + pad * 0.8, Math.max(2, size * 0.06));
+        g.textAlign = 'left'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+        g.strokeStyle = 'rgba(12,12,16,0.95)'; g.lineWidth = Math.round(size * 0.2); g.strokeText(text, cx + r + pad * 1.2, y0 + h / 2);
+        g.fillStyle = ${JSON.stringify(c.color)}; g.fillText(text, cx + r + pad * 1.2, y0 + h / 2);
+        return cv.toDataURL('image/png');
+      }
+      let size = Math.round(${H} * 0.062);
+      g.font = size + 'px BlockyCaption';
+      while (g.measureText(text).width > ${W} * 0.86 && size > 20) { size -= 2; g.font = size + 'px BlockyCaption'; }
+      g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
+      const x = ${W} / 2, y = Math.round(${H} * 0.905);
+      g.strokeStyle = 'rgba(12,12,16,0.95)'; g.lineWidth = Math.round(size * 0.22); g.strokeText(text, x, y + Math.round(size * 0.05));
+      g.fillStyle = ${JSON.stringify(c.color)}; g.fillText(text, x, y);
+      return cv.toDataURL('image/png');
+    })()`;
+    for (const [i, c] of shown.entries()) {
+      const url = await page.evaluate<string>(draw(c), 60000);
+      const file = path.join(work, `caption-${i + 1}.png`);
+      fs.writeFileSync(file, Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'));
+      const f0 = Math.max(0, Math.ceil((c.t0 - t0s) * fps - 1e-6)), f1 = Math.min(to - from, Math.ceil((c.t1 - t0s) * fps - 1e-6));
+      if (f1 > f0) overlays.push({ file, from: f0, to: f1 });
+    }
+  } finally { await page.close(); await server.close(); }
+}
 let last = 0;
 const res = await renderVideo({
   library, frames: to - from, fps, state: (i) => state((i + from) / fps), shots, out: clean, cacheDir: segmentsDir(), quality, width: W, height: H, fonts: {}, accept: pageAccept,
+  ...(master ? { x264: { crf: 18, preset: 'slow' } } : {}), overlays,
   workers: opt('--workers') ? Number(opt('--workers')) : undefined,
   onProgress: (p) => { if (p.done - last >= 30 || p.done === p.total) { last = p.done; process.stderr.write(`\r${p.done}/${p.total} кадров`); } },
 });
@@ -615,69 +689,7 @@ process.stderr.write('\n');
 
 let loudness: { before: number; after: number; peak: number; gain: number; ceiling: number; music?: number } | null = null;
 try {
-  // each line as a transparent picture of the frame's size, drawn by the page host with the library's font, laid over
-  // its seconds by ffmpeg
-  let titled = clean;
-  if (shown.length) {
-    const server = await startServer({ library });
-    const page = await renderHost().open({ width: 640, height: 360 });
-    try {
-      await page.goto(`${server.url}/`);
-      const draw = (c: Caption) => `(async () => {
-        // loaded once a page; FontFaceSet.check is no test here: it says yes for a family it has never heard of
-        if (!window.blockyCaptionFont) { const f = new FontFace('BlockyCaption', 'url(/lib/fonts/Montserrat-Black.ttf)'); await f.load(); document.fonts.add(f); window.blockyCaptionFont = true; }
-        const cv = document.createElement('canvas'); cv.width = ${W}; cv.height = ${H};
-        const g = cv.getContext('2d');
-        const text = ${JSON.stringify(c.text)};
-        if (${c.at === 'top' ? 'true' : 'false'}) {
-          // a badge: a dark plate at the top, the sun on its left (lower and redder as the day goes), the words beside
-          const size = Math.round(${H} * 0.05), sun = ${c.sun ?? 0.6};
-          g.font = size + 'px BlockyCaption';
-          const tw = g.measureText(text).width, r = size * 0.62, pad = size * 0.5, w = tw + r * 2 + pad * 3.4, h = size * 1.9, x0 = (${W} - w) / 2, y0 = Math.round(${H} * 0.045);
-          g.fillStyle = 'rgba(14,12,22,0.78)'; g.beginPath(); g.roundRect(x0, y0, w, h, h * 0.3); g.fill();
-          const cx = x0 + pad * 1.4 + r, cy = y0 + h * (0.72 - 0.3 * sun);
-          g.save(); g.beginPath(); g.rect(x0, y0, w, h * 0.8); g.clip();
-          const warm = 'rgb(255,' + Math.round(120 + 110 * sun) + ',' + Math.round(40 + 40 * sun) + ')';
-          g.strokeStyle = warm; g.lineWidth = size * 0.11; g.lineCap = 'round';
-          for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; g.beginPath(); g.moveTo(cx + Math.cos(a) * r * 0.78, cy + Math.sin(a) * r * 0.78); g.lineTo(cx + Math.cos(a) * r * 1.12, cy + Math.sin(a) * r * 1.12); g.stroke(); }
-          g.fillStyle = warm; g.beginPath(); g.arc(cx, cy, r * 0.6, 0, Math.PI * 2); g.fill();
-          g.restore();
-          // the horizon the sun goes down to
-          g.fillStyle = 'rgba(255,255,255,0.55)'; g.fillRect(x0 + pad, y0 + h * 0.8, r * 2 + pad * 0.8, Math.max(2, size * 0.06));
-          g.textAlign = 'left'; g.textBaseline = 'middle'; g.lineJoin = 'round';
-          g.strokeStyle = 'rgba(12,12,16,0.95)'; g.lineWidth = Math.round(size * 0.2); g.strokeText(text, cx + r + pad * 1.2, y0 + h / 2);
-          g.fillStyle = ${JSON.stringify(c.color)}; g.fillText(text, cx + r + pad * 1.2, y0 + h / 2);
-          return cv.toDataURL('image/png');
-        }
-        let size = Math.round(${H} * 0.062);
-        g.font = size + 'px BlockyCaption';
-        while (g.measureText(text).width > ${W} * 0.86 && size > 20) { size -= 2; g.font = size + 'px BlockyCaption'; }
-        g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
-        const x = ${W} / 2, y = Math.round(${H} * 0.905);
-        g.strokeStyle = 'rgba(12,12,16,0.95)'; g.lineWidth = Math.round(size * 0.22); g.strokeText(text, x, y + Math.round(size * 0.05));
-        g.fillStyle = ${JSON.stringify(c.color)}; g.fillText(text, x, y);
-        return cv.toDataURL('image/png');
-      })()`;
-      // one run of the encoder takes the picture and all its lines (a second run only past 64 of them: every run
-      // costs the picture a generation)
-      for (let b = 0; b < shown.length; b += 64) {
-        const batch = shown.slice(b, b + 64), inputs: string[] = [], chain: string[] = [];
-        let prev = '0:v';
-        for (const [i, c] of batch.entries()) {
-          const url = await page.evaluate<string>(draw(c), 60000);
-          const file = path.join(work, `caption-${b + i + 1}.png`);
-          fs.writeFileSync(file, Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'));
-          inputs.push('-i', file);
-          chain.push(`[${prev}][${i + 1}:v]overlay=0:0:enable='between(t,${Math.max(0, c.t0 - t0s).toFixed(3)},${(c.t1 - t0s).toFixed(3)})'[v${i + 1}]`);
-          prev = `v${i + 1}`;
-        }
-        const next = path.join(work, `titled-${b}.mp4`);
-        runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', titled, ...inputs, '-filter_complex', chain.join(';'), '-map', `[${prev}]`,
-          ...codecArgs({ quality: 'final', hardware: true }), '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv', '-r', String(fps), '-movflags', '+faststart', next]);
-        titled = next;
-      }
-    } finally { await page.close(); await server.close(); }
-  }
+  const titled = clean;
   if (countFrames(titled) !== to - from) throw new Error(`после титров в ролике ${countFrames(titled)} кадров вместо ${to - from}`);
 
   // sound: the music under everything, every cue at its moment, one static gain to about -14 LUFS, a ceiling on peaks.
@@ -764,7 +776,7 @@ try {
         if (!Number.isFinite(after.i) || Math.abs(-14 - after.i) <= 0.3) break;
         gain += -14 - after.i;
       }
-      runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', titled, '-i', mastered, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', outAbs]);
+      runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', titled, '-i', mastered, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac', '-b:a', master ? '320k' : '192k', '-movflags', '+faststart', outAbs]);
       after = measure(outAbs);
       if (!Number.isFinite(after.tp) || after.tp <= TP_MAX) break;
       ceiling -= after.tp - TP_MAX + 0.3;

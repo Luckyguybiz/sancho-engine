@@ -28,7 +28,9 @@ test('the stager: a lens from a recipe that moves, a stage that remembers, a lin
   assert.deepEqual(Object.keys(plan.shots[1].actors), ['A'], 'cast: [] is the hero alone');
   // the line with a take: its file, and the shot lasts the take plus a breath; the line without one is wanted
   assert.equal(plan.lines[0].voice, '/takes/a.wav');
-  assert.ok(Math.abs(plan.shots[1].dur - (0.15 + 2.4 + 0.3)) < 1e-9);
+  // ... rounded up to a whole count of frames of the grid (30 a second): a cut stands on the same moment at any rate
+  assert.ok(plan.shots[1].dur >= 0.15 + 2.4 + 0.3 - 1e-9 && plan.shots[1].dur < 0.15 + 2.4 + 0.3 + 1 / 30);
+  for (const s of plan.shots) assert.ok(Math.abs(s.dur * 30 - Math.round(s.dur * 30)) < 1e-9, `длина плана ${s.dur} не по сетке кадров`);
   assert.equal(plan.lines[1].voice, undefined);
   assert.deepEqual(st.wanted.map((w) => [w.voice, w.text]), [['voiceB', 'No.']]);
   assert.ok(plan.steps === true && plan.life === true);
@@ -46,6 +48,27 @@ test('the stager: who walks is never shot from straight above; what an actor wea
   const plan = st.plan() as { shots: { actors: Record<string, { wear?: { kind: string }[] }> }[] };
   assert.equal(plan.shots.length, 3);
   assert.deepEqual(plan.shots[0].actors.A.wear?.map((w) => w.kind), ['bowtie']);
+});
+
+test('the stager: a counter at the top of the frame; a length the beat names goes to the grid of frames', () => {
+  const st = new Stage({ id: 't', cast: { A: { role: 'a', outfit: 1 } } });
+  st.scene([0, 0, 0, 0], { A: { place: [0, 0, 0] } });
+  st.beat({ lens: 'close', on: 'A', dur: 1.01, tag: [[0.2, 0.9, 'HIDING SPOT #1', '#ffe14d']] }).beat({ lens: 'close', on: 'A', dur: 0.75 });
+  const plan = st.plan() as { shots: { dur: number }[]; captions: Record<string, unknown>[] };
+  assert.deepEqual(plan.shots.map((s) => Math.round(s.dur * 30)), [30, 23]);
+  assert.ok(Math.abs(st.seconds - 53 / 30) < 1e-9, 'время сцены это сумма кадров, а не округлённых секунд');
+  assert.deepEqual(plan.captions, [{ t0: 0.2, t1: 0.9, text: 'HIDING SPOT #1', color: '#ffe14d', at: 'top' }]);
+});
+
+test('the stager: a lively lens: every motion times a factor, a push that also turns round the hero by turns', () => {
+  const st = new Stage({ id: 't', cast: { A: { role: 'a', outfit: 1 } }, motion: 1.5, swing: 10 });
+  st.scene([0, 0, 0, 0], { A: { place: [0, 0, 0] } });
+  st.beat({ lens: 'close', on: 'A', dur: 1 }).beat({ lens: 'close', on: 'A', dur: 1, amount: 0.2 }).beat({ lens: 'medium', on: 'A', dur: 1 }).beat({ lens: 'close', on: 'A', dur: 1, cam: { orbit: 0 } });
+  const cams = (st.plan() as { shots: { cam: Record<string, number> }[] }).shots.map((s) => s.cam);
+  assert.ok(Math.abs(cams[0].push - 0.12 * 1.5) < 1e-9 && cams[0].orbit === 10, 'рецепт: наезд в полтора раза сильнее и поворот');
+  assert.ok(Math.abs(cams[1].push - 0.3) < 1e-9 && cams[1].orbit === -10, 'своя величина плана тоже умножается, поворот в другую сторону');
+  assert.ok(Math.abs(Math.abs(cams[2].orbit) - 24) < 1e-9, 'облёт рецепта умножается, второго поворота нет');
+  assert.equal(cams[3].orbit, 0, 'план может снять поворот сам (объектив у стены)');
 });
 
 test('the stager: the props a scene keeps, a badge at the top of the frame', () => {
