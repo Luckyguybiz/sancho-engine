@@ -4,6 +4,7 @@
 // names only what changes; a beat with a line lasts as long as the take of its voice. The result is the plan
 // render-blocky draws. Pure: the takes are looked up through a function the caller gives.
 import { createHash } from 'node:crypto';
+import { norm } from './standard.ts';
 
 type Act = Record<string, unknown> & { t?: number };
 type Place = [number, number, number, number?];
@@ -142,8 +143,8 @@ export class Stage {
     // who walks or runs is never shot from straight above: a body seen on its head reads as lying on the ground
     // (the coordinator's note to the pilot). A high lens at an angle shows the same way and the legs with it
     const goes = Object.values(b.acts ?? {}).some((acts) => acts.some((x) => x.walk !== undefined || x.enter !== undefined));
-    const steep = b.lens === 'top' || (b.lens === 'point' && !!b.eye && !!b.look && Math.atan2(b.eye[1] - b.look[1], Math.hypot(b.eye[0] - b.look[0], b.eye[2] - b.look[2])) > (58 * Math.PI) / 180);
-    if (goes && steep) throw new Error(`план ${this.shots.length + 1}: идущих и бегущих строго сверху не снимаем (выглядят лежащими): возьми объектив high или точку под углом до 58 градусов`);
+    const steep = b.lens === 'top' || (b.lens === 'point' && !!b.eye && !!b.look && Math.atan2(b.eye[1] - b.look[1], Math.hypot(b.eye[0] - b.look[0], b.eye[2] - b.look[2])) > (norm('top walk').degrees * Math.PI) / 180);
+    if (goes && steep) throw new Error(`план ${this.shots.length + 1}: идущих и бегущих строго сверху не снимаем (выглядят лежащими): возьми объектив high или точку под углом до ${norm('top walk').degrees} градусов`);
     // a length the beat names is rounded to the grid of frames; one taken from a line is rounded up (the take fits)
     const count = Math.max(1, b.dur !== undefined ? Math.round(b.dur * GRID) : Math.ceil(Math.max(lineDur, rec?.dur ?? 1.6) * GRID - 1e-6));
     const dur = count / GRID;

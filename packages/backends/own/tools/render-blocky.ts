@@ -44,7 +44,8 @@ import { countFrames } from '@sancho/render/node/encode';
 import { startServer } from '@sancho/render/node/server';
 import { renderVideo, segmentsDir, type ShotRange } from '../src/video.ts';
 import { Solids, type ZoneSolids } from '@sancho/assets/blocky-solid';
-import { bodyBoxes, bodyHits, bodyMotion, lensIssues, lensMotion, longestRun, sightOf, soles } from '../src/plan-checks.ts';
+import { bodyBoxes, bodyHits, bodyMotion, lateLines, lensIssues, lensMotion, lettersOf, longestRun, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
+import { norm, standardTable, type Measured } from '../src/standard.ts';
 import { motionMisses, motionOf } from '../src/motion-metric.ts';
 import { loudnessSteps, readWavMono } from '../src/wav.ts';
 
@@ -294,11 +295,15 @@ const pageAccept = [...new Set(accept.map((x) => x.replace(/@\d+$/, '')))];
 /** how deep a part may sit in a block before it is a pass through it, studs; how far the feet may slide over the ground
  *  in a shot (studs a foot, and a share of the body's own way); how long nothing may happen in a shot and how long a
  *  hero in the frame may stand with nothing to do, seconds */
-const WALL_ALLOW = 0.25, SLIDE_ALLOW = 0.2, SLIDE_SHARE = 0.05, PAUSE_S = 1, IDLE_S = 1.5;
+/** how loud a finished video is, LUFS (the standard) */
+const LUFS = norm('loudness').lufs;
+const WALL_ALLOW = norm('wall').depth, SLIDE_ALLOW = norm('slide').studs, SLIDE_SHARE = norm('slide').share, PAUSE_S = norm('pause').seconds, IDLE_S = norm('idle').seconds;
 /** the least way of a body part and of the lens between two frames that is a motion, studs; how high over the ground
  *  a sole still stands on it */
 const MOVES = 0.02, LENS_MOVES = 0.008, GROUNDED = 0.08;
-interface PlanCheck { gaps: string[]; feet: { shot: number; actor: string; slid: number; way: number }[] }
+/** `gaps`: what the frames lack or break (no render starts on them); `norms`: what the standard of a cartoon misses (no
+ *  final render starts on them); `measured`: the rules of the standard as this plan shows them, for a report */
+interface PlanCheck { gaps: string[]; norms: string[]; measured: Measured[]; feet: { shot: number; actor: string; slid: number; way: number }[] }
 function planCheck(f0: number, f1: number): PlanCheck {
   const index = readLib<{ chunk: string }[]>('zones/index.json');
   const zones = index.map((z) => readLib<{ parts: PartRecord[] }>(`zones/${z.chunk}.json`));
@@ -335,6 +340,10 @@ function planCheck(f0: number, f1: number): PlanCheck {
     }
     quiet = []; idle = new Map(); slid = new Map();
   };
+  // the standard (decision 38): how fast every body in sight goes, frame by frame of its shot; how large the hero is;
+  // whether a face changes; how far a body walks
+  const speeds = new Map<string, Map<number, (number | null)[]>>(), heads = new Map<number, number[]>(), faceTurns = new Set<number>(), walked = new Set<number>(), shotFrames = new Map<number, number>(), thingFrames = new Map<number, number>();
+  const baseFace = (f: string) => f.replace(/\.(m[12]|blink)/g, '');
   let prevShot = -1, prevRaw: SceneState | null = null, prev: SceneState | null = null;
   for (let i = f0; i < f1; i++) {
     const time = i / fps, raw = evaluate(ctx, time), s = lit(worn(alive(raw, time), time), time);
@@ -382,8 +391,10 @@ function planCheck(f0: number, f1: number): PlanCheck {
     }
     // the pauses, on the states without the life of the pauses: what the plan itself makes happen
     const speaks = (plan.lines ?? []).filter((l) => time >= l.t - 1e-6 && time < l.t + lineDur(l));
-    let happens = cut || speaks.length > 0 || !prevRaw || lensMotion(prevRaw, raw) > LENS_MOVES || raw.fx.some((f) => (f.instances?.length ?? 0) > 0)
-      || raw.props.some((p, k) => { const o = prevRaw!.props[k]; return !o || o.id !== p.id || o.visible !== p.visible || p.cf.some((v, j) => Math.abs(v - o.cf[j]) > 1e-3); });
+    // a thing of the place that moves (a cake that shakes, a lid that flies) is an action of the shot as a body's is
+    const thing = !!prevRaw && raw.props.some((p, k) => { const o = prevRaw!.props[k]; return !o || o.id !== p.id || o.visible !== p.visible || p.cf.some((v, j) => Math.abs(v - o.cf[j]) > 1e-3); });
+    if (thing) thingFrames.set(si, (thingFrames.get(si) ?? 0) + 1);
+    let happens = cut || speaks.length > 0 || !prevRaw || lensMotion(prevRaw, raw) > LENS_MOVES || raw.fx.some((f) => (f.instances?.length ?? 0) > 0) || thing;
     for (const a of raw.actors) {
       const half = a.visible && a.parts ? halfOf(a.id) : undefined;
       if (!half) continue;
@@ -394,7 +405,17 @@ function planCheck(f0: number, f1: number): PlanCheck {
       const flags = idle.get(a.id) ?? [];
       flags[quiet.length] = seen && !acts;
       idle.set(a.id, flags);
+      // the energy of the pose: how fast the fastest part of the body goes, studs a second, by what the plan itself
+      // makes the body do (a gesture, a step, a turn, a jump). The life of the pauses (breathing, a blink, a sway) is
+      // not in it: a body that only breathes stands
+      const k = shotFrames.get(si) ?? 0, byShot = speeds.get(a.id) ?? new Map<number, (number | null)[]>(), list = byShot.get(si) ?? [];
+      list[k] = seen && before?.visible ? bodyMotion(before, a, half) * fps : null;
+      byShot.set(si, list); speeds.set(a.id, byShot);
+      if (seen && before?.visible && baseFace(before.face) !== baseFace(a.face)) faceTurns.add(si);
+      if (seen && before?.parts?.Torso && a.parts?.Torso && Math.hypot(a.parts.Torso[0] - before.parts.Torso[0], a.parts.Torso[2] - before.parts.Torso[2]) * fps > 2) walked.add(si);
     }
+    { const share = heroShare(s); if (share) { const h = heads.get(si) ?? []; h.push(share.head); heads.set(si, h); } }
+    shotFrames.set(si, (shotFrames.get(si) ?? 0) + 1);
     quiet.push(!happens);
     // the feet: a sole that stands on the ground in two frames in a row has not moved over it
     if (solids && prev) {
@@ -437,11 +458,117 @@ function planCheck(f0: number, f1: number): PlanCheck {
     ...kept.map(([gap, list]) => `${gap}: ${list.map((x) => `план ${x.shot} с ${(x.from - starts[x.shot - 1]).toFixed(2)} по ${(x.to - starts[x.shot - 1]).toFixed(2)} с${x.note ? ` (${x.note})` : ''}`).join('; ')}`),
     ...over, ...lines, ...strangeSounds(),
   ];
-  return { gaps, feet };
+  // ---------------------------------------------------------------- the standard of a cartoon
+  const norms: string[] = [], measured: Measured[] = [];
+  const whole = f0 === 0 && f1 >= Math.round(total * fps), inRange = [...shotFrames.keys()].sort((p, q) => p - q);
+  const said: Said[] = (plan.lines ?? []).map((l) => ({ t: l.t, end: l.t + lineDur(l), who: l.who, text: l.text }));
+  const NS = norm('still'), NF = norm('frozen'), NA = norm('action'), NFACE = norm('faces'), NE = norm('empty'), NH = norm('hang');
+  const med = (v: number[]) => (v.length ? [...v].sort((p, q) => p - q)[Math.floor(v.length / 2)] : 0);
+  const pct = (x: number) => `${Math.round(x * 100)}%`;
+  const halfWin = Math.max(1, Math.round((NS.window * fps) / 2));
+  const energy = new Map<string, Map<number, (number | null)[]>>([...speeds].map(([id, by]) => [id, new Map([...by].map(([si, v]) => [si, smoothed(Array.from({ length: shotFrames.get(si) ?? v.length }, (_, k) => v[k] ?? null), halfWin)]))]));
+  const closeShot = new Map(inRange.map((si) => [si, med(heads.get(si) ?? []) >= NFACE.head]));
+  const voiceIn = (si: number) => said.reduce((sum, l) => sum + Math.max(0, Math.min(l.end, starts[si] + plan.shots[si].dur) - Math.max(l.t, starts[si])), 0);
+  const cueIn = (si: number) => (plan.audio?.cues ?? []).some((c) => c.t >= starts[si] - 1e-6 && c.t < starts[si] + plan.shots[si].dur) || (!!plan.audio?.steps && walked.has(si));
+  /** the share of an actor's frames in a shot where its body goes at least so fast, and the mean of its speed there */
+  const bodyIn = (id: string, si: number, least: number, a = 0, b = Infinity) => {
+    const v = (energy.get(id)?.get(si) ?? []).filter((x, k) => x !== null && k / fps >= a && k / fps < b) as number[];
+    return { frames: v.length, share: v.length ? v.filter((x) => x >= least).length / v.length : 0, mean: v.length ? v.reduce((p, q) => p + q, 0) / v.length : 0 };
+  };
+  const actorsOf = (si: number) => [...energy.keys()].filter((id) => (energy.get(id)!.get(si) ?? []).some((x) => x !== null));
+  // an empty shot: no line, no voice of a reaction, no body in action with its sound; a face without a line only as a
+  // short reaction with a change of the face and a sound
+  const empty: number[] = [], pairs: number[] = [], acting: number[] = [];
+  for (const si of inRange) {
+    const dur = plan.shots[si].dur, voiced = voiceIn(si) >= NE.voice, close = closeShot.get(si)!;
+    // an action: a body that gestures, or a thing of the place that moves through a third of the shot (an insert)
+    const gesture = actorsOf(si).some((id) => bodyIn(id, si, NA.gesture).mean >= NA.gesture) || (thingFrames.get(si) ?? 0) >= NE.thing * (shotFrames.get(si) ?? 1);
+    const ok = voiced || (close ? dur <= NE.reaction + 1e-6 && faceTurns.has(si) && cueIn(si) : gesture && cueIn(si));
+    if (!ok && !accepted('empty', si + 1)) { empty.push(si + 1); norms.push(`empty: план ${si + 1} (${dur.toFixed(2)} с, ${close ? 'лицо' : 'не лицо'}): ${close ? `без реплики лицо допустимо только реакцией до ${NE.reaction} с со сменой выражения и звуком` : 'ни реплики, ни действия тела или предмета со звуком'}`); }
+    if (close && closeShot.get(si - 1) && (!voiced || voiceIn(si - 1) < NE.voice) && !accepted('face pair', si + 1)) { pairs.push(si + 1); norms.push(`face pair: планы ${si} и ${si + 1}: два лица подряд, одно без реплики`); }
+    if (!close && actorsOf(si).some((id) => bodyIn(id, si, NA.energy).share >= NA.share)) acting.push(si + 1);
+  }
+  // a long line on a face that does not move
+  const hangs: string[] = [];
+  for (const l of said.filter((x) => x.end - x.t > NH.line)) for (const si of inRange) {
+    const a = Math.max(l.t, starts[si]), b = Math.min(l.end, starts[si] + plan.shots[si].dur);
+    if (b - a <= NH.line || !closeShot.get(si)) continue;
+    const body = bodyIn(l.who, si, NA.gesture, a - starts[si], b - starts[si]);
+    if (body.frames > NH.line * fps * 0.5 && body.mean < NA.gesture && !accepted(`hang ${l.who}`, si + 1)) { hangs.push(`${si + 1}`); norms.push(`hang ${l.who}: план ${si + 1}, реплика «${l.text}» ${(b - a).toFixed(1)} с на лице без жеста (движение тела ${body.mean.toFixed(2)} стада в секунду, жест от ${NA.gesture})`); }
+  }
+  // every actor in sight: how much of its time on the screen it stands still, and how long in a row
+  const stillBy: string[] = [], frozen: { id: string; shot: number; from: number; len: number }[] = [];
+  let stillWorst = 0;
+  for (const [id, by] of energy) {
+    let seenN = 0, stillN = 0;
+    for (const [si, v] of by) {
+      const flags = v.map((x) => x !== null && x < NS.energy);
+      seenN += v.filter((x) => x !== null).length; stillN += flags.filter(Boolean).length;
+      let from = -1;
+      for (let k = 0; k <= flags.length; k++) {
+        if (k < flags.length && flags[k]) { if (from < 0) from = k; continue; }
+        if (from >= 0 && (k - from) / fps > NF.max + 1e-6 && !accepted(`frozen ${id}`, si + 1)) frozen.push({ id, shot: si + 1, from: from / fps, len: (k - from) / fps });
+        from = -1;
+      }
+    }
+    if (seenN < fps) continue;
+    const share = stillN / seenN;
+    stillWorst = Math.max(stillWorst, share);
+    stillBy.push(`${id} ${pct(share)}`);
+    if (whole && share > NS.share && !accepted(`still ${id}`, 0)) norms.push(`still ${id}: неподвижен ${pct(share)} своего экранного времени (${(stillN / fps).toFixed(1)} с из ${(seenN / fps).toFixed(1)}), норма до ${pct(NS.share)}`);
+  }
+  // --energy: how the speeds of the bodies are spread (to set the thresholds of the standard by a known video)
+  if (a.includes('--energy')) for (const [id, by] of energy) {
+    const all = [...by.values()].flat().filter((x): x is number => x !== null).sort((p, q) => p - q), at = (q: number) => (all.length ? all[Math.floor(q * (all.length - 1))] : 0);
+    console.log(`  энергия ${id.padEnd(8)} кадров ${String(all.length).padStart(5)}: 10% ${at(0.1).toFixed(2)}, 25% ${at(0.25).toFixed(2)}, 50% ${at(0.5).toFixed(2)}, 75% ${at(0.75).toFixed(2)}, 90% ${at(0.9).toFixed(2)}; ниже 0.05: ${pct(all.filter((x) => x < 0.05).length / Math.max(1, all.length))}, 0.1: ${pct(all.filter((x) => x < 0.1).length / Math.max(1, all.length))}, 0.2: ${pct(all.filter((x) => x < 0.2).length / Math.max(1, all.length))}, 0.35: ${pct(all.filter((x) => x < 0.35).length / Math.max(1, all.length))}, 0.6: ${pct(all.filter((x) => x < 0.6).length / Math.max(1, all.length))}, 1.0: ${pct(all.filter((x) => x < 1).length / Math.max(1, all.length))}, 2.0: ${pct(all.filter((x) => x < 2).length / Math.max(1, all.length))}`);
+  }
+  frozen.sort((p, q) => q.len - p.len);
+  for (const f of frozen) norms.push(`frozen ${f.id}: план ${f.shot}, ${f.len.toFixed(2)} с подряд неподвижен (с ${f.from.toFixed(2)} с плана), норма до ${NF.max}`);
+  // the lines that start late
+  const late = lateLines(said, starts, { cut: norm('late').cut, line: norm('late').line }).filter((x) => x.line.t >= f0 / fps - 1e-6 && x.line.t < f1 / fps && !accepted(`late ${x.line.who}`, shotAt(x.line.t) + 1));
+  for (const x of late) norms.push(`late ${x.line.who}: план ${shotAt(x.line.t) + 1}, «${x.line.text}» начинается через ${x.late.toFixed(2)} с после ${x.after === 'cut' ? 'склейки' : 'прежней реплики'}, норма до ${x.after === 'cut' ? norm('late').cut : norm('late').line}`);
+  // a take that drags its words
+  const NP = norm('pace'), paced = (plan.lines ?? []).filter((l) => takeOf(l) && lettersOf(l.text) >= NP.letters), slow = paced.filter((l) => lettersOf(l.text) / takeOf(l)!.seconds < NP.min && !accepted(`pace ${l.who}`, shotAt(l.t) + 1));
+  for (const l of slow) if (l.t >= f0 / fps - 1e-6 && l.t < f1 / fps) norms.push(`pace ${l.who}: план ${shotAt(l.t) + 1}, дубль «${l.text}» идёт ${(lettersOf(l.text) / takeOf(l)!.seconds).toFixed(1)} буквы в секунду, норма от ${NP.min}: перезаказать один раз и взять тот, что быстрее`);
+  const count = (k: string) => gaps.filter((g) => g.startsWith(`${k} `) || g.startsWith(`${k}:`)).length;
+  if (whole) {
+    const sp = speechStats(said, total), NW = norm('wpm'), NM = norm('wpm minute'), NSP = norm('speech'), NSI = norm('silence'), n = plan.shots.length;
+    if (sp.wpm < NW.min && !accepted('wpm', 0)) norms.push(`wpm: ${sp.wpm.toFixed(0)} слов в минуту (${sp.words} слов за ${total.toFixed(1)} с), норма от ${NW.min}`);
+    for (const [m, w] of sp.minutes.entries()) if (w < NM.min && !accepted(`wpm minute ${m + 1}`, 0)) norms.push(`wpm minute ${m + 1}: в минуте ${m + 1} слов ${w}, норма от ${NM.min}`);
+    if (sp.share < NSP.min && !accepted('speech', 0)) norms.push(`speech: речь занимает ${pct(sp.share)} времени, норма от ${pct(NSP.min)}`);
+    const quietRuns = sp.silences.filter((x) => x.len > NSI.max + 1e-6 && !accepted('silence', shotAt(x.from) + 1));
+    for (const x of quietRuns) norms.push(`silence: план ${shotAt(x.from) + 1}, ${x.len.toFixed(1)} с без голоса (с ${x.from.toFixed(1)} с ролика), норма до ${NSI.max}`);
+    const closeN = inRange.filter((si) => closeShot.get(si)).length, faceShare = closeN / n, actShare = acting.length / n;
+    if (faceShare > NFACE.max && !accepted('faces', 0)) norms.push(`faces: крупных и по грудь ${closeN} из ${n} (${pct(faceShare)}), норма до ${pct(NFACE.max)}`);
+    if (actShare < NA.min && !accepted('action', 0)) norms.push(`action: средних и общих планов с телом в действии ${acting.length} из ${n} (${pct(actShare)}), норма от ${pct(NA.min)}`);
+    const tracks = Array.isArray(plan.audio?.music) ? (plan.audio!.music as Track[]) : [];
+    const music = musicIssues(tracks, starts, total, norm('music') as { min: number; max: number }, 1 / fps).filter((x) => !accepted('music', shotAt(x.at) + 1));
+    for (const x of music) norms.push(`music: план ${shotAt(x.at) + 1}, ${x.why}`);
+    measured.push(
+      { id: 'wall', value: `${count('wall')} случаев`, ok: count('wall') === 0 }, { id: 'slide', value: `${count('slide')} планов`, ok: count('slide') === 0 },
+      { id: 'pause', value: `${count('pause')} планов`, ok: count('pause') === 0 }, { id: 'idle', value: `${count('idle')} случаев`, ok: count('idle') === 0 },
+      { id: 'wpm', value: sp.wpm.toFixed(0), ok: sp.wpm >= NW.min },
+      { id: 'wpm minute', value: sp.minutes.length ? `от ${Math.min(...sp.minutes)} до ${Math.max(...sp.minutes)}` : 'нет полной минуты', ok: sp.minutes.length ? Math.min(...sp.minutes) >= NM.min : null },
+      { id: 'speech', value: pct(sp.share), ok: sp.share >= NSP.min },
+      { id: 'silence', value: `${sp.silences.filter((x) => x.len > NSI.max).length} пауз дольше нормы, самая долгая ${(sp.silences[0]?.len ?? 0).toFixed(1)} с`, ok: (sp.silences[0]?.len ?? 0) <= NSI.max },
+      { id: 'late', value: `${late.length} реплик из ${said.length}`, ok: late.length === 0 },
+      { id: 'pace', value: paced.length ? `${slow.length} дублей из ${paced.length} медленнее, медиана ${med(paced.map((l) => lettersOf(l.text) / takeOf(l)!.seconds)).toFixed(1)}` : 'дублей нет', ok: paced.length ? slow.length === 0 : null },
+      { id: 'empty', value: `${empty.length} планов из ${n}`, ok: empty.length === 0 },
+      { id: 'faces', value: `${pct(faceShare)} (${closeN} из ${n})`, ok: faceShare <= NFACE.max },
+      { id: 'face pair', value: `${pairs.length} пар`, ok: pairs.length === 0 }, { id: 'hang', value: `${hangs.length} реплик`, ok: hangs.length === 0 },
+      { id: 'still', value: stillBy.join(', ') || 'актёров нет', ok: stillWorst <= NS.share },
+      { id: 'frozen', value: `${frozen.length} раз, дольше всего ${(frozen[0]?.len ?? 0).toFixed(1)} с`, ok: frozen.length === 0 },
+      { id: 'action', value: `${pct(actShare)} (${acting.length} из ${n})`, ok: actShare >= NA.min },
+      { id: 'sound', value: `${count('sound')} чужих`, ok: count('sound') === 0 }, { id: 'music', value: tracks.length ? `${music.length} замечаний на ${tracks.length} кусков` : 'расписания нет', ok: tracks.length ? music.length === 0 : null },
+    );
+  }
+  return { gaps, norms, measured, feet };
 }
 const planGaps = (f0: number, f1: number): string[] => planCheck(f0, f1).gaps;
+/** the frames are the whole plan (the rules of a whole video are held to it, not to a piece) */
+const whole = (f0: number, f1: number) => f0 === 0 && f1 >= Math.round(total * fps);
 if (a.includes('--check')) {
-  const { gaps, feet } = planCheck(0, Math.round(total * fps));
+  const { gaps, norms, measured, feet } = planCheck(0, Math.round(total * fps));
   const slide = feet.reduce<PlanCheck['feet'][number] | null>((w, x) => (!w || x.slid > w.slid ? x : w), null);
   const kinds = new Map<string, number>();
   for (const g of gaps) { const k = g.split(/[ :]/)[0]; kinds.set(k, (kinds.get(k) ?? 0) + 1); }
@@ -449,7 +576,22 @@ if (a.includes('--check')) {
   // --feet: the measure of every shot (how far the soles went over the ground while they stood on it)
   if (a.includes('--feet')) for (const x of feet.filter((y) => y.way > 0.05 || y.slid > 0.01)) console.log(`  план ${String(x.shot).padStart(3)}  ${x.actor.padEnd(8)} ступни по земле ${x.slid.toFixed(2).padStart(6)} стада на ногу, путь тела ${x.way.toFixed(2).padStart(6)}${x.way > 0.05 ? `  (${((100 * x.slid) / x.way).toFixed(1)}%)` : ''}`);
   if (slide) console.log(`ступни: больше всего проехали у ${slide.actor} в плане ${slide.shot}: ${slide.slid.toFixed(2)} стада на ногу при пути тела ${slide.way.toFixed(2)}`);
-  process.exit(gaps.length ? 1 : 0);
+  // the standard of a cartoon: what the plan misses of it (a final render does not start on a miss), and with --table
+  // every rule beside what the plan shows; --video adds the measure of a finished file to the table
+  const kindsN = new Map<string, number>();
+  for (const g of norms) { const k = g.split(/[ :]/)[0]; kindsN.set(k, (kindsN.get(k) ?? 0) + 1); }
+  console.log(norms.length ? `стандарт: промахи (${norms.length}: ${[...kindsN].map(([k, n]) => `${k} ${n}`).join(', ')}):\n  ${norms.join('\n  ')}` : 'стандарт: выполнен');
+  if (a.includes('--table')) {
+    const video = opt('--video'), rows = [...measured];
+    if (video) {
+      const m = motionOf(path.resolve(video)), N = { cuts: norm('cuts'), med: norm('shot median'), p90: norm('shot p90'), ch: norm('change'), st: norm('still picture') };
+      rows.push({ id: 'cuts', value: String(m.cutsPerMin), ok: (m.cutsPerMin ?? 0) >= N.cuts.min }, { id: 'shot median', value: `${m.shotLen.median} с`, ok: (m.shotLen.median ?? 0) <= N.med.max },
+        { id: 'shot p90', value: `${m.shotLen.p90} с`, ok: (m.shotLen.p90 ?? 0) <= N.p90.max }, { id: 'change', value: String(m.diff.p50), ok: m.diff.p50 >= N.ch.min },
+        { id: 'still picture', value: `${m.stillRuns}${m.longestStill.length ? `, до ${m.longestStill[0][1]} с` : ''}`, ok: m.stillRuns / Math.max(1, m.seconds / 60) <= N.st.perMin && (m.longestStill[0]?.[1] ?? 0) <= N.st.max });
+    }
+    console.log(standardTable(rows, { only: video ? ['file', 'plan', 'voice'] : ['plan', 'voice'] }));
+  }
+  process.exit(gaps.length || norms.length ? 1 : 0);
 }
 
 // ---------------------------------------------------------------- steps
@@ -603,8 +745,15 @@ for (let i = from; i < to; i++) {
   const last = shots[shots.length - 1];
   if (last && last.id === id) last.end = i + 1 - from; else shots.push({ id, start: i - from, end: i + 1 - from });
 }
-const early = planGaps(from, to);
+const checked = planCheck(from, to), early = checked.gaps;
 if (early.length) { console.error(`план ${plan.id}: рендер не начат, пропуски (${early.length}):\n  ${early.join('\n  ')}`); process.exit(1); }
+// the standard of a cartoon: a draft is drawn with its misses told, a final video is not (the way round a rule is the
+// plan's `accept` with the reason, never a switch)
+const finalRun = a.includes('--final') || a.includes('--master');
+if (checked.norms.length) {
+  if (finalRun) { console.error(`план ${plan.id}: чистовой рендер не начат, стандарт не выполнен (${checked.norms.length}):\n  ${checked.norms.join('\n  ')}\n  обход только записью в accept плана с причиной`); process.exit(1); }
+  console.error(`план ${plan.id}: стандарт не выполнен (${checked.norms.length} промахов, список: --check), рисуется черновик; чистовой рендер на таком плане не начнётся`);
+}
 const outAbs = path.resolve(out), t0s = from / fps, t1s = to / fps;
 const shown = captions.filter((c) => c.t1 > t0s && c.t0 < t1s).sort((p, q) => p.t0 - q.t0);
 const audio = a.includes('--no-audio') ? undefined : plan.audio;
@@ -757,7 +906,7 @@ try {
     chain.push(`${mix.join('')}amix=inputs=${mix.length}:normalize=0:duration=longest,atrim=0:${len.toFixed(3)},apad=whole_dur=${len.toFixed(3)}[a]`);
     runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...inputs, '-filter_complex', chain.join(';'), '-map', '[a]', '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s24le', raw]);
     const measure = (file: string) => {
-      const r = tryProgram('ffmpeg', ['-hide_banner', '-nostats', '-i', file, '-vn', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json', '-f', 'null', '-']);
+      const r = tryProgram('ffmpeg', ['-hide_banner', '-nostats', '-i', file, '-vn', '-af', `loudnorm=I=${LUFS}:TP=-1.5:LRA=11:print_format=json`, '-f', 'null', '-']);
       const m = /\{[^{}]*"input_i"[^{}]*\}/.exec(r.stderr);
       if (!m) throw new Error(`громкость не измерена: ${r.stderr.slice(-300)}`);
       const j = JSON.parse(m[0]) as { input_i: string; input_tp: string };
@@ -767,14 +916,14 @@ try {
     const mastered = path.join(work, 'master.wav');
     // the ceiling takes a little loudness back from the loud moments: the gain is corrected by what was measured, twice at
     // most. The limiter works on a signal four times denser, so it sees the peaks between the samples too
-    const TP_MAX = -1;
-    let gain = Number.isFinite(before.i) ? -14 - before.i : 0, after = before, ceiling = -2;
+    const TP_MAX = norm('peak').max;
+    let gain = Number.isFinite(before.i) ? LUFS - before.i : 0, after = before, ceiling = -2;
     for (let attempt = 0; attempt < 4; attempt++) {
       for (let pass = 0; pass < 3; pass++) {
         runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', raw, '-af', `volume=${gain.toFixed(2)}dB,aresample=192000,alimiter=limit=${(10 ** (ceiling / 20)).toFixed(4)}:level=false:attack=4:release=60,aresample=48000`, '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s24le', mastered]);
         after = measure(mastered);
-        if (!Number.isFinite(after.i) || Math.abs(-14 - after.i) <= 0.3) break;
-        gain += -14 - after.i;
+        if (!Number.isFinite(after.i) || Math.abs(LUFS - after.i) <= 0.3) break;
+        gain += LUFS - after.i;
       }
       runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', titled, '-i', mastered, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac', '-b:a', master ? '320k' : '192k', '-movflags', '+faststart', outAbs]);
       after = measure(outAbs);
@@ -803,7 +952,7 @@ if (sheet) {
 const drawn = res.shots.filter((s) => !s.cached);
 // how much moves in the finished picture, by the measure the reference cartoons were taken with, and what of the
 // goals it misses
-const motion = motionOf(outAbs), motionMiss = motionMisses(motion);
+const motion = motionOf(outAbs), motionMiss = accepted('motion', 0) ? [] : motionMisses(motion);
 console.log(JSON.stringify({
   id: plan.id, plan: planHash, out: outAbs, size: `${W}x${H}`, fps, frames: res.frames, seconds: Number((t1s - t0s).toFixed(2)), shots: shots.length, codec: res.codec, quality, workers: res.workers,
   wallSeconds: Number(res.seconds.toFixed(1)), msPerDrawnFrame: Number(res.msPerFrame.toFixed(1)), framesPerSecond: res.msPerFrame ? Number((1000 / res.msPerFrame).toFixed(1)) : null,
@@ -812,3 +961,6 @@ console.log(JSON.stringify({
   ...(sheet ? { sheet: path.resolve(sheet) } : {}),
   motion: { cutsPerMin: motion.cutsPerMin, shotMedian: motion.shotLen.median, shotP90: motion.shotLen.p90, diffP50: motion.diff.p50, stillRuns: motion.stillRuns, longestStill: motion.longestStill[0] ?? null, misses: motionMiss },
 }, null, 1));
+// a final video that misses the standard's measure of motion is told so and the run fails: the file stays for a look,
+// it is not a finished video (the way round: `motion` in the plan's accept, with the reason)
+if (finalRun && whole(from, to) && motionMiss.length) { console.error(`план ${plan.id}: готовый файл не держит стандарт: ${motionMiss.join('; ')}`); process.exitCode = 1; }

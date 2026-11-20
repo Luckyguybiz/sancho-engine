@@ -129,3 +129,72 @@ export function longestRun(flags: readonly boolean[]): { from: number; frames: n
   }
   return best;
 }
+
+// ---------------------------------------------------------------- the standard: speech, lines, music (decision 38)
+/** the words of a line, as the measure of the reference counts them (letters and apostrophes) */
+export const wordsOf = (text: string): number => (text.match(/[A-Za-z']+/g) ?? []).length;
+/** the letters of a line: what a voice has to say */
+export const lettersOf = (text: string): number => (text.match(/[A-Za-z]/g) ?? []).length;
+/** a line as it sounds: from its moment to the end of its take */
+export interface Said { t: number; end: number; who: string; text: string }
+export interface SpeechStats {
+  words: number; wpm: number;
+  /** the words of every full minute (a line belongs to the minute it starts in) */
+  minutes: number[];
+  /** the share of the time a voice sounds */
+  share: number;
+  /** the stretches without a voice, the longest first */
+  silences: { from: number; len: number }[];
+}
+/** How dense the speech of a plan is: the words a minute, the share of the time under a voice, the stretches without one. */
+export function speechStats(lines: readonly Said[], total: number): SpeechStats {
+  const iv: [number, number][] = [];
+  for (const [a, b] of lines.map((l) => [l.t, Math.min(total, l.end)] as [number, number]).sort((p, q) => p[0] - q[0])) {
+    const last = iv[iv.length - 1];
+    if (last && a <= last[1] + 0.05) last[1] = Math.max(last[1], b); else iv.push([a, b]);
+  }
+  const words = lines.reduce((s, l) => s + wordsOf(l.text), 0), covered = iv.reduce((s, [a, b]) => s + Math.max(0, b - a), 0);
+  const minutes = Array.from({ length: Math.floor(total / 60) }, (_, m) => lines.filter((l) => l.t >= m * 60 && l.t < (m + 1) * 60).reduce((s, l) => s + wordsOf(l.text), 0));
+  const silences: SpeechStats['silences'] = [];
+  let prev = 0;
+  for (const [a, b] of [...iv, [total, total] as [number, number]]) { if (a - prev > 1e-6) silences.push({ from: prev, len: a - prev }); prev = Math.max(prev, b); }
+  silences.sort((p, q) => q.len - p.len);
+  return { words, wpm: total > 0 ? (words / total) * 60 : 0, minutes, share: total > 0 ? covered / total : 0, silences };
+}
+/** The lines that start late: longer after the cut of their shot, or after the line before them, than a dialogue waits.
+ *  A line that starts while another still sounds is never late (a chase talks over itself). */
+export function lateLines(lines: readonly Said[], starts: readonly number[], wait: { cut: number; line: number }): { line: Said; late: number; after: 'cut' | 'line' }[] {
+  const out: { line: Said; late: number; after: 'cut' | 'line' }[] = [], sorted = [...lines].sort((p, q) => p.t - q.t);
+  let heard = -Infinity;
+  for (const l of sorted) {
+    let cut = 0;
+    for (const s of starts) { if (s <= l.t + 1e-6) cut = s; else break; }
+    const after = heard > cut ? 'line' : 'cut', late = l.t - Math.max(cut, heard), limit = after === 'line' ? wait.line : wait.cut;
+    if (late > limit + 1e-6) out.push({ line: l, late, after });
+    heard = Math.max(heard, l.end);
+  }
+  return out;
+}
+/** What the schedule of the music misses: a piece shorter or longer than the standard lets it be (the first and the
+ *  last of a plan may be short: an act is a part of a film), a change that does not stand on a cut. */
+export function musicIssues(tracks: readonly { t: number; file: string | null }[], starts: readonly number[], total: number, n: { min: number; max: number }, frame: number): { at: number; why: string }[] {
+  const out: { at: number; why: string }[] = [], list = [...tracks].sort((p, q) => p.t - q.t);
+  for (const [i, tr] of list.entries()) {
+    const end = Math.min(total, list[i + 1]?.t ?? total), len = end - tr.t;
+    if (tr.t > 1e-6 && !starts.some((s) => Math.abs(s - tr.t) <= frame + 1e-6)) out.push({ at: tr.t, why: `смена на ${tr.t.toFixed(2)} с не на склейке` });
+    if (!tr.file) continue; // a silence is named by the script
+    if (len > n.max + 1e-6) out.push({ at: tr.t, why: `кусок с ${tr.t.toFixed(1)} с длится ${len.toFixed(1)} с, дольше ${n.max}` });
+    else if (len < n.min - 1e-6 && i > 0 && i < list.length - 1) out.push({ at: tr.t, why: `кусок с ${tr.t.toFixed(1)} с длится ${len.toFixed(1)} с, короче ${n.min}` });
+  }
+  return out;
+}
+/** A measure over half a second round every frame: the mean of the values that are there (null: the actor is not in
+ *  sight, or the frame is the first of its shot). */
+export function smoothed(values: readonly (number | null)[], half: number): (number | null)[] {
+  return values.map((v, i) => {
+    if (v === null) return null;
+    let s = 0, n = 0;
+    for (let k = Math.max(0, i - half); k <= Math.min(values.length - 1, i + half); k++) { const x = values[k]; if (x !== null) { s += x; n++; } }
+    return n ? s / n : null;
+  });
+}

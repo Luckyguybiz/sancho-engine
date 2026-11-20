@@ -1,0 +1,65 @@
+// The standard of a cartoon (ADR 0012, decision 38): one list of rules with their numbers and where they come from,
+// and the measures of a plan that read it: how dense the speech is, which lines start late, what the music misses.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { STANDARD, norm, rule, standardTable } from '../src/standard.ts';
+import { lateLines, lettersOf, musicIssues, smoothed, speechStats, wordsOf, type Said } from '../src/plan-checks.ts';
+import { MOTION_GOALS } from '../src/motion-metric.ts';
+
+test('the standard: every rule has its key once, its numbers, its norm in words, its source and its check', () => {
+  assert.equal(new Set(STANDARD.map((r) => r.id)).size, STANDARD.length, 'ключи правил не повторяются');
+  for (const r of STANDARD) {
+    assert.ok(r.what && r.norm && r.source.length > 10, `у правила ${r.id} есть мерка, норма и источник`);
+    assert.ok(['plan', 'file', 'sound', 'stager', 'voice'].includes(r.check));
+    for (const v of Object.values(r.n)) assert.ok(Number.isFinite(v), `число правила ${r.id}`);
+  }
+  // the rules of 20 Nov 2026 (the owner's words about act 1) are there with their numbers
+  assert.deepEqual([norm('wpm').min, norm('wpm minute').min, norm('speech').min, norm('silence').max], [70, 55, 0.6, 2.5]);
+  assert.deepEqual([norm('late').cut, norm('late').line, norm('empty').reaction, norm('faces').max, norm('still').share, norm('frozen').max, norm('action').min], [0.2, 0.25, 1, 0.35, 0.1, 1, 0.45]);
+  assert.throws(() => rule('no such rule'), /нет правила/);
+  // the measure of motion of a finished file reads the same list
+  assert.deepEqual(MOTION_GOALS, { cutsPerMin: norm('cuts').min, shotMedian: norm('shot median').max, shotP90: norm('shot p90').max, diffP50: norm('change').min, stillPerMin: 1, stillMax: 2 });
+});
+
+test('the table of a report: a rule, its norm, the reference, what the episode shows', () => {
+  const t = standardTable([{ id: 'wpm', value: '48', ok: false }, { id: 'faces', value: '30% (3 из 10)', ok: true }], { only: ['plan'] });
+  assert.match(t, /\| слов в минуту по ролику \| от 70 \| 64 \| 48 \| НЕТ \|/);
+  assert.match(t, /\| крупных и по грудь планов \| не больше 35% планов \| {2}\| 30% \(3 из 10\) \| да \|/);
+  assert.match(t, /\| пустой план \|.*\| не измерено \|/);
+  assert.ok(!t.includes('склеек в минуту'), 'мерки готового файла в таблицу плана не идут');
+});
+
+const said = (t: number, len: number, text: string, who = 'A'): Said => ({ t, end: t + len, who, text });
+
+test('the speech of a plan: the words a minute, each full minute, the share under a voice, the stretches without one', () => {
+  assert.equal(wordsOf("Don't stop, JJ! It's 3 o'clock..."), 5, 'слова из букв и апострофов, как в замере референса; цифра не слово');
+  assert.equal(lettersOf('Oh no! 12'), 4);
+  const lines = [said(1, 2, 'one two three'), said(3.02, 2, 'four five'), said(10, 1, 'six'), said(70, 5, 'seven eight nine ten')];
+  const s = speechStats(lines, 130);
+  assert.equal(s.words, 10);
+  assert.ok(Math.abs(s.wpm - (10 / 130) * 60) < 1e-9);
+  assert.deepEqual(s.minutes, [6, 4], 'две полные минуты, реплика считается в минуте своего начала');
+  // the first two lines are one stretch of speech (a breath of 0.02 s between them does not break it)
+  assert.ok(Math.abs(s.share - (4.02 + 1 + 5) / 130) < 1e-9);
+  assert.deepEqual(s.silences.slice(0, 2).map((x) => [x.from, Math.round(x.len * 100) / 100]), [[11, 59], [75, 55]]);
+  assert.ok(s.silences.some((x) => x.from === 0 && Math.abs(x.len - 1) < 1e-9), 'тишина до первой реплики тоже тишина');
+});
+
+test('a line starts late: after the cut of its shot, or after the line before it; a line over another is never late', () => {
+  const starts = [0, 4, 8, 12];
+  const lines = [said(0.15, 2, 'on time'), said(2.9, 0.8, 'late after a line'), said(4.6, 1, 'late after a cut'), said(8.1, 3, 'on time'), said(9, 1, 'over the line before'), said(12.2, 1, 'just on time')];
+  const late = lateLines(lines, starts, { cut: 0.2, line: 0.25 });
+  assert.deepEqual(late.map((x) => [x.line.text, x.after, Math.round(x.late * 100) / 100]), [['late after a line', 'line', 0.75], ['late after a cut', 'cut', 0.6]]);
+});
+
+test('the music: a piece too long, a middle piece too short, a change that is not on a cut', () => {
+  const starts = [0, 10, 70, 150, 260];
+  const ok = musicIssues([{ t: 0, file: 'a' }, { t: 10, file: 'b' }, { t: 70, file: 'c' }, { t: 150, file: 'd' }], starts, 200, { min: 60, max: 90 }, 1 / 30);
+  assert.deepEqual(ok, [], 'первый и последний кусок могут быть короткими: акт это часть ролика');
+  const bad = musicIssues([{ t: 0, file: 'a' }, { t: 10, file: 'b' }, { t: 40.5, file: 'c' }, { t: 150, file: null }, { t: 260, file: 'e' }], starts, 300, { min: 60, max: 90 }, 1 / 30);
+  assert.deepEqual(bad.map((x) => x.why.replace(/[\d.]+ с/g, 'N с').replace(/ на N с| с N с/, '')), ['кусок длится N с, короче 60', 'смена не на склейке', 'кусок длится N с, дольше 90']);
+});
+
+test('a measure over half a second: the mean of what is there, nothing where the actor is not in sight', () => {
+  assert.deepEqual(smoothed([0, 0, 3, 0, 0, null, 6], 1), [0, 1, 1, 1, 0, null, 6]);
+});

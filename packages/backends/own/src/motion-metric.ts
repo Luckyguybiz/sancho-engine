@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runProgram } from '@sancho/platform';
+import { norm } from './standard.ts';
 
 const W = 64, H = 36, STEP = 0.25;
 export interface MotionStats {
@@ -17,8 +18,8 @@ export interface MotionStats {
   /** stretches of a second and more where the frame hardly changes: how many, and the longest as [start, seconds] */
   stillRuns: number; longestStill: [number, number][];
 }
-/** what the first long video is held to (SCRIPT.md, the table of the reference) */
-export const MOTION_GOALS = { cutsPerMin: 30, shotMedian: 1.8, shotP90: 3.5, diffP50: 10, stillPerMin: 1, stillMax: 2 };
+/** what a finished video is held to: the numbers of the standard (standard.ts) */
+export const MOTION_GOALS = { cutsPerMin: norm('cuts').min, shotMedian: norm('shot median').max, shotP90: norm('shot p90').max, diffP50: norm('change').min, stillPerMin: norm('still picture').perMin, stillMax: norm('still picture').max };
 
 /** the differences of the neighbour frames of a file, a quarter of a second apart */
 export function frameDiffs(file: string, from?: number, dur?: number): number[] {
