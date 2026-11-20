@@ -4,7 +4,7 @@
 // sounds mixed to about -14 LUFS; a contact sheet. No voice, no finish, no gates (those are laid out for the portrait
 // frame).
 //
-//   node packages/backends/own/tools/render-blocky.ts PLAN.json OUT.mp4 --lib BLOCKY_LIB [--final | --master]
+//   node packages/backends/own/tools/render-blocky.ts PLAN.json OUT.mp4 --lib BLOCKY_LIB [--final | --master] [--picture FILM.mp4]
 //        [--fps 60] [--workers N] [--shots 2-4] [--sheet OUT.jpg [--sheet-step 2]] [--no-audio]
 //        [--stills DIR [--at 1.5,12@0.4] [--tune '{"sun":2}']] [--timing] [--check [--feet]] [--sizes]
 //
@@ -958,17 +958,26 @@ for (const [i, c] of shown.entries()) {
   if (f1 > f0) overlays.push({ file, from: f0, to: f1 });
 }
 let last = 0;
-const res = await renderVideo({
-  library, frames: to - from, fps, state: (i) => state((i + from) / fps), shots, out: clean, cacheDir: segmentsDir(), quality, width: W, height: H, fonts: {}, accept: pageAccept,
-  ...(master ? { x264: { crf: 18, preset: 'slow' } } : {}), overlays,
-  workers: opt('--workers') ? Number(opt('--workers')) : undefined,
-  onProgress: (p) => { if (p.done - last >= 30 || p.done === p.total) { last = p.done; process.stderr.write(`\r${p.done}/${p.total} кадров`); } },
-});
-process.stderr.write('\n');
+// --picture FILE: the picture of a film already made is kept as it is (its stream is copied, nothing is drawn or
+// compressed again) and only the sound is mixed anew; the words over the frames are the ones that film has
+const picture = opt('--picture') ? path.resolve(opt('--picture')!) : null;
+if (picture && (!fs.existsSync(picture) || picture === outAbs)) throw new Error(`--picture: готового файла ${picture} нет или он же назван выходным`);
+const res = picture
+  ? { frames: to - from, codec: 'copy', workers: 0, seconds: 0, msPerFrame: 0, shots: shots.map(() => ({ cached: true })) }
+  : await renderVideo({
+    library, frames: to - from, fps, state: (i) => state((i + from) / fps), shots, out: clean, cacheDir: segmentsDir(), quality, width: W, height: H, fonts: {}, accept: pageAccept,
+    ...(master ? { x264: { crf: 18, preset: 'slow' } } : {}), overlays,
+    workers: opt('--workers') ? Number(opt('--workers')) : undefined,
+    onProgress: (p) => { if (p.done - last >= 30 || p.done === p.total) { last = p.done; process.stderr.write(`\r${p.done}/${p.total} кадров`); } },
+  });
+if (!picture) process.stderr.write('\n');
 
 let loudness: { before: number; after: number; peak: number; gain: number; ceiling: number; music?: number } | null = null;
+// the colour the frames are made in is named in the stream itself and in the container (BT.709 primaries, transfer and
+// matrix, video range), without touching the picture: a player that finds no name guesses
+const COLOUR = ['-bsf:v', 'h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709'];
 try {
-  const titled = clean;
+  const titled = picture ?? clean;
   if (countFrames(titled) !== to - from) throw new Error(`после титров в ролике ${countFrames(titled)} кадров вместо ${to - from}`);
 
   // sound: the music under everything, every cue at its moment, one static gain to about -14 LUFS, a ceiling on peaks.
@@ -1057,7 +1066,7 @@ try {
         if (!Number.isFinite(after.i) || Math.abs(LUFS - after.i) <= 0.3) break;
         gain += LUFS - after.i;
       }
-      runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', titled, '-i', mastered, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac', '-b:a', master ? '320k' : '192k', '-movflags', '+faststart', outAbs]);
+      runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', titled, '-i', mastered, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', ...COLOUR, '-c:a', 'aac', '-b:a', master ? '320k' : '192k', '-movflags', '+faststart', outAbs]);
       after = measure(outAbs);
       if (!Number.isFinite(after.tp) || after.tp <= TP_MAX) break;
       ceiling -= after.tp - TP_MAX + 0.3;
