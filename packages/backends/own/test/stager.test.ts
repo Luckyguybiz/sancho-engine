@@ -48,6 +48,16 @@ test('the stager: who walks is never shot from straight above; what an actor wea
   assert.deepEqual(plan.shots[0].actors.A.wear?.map((w) => w.kind), ['bowtie']);
 });
 
+test('the stager: the props a scene keeps, a badge at the top of the frame', () => {
+  const st = new Stage({ id: 't', cast: { A: { role: 'a', outfit: 1 } } });
+  st.scene([0, 0, 0, 0], { A: { place: [0, 0, 0] } }).keep([{ kind: 'plug', at: [1, 0, 1] }]);
+  st.beat({ lens: 'close', on: 'A', dur: 1 }).beat({ lens: 'close', on: 'A', dur: 1, props: [{ kind: 'cake', at: [0, 0, 0] }] }).beat({ lens: 'close', on: 'A', dur: 2, bare: true, badge: [[0.5, 1.5, 'WEDDING AT SUNSET', 0.8]] });
+  st.scene([0, 0, 0, 0], { A: { place: [0, 0, 0] } }).beat({ lens: 'close', on: 'A', dur: 1 });
+  const plan = st.plan() as { shots: { props?: { kind: string }[] }[]; captions: Record<string, unknown>[] };
+  assert.deepEqual(plan.shots.map((s) => (s.props ?? []).map((p) => p.kind)), [['plug'], ['plug', 'cake'], [], []], 'свои предметы у сцены, без них у вставки, новая сцена начинает с пустого');
+  assert.deepEqual(plan.captions, [{ t0: 2.5, t1: 3.5, text: 'WEDDING AT SUNSET', color: '#ffe14d', at: 'top', icon: 'sun', sun: 0.8 }]);
+});
+
 test('the measure of motion: cuts, the lengths of shots, the still stretches, what misses the goals', () => {
   // four frames a second: a cut every 1.5 s over a moving picture, then two seconds of nothing
   const diffs: number[] = [];
