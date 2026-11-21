@@ -90,7 +90,17 @@ export function newEpisode(dir: string, id: string, title: string, o: { date: st
   if (fs.existsSync(folder) && fs.readdirSync(folder).length) throw new Error(`папка ${folder} не пуста`);
   fs.mkdirSync(folder, { recursive: true });
   const fill = (text: string) => text.replaceAll('{{id}}', id).replaceAll('{{title}}', title).replaceAll('{{series}}', path.resolve(dir)).replaceAll('{{date}}', o.date);
-  if (fs.existsSync(tpl)) for (const f of fs.readdirSync(tpl)) fs.writeFileSync(path.join(folder, f), fill(fs.readFileSync(path.join(tpl, f), 'utf8')));
+  // the template goes over whole, its folders too (the tools of a publication lie in one); the names of the episode
+  // are filled into every text file, a file that is not text is copied as it is
+  const copy = (from: string, to: string): void => {
+    for (const f of fs.readdirSync(from)) {
+      const a = path.join(from, f), b = path.join(to, f);
+      if (fs.statSync(a).isDirectory()) { fs.mkdirSync(b, { recursive: true }); copy(a, b); }
+      else if (/\.(mjs|ts|js|json|md|txt|swift)$/.test(f)) fs.writeFileSync(b, fill(fs.readFileSync(a, 'utf8')));
+      else fs.copyFileSync(a, b);
+    }
+  };
+  if (fs.existsSync(tpl)) copy(tpl, folder);
   if (!fs.existsSync(path.join(folder, 'script.json'))) {
     write(path.join(folder, 'script.json'), { id, title, version: 1, length: [600, 660], speakers: Object.fromEntries(Object.entries(s.heroes).map(([k, h]) => [k, h.role])),
       acts: [{ id: 'hook', title: 'Хук', from: 0, to: 12, hook: true }], scenes: [{ id: 'hook', title: 'Хук', act: 'hook', seconds: 12 }], steps: [], music: [] });
