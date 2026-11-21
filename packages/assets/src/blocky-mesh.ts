@@ -9,6 +9,7 @@
 // Axes as in the game and in Roblox: x east, y up, z south; the mesh is in studs, a block is BLOCK studs.
 
 import { BLOCK } from './blocky-player.ts';
+import { FACE_LIGHT, cornerOcclusion, emission, type LightField } from './blocky-light.ts';
 
 export type Dir = 'down' | 'up' | 'north' | 'south' | 'west' | 'east';
 export const DIRS: readonly Dir[] = ['down', 'up', 'north', 'south', 'west', 'east'];
@@ -315,7 +316,9 @@ export function atlasLayout(keys: readonly string[]): AtlasLayout {
 
 // ---------------------------------------------------------------- the mesh
 
-export interface BlockMesh { positions: number[]; normals: number[]; uvs: number[]; colors: number[]; indices: number[]; quads: number }
+/** `light` (with a light field): the game's light of every vertex, three numbers (the face's brightness by its way
+ *  times the corner's darkness, the sky's level and the blocks' level, 0..15), for the game's way of lighting */
+export interface BlockMesh { positions: number[]; normals: number[]; uvs: number[]; colors: number[]; indices: number[]; quads: number; light?: number[] }
 
 /** Shade of a vertex of a solid face by how many of the three blocks around it are solid (0 to 3 open): sRGB values
  *  of the light kept (0.6, 0.75, 0.88 and all of it), as the mesh's vertex colours are read. */
@@ -350,8 +353,16 @@ function faceQuad(d: Dir, a: readonly number[], b: readonly number[]): { c: [num
 
 /** The mesh of a grid. `origin` is the block the mesh's zero stands on (the mesh of a single prop is built around its
  *  own middle); `scale` studs per block. */
-export function meshGrid(grid: BlockGrid, atlas: AtlasLayout, o: { origin?: [number, number, number]; scale?: number; shade?: boolean } = {}): BlockMesh {
-  const out: BlockMesh = { positions: [], normals: [], uvs: [], colors: [], indices: [], quads: 0 };
+export function meshGrid(grid: BlockGrid, atlas: AtlasLayout, o: { origin?: [number, number, number]; scale?: number; shade?: boolean; light?: LightField } = {}): BlockMesh {
+  const out: BlockMesh = { positions: [], normals: [], uvs: [], colors: [], indices: [], quads: 0, ...(o.light ? { light: [] } : {}) };
+  const field = o.light;
+  /** the game's light of a face: flat (its way, the levels of one cell) or per corner (smooth lighting of a cube) */
+  let game: number[][] = [];
+  const flat = (shade: number, cell: [number, number, number], own: number) => {
+    const [sky, blk] = field!.at(cell[0], cell[1], cell[2]);
+    const v = [shade, sky, Math.max(blk, own)];
+    game = [v, v, v, v];
+  };
   const S = (o.scale ?? BLOCK) / 16, org = o.origin ?? [0, 0, 0];
   const quad = (c: [number, number, number][], n: readonly number[], key: string, uv: [number, number, number, number], shade: number[]) => {
     const t = atlas.tiles[key];
@@ -361,6 +372,7 @@ export function meshGrid(grid: BlockGrid, atlas: AtlasLayout, o: { origin?: [num
     const u0 = (t[0] + uv[0]) / atlas.size, v0 = (t[1] + uv[1]) / atlas.size, u1 = (t[0] + uv[2]) / atlas.size, v1 = (t[1] + uv[3]) / atlas.size;
     out.uvs.push(u0, v0, u1, v0, u1, v1, u0, v1);
     for (const s of shade) out.colors.push(s, s, s);
+    if (out.light) for (const v of game) out.light.push(r4(v[0]), r4(v[1]), r4(v[2]));
     // the diagonal runs between the two lighter corners, so a shaded corner fades evenly on both triangles
     if (shade[0] + shade[2] >= shade[1] + shade[3]) out.indices.push(base, base + 3, base + 2, base, base + 2, base + 1);
     else out.indices.push(base + 1, base, base + 3, base + 1, base + 3, base + 2);
@@ -375,6 +387,8 @@ export function meshGrid(grid: BlockGrid, atlas: AtlasLayout, o: { origin?: [num
       // the ground it grows on from either side, as the game draws plants without a shade of their own
       const d = 0.8, lo = 8 - 8 * d, hi = 8 + 8 * d;
       const planes: [number, number, number, number][] = [[lo, lo, hi, hi], [hi, hi, lo, lo], [lo, hi, hi, lo], [hi, lo, lo, hi]];
+      // the game draws a plant without a shade of its way, in the light of its own cell
+      if (field) flat(1, [bx, by, bz], emission(s));
       for (const [xa, za, xb, zb] of planes) {
         const c: [number, number, number][] = [[ox + xa, oy + 16, oz + za], [ox + xb, oy + 16, oz + zb], [ox + xb, oy, oz + zb], [ox + xa, oy, oz + za]];
         quad(c, [0, 1, 0], key, [0, 0, 16, 16], [1, 1, 1, 1]);
@@ -392,6 +406,11 @@ export function meshGrid(grid: BlockGrid, atlas: AtlasLayout, o: { origin?: [num
         if (onEdge && grid.solid(bx + n[0], by + n[1], bz + n[2])) continue;
         if (onEdge && m.joins && grid.get(bx + n[0], by + n[1], bz + n[2])?.name === s.name) continue;
         const q = faceQuad(d, e.from, e.to);
+        if (field) {
+          if (whole && m.solid) game = smooth(field, [bx, by, bz], d, q.c, emission(s));
+          // a face on the block's edge sees the cell it looks into, one inside the block its own cell
+          else flat(FACE_LIGHT[d], onEdge ? [bx + n[0], by + n[1], bz + n[2]] : [bx, by, bz], emission(s));
+        }
         let shade = [1, 1, 1, 1];
         if (whole && m.solid && o.shade !== false) {
           shade = q.c.map((p) => {
@@ -410,4 +429,28 @@ export function meshGrid(grid: BlockGrid, atlas: AtlasLayout, o: { origin?: [num
     }
   }
   return out;
+}
+
+/** Smooth lighting of a face of a whole cube, as the game does it: per corner, the four cells of the layer in front of
+ *  the face around the corner (the one in front, the two beside the corner, the diagonal; the diagonal is shut when
+ *  both beside it are); their darkness gives the corner's shade, the average of their levels its light, a cell that
+ *  holds no light at all taking the level of the one in front. A shining cube is as bright as its own light. */
+function smooth(f: LightField, b: [number, number, number], d: Dir, corners: [number, number, number][], own: number): number[][] {
+  const n = NORMAL[d];
+  const F: [number, number, number] = [b[0] + n[0], b[1] + n[1], b[2] + n[2]];
+  const front = f.at(F[0], F[1], F[2]);
+  return corners.map((p) => {
+    const sx = p[0] === 16 ? 1 : -1, sy = p[1] === 16 ? 1 : -1, sz = p[2] === 16 ? 1 : -1;
+    // the two directions along the face towards this corner
+    const u: [number, number, number] = n[0] ? [0, sy, 0] : [sx, 0, 0];
+    const v: [number, number, number] = n[2] ? [0, sy, 0] : [0, 0, sz];
+    const S1: [number, number, number] = [F[0] + u[0], F[1] + u[1], F[2] + u[2]], S2: [number, number, number] = [F[0] + v[0], F[1] + v[1], F[2] + v[2]];
+    const C: [number, number, number] = [F[0] + u[0] + v[0], F[1] + u[1] + v[1], F[2] + u[2] + v[2]];
+    const a = f.opaque(...S1), c2 = f.opaque(...S2), cn = f.opaque(...C);
+    const ao = cornerOcclusion(a, c2, cn, f.opaque(...F));
+    const lv = (q: [number, number, number]) => { const r = f.raw(...q); return f.opaque(...q) || (!r[0] && !r[1]) ? front : r; };
+    const l1 = lv(S1), l2 = lv(S2), lc = a && c2 ? l1 : lv(C);
+    const sky = (front[0] + l1[0] + l2[0] + lc[0]) / 4, blk = (front[1] + l1[1] + l2[1] + lc[1]) / 4;
+    return [FACE_LIGHT[d] * ao, sky, Math.max(blk, own)];
+  });
 }

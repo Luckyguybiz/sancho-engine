@@ -115,3 +115,52 @@ test('a block world and its player: a landscape frame whole, the face of the mom
     assert.equal(sha((await r.render(state('calm'))).rgba), sha(calm.rgba), 'тот же кадр, те же байты');
   } finally { await r.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('the game\'s own light: the same place without a sun or a shadow map, a torch\'s corner warm under a roof, a spot under the hero, the same bytes again', { skip: why || false, timeout: 240000 }, async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sancho-blocky-game-'));
+  const tex = path.join(tmp, 'block');
+  fs.mkdirSync(tex);
+  for (const [n, b] of Object.entries({ ...TEXTURES, torch: tile([255, 220, 120]) })) fs.writeFileSync(path.join(tex, `${n}.png`), b);
+  const lib = path.join(tmp, 'lib');
+  // a lawn, and east of the hero a low shed of planks open to the west with a torch inside
+  writeBlockyLibrary({ out: lib, textures: tex, scenes: [{ id: 'yard', steps: [{ ground: { area: [-10, -10, 10, 10] } },
+    { fill: [3, 1, -3, 8, 3, 3], block: 'oak_planks' }, { fill: [3, 1, -2, 7, 2, 2], block: 'air' }, { set: [7, 1, 0], block: 'torch' }] }] });
+  const W = 480, H = 270;
+  const state = (o: { actor?: boolean; eye?: [number, number, number]; look?: [number, number, number] } = {}): SceneState => ({
+    version: 1, t: 0, frame: 0, fps: 30, shot: '1', zone: 'at:0,0,0', props: [], labels: [], fx: [], light: DEFAULT_LIGHT,
+    camera: { cf: lookAt(o.eye ?? [-4, 6, -14], o.look ?? [4, 1, 0]), fovY: 50 },
+    actors: o.actor === false ? [] : [{ id: 'JJ', character: 'jj', outfit: '1', root: [0, PLAYER_TORSO_Y, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1], scale: 1, joints: {}, face: 'calm', visible: true }],
+  });
+  const cinema = await HeadlessRenderer.start({ library: lib, width: W, height: H, mode: 'final', fonts: {} });
+  let before: Uint8Array;
+  try { before = (await cinema.render(state())).rgba; } finally { await cinema.close(); }
+  const r = await HeadlessRenderer.start({ library: lib, width: W, height: H, mode: 'final', fonts: {}, tune: { lighting: 'game' } });
+  try {
+    const f = await r.render(state());
+    if (process.env.SANCHO_KEEP_FRAMES) fs.writeFileSync(path.join(process.env.SANCHO_KEEP_FRAMES, 'render-blocky-game.png'), encodePng({ width: W, height: H, channels: 4, data: f.rgba }));
+    assert.deepEqual(f.missing, []);
+    const at = (x: number, y: number) => [f.rgba[(y * W + x) * 4], f.rgba[(y * W + x) * 4 + 1], f.rgba[(y * W + x) * 4 + 2]];
+    let diff = 0;
+    for (let i = 0; i < W * H * 4; i += 4) if (Math.abs(f.rgba[i] - before[i]) + Math.abs(f.rgba[i + 1] - before[i + 1]) + Math.abs(f.rgba[i + 2] - before[i + 2]) > 30) diff++;
+    assert.ok(diff > W * H * 0.1, `свет игры меняет кадр: ${diff} пикселей`);
+    // the sky is the game's: blue above, paler at the horizon
+    const top = at(W / 2, 4);
+    assert.ok(top[2] > 200 && top[2] > top[0] + 60, `небо ${top}`);
+    // the open lawn is lit by the sky, not black, not white; inside the shed (the far end, by the torch) the light is
+    // warm: more red than blue
+    const lawn = at(40, H - 10);
+    assert.ok(lawn[1] > 90 && lawn[1] < 250, `трава ${lawn}`);
+    // a spot under the hero: the lawn by the feet is darker than the lawn away from them
+    const empty = await r.render(state({ actor: false }));
+    let darker = 0;
+    for (let i = 0; i < W * H * 4; i += 4) { const s = f.rgba[i] + f.rgba[i + 1] + f.rgba[i + 2], e = empty.rgba[i] + empty.rgba[i + 1] + empty.rgba[i + 2]; if (s < e - 20) darker++; }
+    assert.ok(darker > 200, `тень-пятно и герой темнее пустой поляны: ${darker}`);
+    const inside = await r.render(state({ actor: false, eye: [8.5, 3.2, 0.2], look: [16.5, 2, 0] }));
+    assert.deepEqual(inside.missing, []);
+    let warm = 0, cold = 0;
+    for (let y = 60; y < H - 60; y++) for (let x = 120; x < W - 120; x++) { const i = (y * W + x) * 4; warm += inside.rgba[i]; cold += inside.rgba[i + 2]; }
+    assert.ok(warm > cold * 1.15, `у факела тепло: красного ${warm}, синего ${cold}`);
+    const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
+    assert.equal(sha((await r.render(state())).rgba), sha(f.rgba), 'тот же кадр, те же байты');
+  } finally { await r.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});

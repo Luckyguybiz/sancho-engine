@@ -16,6 +16,7 @@ import { decodePng, encodePng, type Image } from './png.ts';
 import { BLOCK, PLAYER_SIZE, SKIN_PX, SKIN_SIZE, playerMotors, playerRigMetrics } from './blocky-player.ts';
 import { BlockGrid, atlasLayout, gridTiles, groundRects, meshGrid, parseTileKey, type AtlasLayout, type BlockMesh, type Tint } from './blocky-mesh.ts';
 import { solidBoxes, type ZoneSolids } from './blocky-solid.ts';
+import { lightField, lightVolume, type GameMoment } from './blocky-light.ts';
 import { buildScene, cloudBoxes, type SceneDescription, type ScenePropSpec } from './blocky-scene.ts';
 import { blockyHeroes, heroFaces, skinHair, type Bitmap, type BlockyFaceLook, type BlockyHero, type ExtraBox } from './blocky-skins.ts';
 
@@ -32,13 +33,15 @@ export const GAME_DIRS: readonly [string, string, RegExp][] = [
   ['assets/minecraft/textures/item/', 'item', /^[a-z0-9_]+\.png$/],
   ['assets/minecraft/textures/font/', 'font', /^ascii\.png$/],
   ['assets/minecraft/textures/gui/sprites/boss_bar/', 'boss_bar', /^[a-z0-9_]+\.png$/],
+  // the square sun and the moon of the game's sky
+  ['assets/minecraft/textures/environment/', 'environment', /^(sun|moon_phases)\.png$/],
 ];
 
 /** The pictures of a game archive, unpacked once into `cacheDir` (a marker keeps the archive's size and time): the
  *  folders of GAME_DIRS and nothing else. Returns the folder with the block textures; the others lie beside it. */
 export function unpackBlockTextures(jar: string, cacheDir: string): string {
   const st = fs.statSync(jar);
-  const mark = `${path.basename(jar)}|${st.size}|${Math.round(st.mtimeMs)}|2`;
+  const mark = `${path.basename(jar)}|${st.size}|${Math.round(st.mtimeMs)}|3`;
   const out = path.join(cacheDir, 'block'), marker = path.join(cacheDir, 'source.txt');
   if (fs.existsSync(marker) && fs.readFileSync(marker, 'utf8') === mark) return out;
   const buf = fs.readFileSync(jar);
@@ -46,7 +49,8 @@ export function unpackBlockTextures(jar: string, cacheDir: string): string {
   if (endAt < 0) throw new Error(`архив игры ${jar}: нет каталога zip`);
   const n = buf.readUInt16LE(endAt + 10);
   if (n === 0xffff) throw new Error(`архив игры ${jar}: каталог zip64 не поддержан`);
-  for (const [, dir] of GAME_DIRS) fs.mkdirSync(path.join(cacheDir, dir), { recursive: true });
+  // the folders the library reads always; the sky's pictures only when the archive has them
+  for (const [, dir] of GAME_DIRS) if (dir !== 'environment') fs.mkdirSync(path.join(cacheDir, dir), { recursive: true });
   let p = buf.readUInt32LE(endAt + 16), count = 0;
   for (let i = 0; i < n; i++) {
     const method = buf.readUInt16LE(p + 10), csize = buf.readUInt32LE(p + 20), nlen = buf.readUInt16LE(p + 28), elen = buf.readUInt16LE(p + 30), clen = buf.readUInt16LE(p + 32), lo = buf.readUInt32LE(p + 42);
@@ -56,6 +60,7 @@ export function unpackBlockTextures(jar: string, cacheDir: string): string {
     if (!into) continue;
     const lnlen = buf.readUInt16LE(lo + 26), lelen = buf.readUInt16LE(lo + 28);
     const body = buf.subarray(lo + 30 + lnlen + lelen, lo + 30 + lnlen + lelen + csize);
+    fs.mkdirSync(path.join(cacheDir, into[1]), { recursive: true });
     fs.writeFileSync(path.join(cacheDir, into[1], name.slice(into[0].length)), method === 0 ? body : inflateRawSync(body));
     if (into[1] === 'block') count++;
   }
@@ -101,12 +106,16 @@ export function atlasImage(layout: AtlasLayout, texDir: string): Image {
   return { width: size, height: size, channels: 4, data };
 }
 
-const meshJson = (m: BlockMesh) => JSON.stringify({ positions: m.positions, normals: m.normals, uvs: m.uvs.map((v) => Math.round(v * 1e6) / 1e6), colors: m.colors, indices: m.indices });
+const meshJson = (m: BlockMesh) => JSON.stringify({ positions: m.positions, normals: m.normals, uvs: m.uvs.map((v) => Math.round(v * 1e6) / 1e6), colors: m.colors, indices: m.indices, ...(m.light ? { light: m.light } : {}) });
+/** the level a lamp of a scene gives in the game's light (the game's invisible light block at its cell) */
+const SCENE_LAMP = 14;
 const png = (b: Bitmap) => encodePng({ width: b.width, height: b.height, channels: 4, data: b.data });
 const I: CFrame = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
 const at = (x: number, y: number, z: number): CFrame => [x, y, z, 1, 0, 0, 0, 1, 0, 0, 0, 1];
 
-type Sky = LightState & { skyGradient: number[][]; sunDisc: { radius: number; edge: number; color: number[] } };
+/** `game`: the moment of the game's own light (lighting "game"): its time in ticks and the sky's share; without it the
+ *  game's light takes the moment from clockTime */
+type Sky = LightState & { skyGradient: number[][]; sunDisc: { radius: number; edge: number; color: number[] }; game?: GameMoment };
 
 /** The day of a block world: a high sun, a blue sky paling to the horizon, a light haze, no bloom. */
 export const BLOCKY_DAY: Sky = {
@@ -170,6 +179,8 @@ export const BLOCKY_CAVE: Sky = {
   atmosphere: { density: 0.3, offset: 0, color: [30, 20, 14], decay: [30, 20, 14], glare: 0, haze: 0 },
   skyGradient: [[-10, 34, 22, 16], [0, 30, 20, 14], [90, 20, 14, 10]],
   sunDisc: { radius: 0.1, edge: 0.1, color: [40, 30, 20] },
+  // in the game's light: no sky at all, only what shines
+  game: { sky: 0 },
 };
 
 /** Look constants of the render for this library (World Tune): the light of three.js as it is, without the factors
@@ -246,8 +257,10 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
   o.scenes.forEach((scene, si) => {
     const grid = grids[si], id = scene.id, [ox, oz] = scene.offset ?? [0, 0];
     const meshId = `blocky/zone-${id}`;
+    // the game's light of the place: the sky, what shines, the scene's own lamps as the game's light blocks
+    const field = lightField(grid, (scene.lights ?? []).map((l) => ({ at: [Math.floor(l.at[0]), Math.floor(l.at[1]), Math.floor(l.at[2])] as [number, number, number], level: SCENE_LAMP })));
     // the top of the ground (block y = 0) is the zero height of the zone; the scene's zero stands at its offset
-    const mesh = meshGrid(grid, layout, { origin: [-ox, 1, -oz] });
+    const mesh = meshGrid(grid, layout, { origin: [-ox, 1, -oz], light: field });
     write(`meshes/${libraryKey(meshId)}.json`, meshJson(mesh));
     const gb = grid.bounds();
     const min: [number, number, number] = [(gb.min[0] + ox) * BLOCK, (gb.min[1] - 1) * BLOCK, (gb.min[2] + oz) * BLOCK], max: [number, number, number] = [(gb.max[0] + ox) * BLOCK, (gb.max[1] - 1) * BLOCK, (gb.max[2] + oz) * BLOCK];
@@ -271,6 +284,8 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
     json(`zones/${id}.json`, chunk);
     // what stops a body and the sight, for the check of a plan (a walk through a wall, a lens inside a block)
     json(`zones/${id}.solid.json`, { block: BLOCK, origin: [ox * BLOCK, -BLOCK, oz * BLOCK], boxes: solidBoxes(grid) } satisfies ZoneSolids);
+    // the levels of light of the place for its heroes and things (the game's light)
+    json(`zones/${id}.light.json`, lightVolume(field, BLOCK, [(field.min[0] + ox) * BLOCK, (field.min[1] - 1) * BLOCK, (field.min[2] + oz) * BLOCK]));
     if (scene.lights?.length) {
       json(`zones/${id}.lights.json`, scene.lights.map((l, i) => ({ kind: 'point', cf: at((l.at[0] + ox) * BLOCK, (l.at[1] - 1) * BLOCK, (l.at[2] + oz) * BLOCK), size: [0.5, 0.5, 0.5], color: l.color ?? [255, 200, 140], brightness: l.brightness ?? 10, range: l.range ?? 24, shadows: false, path: `blocky.${id}.light${i + 1}` })));
     }
@@ -368,6 +383,14 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
   };
   if (fs.existsSync(beside('particle'))) for (const f of fs.readdirSync(beside('particle')).filter((x) => x.endsWith('.png')).sort()) put('particle', f.slice(0, -4), fs.readFileSync(path.join(beside('particle'), f)), 'textures/particle');
   if (fs.existsSync(path.join(beside('font'), 'ascii.png'))) put('ui', 'font', fs.readFileSync(path.join(beside('font'), 'ascii.png')), 'textures/font');
+  // the square sun and the full moon (the first of the moon's eight phases) of the game's sky
+  if (fs.existsSync(path.join(beside('environment'), 'sun.png'))) put('ui', 'sun', fs.readFileSync(path.join(beside('environment'), 'sun.png')), 'textures/environment');
+  if (fs.existsSync(path.join(beside('environment'), 'moon_phases.png'))) {
+    const m = decodePng(fs.readFileSync(path.join(beside('environment'), 'moon_phases.png'))), c = m.width / 4;
+    const data = new Uint8Array(c * c * 4);
+    for (let y = 0; y < c; y++) for (let x = 0; x < c; x++) { const i = (y * m.width + x) * m.channels; data.set([m.data[i], m.data[i + 1], m.data[i + 2], m.channels === 4 ? m.data[i + 3] : 255], (y * c + x) * 4); }
+    put('ui', 'moon', encodePng({ width: c, height: c, channels: 4, data }), 'textures/environment');
+  }
   if (fs.existsSync(beside('boss_bar'))) for (const f of fs.readdirSync(beside('boss_bar')).filter((x) => /_(background|progress)\.png$/.test(x)).sort()) put('ui', `bossbar_${f.slice(0, -4)}`, fs.readFileSync(path.join(beside('boss_bar'), f)), 'textures/gui/sprites/boss_bar');
   if (fs.existsSync(beside('item'))) for (const f of fs.readdirSync(beside('item')).filter((x) => /^clock_\d\d\.png$/.test(x)).sort()) put('ui', f.slice(0, -4), fs.readFileSync(path.join(beside('item'), f)), 'textures/item');
   // crumbs: four pieces of 4x4 px of every picture the scenes are built of (tinted as the atlas tints it) and of the

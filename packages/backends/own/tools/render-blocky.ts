@@ -20,7 +20,10 @@
 // PLAN.json: { id, fps, width, height, cast, speakers: { <actor>: { color } },
 //   shots: [{ dur, at, actors, cam, fx, props, light }], lines: [{ t, who, text, dur?, color? }], captions: [{ t0, t1, text, color }],
 //   audio: { music: { file, gain?, fadeIn?, fadeOut? }, cues: [{ t, file, gain?, from?, dur? }] }, accept: [{ gap, why }],
-//   life: true | { breath, sway, look }, steps: true }.
+//   life: true | { breath, sway, look }, steps: true, lighting: 'game' }.
+// `lighting: 'game'` lights the world as the game itself does (ADR 0012, decision 47): faces by their way, smooth
+// lighting of corners, levels of sky and block light baked by the library, heroes in the light where they stand with a
+// round spot under them, the game's sky; no sun with a shadow map. Off unless the plan asks (the film's light stays).
 // `steps` turns on the planted steps of the core (steps.ts): a walk whose feet stand where they stepped, knees, a turn on
 // the spot before the way, arcs at the corners of a path, a run with a flight. Off unless the plan asks.
 // `life` is the profile of a horizontal cartoon: between its actions a body breathes (the head nods a little, free arms
@@ -91,6 +94,8 @@ interface BlockyPlan {
   life?: boolean | { breath?: number; sway?: number; look?: number };
   /** planted steps (off by default): feet that stand where they stepped, knees, a turn before the way, arcs at corners */
   steps?: boolean;
+  /** how the world is lit: 'cinema' (the default: the sun with its shadow map) or 'game' (the game's own light) */
+  lighting?: 'cinema' | 'game';
 }
 
 const a = process.argv.slice(2);
@@ -101,6 +106,10 @@ if (!planFile || !out || !lib) { console.log('render-blocky.ts PLAN.json OUT.mp4
 const library = path.resolve(lib);
 const planText = fs.readFileSync(path.resolve(planFile), 'utf8');
 const plan = JSON.parse(planText) as BlockyPlan;
+if (plan.lighting !== undefined && plan.lighting !== 'cinema' && plan.lighting !== 'game') throw new Error(`план: lighting «${plan.lighting}», бывает cinema или game`);
+/** the look constants of the plan's frames: its way of lighting, then what --tune asks */
+const planTune0 = { ...(plan.lighting ? { lighting: plan.lighting } : {}), ...(opt('--tune') ? JSON.parse(opt('--tune')!) as Record<string, unknown> : {}) };
+const planTune = Object.keys(planTune0).length ? planTune0 : undefined;
 if (opt('--fps')) { plan.fps = Number(opt('--fps')); if (!(plan.fps >= 12 && plan.fps <= 120)) throw new Error(`--fps ${opt('--fps')}: частота кадров от 12 до 120`); }
 /** which plan was drawn: a plan edited while its render waits in the queue is told from the one the render read */
 const planHash = createHash('sha256').update(planText).digest('hex').slice(0, 12);
@@ -910,7 +919,7 @@ if (stillsDir) {
   const at = (opt('--at') ?? '').split(',').filter(Boolean).map((x) => { const m = /^(\d+)@([\d.]+)$/.exec(x); return m ? r3(starts[Number(m[1]) - 1] + Number(m[2])) : Number(x); });
   const moments = at.length ? at : resolved.shots.map((s) => (s.t0 + s.t1) / 2);
   fs.mkdirSync(stillsDir, { recursive: true });
-  const r = await HeadlessRenderer.start({ library, width: W, height: H, fonts: {}, accept: pageAccept, tune: opt('--tune') ? JSON.parse(opt('--tune')!) : undefined });
+  const r = await HeadlessRenderer.start({ library, width: W, height: H, fonts: {}, accept: pageAccept, tune: planTune });
   try {
     for (const m of moments) {
       const f = await r.render(state(m));
@@ -984,7 +993,7 @@ if (picture && (!fs.existsSync(picture) || picture === outAbs)) throw new Error(
 const res = picture
   ? { frames: to - from, codec: 'copy', workers: 0, seconds: 0, msPerFrame: 0, shots: shots.map(() => ({ cached: true })) }
   : await renderVideo({
-    library, frames: to - from, fps, state: (i) => state((i + from) / fps), shots, out: clean, cacheDir: segmentsDir(), quality, width: W, height: H, fonts: {}, accept: pageAccept,
+    library, frames: to - from, fps, state: (i) => state((i + from) / fps), shots, out: clean, cacheDir: segmentsDir(), quality, width: W, height: H, fonts: {}, accept: pageAccept, tune: planTune,
     ...(master ? { x264: { crf: 18, preset: 'slow' } } : {}), overlays,
     workers: opt('--workers') ? Number(opt('--workers')) : undefined,
     onProgress: (p) => { if (p.done - last >= 30 || p.done === p.total) { last = p.done; process.stderr.write(`\r${p.done}/${p.total} кадров`); } },

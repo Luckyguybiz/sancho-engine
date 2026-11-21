@@ -8,7 +8,7 @@ import { libraryKey } from '@sancho/assets/keys';
 /** Library file stem of an asset id (see packages/assets/src/keys.ts). */
 export const assetKey = libraryKey;
 
-interface MeshJson { positions: number[]; normals: number[] | null; uvs: number[] | null; colors?: number[] | null; indices: number[] }
+interface MeshJson { positions: number[]; normals: number[] | null; uvs: number[] | null; colors?: number[] | null; indices: number[]; light?: number[] }
 
 const SRGB_TO_LINEAR = Float32Array.from({ length: 256 }, (_, i) => { const v = i / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
 const linearToSrgb = (v: number) => Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055));
@@ -68,6 +68,9 @@ export class Library {
   /** the library's pictures are pixel art (a world of blocks, ADR 0012): a texel stays a sharp square when it is larger
    *  than a pixel of the frame. Set from library.json before the first texture is made. */
   pixel = false;
+  /** the game's own light (tune lighting 'game'): a mesh of a block world takes its baked light (`light`: the face,
+   *  the corner, the levels of sky and blocks) as the attribute blockLight. Set before the first mesh is made. */
+  gameLight = false;
 
   /** faces.json: every warehouse face key -> texture id (empty when the library has none). */
   faces(): Promise<Record<string, string>> {
@@ -155,6 +158,7 @@ export class Library {
           for (let i = 0; i < c.length; i += 3) { tmp.setRGB(m.colors[i], m.colors[i + 1], m.colors[i + 2], THREE.SRGBColorSpace); c[i] = tmp.r; c[i + 1] = tmp.g; c[i + 2] = tmp.b; }
           g.setAttribute('color', new THREE.BufferAttribute(c, 3));
         }
+        if (this.gameLight && m.light) g.setAttribute('blockLight', new THREE.Float32BufferAttribute(m.light, 3));
         g.setIndex(new THREE.Uint32BufferAttribute(m.indices, 1));
         if (!m.normals) g.computeVertexNormals();
         return g;

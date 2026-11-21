@@ -16,6 +16,8 @@ import { Library } from './library.ts';
 import { look, makeMaterial, softCover } from './materials.ts';
 import { hiddenPrefixes, isHiddenPath } from './hidden.ts';
 import { groundBoxes, standsOnNothing, type GroundBox } from '@sancho/assets/ground';
+import { gameSky, levelsAt, lightmapAt, type GameMoment, type GameSky } from '@sancho/assets/blocky-light';
+import { GAME_FAR, GameLight, SPOT, entityMaterial, gameDome, spotMesh, type LightUniform } from './game-light.ts';
 
 /** Look constants that bring three.js lighting to Roblox Future lighting; fitted against Studio frames. */
 export interface Tune {
@@ -45,6 +47,16 @@ export interface Tune {
    *  Studio, where sky light is occluded indoors: factors on the sky's image light, the sky hemisphere, the even fill
    *  and the room's own lamps. */
   interiorEnv: number; interiorHemi: number; interiorAmbient: number; interiorLocal: number;
+  /** How a world of blocks is lit (ADR 0012, decision 47): 'cinema' the sun with its shadow map, the sky's hemisphere,
+   *  the lamps of the place and the grade of the light; 'game' the game's own light (faces by their way, smooth
+   *  lighting of corners, levels of sky and block light through the light map of the time of day, heroes in the light
+   *  where they stand, a round spot under them, the game's sky). 'game' needs a library that baked its light. */
+  lighting: 'cinema' | 'game';
+  /** in the game's light: how much of the grade of the light preset is kept (0 none, the game's own picture; 1 all) */
+  gameGrade: number;
+  /** in the game's light: the game's brightness setting (0 its 'Moody', 0.5 its default, 1 its 'Bright'): how far
+   *  the dark is lifted. 1: a room lit by two lanterns read muddy at 0.5 on the probe of 21 Nov (prep/light-before-after) */
+  gameBrightness: number;
 }
 
 /** Calibrated on hook-v18 (hub-v003 city, day) against Studio captures of the same states: start from the WebGL2 proof
@@ -56,6 +68,7 @@ export const DEFAULT_TUNE: Tune = {
   shadowRadius: 60, shadowMap: 2048, samples: 1, aa: 'fxaa', neon: 1.08, ccOrder: 'tint-first', maxLights: 8, localLight: 2, materialDetail: 1, materialTile: 1, debug: '',
   // rooms (probe on mom-shrinks 19, 25, 28, 41 and granny-loud 7, 10, 15 Nov): less open sky, more warm fill and lamps
   interiorEnv: 0.45, interiorHemi: 0.8, interiorAmbient: 2.0, interiorLocal: 1.6,
+  lighting: 'cinema', gameGrade: 0, gameBrightness: 1,
 };
 
 const SRGB = THREE.SRGBColorSpace;
@@ -99,7 +112,15 @@ export class World {
     tint: uniform(new THREE.Color(1, 1, 1)), brightness: uniform(0), contrast: uniform(0), saturation: uniform(0), flash: uniform(0), exposure: uniform(0.725),
   };
   private bloomNode: ReturnType<typeof bloom> | null = null;
-  private chunks = new Map<string, { group: THREE.Group; bounds: ZoneChunk['bounds']; lights: ZoneLight[]; gaps: string[]; ground: GroundBox[] }>();
+  private chunks = new Map<string, { group: THREE.Group; bounds: ZoneChunk['bounds']; lights: ZoneLight[]; gaps: string[]; ground: GroundBox[]; levels?: { v: LightVolumeJson; bytes: Uint8Array } }>();
+  /** the game's own light (tune lighting 'game'), decided with the library's look before its first mesh */
+  private game: GameLight | null = null;
+  private gameSkyNow: GameSky | null = null;
+  private gameDisc: { sun: THREE.Texture | null; moon: THREE.Texture | null } = { sun: null, moon: null };
+  /** the light where each actor stands (by its view's key) */
+  private actorLight = new Map<string, LightUniform>();
+  /** the round spots under bodies and large things, reused frame to frame */
+  private spots: ReturnType<typeof spotMesh>[] = [];
   private libraryGaps = new Set<string>();
   private frameGaps: string[] = [];
   private skyGaps: string[] = [];
@@ -245,6 +266,15 @@ export class World {
     const parts = this.hidden.length ? zone.parts.filter((p) => !this.isHidden(p.path)) : zone.parts;
     const gaps = await this.addParts(parts, g);
     this.chunks.set(zone.id, { group: g, bounds: zone.bounds, lights: [], gaps, ground: groundBoxes(parts) });
+    if (this.game && zone.source?.place?.startsWith('blocky:')) {
+      // the levels of light of a place of blocks: without them its heroes would stand in no light the game has
+      try {
+        const v = await this.lib.json<LightVolumeJson>(`zones/${encodeURIComponent(zone.id)}.light.json`);
+        const bin = atob(v.levels), bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        this.chunks.get(zone.id)!.levels = { v, bytes };
+      } catch { gaps.push(`light ${zone.id}`); }
+    }
     this.zoneGroup.add(g);
     try {
       const ls = await this.lib.json<ZoneLight[]>(`zones/${encodeURIComponent(zone.id)}.lights.json`);
@@ -258,6 +288,16 @@ export class World {
       // the library's own look, before its first texture is made
       if (this.index.look?.pixel) this.lib.pixel = true;
       if (this.index.look?.tune) this.setTune({ ...this.index.look.tune, ...this.askedTune });
+      if (this.tune.lighting === 'game') {
+        // the game's colours are the picture: no tone curve, no bloom, no sun and no shadow map
+        this.game = new GameLight();
+        this.lib.gameLight = true;
+        this.setTune({ toneMapping: 'none', bloomScale: 0, ...this.askedTune, lighting: 'game' });
+        this.sun.castShadow = false;
+        this.renderer.shadowMap.enabled = false;
+        const [sun, moon] = await Promise.all([this.lib.texture('blocky/ui/sun'), this.lib.texture('blocky/ui/moon')]);
+        this.gameDisc = { sun, moon };
+      }
       if (this.index.zoneIndex) {
         try { this.zoneIndex = await this.lib.json<ZoneIndexEntry[]>(this.index.zoneIndex); } catch { this.zoneIndex = []; this.libraryGaps.add(`library ${this.index.zoneIndex}`); }
       }
@@ -301,6 +341,8 @@ export class World {
 
   /** Interior and street lights of the visible chunks: the nearest ones to the camera, without shadows. */
   private placeLights(): void {
+    // the game's light has no lamps: what shines is baked into the place
+    if (this.game) { if (this.lightsKey !== 'game') { this.lightsKey = 'game'; this.localLights.clear(); } return; }
     const all: ZoneLight[] = [];
     for (const id of this.activeChunks) all.push(...(this.chunks.get(id)?.lights ?? []));
     const p = this.camera.position;
@@ -335,7 +377,7 @@ export class World {
    *  lacks, a union without its geometry or operands (drawn as its box), another approximation. In a preview the
    *  missing ones are yellow boxes. Style 'soft' (dust, smoke and fire effects) draws balls as puffs: their cover falls
    *  to nothing at the outline, they write no depth and cast no shadow. */
-  private async addParts(parts0: PartRecord[], into: THREE.Group, style?: 'soft'): Promise<string[]> {
+  private async addParts(parts0: PartRecord[], into: THREE.Group, style?: 'soft', light?: LightUniform): Promise<string[]> {
     const gaps = new Set<string>();
     const stand: PartRecord[] = [];
     // unions draw with their tessellated mesh once the library has it, from their operands when the export expanded
@@ -402,6 +444,18 @@ export class World {
       // planes that carry both of their sides (ADR 0012)
       const mat = makeMaterial({ material: p0.material, transparency: tb, map, detail, side: p0.shape === 'mesh' && !this.lib.pixel ? THREE.DoubleSide : THREE.FrontSide, vertexColors: !!geo.getAttribute('color') });
       const soft = style === 'soft' && p0.shape === 'ball';
+      if (this.game && !mat.userData.neon && !soft) {
+        // the game's light: a block of the place by its baked light, a thing by the light where it stands, any other
+        // part of a place (the far ground) by the open sky and the way its face looks
+        const gm = geo.getAttribute('blockLight') ? this.game.blockMaterial(map) : light ? entityMaterial(light, { map, alphaTest: map ? 0.5 : 0 }) : this.game.partMaterial(map);
+        gm.side = mat.side;
+        if (mat.transparent) { gm.transparent = true; gm.opacity = mat.opacity; gm.depthWrite = mat.depthWrite; }
+        mat.dispose();
+        const im = new THREE.InstancedMesh(geo, gm, list.length);
+        this.fill(im, list, mtx, col, arr);
+        into.add(im);
+        continue;
+      }
       if (mat.userData.neon || soft) {
         // finished colours past tone mapping, grade and bloom: Roblox Neon is the part colour brightened until it
         // saturates, flat, with no halo in Studio's frames (sRGB of the instance colour times neon, clipped); a soft
@@ -413,7 +467,9 @@ export class World {
         this.fill(im, list, mtx, col, arr);
         type V3n = ReturnType<typeof vec3>;
         const ic = sRGBTransferOETF(instancedBufferAttribute(im.instanceColor!) as unknown as V3n) as unknown as V3n;
-        const lit = (mat.userData.neon ? clamp(ic.mul(this.tune.neon), float(0), float(1)) : ic.mul(normalWorld.y.max(0).mul(0.18).add(0.82))) as unknown as V3n;
+        let lit = (mat.userData.neon ? clamp(ic.mul(this.tune.neon), float(0), float(1)) : ic.mul(normalWorld.y.max(0).mul(0.18).add(0.82))) as unknown as V3n;
+        // the game's clouds take the colour of the time of day
+        if (this.game && p0.path?.includes('.cloud')) lit = lit.mul(this.game.clouds) as unknown as V3n;
         if (tb > 0 || soft) {
           basic.transparent = true;
           basic.depthWrite = false;
@@ -577,7 +633,9 @@ export class World {
       try { asset = await this.lib.json<CharacterAsset>(`characters/${character}.json`); this.characters.set(character, asset); }
       catch { this.lib.missing.add(`character ${character}`); return null; }
     }
-    v = isPlayerAsset(asset) ? await PlayerView.create(asset, this.lib) : await CharacterView.create(asset, outfit, this.lib);
+    let light: LightUniform | undefined;
+    if (this.game) { light = uniform(new THREE.Color(1, 1, 1)); this.actorLight.set(key, light); }
+    v = isPlayerAsset(asset) ? await PlayerView.create(asset, this.lib, light ? { light } : undefined) : await CharacterView.create(asset, outfit, this.lib);
     v.group.userData.idKey = `actor:${id}`;
     v.tagIds(`actor:${id}`);
     this.actors.set(key, v);
@@ -607,6 +665,9 @@ export class World {
     const gaps = new Set<string>(this.libraryGaps);
     for (const g of await this.showZones(s)) gaps.add(g);
     this.placeLights();
+    // the light map of the moment, before what stands in it takes its light
+    if (this.game) { this.gameSkyNow = gameSky({ ...((s.light as LightState & { game?: GameMoment }).game ?? {}), clock: s.light.clockTime }); this.game.set(this.gameSkyNow, this.tune.gameBrightness); }
+    const lit: { group: THREE.Object3D; light: LightUniform; scale: number; actor: boolean }[] = [];
     // actors
     const seen = new Set<string>();
     for (const a of s.actors) {
@@ -615,6 +676,8 @@ export class World {
       seen.add(`${a.id}|${a.character}|${a.outfit}`);
       await v.setFace(a.face, a.eyes ?? 0);
       v.update(a);
+      const al = this.actorLight.get(`${a.id}|${a.character}|${a.outfit}`);
+      if (al && a.visible) lit.push({ group: v.group, light: al, scale: a.scale, actor: true });
       if (a.visible) for (const g of v.missing) gaps.add(g);
     }
     for (const [k, v] of this.actors) v.group.visible = seen.has(k) && v.group.visible;
@@ -637,8 +700,11 @@ export class World {
       if (!parts.length) return;
       const g = new THREE.Group();
       g.userData.idKey = key;
-      for (const x of await this.addParts(parts, g, style)) gaps.add(x);
+      // in the game's light a thing takes the light where it stands
+      const light = this.game ? uniform(new THREE.Color(1, 1, 1)) : undefined;
+      for (const x of await this.addParts(parts, g, style, light)) gaps.add(x);
       transient.add(g);
+      if (light) lit.push({ group: g, light, scale: 1, actor: false });
     };
     for (const p of s.props) {
       if (!p.visible) continue;
@@ -656,6 +722,7 @@ export class World {
     // (stars, rays, money, the baked parts of a Studio recording) as the parts they are
     for (const f of s.fx) if (f.instances) await add(`fx:${f.id}`, f.instances, f.kind === 'smoke' || f.kind === 'fire' ? 'soft' : undefined);
     this.dynamicGroup.add(transient);
+    if (this.game) this.gameLights(lit);
     this.applyLight(s);
     // the room's lamps once more: whether the camera is indoors (applyLight) scales them
     this.placeLights();
@@ -687,7 +754,88 @@ export class World {
     e.mesh.matrixWorldNeedsUpdate = true;
   }
 
+  /** The game's light where each body and thing stands, and the round spot under each body and large thing. */
+  private gameLights(lit: { group: THREE.Object3D; light: LightUniform; scale: number; actor: boolean }[]): void {
+    const game = this.game!, table = game.table;
+    const levels = this.activeChunks.map((id) => this.chunks.get(id)?.levels).filter((x): x is NonNullable<typeof x> => !!x);
+    const ground = this.activeChunks.flatMap((id) => this.chunks.get(id)?.ground ?? []);
+    const at = (p: readonly number[]): [number, number] => {
+      const v = levels.find((l) => [0, 1, 2].every((a) => p[a] >= l.v.origin[a] && p[a] <= l.v.origin[a] + l.v.size[a] * l.v.block));
+      return v ? levelsAt(v.v, v.bytes, p) : [15, 0];
+    };
+    const box = new THREE.Box3(), c = new THREE.Vector3();
+    let used = 0;
+    for (const x of lit) {
+      x.group.updateMatrixWorld(true);
+      box.setFromObject(x.group);
+      if (box.isEmpty()) continue;
+      box.getCenter(c);
+      // a body takes the light at its chest, a thing at its middle
+      const [sky, blk] = at([c.x, x.actor ? box.min.y + (box.max.y - box.min.y) * 0.75 : c.y, c.z]);
+      const m = lightmapAt(table, sky, blk);
+      x.light.value.setRGB(m[0], m[1], m[2]);
+      const wide = Math.max(box.max.x - box.min.x, box.max.z - box.min.z);
+      if (!x.actor && wide < 2) continue;
+      // the ground under it: the highest top under its middle, from a little over its lowest point
+      let top = -Infinity;
+      for (const b of ground) if (c.x >= b.x0 && c.x <= b.x1 && c.z >= b.z0 && c.z <= b.z1 && b.top <= box.min.y + 0.6 && b.top > top) top = b.top;
+      if (!Number.isFinite(top)) continue;
+      const fade = 1 - (box.min.y - top) / (SPOT.fade * 2.5);
+      if (fade <= 0) continue;
+      const g = at([c.x, top + 1.25, c.z]), gl = lightmapAt(table, g[0], g[1]);
+      if (used >= this.spots.length) { const sp = spotMesh(); this.spots.push(sp); this.dynamicGroup.add(sp.mesh); }
+      const sp = this.spots[used++];
+      // the game's spot of a player is half a block round; a thing's as wide as most of it
+      const r = x.actor ? 1.25 * x.scale : wide * 0.45;
+      // the boxes one stands on lie 0.06 under the top of their blocks (blocky-library): the spot lies on the top
+      sp.mesh.position.set(c.x, top + 0.08, c.z);
+      sp.mesh.scale.set(r, 1, r);
+      sp.mesh.visible = true;
+      sp.strength.value = SPOT.alpha * Math.min(1, fade) * ((gl[0] + gl[1] + gl[2]) / 3);
+    }
+    for (let i = used; i < this.spots.length; i++) this.spots[i].mesh.visible = false;
+  }
+
+  /** The game's sky, fog and lamps of the moment (no sun, no hemisphere, no lamps of the place). */
+  private applyGameLight(s: SceneState): void {
+    const L = s.light, t = this.tune, sky = this.gameSkyNow!;
+    this.sun.visible = false; this.sun.intensity = 0;
+    this.hemi.visible = false;
+    // what is drawn by the lamps of three.js still (a label, a picture on a face) sees the open sky's light
+    const o = this.game!.open.value;
+    this.ambient.color.setRGB(o.r, o.g, o.b, SRGB);
+    this.ambient.intensity = 1;
+    this.renderer.toneMappingExposure = 1;
+    this.u.exposure.value = 0.725;
+    const disc = sky.moon ? this.gameDisc.moon : this.gameDisc.sun;
+    const key = JSON.stringify([sky, L.sunDirection, !!disc]);
+    if (key !== this.domeKey) {
+      this.domeKey = key;
+      if (this.dome) { this.scene.remove(this.dome); this.dome.geometry.dispose(); (this.dome.material as THREE.Material).dispose(); }
+      this.dome = gameDome(sky, L.sunDirection, disc);
+      this.scene.add(this.dome);
+    }
+    if (this.dome) this.dome.position.copy(this.camera.position);
+    this.scene.background = null;
+    // the game's fog closes at its far distance and starts a tenth before it
+    const fc = new THREE.Color().setRGB(sky.fog[0], sky.fog[1], sky.fog[2], SRGB);
+    this.scene.fog = new THREE.Fog(fc, GAME_FAR * 0.9, GAME_FAR);
+    // the grade of the preset, as much of it as asked (none: the game's own picture)
+    const k = t.gameGrade;
+    const cc = L.colorCorrection.reduce((a, x) => ({
+      brightness: a.brightness + x.brightness, contrast: a.contrast + x.contrast, saturation: a.saturation + x.saturation,
+      tint: [a.tint[0] * x.tint[0] / 255, a.tint[1] * x.tint[1] / 255, a.tint[2] * x.tint[2] / 255],
+    }), { brightness: 0, contrast: 0, saturation: 0, tint: [255, 255, 255] as number[] });
+    this.u.tint.value.setRGB((255 + (cc.tint[0] - 255) * k) / 255, (255 + (cc.tint[1] - 255) * k) / 255, (255 + (cc.tint[2] - 255) * k) / 255);
+    this.u.brightness.value = cc.brightness * k;
+    this.u.contrast.value = cc.contrast * k;
+    this.u.saturation.value = cc.saturation * k;
+    this.u.flash.value = L.flash ?? 0;
+    if (this.bloomNode) this.bloomNode.strength.value = 0;
+  }
+
   private applyLight(s: SceneState): void {
+    if (this.game) { this.applyGameLight(s); return; }
     const L = s.light, t = this.tune;
     const sd = new THREE.Vector3(...L.sunDirection).normalize();
     // shadow area: a box around the point the camera looks at
@@ -837,6 +985,7 @@ export class World {
     const sky = this.skyKey ? this.skyKey.split('|') : [];
     this.skyPending = (async () => {
       this.skyGaps = [];
+      if (this.game) { this.scene.background = null; return; }
       if (!sky.length) { this.scene.background = new THREE.Color(0x7fb2e5); return; }
       const imgs = await Promise.all(sky.map((id) => this.lib.image(id)));
       this.skyGaps = sky.filter((_, i) => !imgs[i]).map((id) => `image ${id}`);
@@ -918,6 +1067,7 @@ export class World {
       if (!o.visible) return;
       if (o.userData.idKey) { legend.push(o.userData.idKey as string); id = legend.length - 1; }
       const m = o as THREE.Mesh;
+      if (m.isMesh && m.userData.spot) { swaps.push([m, m.material, m.visible]); m.visible = false; return; }
       if (m.isMesh && m !== this.dome) {
         const orig = m.material as THREE.Material;
         const seeThrough = id === 0 && !Array.isArray(orig) && orig.transparent && orig.opacity < 0.5;
@@ -974,6 +1124,9 @@ function drawnSize(p: PartRecord): [number, number, number] {
 
 /** Warehouse 'warm-interior' grade (Warehouse.luau): it replaces the outdoor 'warm-gneef' grade inside rooms. */
 const INTERIOR_GRADE = { brightness: 0, contrast: 0.18, saturation: 0.3, tint: [255, 236, 210] };
+
+/** zones/<id>.light.json of a place of blocks (blocky-light.ts lightVolume) */
+interface LightVolumeJson { block: number; origin: [number, number, number]; min: [number, number, number]; size: [number, number, number]; levels: string }
 
 /** The sun disc of a lighting preset, measured from Studio frames: radius and soft edge in degrees, finished colour. */
 export interface SunDisc { radius: number; edge: number; color: number[] }

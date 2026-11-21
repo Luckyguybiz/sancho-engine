@@ -12,6 +12,7 @@ import { R6_PARTS } from '@sancho/assets/contract';
 import { partCFrames, type Motors } from '@sancho/assets/r6';
 import { PLAYER_SIZE, SKIN_PX, extraBox, facePlane, skinBox, skinHalfBox, type BoxMesh } from '@sancho/assets/blocky-player';
 import type { Library } from './library.ts';
+import { entityMaterial, type LightUniform } from './game-light.ts';
 
 /** A box a body wears on a part: its size and the place of its centre from the part's centre in skin pixels (x to the
  *  actor's right, y up, z to its back), and its own picture. */
@@ -47,16 +48,20 @@ export class PlayerView {
   /** the lower halves of the arms and the legs: the parts' own meshes of a limb are its upper half */
   private fore = {} as Record<Arm, { base: THREE.Mesh; over: THREE.Mesh }>;
   private faceMesh!: THREE.Mesh;
-  private faceMat!: THREE.MeshStandardNodeMaterial;
+  private faceMat!: THREE.Material & { map: THREE.Texture | null };
+  /** the game's own light (lighting 'game'): the light where the body stands, set by the world every frame */
+  private readonly game: { light: LightUniform } | null;
   private faceId = '';
   private extras: { mesh: THREE.Mesh; attach: R6Part }[] = [];
   private gaps: string[] = [];
   private faceGap: string | null = null;
 
-  private constructor(asset: PlayerAsset, lib: Library) { this.asset = asset; this.lib = lib; }
+  private constructor(asset: PlayerAsset, lib: Library, game: { light: LightUniform } | null) { this.asset = asset; this.lib = lib; this.game = game; }
 
-  static async create(asset: PlayerAsset, lib: Library): Promise<PlayerView> {
-    const v = new PlayerView(asset, lib);
+  /** `game`: draw the body in the game's own light (its picture times the light where it stands and the game's two
+   *  lamps of its creatures, no highlight) instead of the lamps of the scene */
+  static async create(asset: PlayerAsset, lib: Library, game?: { light: LightUniform }): Promise<PlayerView> {
+    const v = new PlayerView(asset, lib, game ?? null);
     await v.build();
     return v;
   }
@@ -64,8 +69,10 @@ export class PlayerView {
   private async build(): Promise<void> {
     const skin = await this.lib.texture(this.asset.skin.image);
     if (!skin) this.gaps.push(`image ${this.asset.skin.image}`);
-    const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0 });
-    const overMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0, alphaTest: 0.5 });
+    const make = (alphaTest = 0): THREE.Material & { map: THREE.Texture | null; color: THREE.Color } => this.game
+      ? entityMaterial(this.game.light, { alphaTest })
+      : new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0, ...(alphaTest ? { alphaTest } : {}) });
+    const mat = make(), overMat = make(0.5);
     if (skin) { mat.map = skin; overMat.map = skin; } else mat.color.setRGB(1, 0.84, 0);
     const add = (g: THREE.BufferGeometry, m: THREE.Material, name: string): THREE.Mesh => {
       const mesh = new THREE.Mesh(g, m);
@@ -87,14 +94,14 @@ export class PlayerView {
     for (const e of this.asset.extras ?? []) {
       const t = await this.lib.texture(e.image);
       if (!t) { this.gaps.push(`image ${e.image}`); continue; }
-      const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0, alphaTest: 0.5 });
+      const m = make(0.5);
       m.map = t;
       // the box stands at its place on the part: the part's own matrix then carries it
       const g = geometry(extraBox(e.size));
       g.translate(e.offset[0] * SKIN_PX, e.offset[1] * SKIN_PX, e.offset[2] * SKIN_PX);
       this.extras.push({ mesh: add(g, m, `${this.asset.id}.${e.name}`), attach: e.attach });
     }
-    this.faceMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0, alphaTest: 0.5 });
+    this.faceMat = make(0.5);
     this.faceMat.polygonOffset = true; this.faceMat.polygonOffsetFactor = -2; this.faceMat.polygonOffsetUnits = -2;
     this.faceMesh = add(geometry(facePlane()), this.faceMat, `${this.asset.id}.face`);
     this.faceMesh.castShadow = false;
