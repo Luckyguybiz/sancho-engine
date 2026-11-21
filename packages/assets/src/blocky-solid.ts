@@ -16,7 +16,7 @@ export type SolidBox = [number, number, number, number, number, number, number];
 export interface ZoneSolids { block: number; origin: Vec3; boxes: SolidBox[] }
 
 /** blocks the sight goes through although a body does not */
-const SEE_THROUGH = /^(glass|oak_fence|cake)$/;
+const SEE_THROUGH = /^(glass|[a-z_]+_stained_glass|[a-z_]*glass_pane|iron_bars|[a-z_]+_fence|cake|lantern|soul_lantern|chain|iron_chain)$/;
 
 /** The boxes of a grid that stop a body or the sight, in blocks. */
 export function solidBoxes(grid: BlockGrid): SolidBox[] {

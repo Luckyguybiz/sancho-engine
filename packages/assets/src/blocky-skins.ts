@@ -280,6 +280,8 @@ export interface FaceLook {
   /** what lies over the face after it is drawn: the hair of a skin from a file (its fringe and the hair beside the
    *  cheeks), a picture of the face's size with clear pixels where the face shows */
   hair?: Bitmap;
+  /** two small fangs from the upper lip (a vampire), white on every mouth */
+  fangs?: boolean;
 }
 const TEAR: Color = [86, 190, 250], TEAR_LIGHT: Color = [190, 232, 255], TOOTH: Color = [250, 250, 250];
 export const HEART_EYE: Color = [240, 40, 110];
@@ -419,6 +421,14 @@ function drawMouth(g: Canvas, kind: Mouth, k: FaceLook): void {
   }
 }
 
+/** the row of the upper lip of each mouth (drawMouth's y = 26): fangs hang from it, two pixels long, under a shut
+ *  mouth below its line and inside an open one */
+const LIP: Record<Mouth, number> = { smile: 27, smirk: 27, grin: 25, laugh: 24, small: 26, open: 25, o: 25, frown: 26, wail: 24, grit: 25, flat: 27, wavy: 26 };
+function drawFangs(g: Canvas, m: Mouth): void {
+  const y = LIP[m] + 1;
+  g.rect(13, y, 1, 2, TOOTH).rect(18, y, 1, 2, TOOTH).px(13, y + 1, [228, 228, 236]).px(18, y + 1, [228, 228, 236]);
+}
+
 /** One face: `mouth` 0 the emotion's own, 1 and 2 the mouths of speech; `blink` shuts open eyes. */
 export function paintFace(name: FaceName, k: FaceLook, mouth: 0 | 1 | 2 = 0, blink = false): Bitmap {
   const f = FACE_SPECS[name], g = new Canvas();
@@ -434,7 +444,9 @@ export function paintFace(name: FaceName, k: FaceLook, mouth: 0 | 1 | 2 = 0, bli
     }
   }
   if (f.sweat) g.art(27, 8, ['.t.', 'ttt', 'tlt', '.t.'], { t: TEAR, l: TEAR_LIGHT });
-  drawMouth(g, mouth === 0 ? f.mouth : f.talk[mouth - 1], k);
+  const m = mouth === 0 ? f.mouth : f.talk[mouth - 1];
+  drawMouth(g, m, k);
+  if (k.fangs) drawFangs(g, m);
   if (k.hair) for (let i = 0; i < FACE_SIZE * FACE_SIZE; i++) if (k.hair.data[i * 4 + 3] > 127) put(g.b, i % FACE_SIZE, Math.floor(i / FACE_SIZE), [k.hair.data[i * 4], k.hair.data[i * 4 + 1], k.hair.data[i * 4 + 2]]);
   return g.b;
 }

@@ -61,7 +61,8 @@ const boxes = (list: Box[], tex: Record<Dir, FaceSpec>, quarters = 0): Element[]
 
 const PLANTS: Record<string, Cross> = {
   dandelion: { tex: 'dandelion' }, poppy: { tex: 'poppy' }, cornflower: { tex: 'cornflower' }, oxeye_daisy: { tex: 'oxeye_daisy' }, azure_bluet: { tex: 'azure_bluet' },
-  short_grass: { tex: 'short_grass', tint: 'grass' },
+  short_grass: { tex: 'short_grass', tint: 'grass' }, fern: { tex: 'fern', tint: 'grass' },
+  cobweb: { tex: 'cobweb' }, dead_bush: { tex: 'dead_bush' }, red_mushroom: { tex: 'red_mushroom' }, brown_mushroom: { tex: 'brown_mushroom' }, wither_rose: { tex: 'wither_rose' },
   pink_tulip: { tex: 'pink_tulip' }, allium: { tex: 'allium' }, red_tulip: { tex: 'red_tulip' }, white_tulip: { tex: 'white_tulip' }, lily_of_the_valley: { tex: 'lily_of_the_valley' },
 };
 const CUBES: Record<string, Record<Dir, FaceSpec>> = {
@@ -71,6 +72,11 @@ const CUBES: Record<string, Record<Dir, FaceSpec>> = {
   iron_block: all({ tex: 'iron_block' }), coal_block: all({ tex: 'coal_block' }), lapis_block: all({ tex: 'lapis_block' }), emerald_block: all({ tex: 'emerald_block' }),
   obsidian: all({ tex: 'obsidian' }), sand: all({ tex: 'sand' }), glowstone: all({ tex: 'glowstone' }), packed_ice: all({ tex: 'packed_ice' }),
   hay_block: column('hay_block_side', 'hay_block_top'), bookshelf: column('bookshelf', 'oak_planks'),
+  // a castle of a dark stone and dark wood (episode 2 of the series): the game's own textures, one picture a cube
+  ...Object.fromEntries(['deepslate_bricks', 'deepslate_tiles', 'polished_deepslate', 'cobbled_deepslate', 'chiseled_deepslate', 'cracked_deepslate_bricks', 'chiseled_stone_bricks',
+    'mossy_stone_bricks', 'cracked_stone_bricks', 'smooth_stone', 'dark_oak_planks', 'crimson_planks', 'polished_blackstone', 'polished_blackstone_bricks', 'gilded_blackstone',
+    'red_nether_bricks', 'nether_bricks', 'amethyst_block', 'crying_obsidian'].map((n) => [n, all({ tex: n })])),
+  deepslate: column('deepslate', 'deepslate_top'),
   barrel: { ...all({ tex: 'barrel_side' }), up: { tex: 'barrel_top' }, down: { tex: 'barrel_bottom' } },
   crafting_table: { ...all({ tex: 'crafting_table_side' }), up: { tex: 'crafting_table_top' }, down: { tex: 'oak_planks' }, north: { tex: 'crafting_table_front' }, south: { tex: 'crafting_table_front' } },
   grass_block: {
@@ -78,8 +84,11 @@ const CUBES: Record<string, Record<Dir, FaceSpec>> = {
     up: { tex: 'grass_block_top', tint: 'grass' }, down: { tex: 'dirt' },
   },
 };
-const STAIRS: Record<string, string> = { oak_stairs: 'oak_planks', cobblestone_stairs: 'cobblestone', spruce_stairs: 'spruce_planks', stone_brick_stairs: 'stone_bricks' };
-const SLABS: Record<string, string> = { oak_slab: 'oak_planks', cobblestone_slab: 'cobblestone', spruce_slab: 'spruce_planks', stone_brick_slab: 'stone_bricks' };
+const MORE_STEPS: Record<string, string> = { dark_oak: 'dark_oak_planks', deepslate_brick: 'deepslate_bricks', deepslate_tile: 'deepslate_tiles', polished_deepslate: 'polished_deepslate', polished_blackstone_brick: 'polished_blackstone_bricks', crimson: 'crimson_planks' };
+const STAIRS: Record<string, string> = { oak_stairs: 'oak_planks', cobblestone_stairs: 'cobblestone', spruce_stairs: 'spruce_planks', stone_brick_stairs: 'stone_bricks', ...Object.fromEntries(Object.entries(MORE_STEPS).map(([k, t]) => [`${k}_stairs`, t])) };
+const SLABS: Record<string, string> = { oak_slab: 'oak_planks', cobblestone_slab: 'cobblestone', spruce_slab: 'spruce_planks', stone_brick_slab: 'stone_bricks', ...Object.fromEntries(Object.entries(MORE_STEPS).map(([k, t]) => [`${k}_slab`, t])) };
+/** woods with a log, a fence, a door and a trapdoor of their own */
+const WOODS = /^(oak|spruce|dark_oak)$/;
 
 /** The model of a block state. An unknown block is an error: a scene never gets a silent stand-in. */
 export function blockModel(s: BlockState): BlockModel {
@@ -99,19 +108,64 @@ export function blockModel(s: BlockState): BlockModel {
     const f = { ...all({ tex: 'pumpkin_side' }), up: { tex: 'pumpkin_top' }, down: { tex: 'pumpkin_top' }, [props.facing ?? 'south']: { tex: name } };
     return { elements: [cube(f as Record<Dir, FaceSpec>)], solid: true };
   }
-  if (name === 'oak_fence') return { elements: [{ from: [6, 0, 6], to: [10, 16, 10], faces: all({ tex: 'oak_planks' }) }] };
+  const fence = /^([a-z_]+)_fence$/.exec(name);
+  if (fence && WOODS.test(fence[1])) return { elements: [{ from: [6, 0, 6], to: [10, 16, 10], faces: all({ tex: `${fence[1]}_planks` }) }] };
   if (name === 'torch') {
     const side: FaceSpec = { tex: 'torch', uv: [7, 6, 9, 16] };
     return { elements: [{ from: [7, 0, 7], to: [9, 10, 9], faces: { north: side, south: side, west: side, east: side, up: { tex: 'torch', uv: [7, 6, 9, 8] }, down: { tex: 'torch', uv: [7, 14, 9, 16] } } }] };
   }
-  if (name === 'oak_log') {
+  const log = /^(?:stripped_)?([a-z_]+)_log$/.exec(name);
+  if (log && WOODS.test(log[1])) {
     const axis = props.axis ?? 'y';
-    const side: FaceSpec = { tex: 'oak_log' }, end: FaceSpec = { tex: 'oak_log_top' };
+    const side: FaceSpec = { tex: name }, end: FaceSpec = { tex: `${name}_top` };
     const f = axis === 'y' ? { ...all(side), up: end, down: end } : axis === 'x' ? { ...all(side), east: end, west: end } : { ...all(side), north: end, south: end };
     return { elements: [cube(f)], solid: true };
   }
-  if (name === 'oak_leaves') return { elements: [cube(all({ tex: 'oak_leaves', tint: 'foliage' }))] };
+  if (/^(oak|spruce|dark_oak)_leaves$/.test(name)) return { elements: [cube(all({ tex: name, tint: 'foliage' }))] };
   if (name === 'glass') return { elements: [cube(all({ tex: 'glass' }))], joins: true };
+  if (/^[a-z_]+_stained_glass$/.test(name)) return { elements: [cube(all({ tex: name }))], joins: true };
+  // a pane and iron bars: a sheet two sixteenths thick across the middle of the block, along x or along z (no joints)
+  const pane = /^(glass|[a-z_]+_stained_glass)_pane$/.exec(name);
+  if (pane || name === 'iron_bars') {
+    const wide: FaceSpec = { tex: pane ? pane[1] : 'iron_bars' }, edge: FaceSpec = pane ? { tex: `${name}_top`, uv: [7, 0, 9, 16] } : { tex: 'iron_bars', uv: [7, 0, 9, 16] };
+    const alongX = (props.axis ?? 'x') === 'x';
+    return alongX ? { elements: [{ from: [0, 0, 7], to: [16, 16, 9], faces: { north: wide, south: wide, west: edge, east: edge, up: edge, down: edge } }] }
+      : { elements: [{ from: [7, 0, 0], to: [9, 16, 16], faces: { west: wide, east: wide, north: edge, south: edge, up: edge, down: edge } }] };
+  }
+  // a lantern standing on the floor or hanging from a chain (hanging=true), as the game models it
+  if (name === 'lantern' || name === 'soul_lantern') {
+    const up = props.hanging === 'true' ? 1 : 0;
+    const side: FaceSpec = { tex: name, uv: [0, 2, 6, 9] }, top: FaceSpec = { tex: name, uv: [0, 9, 6, 15] };
+    const capSide: FaceSpec = { tex: name, uv: [1, 0, 5, 2] }, capTop: FaceSpec = { tex: name, uv: [1, 10, 5, 14] };
+    const els: Element[] = [
+      { from: [5, up, 5], to: [11, 7 + up, 11], faces: { north: side, south: side, west: side, east: side, up: top, down: top } },
+      { from: [6, 7 + up, 6], to: [10, 9 + up, 10], faces: { north: capSide, south: capSide, west: capSide, east: capSide, up: capTop } },
+    ];
+    const link: FaceSpec = { tex: 'iron_chain', uv: [1, 0, 2, 6] };
+    if (up) els.push({ from: [7.5, 10, 7.5], to: [8.5, 16, 8.5], faces: { north: link, south: link, west: link, east: link } });
+    return { elements: els };
+  }
+  if (name === 'chain' || name === 'iron_chain') {
+    const f: FaceSpec = { tex: 'iron_chain', uv: [0, 0, 3, 16] };
+    return { elements: [{ from: [6.5, 0, 6.5], to: [9.5, 16, 9.5], faces: { north: f, south: f, west: f, east: f } }] };
+  }
+  // a candle of any colour, one standing in the middle of its block
+  if (/^([a-z_]+_)?candle$/.test(name)) {
+    const side: FaceSpec = { tex: name, uv: [0, 8, 2, 14] }, top: FaceSpec = { tex: name, uv: [0, 6, 2, 8] }, wick: FaceSpec = { tex: name, uv: [0, 5, 1, 6] };
+    return { elements: [{ from: [7, 0, 7], to: [9, 6, 9], faces: { north: side, south: side, west: side, east: side, up: top, down: top } },
+      { from: [7.5, 6, 7.5], to: [8.5, 7, 8.5], faces: { north: wick, south: wick, west: wick, east: wick } }] };
+  }
+  // a trapdoor shut on the floor (half=bottom) or flush with the top of its block (half=top: the lid of a hatch)
+  const trap = /^([a-z_]+)_trapdoor$/.exec(name);
+  if (trap && WOODS.test(trap[1])) {
+    const topHalf = props.half === 'top', f: FaceSpec = { tex: name }, e: FaceSpec = { tex: name, uv: [0, 0, 16, 3] };
+    if (props.open === 'true') {
+      // an open trapdoor stands up against the side of its block opposite to where it faces (as a door's leaf)
+      const t = turn([0, 0, 13, 16, 16, 16], QUARTERS[props.facing ?? 'north']), alongX = QUARTERS[props.facing ?? 'north'] % 2 === 0;
+      return { elements: [{ from: [t[0], t[1], t[2]], to: [t[3], t[4], t[5]], faces: { north: alongX ? f : e, south: alongX ? f : e, west: alongX ? e : f, east: alongX ? e : f, up: e, down: e } }] };
+    }
+    return { stand: topHalf ? 16 : 3, elements: [{ from: [0, topHalf ? 13 : 0, 0], to: [16, topHalf ? 16 : 3, 16], faces: { up: f, down: f, north: e, south: e, west: e, east: e } }] };
+  }
   if (name === 'dirt_path') return { stand: 15, elements: [{ from: [0, 0, 0], to: [16, 15, 16], faces: { ...all({ tex: 'dirt_path_side' }), up: { tex: 'dirt_path_top' }, down: { tex: 'dirt' } } }] };
   if (SLABS[name]) {
     const top = props.type === 'top';
@@ -124,9 +178,10 @@ export function blockModel(s: BlockState): BlockModel {
     const high: Box = top ? [0, 0, 0, 16, 8, 8] : [0, 8, 0, 16, 16, 8];
     return { stand: 16, elements: boxes([low, high], all({ tex: STAIRS[name] }), QUARTERS[props.facing ?? 'north']) };
   }
-  if (name === 'oak_door') {
+  const door = /^([a-z_]+)_door$/.exec(name);
+  if (door && WOODS.test(door[1])) {
     // a leaf three sixteenths thick on the side of the block opposite to where it faces; the picture on both wide sides
-    const tex = props.half === 'upper' ? 'oak_door_top' : 'oak_door_bottom';
+    const tex = props.half === 'upper' ? `${door[1]}_door_top` : `${door[1]}_door_bottom`;
     // an open door stands a quarter turn round
     const q = QUARTERS[props.facing ?? 'north'] + (props.open === 'true' ? 1 : 0);
     const t = turn([0, 0, 13, 16, 16, 16], q);

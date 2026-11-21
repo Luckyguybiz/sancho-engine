@@ -17,7 +17,7 @@ import { BLOCK, PLAYER_SIZE, SKIN_PX, SKIN_SIZE, playerMotors, playerRigMetrics 
 import { BlockGrid, atlasLayout, gridTiles, groundRects, meshGrid, parseTileKey, type AtlasLayout, type BlockMesh, type Tint } from './blocky-mesh.ts';
 import { solidBoxes, type ZoneSolids } from './blocky-solid.ts';
 import { buildScene, cloudBoxes, type SceneDescription, type ScenePropSpec } from './blocky-scene.ts';
-import { blockyHeroes, heroFaces, skinHair, type Bitmap, type BlockyFaceLook } from './blocky-skins.ts';
+import { blockyHeroes, heroFaces, skinHair, type Bitmap, type BlockyFaceLook, type BlockyHero, type ExtraBox } from './blocky-skins.ts';
 
 /** Colours the game multiplies its grey grass and leaves by in the plains. */
 export const TINTS: Record<Tint, [number, number, number]> = { grass: [145, 189, 89], foliage: [119, 171, 47] };
@@ -190,7 +190,8 @@ export interface BlockyLibraryOptions {
   /** folder with skins of the caller's own: <hero>.png (64x64) takes the place of the painted skin; <hero>.json may
    *  also lay the skin's own hair over the drawn face (hairOver), start the eyes lower (eyeY) and name the colours of
    *  the face (look: iris, irisDark, lash, brow ...);
-   *  say { "faceTop": rows of 32 from where the faces cover the skin's own face, "extras": false } */
+   *  say { "faceTop": rows of 32 from where the faces cover the skin's own face, "extras": false }; a <hero>.json with
+   *  `hero` makes a new hero of a skin the engine does not paint, `boxes` gives a hero boxes drawn in files (SkinConfig) */
   skins?: string;
 }
 
@@ -285,7 +286,7 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
   // heroes: the skin (painted, or the caller's file), every face, the boxes the body wears, the body of the player
   const rigs: Record<string, ReturnType<typeof playerRigMetrics>> = {};
   const heroes: BlockyLibrarySummary['heroes'] = [];
-  for (const h of blockyHeroes()) {
+  for (const h of [...blockyHeroes(), ...(o.skins ? fileHeroes(o.skins) : [])]) {
     let skin = h.skin, faces = h.faces, extras = h.extras, from: 'painted' | 'file' = 'painted';
     const file = o.skins ? path.join(o.skins, `${h.id}.png`) : '';
     if (file && fs.existsSync(file)) {
@@ -294,13 +295,13 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
       const data = new Uint8Array(SKIN_SIZE * SKIN_SIZE * 4);
       for (let i = 0; i < SKIN_SIZE * SKIN_SIZE; i++) { for (let k = 0; k < 3; k++) data[i * 4 + k] = img.data[i * img.channels + k]; data[i * 4 + 3] = img.channels === 4 ? img.data[i * 4 + 3] : 255; }
       skin = { width: SKIN_SIZE, height: SKIN_SIZE, data };
-      const cfgFile = path.join(o.skins!, `${h.id}.json`);
-      const cfg = fs.existsSync(cfgFile) ? (JSON.parse(fs.readFileSync(cfgFile, 'utf8')) as { faceTop?: number; extras?: boolean; hairOver?: boolean; eyeY?: number; look?: Partial<BlockyFaceLook> }) : {};
+      const cfg = skinConfig(o.skins!, h.id);
       // the file's skin has a face of its own drawn on the head: the faces cover it with the skin's tone. Its hair can
       // lie back over the drawn face (hairOver), the eyes start lower under a long fringe (eyeY), the colours of the
       // eyes and brows follow the skin (look)
       faces = heroFaces({ ...h.look, ...(cfg.look ?? {}), ...(cfg.eyeY !== undefined ? { eyeY: cfg.eyeY } : {}), ...(cfg.hairOver ? { hair: skinHair(skin) } : {}) }, { skin, top: cfg.faceTop });
       if (cfg.extras === false) extras = [];
+      if (cfg.boxes) extras = fileBoxes(o.skins!, h.id, cfg.boxes);
       from = 'file';
     }
     const skinId = `blocky/skin-${h.id}`;
@@ -396,6 +397,51 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
   return { out: lib, zones, atlas: layout.size, tiles: Object.keys(layout.tiles).length, heroes, props: Object.keys(propSpecs), game };
 }
 
+/** A box of a skin file's hero (`boxes` of <hero>.json): as ExtraBox, its picture a file of the skins folder unwrapped
+ *  as boxRect lays it (2 depth + 2 width wide, depth + height tall). */
+export interface SkinBoxSpec { name: string; attach: R6Part; size: [number, number, number]; offset: [number, number, number]; image: string }
+/** What <hero>.json beside a skin file says. `hero` makes a hero of a skin the engine does not paint (a new hero of a
+ *  series: its name; the role is the file's name); `boxes` gives it boxes beside its six (buns of hair, a cape). */
+export interface SkinConfig { faceTop?: number; extras?: boolean; hairOver?: boolean; eyeY?: number; look?: Partial<BlockyFaceLook>; hero?: { name: string }; boxes?: SkinBoxSpec[] }
+
+function skinConfig(dir: string, id: string): SkinConfig {
+  const f = path.join(dir, `${id}.json`);
+  return fs.existsSync(f) ? (JSON.parse(fs.readFileSync(f, 'utf8')) as SkinConfig) : {};
+}
+
+/** the colours of a face a hero of a file starts from (its <hero>.json names its own over them) */
+const FILE_LOOK: BlockyFaceLook = { iris: [90, 140, 220], irisDark: [30, 60, 130], lash: [48, 28, 16], brow: [70, 40, 22], mouth: [130, 46, 50], tongue: [236, 116, 120], blush: [244, 156, 156], white: [252, 252, 252] };
+
+/** Heroes of a series the engine does not paint: every <id>.png of the folder whose <id>.json has `hero` (the id is the
+ *  role a plan casts). Their skin, faces and boxes come from the files as for a painted hero's skin file. */
+export function fileHeroes(dir: string): BlockyHero[] {
+  const painted = new Set(blockyHeroes().map((h) => h.id));
+  const out: BlockyHero[] = [];
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.json')).sort()) {
+    const id = f.slice(0, -5), cfg = skinConfig(dir, id);
+    if (!cfg.hero || painted.has(id)) continue;
+    if (!/^[a-z0-9_]+$/.test(id)) throw new Error(`скин ${f}: имя героя «${id}» должно быть из строчных букв, цифр и подчёркивания`);
+    if (!fs.existsSync(path.join(dir, `${id}.png`))) throw new Error(`скин ${f}: героя ${cfg.hero.name} назвали, а файла ${id}.png нет`);
+    const blank = { width: SKIN_SIZE, height: SKIN_SIZE, data: new Uint8Array(SKIN_SIZE * SKIN_SIZE * 4) };
+    out.push({ id, name: cfg.hero.name, skin: blank, extras: [], look: FILE_LOOK, faces: {} });
+  }
+  return out;
+}
+
+/** the boxes a skin file's hero wears, their pictures read from the folder and checked against their sizes */
+function fileBoxes(dir: string, id: string, specs: SkinBoxSpec[]): ExtraBox[] {
+  return specs.map((b) => {
+    const f = path.join(dir, b.image);
+    if (!fs.existsSync(f)) throw new Error(`скин ${id}: нет картинки коробки ${b.image}`);
+    const img = decodePng(fs.readFileSync(f));
+    const [w, h, d] = b.size;
+    if (img.width !== 2 * d + 2 * w || img.height !== d + h) throw new Error(`скин ${id}: картинка ${b.image} ${img.width}x${img.height}, коробке ${w}x${h}x${d} нужна ${2 * d + 2 * w}x${d + h}`);
+    const data = new Uint8Array(img.width * img.height * 4);
+    for (let i = 0; i < img.width * img.height; i++) { for (let k = 0; k < 3; k++) data[i * 4 + k] = img.data[i * img.channels + k]; data[i * 4 + 3] = img.channels === 4 ? img.data[i * 4 + 3] : 255; }
+    return { name: b.name, attach: b.attach, size: b.size, offset: b.offset, image: { width: img.width, height: img.height, data } };
+  });
+}
+
 const SIT = { rhip: [90, 0, 0], lhip: [90, 0, 0], drop: SIT_DROP };
 /** The drop of a pose that takes a body from the ground to the bottom of a pit three blocks deep (the core lowers a
  *  body by drop times its head height over 1.2). */
@@ -409,6 +455,13 @@ const CHAIR_DROP = (6 * SKIN_PX) / (PLAYER_SIZE.Head[1] / 1.2);
 const KNEEL_DROP = (4 * SKIN_PX) / (PLAYER_SIZE.Head[1] / 1.2);
 /** how far a carpet over a pit gives under a body before it falls through: 0.9 of a stud */
 const PIT_SAG = 0.9 / (PLAYER_SIZE.Head[1] / 1.2);
+
+/** a hover half a block over the floor: a drop below zero lifts a body */
+const HOVER_DROP = -(BLOCK / 2) / (PLAYER_SIZE.Head[1] / 1.2);
+/** Upside down: the torso turns half a turn about the point of the hips (the bottom of the torso), so the legs go up
+ *  from there (their length over the hips) and the torso and the head hang under them. The lift puts the soles three
+ *  blocks over the floor: feet at hips + legs, the hips at legs over the floor at rest. */
+const HANG_DROP = -(3 * BLOCK - 2 * PLAYER_SIZE['Right Leg'][1]) / (PLAYER_SIZE.Head[1] / 1.2);
 
 /** Poses this body adds to the engine's (same joints and signs as poses.json). */
 export const BLOCKY_POSES = {
@@ -473,4 +526,11 @@ export const BLOCKY_POSES = {
   cheeks_grab: { rshoulder: [92, 0, 16], lshoulder: [92, 0, 16], relbow: 20, lelbow: 20, torso: [8, 0, 0], neck: [-6, 0, 0], use: 'берёт стоящего напротив за щёки двумя руками' },
   squeezed: { rshoulder: [10, 30, 0], lshoulder: [10, 30, 0], torso: [-10, 0, 0], neck: [-14, 0, 0], use: 'его держат за щёки: отклонился, руки в стороны' },
   stuff_back: { rshoulder: [-50, 0, 60], relbow: 80, lshoulder: [14, 8, 0], torso: [4, 18, 0], neck: [0, 26, 0], use: 'суёт руку за спину, в панцирь' },
+  // a vampire girl (episode 2): a hiss with the hands as claws, a hover half a block up, a lunge to bite
+  vampire_hiss: { rshoulder: [80, 4, 0], lshoulder: [80, 4, 0], relbow: 62, lelbow: 62, torso: [18, 0, 0], neck: [-16, 0, 0], use: 'шипит: наклон вперёд, руки перед собой согнуты когтями' },
+  float_hover: { rshoulder: [6, 78, 0], lshoulder: [6, 78, 0], relbow: 12, lelbow: 12, rhip: [-4, 0, 0], lhip: [-4, 0, 0], neck: [-4, 0, 0], drop: HOVER_DROP, use: 'парит на полблока над полом: руки в стороны, ноги вместе (в проверке плана это задуманный случай «в воздухе»)' },
+  bite_lunge: { rshoulder: [112, 26, 0], lshoulder: [112, 26, 0], relbow: 34, lelbow: 34, torso: [32, 0, 0], neck: [-30, 0, 0], rhip: [34, 0, 0], lhip: [-26, 0, 0], rknee: 22, use: 'бросок вперёд, чтобы укусить: корпус и руки к жертве, шаг вперёд' },
+  // the whole body turned over about the hips (the torso rolls half a turn) and lifted so its feet are three blocks up,
+  // under a beam or a ceiling of that height; the arms hang to the floor
+  hang_upside_down: { torso: [0, 0, 180], rshoulder: [174, 0, 0], lshoulder: [174, 0, 0], rhip: [0, 0, 0], lhip: [0, 0, 0], neck: [0, 0, 0], drop: HANG_DROP, use: 'висит вниз головой, ступни на высоте трёх блоков (под балкой или потолком такой высоты); голова у пола, руки свисают' },
 };
