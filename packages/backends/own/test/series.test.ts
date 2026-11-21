@@ -77,3 +77,17 @@ test('the store of a series: an episode from the template, its measures in the r
     assert.match(remarksTable(dir), /«не хватает движений» \| актёр в кадре неподвижен; актёр в кадре неподвижен подряд \|/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a place of a series is finished when the sheet of its walk lies by it', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'series-tour-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'world'));
+    for (const f of ['a.json', 'b.json', 'c.json']) fs.writeFileSync(path.join(dir, 'world', f), '{}');
+    fs.writeFileSync(path.join(dir, 'tour-a.jpg'), 'x');
+    const series = { id: 's', title: 'S', format: { width: 1920, height: 1080, fps: 30 }, heroes: {}, captions: {}, sounds: {}, music: [], stage: {},
+      places: { a: { file: 'a.json', note: '', tour: 'tour-a.jpg' }, b: { file: 'b.json', note: '', legacy: true }, c: { file: 'c.json', note: '' }, d: { file: 'a.json', note: '', tour: 'no.jpg' } } };
+    fs.writeFileSync(path.join(dir, 'series.json'), JSON.stringify(series));
+    const gaps = checkSeries(dir);
+    assert.deepEqual(gaps.filter((g) => /обхода/.test(g)).map((g) => g.split(':')[0]), ['место c', 'место d']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

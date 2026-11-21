@@ -28,7 +28,9 @@ export interface Series {
   format: { width: number; height: number; fps: number; masterFps?: number };
   heroes: Record<string, Hero>;
   /** the places of the world, each a description of a scene for the library builder (a file of the folder `world`) */
-  places: Record<string, { file: string; note: string }>;
+  /** `tour`: the sheet of the walk round a place (eight sides, from above, from inside), a path from the folder of the
+   *  series; `legacy`: a place of the first film that was never walked round (it is finished before it is used again) */
+  places: Record<string, { file: string; note: string; tour?: string; legacy?: boolean }>;
   /** the looks of the words on the screen, by their use */
   captions: Record<string, { what: string; where: string; color?: string }>;
   /** the sounds by their names: a file of the game's own sounds (beside the folder of the copy), or of a catalogue */
@@ -64,7 +66,11 @@ export function checkSeries(dir: string): string[] {
     if (h.skin && !fs.existsSync(path.join(dir, 'skins', h.skin))) out.push(`герой ${id}: нет файла скина skins/${h.skin}`);
     if (!/^#[0-9a-f]{6}$/i.test(h.color)) out.push(`герой ${id}: цвет слов «${h.color}» не цвет`);
   }
-  for (const [id, p] of Object.entries(s.places)) if (!fs.existsSync(path.join(dir, 'world', p.file))) out.push(`место ${id}: нет файла world/${p.file}`);
+  for (const [id, p] of Object.entries(s.places)) {
+    if (!fs.existsSync(path.join(dir, 'world', p.file))) out.push(`место ${id}: нет файла world/${p.file}`);
+    // a place is finished when it was walked round and the sheet of the walk lies by it (the standard, `place finished`)
+    if (p.tour ? !fs.existsSync(path.resolve(dir, p.tour)) : !p.legacy) out.push(`место ${id}: нет листа обхода${p.tour ? ` ${p.tour}` : ''} (правило «место закончено»)`);
+  }
   const musicDir = s.folders?.music ?? path.join(dir, 'music');
   for (const t of s.music) {
     if (!fs.existsSync(path.join(musicDir, t.file))) out.push(`музыка «${t.title}»: нет файла ${t.file}`);

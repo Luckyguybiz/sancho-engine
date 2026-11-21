@@ -22,7 +22,7 @@ export interface Rule {
   /** what holds it: `plan` (render-blocky --check, before a frame is drawn), `file` (the finished video), `sound` (the
    *  master), `stager` (the plan cannot be built), `voice` (the order of the takes), `script` (the script as data,
    *  before anything is staged) */
-  check: 'plan' | 'file' | 'sound' | 'stager' | 'voice' | 'script';
+  check: 'plan' | 'file' | 'sound' | 'stager' | 'voice' | 'script' | 'series';
 }
 
 const NIKITA_V4 = 'слова Никиты 20.11.2026 о версии 4';
@@ -77,6 +77,7 @@ export const STANDARD: readonly Rule[] = [
   // (the owner's «every minute or minute and a half» is held as the longest a piece may last; the script changes the
   // music with the picture, every 20-45 s, so the shortest a piece may last is the script's own «every 20-30 s»)
   { id: 'music', what: 'музыка меняется', n: { min: 45, max: 90 }, norm: 'кусок от 45 до 90 с, смена на склейке; хук и хвост короче', source: `${NIKITA_V4}: «музыка ... менялась каждую минуту-полторы»; решение координатора 20.11.2026`, check: 'plan' },
+  { id: 'place finished', what: 'место закончено', n: { sides: 8 }, norm: 'постройки доделаны со всех сторон и сверху, вокруг окружение; у места лежит лист обхода с 8 сторон, сверху и изнутри', source: 'слова Никиты 21.11.2026: «одна сторона дома недоделана… плейс весь в целом не доработан был. Нужно, чтобы всё было доработано красиво»', check: 'series' },
   { id: 'music loop', what: 'трек музыки по кругу', n: {}, norm: 'кусок не длиннее своего трека от точки старта: петли нет', source: 'замер координатора 20.11.2026: пьеса кончилась раньше куска и началась заново', check: 'plan' },
   { id: 'music quiet', what: 'музыка молчит', n: { max: 1 }, norm: 'не дольше 1 с вне тишин, названных сценарием', source: 'замер координатора 20.11.2026: 3,6 с без музыки под двумя репликами', check: 'plan' },
   { id: 'air', what: 'музыке дан воздух', n: { min: 1.5, near: 2 }, norm: 'на каждой смене трека и на обрыве акта от 1,5 с без речи', source: 'решение координатора 20.11.2026: речь занимает почти всё время, музыка всё время приглушена и её смены не слышны', check: 'plan' },
