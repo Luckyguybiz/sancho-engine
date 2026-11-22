@@ -92,7 +92,7 @@ export function drawText(dst: Image, font: GameFont, text: string, x0: number, y
 
 /** what is written over the frame: a line of a hero (`row` 1 is the line over a line), a title at the bottom, a card of
  *  time at the top, a counter at the top (a bar under its words), a deadline (a clock, words, a bar that runs out) */
-export interface Words { text: string; color: string; kind: 'line' | 'title' | 'card' | 'counter' | 'deadline'; row?: number; /** a deadline: how much of the day is left, 1 to 0 */ left?: number }
+export interface Words { text: string; color: string; kind: 'line' | 'title' | 'card' | 'counter' | 'deadline'; row?: number; /** a title over a frame filled with a colour (a black screen): the picture under it is not seen */ back?: string; /** a deadline: how much of the day is left, 1 to 0 */ left?: number }
 
 const barOf = (ui: GameUi, color: BarColor) => ui.bars[color] ?? ui.bars.yellow ?? Object.values(ui.bars)[0];
 /** the bar of the game nearest to a colour of words */
@@ -103,6 +103,7 @@ const barColor = (c: Rgb): BarColor => (c[0] > 200 && c[1] > 200 && c[2] > 200 ?
 export function wordsImage(width: number, height: number, ui: GameUi, w: Words): Image {
   const img = blank(width, height), font = ui.font, color = hex(w.color), unit = height / 1080, px = (n: number) => Math.max(1, Math.round(n * unit));
   const centred = (text: string, y: number, k: number, c: Rgb = color) => drawText(img, font, text, Math.round((width - textWidth(font, text) * k) / 2), y, k, c);
+  if (w.back) fillRect(img, 0, 0, width, height, hex(w.back), 1);
   if (w.kind === 'line') {
     // the game's line of chat: a flat strip of half black under the words, no corners rounded, the words in the
     // hero's colour; a long line goes in two rows of one strip
@@ -119,7 +120,8 @@ export function wordsImage(width: number, height: number, ui: GameUi, w: Words):
     // the game's title: large letters with their shadow and nothing else, at the bottom third or at the top
     let k = px(9);
     while (k > 2 && textWidth(font, w.text) * k > width * 0.9) k--;
-    centred(w.text, w.kind === 'card' ? Math.round(height * 0.07) : Math.round(height * 0.8), k);
+    // over a filled frame the title stands in the middle (the bottom is left to the line of a voice in the dark)
+    centred(w.text, w.back ? Math.round((height - 8 * k) / 2) : w.kind === 'card' ? Math.round(height * 0.07) : Math.round(height * 0.8), k);
     return img;
   }
   // a counter and a deadline: the game's bar of a boss, its name over it. A counter's bar is full; a deadline's runs

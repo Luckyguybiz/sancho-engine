@@ -63,6 +63,12 @@ test('the words over a frame: a line of chat on its strip, a second row over it,
     assert.ok(!t.data.some((v, i) => i % 4 === 3 && v > 0 && v < 255), 'у титра нет плашки');
     assert.equal(box(t)[1] < H / 2, top);
   }
+  // a title over a filled frame (a black screen): every pixel of the frame is covered, the words stand in the middle
+  const dark = wordsImage(W, H, ui, { kind: 'title', text: 'CHOMP', color: '#ff5555', back: '#000000' });
+  assert.deepEqual([px(dark, 0, 0), px(dark, W - 1, H - 1)], [[0, 0, 0, 255], [0, 0, 0, 255]]);
+  const red: number[] = [];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x += 7) if (dark.data[(y * W + x) * 4] === 255 && dark.data[(y * W + x) * 4 + 1] === 85) red.push(y);
+  assert.ok(red.length > 0 && Math.abs((Math.min(...red) + Math.max(...red)) / 2 - H / 2) < H * 0.02, 'титр посередине кадра');
   // a counter: its words and a full bar under them; a deadline: the clock before the words, the bar as far as the day
   // is left, red at its end
   const counter = wordsImage(W, H, ui, { kind: 'counter', text: 'PLAN A', color: '#ffff55' });

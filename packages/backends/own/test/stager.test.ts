@@ -61,6 +61,14 @@ test('the stager: a counter at the top of the frame; a length the beat names goe
   assert.deepEqual(plan.captions, [{ t0: 0.2, t1: 0.9, text: 'HIDING SPOT #1', color: '#ffe14d', at: 'top' }]);
 });
 
+test('the stager: a title over a black screen names the colour of the frame under it', () => {
+  const st = new Stage({ id: 't', cast: { A: { role: 'a', outfit: 1 } } });
+  st.scene([0, 0, 0, 0], { A: { place: [0, 0, 0] } });
+  st.beat({ lens: 'close', on: 'A', dur: 2, title: [[0, 2, 'CHOMP', '#ff5555', '#000000'], [0.5, 1, 'plain']] });
+  const plan = st.plan() as { captions: Record<string, unknown>[] };
+  assert.deepEqual(plan.captions, [{ t0: 0, t1: 2, text: 'CHOMP', color: '#ff5555', back: '#000000' }, { t0: 0.5, t1: 1, text: 'plain', color: '#ffffff' }]);
+});
+
 test('the stager: a lively lens: every motion times a factor, a push that also turns round the hero by turns', () => {
   const st = new Stage({ id: 't', cast: { A: { role: 'a', outfit: 1 } }, motion: 1.5, swing: 10 });
   st.scene([0, 0, 0, 0], { A: { place: [0, 0, 0] } });

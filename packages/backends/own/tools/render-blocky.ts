@@ -59,7 +59,7 @@ import { loudnessSteps, readWavMono } from '../src/wav.ts';
 
 /** a line of words on the picture: at the bottom (speech, a title), or a badge at the top with the icon of the sun
  *  (`sun`: how high it stands, 1 noon, 0 the horizon): a deadline that stays while the story goes on under it */
-interface Caption { t0: number; t1: number; text: string; color: string; at?: 'top'; icon?: 'sun'; sun?: number; row?: number; /** the words of a line of a hero (not a title of a shot) */ line?: boolean }
+interface Caption { t0: number; t1: number; text: string; color: string; at?: 'top'; icon?: 'sun'; sun?: number; row?: number; /** the frame under a title is filled with this colour (a black screen) */ back?: string; /** the words of a line of a hero (not a title of a shot) */ line?: boolean }
 /** a line: `voice` is its recorded take (a wav): the line lasts as long as the take, the mouth opens with its sound */
 /** `stop`: the take is cut after so many seconds (a shout broken off by a blow: the same voice starts its next sound) */
 interface Line { t: number; who: string; text: string; dur?: number; color?: string; voice?: string; gain?: number; sub?: boolean; stop?: number }
@@ -139,9 +139,11 @@ const MOUTHS = ['.m1', '.m2', '.m1', '', '.m2', '.m1', '.m2', ''];
 const captions: Caption[] = [...(plan.captions ?? [])];
 // the words of the lines at the bottom of the frame (plan-checks.ts, lineCaptions). `sub: false`: a line whose words a
 // title shows
-captions.push(...lineCaptions((plan.lines ?? []).filter((l) => l.sub !== false).map((l) => ({ t: l.t, dur: lineDur(l), text: l.text, color: l.color ?? plan.speakers?.[l.who]?.color ?? '#ffffff' })), (plan.captions ?? []).filter((p) => p.at === undefined)).map((c) => ({ ...c, line: true })));
+captions.push(...lineCaptions((plan.lines ?? []).filter((l) => l.sub !== false).map((l) => ({ t: l.t, dur: lineDur(l), text: l.text, color: l.color ?? plan.speakers?.[l.who]?.color ?? '#ffffff' })), (plan.captions ?? []).filter((p) => p.at === undefined && !p.back)).map((c) => ({ ...c, line: true })));
 /** what a caption of the plan is in the game's hand: a line of chat, a title, a card of time, a counter, a deadline */
-const wordsOf = (c: Caption): Words => ({ text: c.text, color: c.color, kind: c.line ? 'line' : c.at !== 'top' ? 'title' : c.icon === 'sun' ? 'deadline' : /^#?f{6}$/i.test(c.color) ? 'card' : 'counter', row: c.row, left: c.sun });
+const wordsOf = (c: Caption): Words => ({ text: c.text, color: c.color, kind: c.line ? 'line' : c.at !== 'top' ? 'title' : c.icon === 'sun' ? 'deadline' : /^#?f{6}$/i.test(c.color) ? 'card' : 'counter', row: c.row, left: c.sun, back: c.back });
+/** a filled frame lies under every other piece of words of its moment, whenever each began */
+const backFirst = (p: Caption, q: Caption): number => (p.back ? 0 : 1) - (q.back ? 0 : 1) || p.t0 - q.t0;
 /** the game's font, bars and clock from the library (the pictures of the user's own copy of the game) */
 const propBoxes = new Map<string, { cf: CFrame; half: Vec3 } | null>();
 /** the box of a thing of the library about its own points (studs at scale 1): where its model really is, from its mesh */
@@ -590,7 +592,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const over: string[] = [];
   // a badge at the top and a line at the bottom do not lie on each other: each place of the frame is told apart
   for (const place of ['top', 0, 1] as const) {
-    const shown = captions.filter((c) => (place === 'top' ? c.at === 'top' : c.at === undefined && (c.row ?? 0) === place) && c.t1 > f0 / fps && c.t0 < f1 / fps).sort((p, q) => p.t0 - q.t0);
+    const shown = captions.filter((c) => (place === 'top' ? c.at === 'top' : c.at === undefined && !c.back && (c.row ?? 0) === place) && c.t1 > f0 / fps && c.t0 < f1 / fps).sort((p, q) => p.t0 - q.t0);
     for (let i = 1; i < shown.length; i++) {
     const p = shown[i - 1], q = shown[i];
     if (q.t0 < p.t1 - 1e-6) over.push(`caption «${q.text}» поверх «${p.text}»: план ${shotAt(q.t0) + 1}, ${(p.t1 - q.t0).toFixed(2)} с вместе`);
@@ -926,7 +928,7 @@ if (stillsDir) {
       const name = `t${m.toFixed(2).replace('.', '_')}.png`;
       // the words of the moment over the still, as the film shows them (--bare: the picture alone)
       const still = { width: f.width, height: f.height, channels: 4 as const, data: f.rgba };
-      if (!a.includes('--bare')) for (const c of captions.filter((c) => c.t0 <= m + 1e-6 && m < c.t1 - 1e-6)) layOver(still, wordsImage(f.width, f.height, gameUi(), wordsOf(c)));
+      if (!a.includes('--bare')) for (const c of captions.filter((c) => c.t0 <= m + 1e-6 && m < c.t1 - 1e-6).sort(backFirst)) layOver(still, wordsImage(f.width, f.height, gameUi(), wordsOf(c)));
       fs.writeFileSync(path.join(stillsDir, name), encodePng(toRgb(still)));
       const si = shotIndexAt(resolved.shots, m);
       console.log(name, `план ${si + 1} (+${(m - starts[si]).toFixed(2)} с)`, a.includes('--timing') ? `кадр ${f.timing.totalMs.toFixed(0)} мс (GPU ${f.timing.gpuMs.toFixed(0)}, сцена ${f.timing.setupMs.toFixed(0)}, передача ${f.timing.postMs.toFixed(0)})` : '');
@@ -967,7 +969,7 @@ if (checked.norms.length) {
   console.error(`план ${plan.id}: стандарт не выполнен (${checked.norms.length} промахов, список: --check), рисуется черновик; чистовой рендер на таком плане не начнётся`);
 }
 const outAbs = path.resolve(out), t0s = from / fps, t1s = to / fps;
-const shown = captions.filter((c) => c.t1 > t0s && c.t0 < t1s).sort((p, q) => p.t0 - q.t0);
+const shown = captions.filter((c) => c.t1 > t0s && c.t0 < t1s).sort(backFirst);
 const audio = a.includes('--no-audio') ? undefined : plan.audio;
 const work = fs.mkdtempSync(path.join(path.dirname(outAbs), '.blocky-'));
 process.on('exit', () => fs.rmSync(work, { recursive: true, force: true }));

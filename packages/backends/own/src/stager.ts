@@ -42,7 +42,7 @@ export interface Beat {
   /** a change of standing at the start of the beat (a new pose, a face, a place, what is held) */
   set?: Record<string, Partial<Standing>>;
   fx?: Record<string, unknown>[]; props?: Record<string, unknown>[]; light?: string;
-  snd?: [number, string, number?][]; title?: [number, number, string, string?][];
+  snd?: [number, string, number?][]; /** a title of the shot: from, to, words, colour, and the colour of a frame filled under it (a black screen) */ title?: [number, number, string, string?, string?][];
   /** a badge at the top of the frame: from, to, the words, how high the sun of its icon stands (1 noon, 0 the horizon) */
   badge?: [number, number, string, number?][];
   /** a counter at the top of the frame (HIDING SPOT #1, PLAN A): from, to, the words, the colour; a plate without the sun */
@@ -336,7 +336,7 @@ export class Stage {
     }
     this.shots.push(...pieces);
     for (const [u, file, gain] of b.snd ?? []) this.cues.push({ t: r3(this.t + u), file, gain: gain ?? -8 });
-    for (const [u0, u1, text, color] of b.title ?? []) this.captions.push({ t0: r3(this.t + u0), t1: r3(this.t + u1), text, color: color ?? '#ffffff' });
+    for (const [u0, u1, text, color, back] of b.title ?? []) this.captions.push({ t0: r3(this.t + u0), t1: r3(this.t + u1), text, color: color ?? '#ffffff', ...(back ? { back } : {}) });
     // a badge does not outlive its shot, and the same badge over the next shot is one badge that stays (it does not
     // blink at the cut)
     for (const [u0, u1, text, sun] of b.badge ?? []) {
