@@ -237,11 +237,12 @@ export function particles(fx: readonly FxSpec[], u: number, sc: Scene): Particle
       case 'smoke': { const rate = num(e.rate, 4); for (const i of born(t, Math.max(dur, 0.3), rate, 1.6, u)) { const at = t + i / rate, p = place(at, 'chest'); if (p) seeds.push({ born: at, from: add(p, [(rnd(key, i, 91) - 0.5) * 0.6, 0, (rnd(key, i, 92) - 0.5) * 0.6]), v: [(rnd(key, i, 93) - 0.5) * 0.5, 1.4 + rnd(key, i, 94), (rnd(key, i, 95) - 0.5) * 0.5], weight: 0, life: 1.2 + rnd(key, i, 96) * 0.4, size: num(e.size, 1.2), grow: 0.8, images: BIG_SMOKE, color: color ?? [150, 150, 150], fade: 0.5 }); } break; }
       case 'flame': { const rate = num(e.rate, 8); for (const i of born(t, Math.max(dur, 0.3), rate, 0.7, u)) { const at = t + i / rate, p = place(at, 'chest'); if (p) seeds.push({ born: at, from: add(p, [(rnd(key, i, 101) - 0.5) * 0.3, 0, (rnd(key, i, 102) - 0.5) * 0.3]), v: [0, 0.9 + rnd(key, i, 103) * 0.6, 0], weight: 0, life: 0.5 + rnd(key, i, 104) * 0.2, size: 0.42, images: [img('particle', 'flame')], color: WHITE, fade: 0.5 }); } break; }
       case 'petals': {
-        // the petals of the game's cherry fall through the air of a place, each its own of twelve
+        // the petals of the game's cherry fall through the air of a place, each its own of twelve; `size` scales a petal (1 is
+        // the game's own)
         const rate = num(e.rate, 6), life = 3.2, c = Array.isArray(e.at) ? sc.world(e.at) : bodyAt(0)?.chest, r = num(e.r, 9), top = num(e.top, 7);
         if (c) for (const i of born(t - life, Math.max(dur, 0.1) + life, rate, life, u)) {
           const at = t - life + i / rate;
-          seeds.push({ born: at, from: [c[0] + (rnd(key, i, 111) - 0.5) * 2 * r, c[1] - 2.5 + top * (0.4 + rnd(key, i, 112) * 0.6), c[2] + (rnd(key, i, 113) - 0.5) * 2 * r], v: [(rnd(key, i, 114) - 0.5) * 1.6 + 0.6, -(0.9 + rnd(key, i, 115) * 0.8), (rnd(key, i, 116) - 0.5) * 1.2], weight: 0, life, size: 0.42, images: CHERRY, pick: Math.floor(rnd(key, i, 117) * 12), color: color ?? WHITE, fade: 0.15 });
+          seeds.push({ born: at, from: [c[0] + (rnd(key, i, 111) - 0.5) * 2 * r, c[1] - 2.5 + top * (0.4 + rnd(key, i, 112) * 0.6), c[2] + (rnd(key, i, 113) - 0.5) * 2 * r], v: [(rnd(key, i, 114) - 0.5) * 1.6 + 0.6, -(0.9 + rnd(key, i, 115) * 0.8), (rnd(key, i, 116) - 0.5) * 1.2], weight: 0, life, size: 0.42 * num(e.size, 1), images: CHERRY, pick: Math.floor(rnd(key, i, 117) * 12), color: color ?? WHITE, fade: 0.15 });
         }
         break;
       }
