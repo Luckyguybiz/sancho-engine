@@ -8,7 +8,7 @@ import path from 'node:path';
 import { BlockGrid, atlasLayout, blockModel, gridTiles, groundRects, meshGrid, parseBlock } from '../src/blocky-mesh.ts';
 import { solidBoxes, STOPS_BODY, STOPS_SIGHT } from '../src/blocky-solid.ts';
 import { BLOCKY_POSES, fileHeroes, writeBlockyLibrary } from '../src/blocky-library.ts';
-import { FACE_SIZE, heroFaces, paintFace } from '../src/blocky-skins.ts';
+import { FACE_SIZE, GLOW_EYE, SICK_GREEN, SICK_TURTLE, heroFaces, paintFace } from '../src/blocky-skins.ts';
 import { BLOCK, PLAYER_SIZE, boxRect } from '../src/blocky-player.ts';
 import { encodePng } from '../src/png.ts';
 
@@ -62,7 +62,7 @@ test('fangs: two white teeth from the upper lip on every mouth, nothing else of 
     assert.ok(changed.length >= 2 && changed.length <= 4, `${name}: ${changed.length}`);
     for (const i of changed) assert.ok([13, 18].includes(i % FACE_SIZE) && fangs.data[i * 4] > 220, `${name}: клык не на месте`);
   }
-  assert.equal(Object.keys(heroFaces({ ...look, fangs: true })).length, 66);
+  assert.equal(Object.keys(heroFaces({ ...look, fangs: true })).length, 75);
 });
 
 test('a hero of the series the engine does not paint: its skin file, its boxes and its faces go into the library', () => {
@@ -86,7 +86,7 @@ test('a hero of the series the engine does not paint: its skin file, its boxes a
     const ch = JSON.parse(fs.readFileSync(path.join(out, 'characters', 'vampire_girl.json'), 'utf8'));
     assert.equal(ch.name, 'Mina');
     assert.deepEqual(ch.extras.map((e: { name: string; attach: string }) => [e.name, e.attach]), [['cape', 'Torso']]);
-    assert.equal(Object.keys(ch.faces).length, 66);
+    assert.equal(Object.keys(ch.faces).length, 75);
     const rigs = JSON.parse(fs.readFileSync(path.join(out, 'rigs.json'), 'utf8'));
     assert.ok(rigs.actors.vampire_girl__1);
     // a box whose picture does not fit its size, a hero named without its skin: errors, not a silent hero
@@ -108,4 +108,28 @@ test('the poses of a vampire: each says what it is for; upside down the whole bo
   assert.ok(Math.abs(2 * legs - P.hang_upside_down.drop! * unit - 3 * BLOCK) < 1e-9);
   assert.ok(Math.abs(-P.float_hover.drop! * unit - BLOCK / 2) < 1e-9);
   assert.ok(P.hang_upside_down.rshoulder![0] > 150, 'руки свисают к полу');
+});
+
+test('a face that goes green, the glowing eyes of a vampire and a low bow (episode 2: garlic, the sunset, the greeting)', () => {
+  const look = { iris: [170, 90, 230], irisDark: [90, 30, 150], lash: [30, 20, 40], brow: [40, 30, 50], mouth: [150, 50, 80], tongue: [230, 110, 140], blush: [250, 170, 200], white: [255, 255, 255], cover: { top: 12, tone: [248, 234, 238] } } as const;
+  const at = (b: { data: Uint8Array }, x: number, y: number) => [...b.data.subarray((y * FACE_SIZE + x) * 4, (y * FACE_SIZE + x) * 4 + 3)];
+  const calm = paintFace('calm', look), sick = paintFace('sick', look), glow = paintFace('glow', look);
+  // the cheeks go green where the calm face has the skin's tone; the eyes stay over the green
+  assert.deepEqual(at(calm, 4, 26), [248, 234, 238]);
+  assert.deepEqual(at(sick, 4, 26), [...SICK_GREEN[0]]);
+  assert.deepEqual(at(sick, 26, 26), [...SICK_GREEN[0]]);
+  // a green turtle goes a pale yellow-green: its own green would not show the change
+  assert.deepEqual(at(paintFace('sick', { ...look, round: true }), 4, 26), [...SICK_TURTLE[0]]);
+  // the glowing eyes: red with a hot middle on both sides, no white of the eye left
+  for (const x0 of [4, 20]) {
+    assert.deepEqual(at(glow, x0 + 3, 14 + 5), [...GLOW_EYE[2]]);
+    assert.deepEqual(at(glow, x0 + 1, 14 + 7), [...GLOW_EYE[1]]);
+  }
+  let white = 0;
+  for (let i = 0; i < FACE_SIZE * FACE_SIZE; i++) if (glow.data[i * 4] === 255 && glow.data[i * 4 + 1] === 255 && glow.data[i * 4 + 2] === 255) white++;
+  assert.equal(white, 0);
+  // fangs still hang from the lip of the glowing face of a vampire
+  assert.notDeepEqual(at(paintFace('glow', { ...look, fangs: true }), 13, 28), at(glow, 13, 28));
+  const P = BLOCKY_POSES as unknown as Record<string, { use?: string; torso?: number[]; drop?: number }>;
+  assert.ok(P.bow_low?.use && P.bow_low.torso![0] >= 40 && P.bow_low.drop === undefined, 'поклон: корпус вперёд, ступни на полу');
 });

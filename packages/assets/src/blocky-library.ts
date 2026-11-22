@@ -562,5 +562,7 @@ export const BLOCKY_POSES = {
   bite_lunge: { rshoulder: [112, 26, 0], lshoulder: [112, 26, 0], relbow: 34, lelbow: 34, torso: [32, 0, 0], neck: [-30, 0, 0], rhip: [34, 0, 0], lhip: [-26, 0, 0], rknee: 22, use: 'бросок вперёд, чтобы укусить: корпус и руки к жертве, шаг вперёд' },
   // the whole body turned over about the hips (the torso rolls half a turn) and lifted so its feet are three blocks up,
   // under a beam or a ceiling of that height; the arms hang to the floor
+  // a bow: the torso forward from the hips, the arms hanging at the sides (Mina greets the neighbours; Mikey bows too low)
+  bow_low: { torso: [50, 0, 0], rshoulder: [36, 0, 6], lshoulder: [36, 0, 6], neck: [-8, 0, 0], use: 'низко кланяется: корпус вперёд от бёдер, руки свисают вдоль тела' },
   hang_upside_down: { torso: [0, 0, 180], rshoulder: [174, 0, 0], lshoulder: [174, 0, 0], rhip: [0, 0, 0], lhip: [0, 0, 0], neck: [0, 0, 0], drop: HANG_DROP, use: 'висит вниз головой, ступни на высоте трёх блоков (под балкой или потолком такой высоты); голова у пола, руки свисают' },
 };

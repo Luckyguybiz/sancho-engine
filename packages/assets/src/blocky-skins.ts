@@ -12,7 +12,7 @@ export type Color = readonly [number, number, number];
 
 export const FACE_SIZE = 32;
 /** The emotions every hero has. */
-export const FACE_NAMES = ['calm', 'joy', 'laugh', 'cry', 'cry2', 'sad', 'fear', 'surprise', 'worry', 'anger', 'shout', 'smug', 'wink', 'love', 'dizzy', 'closed'] as const;
+export const FACE_NAMES = ['calm', 'joy', 'laugh', 'cry', 'cry2', 'sad', 'fear', 'surprise', 'worry', 'anger', 'shout', 'smug', 'wink', 'love', 'dizzy', 'closed', 'sick', 'glow'] as const;
 export type FaceName = (typeof FACE_NAMES)[number];
 /** The mouths of speech: the emotion's own, half open, open. */
 export const MOUTH_SUFFIX = ['', '.m1', '.m2'] as const;
@@ -286,10 +286,10 @@ export interface FaceLook {
 const TEAR: Color = [86, 190, 250], TEAR_LIGHT: Color = [190, 232, 255], TOOTH: Color = [250, 250, 250];
 export const HEART_EYE: Color = [240, 40, 110];
 
-type Eyes = 'open' | 'wide' | 'happy' | 'closed' | 'sob' | 'angry' | 'half' | 'heart' | 'cross';
+type Eyes = 'open' | 'wide' | 'happy' | 'closed' | 'sob' | 'angry' | 'half' | 'heart' | 'cross' | 'glow';
 type Brows = 'none' | 'flat' | 'up' | 'sad' | 'angry';
 type Mouth = 'smile' | 'smirk' | 'grin' | 'laugh' | 'small' | 'open' | 'o' | 'frown' | 'wail' | 'grit' | 'flat' | 'wavy';
-interface FaceSpec { eyes: Eyes | [Eyes, Eyes]; brows: Brows; mouth: Mouth; talk: [Mouth, Mouth]; tears?: 0 | 1 | 2; blush?: boolean; sweat?: boolean; blink?: boolean }
+interface FaceSpec { eyes: Eyes | [Eyes, Eyes]; brows: Brows; mouth: Mouth; talk: [Mouth, Mouth]; tears?: 0 | 1 | 2; blush?: boolean; sweat?: boolean; blink?: boolean; green?: boolean }
 
 /** What each emotion is made of: the eyes (one kind or the viewer's left and right), the brows, the mouth at rest and the
  *  two mouths of speech. */
@@ -310,6 +310,9 @@ export const FACE_SPECS: Record<FaceName, FaceSpec> = {
   love: { eyes: 'heart', brows: 'none', mouth: 'grin', talk: ['smile', 'grin'], blush: true },
   dizzy: { eyes: 'cross', brows: 'sad', mouth: 'wavy', talk: ['small', 'wavy'] },
   closed: { eyes: 'closed', brows: 'none', mouth: 'smile', talk: ['small', 'open'] },
+  // episode 2: the face goes green from a smell (garlic), and the red eyes of a vampire that glow in the dark
+  sick: { eyes: 'half', brows: 'sad', mouth: 'wavy', talk: ['small', 'wavy'], sweat: true, blink: true, green: true },
+  glow: { eyes: 'glow', brows: 'angry', mouth: 'smirk', talk: ['open', 'grin'] },
 };
 
 /** every face a hero's library has: each emotion, its mouths of speech, and those with its eyes shut for a blink */
@@ -384,12 +387,24 @@ function drawEye(g: Canvas, kind: Eyes, side: 0 | 1, k: FaceLook): void {
     case 'heart':
       g.art(x, y + 1, HEART_ART, { r: HEART_EYE, h: [255, 190, 210] });
       break;
+    case 'glow': {
+      // the whole eye red, lighter to its middle, a hot spot in it; the lid slants to the nose as an angry one
+      g.rect(x, y + 1, EYE_W, EYE_H - 1, GLOW_EYE[0]).rect(x + 1, y + 2, EYE_W - 2, EYE_H - 3, GLOW_EYE[1]).rect(x + 3, y + 4, 2, 3, GLOW_EYE[2]);
+      for (let i = 0; i < EYE_W; i++) { const cut = Math.round(((side === 0 ? i : EYE_W - 1 - i) / (EYE_W - 1)) * 3); g.rect(x + i, y, 1, cut + 1, k.cover?.tone ?? SKIN_FALLBACK); g.rect(x + i, y + cut, 1, 1, k.lash); }
+      break;
+    }
     default:
       // a cross: knocked silly
       g.line(x + 1, y + 1, x + 6, y + 7, k.lash).line(x + 6, y + 1, x + 1, y + 7, k.lash);
   }
 }
 const SKIN_FALLBACK: Color = [240, 200, 164];
+/** the eye of a vampire in the dark: a deep red rim, a bright red, a hot middle */
+export const GLOW_EYE: readonly [Color, Color, Color] = [[150, 10, 20], [255, 36, 36], [255, 214, 190]];
+/** the green of a face that feels sick: a sallow green under the eyes and a lighter one at its edge */
+export const SICK_GREEN: readonly [Color, Color] = [[122, 184, 78], [168, 208, 120]];
+/** on a green turtle the same green would not show: its sick colour is a pale yellow-green */
+export const SICK_TURTLE: readonly [Color, Color] = [[200, 206, 98], [226, 228, 150]];
 
 function drawBrow(g: Canvas, kind: Brows, side: 0 | 1, k: FaceLook): void {
   if (kind === 'none') return;
@@ -435,6 +450,13 @@ export function paintFace(name: FaceName, k: FaceLook, mouth: 0 | 1 | 2 = 0, bli
   if (k.cover) g.rect(0, k.cover.top, FACE_SIZE, FACE_SIZE - k.cover.top, k.cover.tone);
   const eyes = Array.isArray(f.eyes) ? f.eyes : [f.eyes, f.eyes];
   if (f.blush && k.blush) g.rect(2, 24, 5, 2, k.blush).rect(25, 24, 5, 2, k.blush);
+  if (f.green) {
+    // the cheeks and the skin over the mouth go green, the top row of it dotted lighter: the colour rises from below
+    const c = k.round ? SICK_TURTLE : SICK_GREEN;
+    for (const x0 of [1, 21]) g.rect(x0, 23, 10, 6, c[0]);
+    g.rect(11, 25, 10, 4, c[0]);
+    for (let x = 1; x < 31; x += 2) g.px(x, 22, c[1]);
+  }
   for (const side of [0, 1] as const) { drawBrow(g, f.brows, side, k); drawEye(g, blink && f.blink ? 'closed' : eyes[side], side, k); }
   if (f.tears) {
     // two streams down the cheeks, the lighter pixels one step lower on the second face: the tears run
