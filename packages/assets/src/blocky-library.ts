@@ -113,8 +113,9 @@ const png = (b: Bitmap) => encodePng({ width: b.width, height: b.height, channel
 const I: CFrame = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
 const at = (x: number, y: number, z: number): CFrame => [x, y, z, 1, 0, 0, 0, 1, 0, 0, 0, 1];
 
-/** `game`: the moment of the game's own light (lighting "game"): its time in ticks and the sky's share; without it the
- *  game's light takes the moment from clockTime */
+/** `game`: the moment of the game's own light (lighting "game"): its time in ticks, the sky's share, the share of the
+ *  light's grade and the brightness setting in the shots it lights; without them the moment comes from clockTime and
+ *  the look from the film (the render's tune: grade 0.5, brightness 1) */
 type Sky = LightState & { skyGradient: number[][]; sunDisc: { radius: number; edge: number; color: number[] }; game?: GameMoment };
 
 /** The day of a block world: a high sun, a blue sky paling to the horizon, a light haze, no bloom. */
@@ -135,6 +136,8 @@ export const BLOCKY_SUNSET: Sky = {
   atmosphere: { density: 0.22, offset: 0, color: [255, 190, 150], decay: [255, 190, 150], glare: 0, haze: 0 },
   skyGradient: [[-10, 255, 196, 128], [0, 255, 190, 124], [5, 255, 166, 122], [14, 240, 138, 142], [30, 170, 118, 184], [55, 104, 96, 176], [90, 72, 78, 156]],
   sunDisc: { radius: 4, edge: 0.8, color: [255, 240, 190] },
+  // in the game's light: the sunset's warm colour over the game's picture (21 Nov: the sunset read only at 2)
+  game: { grade: 2 },
 };
 
 /** The steps of a day that runs out (a story with a deadline at sunset): the afternoon a shade pinker than the day, the
@@ -146,6 +149,7 @@ export const BLOCKY_LATE: Sky = {
   atmosphere: { density: 0.18, offset: 0, color: [226, 212, 236], decay: [226, 212, 236], glare: 0, haze: 0 },
   skyGradient: [[-10, 244, 214, 222], [0, 240, 212, 226], [8, 214, 204, 240], [25, 164, 184, 248], [55, 132, 164, 244], [90, 118, 152, 238]],
   sunDisc: { radius: 3, edge: 0.6, color: [255, 248, 222] },
+  game: { grade: 0.8 },
 };
 export const BLOCKY_GOLDEN: Sky = {
   preset: 'blocky-golden', sunDirection: [-0.8, 0.36, 0.4], brightness: 2.7, ambient: [240, 212, 180], outdoorAmbient: [214, 178, 170], exposure: 0,
@@ -154,6 +158,7 @@ export const BLOCKY_GOLDEN: Sky = {
   atmosphere: { density: 0.2, offset: 0, color: [255, 208, 164], decay: [255, 208, 164], glare: 0, haze: 0 },
   skyGradient: [[-10, 255, 216, 150], [0, 255, 212, 152], [6, 255, 198, 162], [16, 242, 182, 182], [32, 186, 162, 220], [55, 134, 142, 224], [90, 106, 124, 212]],
   sunDisc: { radius: 3.4, edge: 0.7, color: [255, 244, 200] },
+  game: { grade: 1.2 },
 };
 export const BLOCKY_PINK: Sky = {
   preset: 'blocky-pink', sunDirection: [-0.84, 0.3, 0.34], brightness: 2.6, ambient: [244, 202, 208], outdoorAmbient: [224, 166, 198], exposure: 0,
@@ -162,6 +167,7 @@ export const BLOCKY_PINK: Sky = {
   atmosphere: { density: 0.22, offset: 0, color: [255, 172, 198], decay: [255, 172, 198], glare: 0, haze: 0 },
   skyGradient: [[-10, 255, 180, 172], [0, 255, 172, 178], [6, 255, 152, 192], [16, 246, 132, 202], [32, 204, 118, 212], [55, 142, 102, 198], [90, 98, 86, 172]],
   sunDisc: { radius: 3.8, edge: 0.8, color: [255, 232, 214] },
+  game: { grade: 1.5 },
 };
 export const BLOCKY_DARK: Sky = {
   preset: 'blocky-dark', sunDirection: [-0.3, 0.7, 0.3], brightness: 0.55, ambient: [84, 86, 124], outdoorAmbient: [58, 62, 104], exposure: 0,
@@ -170,6 +176,7 @@ export const BLOCKY_DARK: Sky = {
   atmosphere: { density: 0.3, offset: 0, color: [34, 30, 62], decay: [34, 30, 62], glare: 0, haze: 0 },
   skyGradient: [[-10, 66, 44, 86], [0, 60, 42, 88], [20, 38, 32, 74], [90, 18, 18, 46]],
   sunDisc: { radius: 1.6, edge: 0.6, color: [220, 224, 255] },
+  game: { grade: 1 },
 };
 /** Under the ground: no sun and no sky, a warm dim air; the lamps of the place (torches) do the rest. */
 export const BLOCKY_CAVE: Sky = {

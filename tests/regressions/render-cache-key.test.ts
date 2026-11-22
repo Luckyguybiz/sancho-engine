@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { rendererKey, rendererSources } from '@sancho/backend-own/video';
+import { rendererKey, rendererSources, shotKey } from '@sancho/backend-own/video';
 import { pageModules } from '@sancho/render/node/server';
 import { Encoder, codecArgs, concat } from '@sancho/render/node/encode';
 import { encodePng } from '@sancho/assets/png';
@@ -112,4 +112,12 @@ test('the words of a picture go over its frames in the run that encodes them, ea
     const reds = Array.from({ length: 6 }, (_, f) => raw[f * W * H * 3 + (H / 2) * W * 3 + (W / 2) * 3]);
     assert.ok(reds[0] < 40 && reds[1] < 40 && reds[2] > 200 && reds[3] > 200 && reds[4] < 40 && reds[5] < 40, `красный по кадрам: ${reds.join(' ')}`);
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test('the key of a shot follows the look of its light: a shot at sunset in the game\'s light is another segment', () => {
+  const state = (game?: object) => ({ version: 1, t: 0, frame: 0, fps: 30, shot: '1', zone: 'z', props: [], labels: [], fx: [], actors: [], camera: { cf: [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1], fovY: 50 }, light: { preset: 'blocky-sunset', ...(game ? { game } : {}) } }) as never;
+  const k = (game?: object) => shotKey([state(game)], 'base', 'extra');
+  assert.equal(k({ grade: 2 }), k({ grade: 2 }), 'те же данные, тот же ключ');
+  assert.notEqual(k({ grade: 2 }), k({ grade: 1.5 }));
+  assert.notEqual(k({ grade: 2 }), k());
 });

@@ -3,7 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BlockGrid, atlasLayout, gridTiles, meshGrid } from '../src/blocky-mesh.ts';
-import { AO_SHUT, FACE_LIGHT, cornerOcclusion, emission, entityShade, gameSky, levelsAt, lightField, lightVolume, lightmap, lightmapAt, lightmapTable, ticksOf } from '../src/blocky-light.ts';
+import { AO_SHUT, FACE_LIGHT, cornerOcclusion, emission, entityShade, gameLook, gameSky, levelsAt, lightField, lightVolume, lightmap, lightmapAt, lightmapTable, ticksOf } from '../src/blocky-light.ts';
+import { BLOCKY_DAY, BLOCKY_SUNSET } from '../src/blocky-library.ts';
 import { parseBlock } from '../src/blocky-mesh.ts';
 
 const grid = (cells: [number, number, number, string][]): BlockGrid => { const g = new BlockGrid(); for (const [x, y, z, b] of cells) g.set(x, y, z, b); return g; };
@@ -23,9 +24,15 @@ test('a corner is darker by the blocks around it; both sides shut shut the corne
   assert.ok(near(cornerOcclusion(true, true, false), (1 + 3 * AO_SHUT) / 4));
 });
 
-test('what shines: the game\'s levels', () => {
-  assert.deepEqual(['torch', 'lantern', 'soul_lantern', 'glowstone', 'jack_o_lantern', 'furnace[lit=true]', 'furnace', 'candle', 'red_candle[candles=2]', 'candle[lit=false]', 'stone'].map((b) => emission(parseBlock(b))),
-    [14, 15, 10, 15, 15, 13, 0, 3, 6, 0, 0]);
+test('what shines: the game\'s levels; a candle and a furnace only lit', () => {
+  assert.deepEqual(['torch', 'lantern', 'lantern[hanging=true]', 'soul_lantern', 'glowstone', 'jack_o_lantern', 'furnace[lit=true]', 'furnace', 'candle', 'candle[lit=true]', 'red_candle[candles=2,lit=true]', 'candle[lit=false]', 'stone'].map((b) => emission(parseBlock(b))),
+    [14, 15, 15, 10, 15, 15, 13, 0, 0, 3, 6, 0, 0]);
+  // a lantern's light reaches fifteen steps: 15 in its cell, 1 fourteen blocks away along a floor
+  const cells: [number, number, number, string][] = [[0, 1, 0, 'lantern']];
+  for (let x = -1; x <= 16; x++) cells.push([x, 0, 0, 'stone'], [x, 2, 0, 'stone'], [x, 1, -1, 'stone'], [x, 1, 1, 'stone']);
+  cells.push([-1, 1, 0, 'stone']);
+  const f = lightField(grid(cells));
+  assert.deepEqual([0, 1, 7, 14, 15].map((x) => f.raw(x, 1, 0)[1]), [15, 14, 8, 1, 0]);
 });
 
 test('a torch lights a closed room one level less a block; the walls stop it', () => {
@@ -76,6 +83,12 @@ test('the light map: dark is not black, the sky dims and turns blue at night and
   for (const sky of [day, night, cave]) assert.deepEqual(lightmap(0, 14, sky).map((v) => Math.round(v * 100)), lightmap(0, 14, day).map((v) => Math.round(v * 100)));
   const mid = lightmap(0, 8, day);
   assert.ok(mid[0] > mid[1] && mid[1] > mid[2], `свет блоков тёплый ${mid}`);
+  // at the brightness 'Bright' a room lit by lamps stays warm: red holds, green and blue fall away; a room at level 9
+  // of a lamp and 5 of the sky through a window is no grey
+  for (const [sky, blk] of [[0, 9], [5, 9], [0, 12], [3, 6]] as const) {
+    const c = lightmap(sky, blk, day, 1);
+    assert.ok(c[0] > (blk >= 9 ? 0.85 : 0.6) && c[0] - c[2] > 0.12 && c[1] < c[0], `комната ${sky}/${blk}: ${c.map((v) => v.toFixed(2))}`);
+  }
   assert.ok(lightmap(15, 0, cave).every((v, k) => near(v, lightmap(0, 0, cave)[k])), 'под землёй неба нет');
   // a level more is never darker
   for (let l = 1; l < 16; l++) assert.ok(lightmap(l, 0, day)[1] >= lightmap(l - 1, 0, day)[1] && lightmap(0, l, day)[1] >= lightmap(0, l - 1, day)[1]);
@@ -120,4 +133,13 @@ test('a place\'s mesh carries the game\'s light per vertex; its heroes read the 
   assert.deepEqual(levelsAt(v, bytes, [500, 0, 0]), [15, 0], 'вне места открытое небо');
   // without a light field the mesh is as it was: no light
   assert.equal(meshGrid(g, atlasLayout(gridTiles(g))).light, undefined);
+});
+
+test('the look of a shot: its light names it (a sunset its warm colour), else the film\'s', () => {
+  const film = { grade: 0.5, brightness: 1 };
+  assert.deepEqual(gameLook(undefined, film), film);
+  assert.deepEqual(gameLook((BLOCKY_DAY as { game?: object }).game, film), film, 'день берёт значение фильма');
+  assert.deepEqual(gameLook(BLOCKY_SUNSET.game, film), { grade: 2, brightness: 1 }, 'закат несёт свой тёплый оттенок');
+  assert.deepEqual(gameLook({ brightness: 0.5 }, film), { grade: 0.5, brightness: 0.5 });
+  assert.deepEqual(gameLook({ grade: 0 }, { grade: 0.5, brightness: 1 }), { grade: 0, brightness: 1 }, 'ноль это значение, а не пропуск');
 });

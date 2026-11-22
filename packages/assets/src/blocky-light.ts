@@ -28,8 +28,8 @@ export function cornerOcclusion(side1: boolean, side2: boolean, corner: boolean,
   return (v(front) + v(side1) + v(side2) + (side1 && side2 ? AO_SHUT : v(corner))) / 4;
 }
 
-/** The light a block gives (the game's own levels). A candle is lit unless the scene says lit=false (a scene has no
- *  flint and steel); a furnace only when lit. */
+/** The light a block gives (the game's own levels). A candle and a furnace give light only lit (lit=true), as in the
+ *  game: three a candle in its block. */
 export function emission(s: BlockState): number {
   const { name, props } = s;
   if (name === 'torch' || name === 'wall_torch' || name === 'end_rod') return 14;
@@ -38,7 +38,7 @@ export function emission(s: BlockState): number {
   if (name === 'redstone_lamp') return props.lit === 'true' ? 15 : 0;
   if (name === 'furnace' || name === 'smoker' || name === 'blast_furnace') return props.lit === 'true' ? 13 : 0;
   if (name === 'magma_block') return 3;
-  if (/^([a-z_]+_)?candle$/.test(name)) return props.lit === 'false' ? 0 : 3 * Math.max(1, Math.min(4, Number(props.candles ?? 1)));
+  if (/^([a-z_]+_)?candle$/.test(name)) return props.lit === 'true' ? 3 * Math.max(1, Math.min(4, Number(props.candles ?? 1))) : 0;
   return 0;
 }
 
@@ -194,9 +194,18 @@ export interface GameSky {
   sunrise: [number, number, number, number]; clouds: [number, number, number]; moon: boolean;
 }
 
-/** a light of the library may name the game's moment: the time in ticks (0 is six in the morning, 6000 noon) and the
- *  sky's share of light over it (0 under the ground) */
-export interface GameMoment { time?: number; sky?: number }
+/** A light of the library may name the game's moment: the time in ticks (0 is six in the morning, 6000 noon), the
+ *  sky's share of light over it (0 under the ground), and the look of the shots it lights: how much of the light's
+ *  colour grade is laid over the game's picture (`grade`) and the game's brightness setting (`brightness`). A shot
+ *  names its light (the plan's `light`): a shot at sunset takes the sunset's colour without a field of its own. */
+export interface GameMoment { time?: number; sky?: number; grade?: number; brightness?: number }
+
+/** the look of the game's light in a shot */
+export interface GameLook { grade: number; brightness: number }
+/** The look of a shot: what its light names, else the film's (the render's tune). */
+export function gameLook(moment: GameMoment | undefined, film: GameLook): GameLook {
+  return { grade: moment?.grade ?? film.grade, brightness: moment?.brightness ?? film.brightness };
+}
 
 /** The game's time in ticks for an hour of the clock (13 is 7000 ticks: an hour past noon). */
 export const ticksOf = (clock: number): number => ((((clock - 6) % 24) + 24) % 24) * 1000;
@@ -255,12 +264,11 @@ export function lightmap(sky: number, block: number, s: GameSky, gamma = GAMMA):
   const fs = levelCurve(sky) * (s.skyDarken * 0.95 + (s.skyDarken > 0 ? 0.05 : 0));
   const fb = levelCurve(block) * BLOCK_FACTOR;
   const warm = [fb, fb * ((fb * 0.6 + 0.4) * 0.6 + 0.4), fb * (fb * fb * 0.6 + 0.4)];
-  return [0, 1, 2].map((k) => {
-    let v = warm[k] + s.skyLight[k] * fs;
-    v = clamp01(v * 0.96 + 0.75 * 0.04);
-    v = v + (1 - (1 - v) ** 4 - v) * gamma;
-    return clamp01(v * 0.96 + 0.75 * 0.04);
-  }) as [number, number, number];
+  const v = [0, 1, 2].map((k) => clamp01((warm[k] + s.skyLight[k] * fs) * 0.96 + 0.75 * 0.04));
+  // the brightness setting lifts the dark by 1 - (1 - x)^4; it is laid on the brightest channel and the others follow
+  // it, so a lamp's light stays warm (the game lifts each channel apart and a lit room goes grey at 'Bright')
+  const top = Math.max(...v), lifted = top + (1 - (1 - top) ** 4 - top) * gamma, k = top > 0 ? lifted / top : 1;
+  return v.map((x) => clamp01(x * k * 0.96 + 0.75 * 0.04)) as [number, number, number];
 }
 
 /** The light map of a moment as a 16 by 16 picture (block level across, sky level down), RGBA bytes, for the

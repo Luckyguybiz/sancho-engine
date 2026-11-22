@@ -16,7 +16,7 @@ import { Library } from './library.ts';
 import { look, makeMaterial, softCover } from './materials.ts';
 import { hiddenPrefixes, isHiddenPath } from './hidden.ts';
 import { groundBoxes, standsOnNothing, type GroundBox } from '@sancho/assets/ground';
-import { gameSky, levelsAt, lightmapAt, type GameMoment, type GameSky } from '@sancho/assets/blocky-light';
+import { gameLook, gameSky, levelsAt, lightmapAt, type GameLook, type GameMoment, type GameSky } from '@sancho/assets/blocky-light';
 import { GAME_FAR, GameLight, SPOT, entityMaterial, gameDome, spotMesh, type LightUniform } from './game-light.ts';
 
 /** Look constants that bring three.js lighting to Roblox Future lighting; fitted against Studio frames. */
@@ -52,7 +52,9 @@ export interface Tune {
    *  lighting of corners, levels of sky and block light through the light map of the time of day, heroes in the light
    *  where they stand, a round spot under them, the game's sky). 'game' needs a library that baked its light. */
   lighting: 'cinema' | 'game';
-  /** in the game's light: how much of the grade of the light preset is kept (0 none, the game's own picture; 1 all) */
+  /** in the game's light: how much of the grade of the light preset is kept (0 none, the game's own picture; 1 all).
+   *  The film's value: a light that names its own (`game.grade` of a preset: a sunset 2) wins in its shots. 0.5: the
+   *  owner's probe of 21 Nov (light-three-ways) */
   gameGrade: number;
   /** in the game's light: the game's brightness setting (0 its 'Moody', 0.5 its default, 1 its 'Bright'): how far
    *  the dark is lifted. 1: a room lit by two lanterns read muddy at 0.5 on the probe of 21 Nov (prep/light-before-after) */
@@ -68,7 +70,7 @@ export const DEFAULT_TUNE: Tune = {
   shadowRadius: 60, shadowMap: 2048, samples: 1, aa: 'fxaa', neon: 1.08, ccOrder: 'tint-first', maxLights: 8, localLight: 2, materialDetail: 1, materialTile: 1, debug: '',
   // rooms (probe on mom-shrinks 19, 25, 28, 41 and granny-loud 7, 10, 15 Nov): less open sky, more warm fill and lamps
   interiorEnv: 0.45, interiorHemi: 0.8, interiorAmbient: 2.0, interiorLocal: 1.6,
-  lighting: 'cinema', gameGrade: 0, gameBrightness: 1,
+  lighting: 'cinema', gameGrade: 0.5, gameBrightness: 1,
 };
 
 const SRGB = THREE.SRGBColorSpace;
@@ -116,6 +118,7 @@ export class World {
   /** the game's own light (tune lighting 'game'), decided with the library's look before its first mesh */
   private game: GameLight | null = null;
   private gameSkyNow: GameSky | null = null;
+  private gameLookNow: GameLook = { grade: 0, brightness: 1 };
   private gameDisc: { sun: THREE.Texture | null; moon: THREE.Texture | null } = { sun: null, moon: null };
   /** the light where each actor stands (by its view's key) */
   private actorLight = new Map<string, LightUniform>();
@@ -666,7 +669,13 @@ export class World {
     for (const g of await this.showZones(s)) gaps.add(g);
     this.placeLights();
     // the light map of the moment, before what stands in it takes its light
-    if (this.game) { this.gameSkyNow = gameSky({ ...((s.light as LightState & { game?: GameMoment }).game ?? {}), clock: s.light.clockTime }); this.game.set(this.gameSkyNow, this.tune.gameBrightness); }
+    if (this.game) {
+      // the moment and the look of this shot: what its light names (a sunset its warm colour), else the film's
+      const moment = (s.light as LightState & { game?: GameMoment }).game;
+      this.gameSkyNow = gameSky({ ...(moment ?? {}), clock: s.light.clockTime });
+      this.gameLookNow = gameLook(moment, { grade: this.tune.gameGrade, brightness: this.tune.gameBrightness });
+      this.game.set(this.gameSkyNow, this.gameLookNow.brightness);
+    }
     const lit: { group: THREE.Object3D; light: LightUniform; scale: number; actor: boolean }[] = [];
     // actors
     const seen = new Set<string>();
@@ -821,7 +830,7 @@ export class World {
     const fc = new THREE.Color().setRGB(sky.fog[0], sky.fog[1], sky.fog[2], SRGB);
     this.scene.fog = new THREE.Fog(fc, GAME_FAR * 0.9, GAME_FAR);
     // the grade of the preset, as much of it as asked (none: the game's own picture)
-    const k = t.gameGrade;
+    const k = this.gameLookNow.grade;
     const cc = L.colorCorrection.reduce((a, x) => ({
       brightness: a.brightness + x.brightness, contrast: a.contrast + x.contrast, saturation: a.saturation + x.saturation,
       tint: [a.tint[0] * x.tint[0] / 255, a.tint[1] * x.tint[1] / 255, a.tint[2] * x.tint[2] / 255],
