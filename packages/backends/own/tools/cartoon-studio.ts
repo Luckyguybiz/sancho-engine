@@ -423,21 +423,26 @@ export async function startStudio(o: { series: string; lib: string; port?: numbe
   return { url: `http://${host}`, close: () => new Promise((r) => { server.closeAllConnections(); server.close(() => r()); }) };
 }
 
-/** Снимки окна студии тем же Chrome без окна, каким рисует движок (1920x1080): name=#/маршрут -> OUT_DIR/name.png.
- *  Страница сама говорит, что экран готов (document.body.dataset.ready). */
+/** Снимки окна студии страницей хоста рендера (тот же Chrome без окна, каким рисует движок, или окно собранной
+ *  программы), 1920x1080: name=#/маршрут -> OUT_DIR/name.png. Страница сама говорит, что экран готов
+ *  (document.body.dataset.ready равен маршруту). */
 async function snap(url: string, out: string, routes: [string, string][]): Promise<void> {
-  const { launch } = await import('@sancho/render/node/chrome');
-  const page = await launch({ width: 1920, height: 1080 });
+  await import('@sancho/render/node/chrome');
+  const { renderHost } = await import('@sancho/render/node/host');
+  const page = await renderHost().open({ width: 1920, height: 1080 });
   try {
-    await page.send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
     fs.mkdirSync(out, { recursive: true });
+    let first = true;
     for (const [name, route] of routes) {
-      await page.send('Page.navigate', { url: `${url}/${route}` });
+      // первый экран загружается целиком, дальше меняется только маршрут (страница и World остаются)
+      if (first) { await page.goto(`${url}/${route}`); first = false; } else await page.evaluate(`void (location.hash = ${JSON.stringify(route)})`);
       let state = '';
-      for (let i = 0; i < 1200 && !/^(ready|error)/.test(state); i++) { await new Promise((r) => setTimeout(r, 100)); state = await page.evaluate<string>(`(document.body && document.body.dataset.ready === ${JSON.stringify(route)} ? 'ready' : '') + (document.body && document.body.dataset.error ? 'error ' + document.body.dataset.error : '')`).catch(() => ''); }
+      for (let i = 0; i < 1200 && !/^(ready|error)/.test(state); i++) {
+        await new Promise((r) => setTimeout(r, 100));
+        state = await page.evaluate<string>(`(document.body && document.body.dataset.ready === ${JSON.stringify(route)} ? 'ready' : '') + (document.body && document.body.dataset.error ? 'error ' + document.body.dataset.error : '')`).catch(() => '');
+      }
       await new Promise((r) => setTimeout(r, 400));
-      const shot = await page.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
-      fs.writeFileSync(path.join(out, `${name}.png`), Buffer.from(shot.data, 'base64'));
+      fs.writeFileSync(path.join(out, `${name}.png`), await page.capture({ width: 1920, height: 1080, format: 'png' }));
       console.log(`${name}.png ${state || 'не дождался готовности'}`);
     }
   } finally { await page.close(); }
