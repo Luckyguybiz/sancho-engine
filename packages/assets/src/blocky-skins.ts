@@ -282,37 +282,47 @@ export interface FaceLook {
   hair?: Bitmap;
   /** two small fangs from the upper lip (a vampire), white on every mouth */
   fangs?: boolean;
+  /** the hair a painted skin has on its own face (skinHair of it): not drawn, but the green of a sick face leaves it */
+  ownHair?: Bitmap;
 }
 const TEAR: Color = [86, 190, 250], TEAR_LIGHT: Color = [190, 232, 255], TOOTH: Color = [250, 250, 250];
 export const HEART_EYE: Color = [240, 40, 110];
 
-type Eyes = 'open' | 'wide' | 'happy' | 'closed' | 'sob' | 'angry' | 'half' | 'heart' | 'cross' | 'glow';
+type Eyes = 'open' | 'wide' | 'happy' | 'closed' | 'sob' | 'angry' | 'half' | 'squint' | 'heart' | 'cross' | 'glow';
 type Brows = 'none' | 'flat' | 'up' | 'sad' | 'angry';
-type Mouth = 'smile' | 'smirk' | 'grin' | 'laugh' | 'small' | 'open' | 'o' | 'frown' | 'wail' | 'grit' | 'flat' | 'wavy';
+/** The mouths, by families: shut, half open and wide open of a smile (smile, smileOpen, grin, laugh, roar), of a plain
+ *  mouth (flat, small, open, o, oBig), of a sad one (frown, frownOpen, wail, wailBig), of an angry one (grit, gritOpen),
+ *  of a crooked one (smirk, smirkOpen) and of a queasy one (wavy, wavyOpen). */
+type Mouth = 'smile' | 'smileOpen' | 'grin' | 'laugh' | 'roar' | 'smirk' | 'smirkOpen' | 'flat' | 'small' | 'open' | 'o' | 'oBig'
+  | 'frown' | 'frownOpen' | 'wail' | 'wailBig' | 'grit' | 'gritOpen' | 'wavy' | 'wavyOpen';
 interface FaceSpec { eyes: Eyes | [Eyes, Eyes]; brows: Brows; mouth: Mouth; talk: [Mouth, Mouth]; tears?: 0 | 1 | 2; blush?: boolean; sweat?: boolean; blink?: boolean; green?: boolean }
 
 /** What each emotion is made of: the eyes (one kind or the viewer's left and right), the brows, the mouth at rest and the
- *  two mouths of speech. */
+ *  two mouths of speech. The three mouths of an emotion are of its own family and of three sizes, so a hero who speaks
+ *  always moves the mouth (ADR 0012, decision 52): no mouth of speech is the mouth at rest, the half open one (.m1) is
+ *  not the wide open one (.m2), each pair differs in at least MOUTH_MIN of the mouth's box (mouthProblems). */
 export const FACE_SPECS: Record<FaceName, FaceSpec> = {
-  calm: { eyes: 'open', brows: 'none', mouth: 'smile', talk: ['small', 'open'], blink: true },
-  joy: { eyes: 'happy', brows: 'none', mouth: 'grin', talk: ['smile', 'grin'], blush: true },
-  laugh: { eyes: 'happy', brows: 'up', mouth: 'laugh', talk: ['grin', 'laugh'], blush: true },
-  cry: { eyes: 'sob', brows: 'sad', mouth: 'wail', talk: ['open', 'wail'], tears: 1 },
-  cry2: { eyes: 'sob', brows: 'sad', mouth: 'wail', talk: ['open', 'wail'], tears: 2 },
-  sad: { eyes: 'half', brows: 'sad', mouth: 'frown', talk: ['small', 'open'], blink: true },
-  fear: { eyes: 'wide', brows: 'up', mouth: 'wail', talk: ['o', 'wail'], sweat: true },
-  surprise: { eyes: 'wide', brows: 'up', mouth: 'o', talk: ['small', 'o'], blink: true },
-  worry: { eyes: 'open', brows: 'sad', mouth: 'frown', talk: ['small', 'open'], blink: true },
-  anger: { eyes: 'angry', brows: 'angry', mouth: 'grit', talk: ['open', 'grit'], blink: true },
-  shout: { eyes: 'angry', brows: 'angry', mouth: 'wail', talk: ['open', 'wail'] },
-  smug: { eyes: 'half', brows: 'flat', mouth: 'smirk', talk: ['small', 'open'], blink: true },
-  wink: { eyes: ['open', 'happy'], brows: 'none', mouth: 'grin', talk: ['smile', 'grin'], blush: true },
-  love: { eyes: 'heart', brows: 'none', mouth: 'grin', talk: ['smile', 'grin'], blush: true },
-  dizzy: { eyes: 'cross', brows: 'sad', mouth: 'wavy', talk: ['small', 'wavy'] },
-  closed: { eyes: 'closed', brows: 'none', mouth: 'smile', talk: ['small', 'open'] },
-  // episode 2: the face goes green from a smell (garlic), and the red eyes of a vampire that glow in the dark
-  sick: { eyes: 'half', brows: 'sad', mouth: 'wavy', talk: ['small', 'wavy'], sweat: true, blink: true, green: true },
-  glow: { eyes: 'glow', brows: 'angry', mouth: 'smirk', talk: ['open', 'grin'] },
+  calm: { eyes: 'open', brows: 'none', mouth: 'smile', talk: ['smileOpen', 'open'], blink: true },
+  joy: { eyes: 'happy', brows: 'none', mouth: 'grin', talk: ['smileOpen', 'laugh'], blush: true },
+  laugh: { eyes: 'happy', brows: 'up', mouth: 'laugh', talk: ['smileOpen', 'roar'], blush: true },
+  cry: { eyes: 'sob', brows: 'sad', mouth: 'wail', talk: ['frownOpen', 'wailBig'], tears: 1 },
+  cry2: { eyes: 'sob', brows: 'sad', mouth: 'wail', talk: ['frownOpen', 'wailBig'], tears: 2 },
+  sad: { eyes: 'half', brows: 'sad', mouth: 'frown', talk: ['frownOpen', 'open'], blink: true },
+  fear: { eyes: 'wide', brows: 'up', mouth: 'wail', talk: ['o', 'wailBig'], sweat: true },
+  surprise: { eyes: 'wide', brows: 'up', mouth: 'o', talk: ['open', 'oBig'], blink: true },
+  worry: { eyes: 'open', brows: 'sad', mouth: 'frown', talk: ['frownOpen', 'open'], blink: true },
+  anger: { eyes: 'angry', brows: 'angry', mouth: 'grit', talk: ['gritOpen', 'wail'], blink: true },
+  shout: { eyes: 'angry', brows: 'angry', mouth: 'wail', talk: ['gritOpen', 'wailBig'] },
+  smug: { eyes: 'half', brows: 'flat', mouth: 'smirk', talk: ['smirkOpen', 'open'], blink: true },
+  wink: { eyes: ['open', 'happy'], brows: 'none', mouth: 'grin', talk: ['smileOpen', 'laugh'], blush: true },
+  love: { eyes: 'heart', brows: 'none', mouth: 'grin', talk: ['smileOpen', 'laugh'], blush: true },
+  dizzy: { eyes: 'cross', brows: 'sad', mouth: 'wavy', talk: ['wavyOpen', 'oBig'] },
+  closed: { eyes: 'closed', brows: 'none', mouth: 'smile', talk: ['smileOpen', 'open'] },
+  // episode 2: the face goes green from a smell (garlic), and the red eyes of a vampire that glow in the dark. The green
+  // rises from the chin to under the eyes, a shade of the skin's own tone with a dithered edge (sickTint); the eyes
+  // squint, the mouth stays a mouth over it
+  sick: { eyes: 'squint', brows: 'sad', mouth: 'wavy', talk: ['wavyOpen', 'open'], sweat: true, blink: true, green: true },
+  glow: { eyes: 'glow', brows: 'angry', mouth: 'smirk', talk: ['smirkOpen', 'gritOpen'] },
 };
 
 /** every face a hero's library has: each emotion, its mouths of speech, and those with its eyes shut for a blink */
@@ -352,7 +362,7 @@ function drawEye(g: Canvas, kind: Eyes, side: 0 | 1, k: FaceLook): void {
   const x = EYE_X[side], y = k.eyeY ?? EYE_Y;
   const lashCorner = () => { if (!k.round) g.rect(side === 0 ? x - 1 : x + EYE_W, y, 1, 2, k.lash); };
   switch (kind) {
-    case 'open': case 'angry': case 'half': {
+    case 'open': case 'angry': case 'half': case 'squint': {
       if (k.round) {
         g.oval(x, y, EYE_W, EYE_H, k.white).oval(x + 2, y + 3, 4, 5, k.irisDark).rect(x + 2, y + 3, 2, 2, TOOTH);
       } else {
@@ -364,6 +374,11 @@ function drawEye(g: Canvas, kind: Eyes, side: 0 | 1, k: FaceLook): void {
       }
       // a lid from above: half of the eye for a bored or sad look, a slant towards the nose for an angry one
       if (kind === 'half') { g.rect(x, y, EYE_W, 4, k.cover?.tone ?? SKIN_FALLBACK).rect(x, y + 4, EYE_W, 1, k.lash); }
+      // a squint: the upper lid as the half eye's, the lower one pushed up by the cheek, a slit of the eye between
+      if (kind === 'squint') {
+        const lid = k.cover?.tone ?? SKIN_FALLBACK;
+        g.rect(x, y, EYE_W, 3, lid).rect(x, y + 3, EYE_W, 1, k.lash).rect(x, y + EYE_H - 2, EYE_W, 2, lid).rect(x + 1, y + EYE_H - 2, EYE_W - 2, 1, shade(k.lash, 1.6));
+      }
       if (kind === 'angry') {
         for (let i = 0; i < EYE_W; i++) { const cut = Math.round(((side === 0 ? i : EYE_W - 1 - i) / (EYE_W - 1)) * 4); g.rect(x + i, y - 1, 1, cut + 1, k.cover?.tone ?? SKIN_FALLBACK); g.rect(x + i, y + cut, 1, 1, k.lash); }
       }
@@ -401,10 +416,48 @@ function drawEye(g: Canvas, kind: Eyes, side: 0 | 1, k: FaceLook): void {
 const SKIN_FALLBACK: Color = [240, 200, 164];
 /** the eye of a vampire in the dark: a deep red rim, a bright red, a hot middle */
 export const GLOW_EYE: readonly [Color, Color, Color] = [[150, 10, 20], [255, 36, 36], [255, 214, 190]];
-/** the green of a face that feels sick: a sallow green under the eyes and a lighter one at its edge */
-export const SICK_GREEN: readonly [Color, Color] = [[122, 184, 78], [168, 208, 120]];
+/** the green a face that feels sick goes to (the skin's tone is mixed towards it, sickTint), and the darker green of
+ *  its speckles and of the shadow under the eyes */
+export const SICK_GREEN: readonly [Color, Color] = [[92, 200, 84], [52, 132, 50]];
 /** on a green turtle the same green would not show: its sick colour is a pale yellow-green */
-export const SICK_TURTLE: readonly [Color, Color] = [[200, 206, 98], [226, 228, 150]];
+export const SICK_TURTLE: readonly [Color, Color] = [[214, 214, 96], [150, 150, 58]];
+const mixC = (a: Color, b: Color, t: number): Color => [clamp8(a[0] + (b[0] - a[0]) * t), clamp8(a[1] + (b[1] - a[1]) * t), clamp8(a[2] + (b[2] - a[2]) * t)];
+
+/** How green each row of a sick face is (a share of the way from the skin's tone to the sick colour) and which of its
+ *  pixels take it: whole rows from the chin up to the mouth, then lighter rows, and an edge under the eyes where the
+ *  green thins out in a checker and in single pixels, as a painter of the game dithers a shade. Rows are counted from
+ *  the bottom of the eyes, so a hero whose eyes sit lower is green from lower. */
+function sickRow(row: number, eyeBottom: number): { t: number; mask: (x: number, y: number) => boolean } | null {
+  const d = row - eyeBottom; // 0 is the first row under the eyes
+  const every = () => true;
+  if (d >= 5) return { t: 0.78, mask: every };
+  if (d >= 2) return { t: 0.66, mask: every };
+  if (d >= 0) return { t: 0.56, mask: (x) => (x + row) % 2 === 0 || d === 1 };
+  if (d >= -2) return { t: 0.48, mask: (x) => (x + row) % 2 === 0 };
+  if (d >= -4) return { t: 0.4, mask: (x) => (x * 3 + row) % 4 === 0 };
+  return null;
+}
+
+/** The green over a face that feels sick: every pixel of the skin under the face (not yet drawn, or a lid of the skin's
+ *  tone) in the green rows takes the tone mixed towards the sick colour, speckled with a darker green (the seeded grain
+ *  of the face), a darker row under each eye. Eyes, brows and the sweat stay as they are; the mouth is drawn over it. */
+function sickTint(g: Canvas, k: FaceLook): void {
+  const tone = k.cover?.tone ?? SKIN_FALLBACK, [c, dark] = k.round ? SICK_TURTLE : SICK_GREEN;
+  const eyeBottom = (k.eyeY ?? EYE_Y) + EYE_H;
+  const isTone = (o: number) => !(k.ownHair && k.ownHair.data[o + 3] > 127) && (g.b.data[o + 3] === 0 || (g.b.data[o] === tone[0] && g.b.data[o + 1] === tone[1] && g.b.data[o + 2] === tone[2]));
+  for (let y = 0; y < FACE_SIZE; y++) {
+    const r = sickRow(y, eyeBottom);
+    if (!r) continue;
+    for (let x = 0; x < FACE_SIZE; x++) {
+      const o = (y * FACE_SIZE + x) * 4;
+      if (!r.mask(x, y) || !isTone(o)) continue;
+      const speck = r.t >= 0.66 && grain(x, y, 17) < 0.12;
+      g.px(x, y, mixC(tone, speck ? dark : c, speck ? 0.7 : r.t));
+    }
+  }
+  // the shadow under each eye: a row of the darker green, its ends rounded off
+  for (const x0 of EYE_X) g.rect(x0 + 1, eyeBottom, EYE_W - 2, 1, mixC(tone, dark, 0.55));
+}
 
 function drawBrow(g: Canvas, kind: Brows, side: 0 | 1, k: FaceLook): void {
   if (kind === 'none') return;
@@ -417,28 +470,41 @@ function drawBrow(g: Canvas, kind: Brows, side: 0 | 1, k: FaceLook): void {
   else g.line(outX, y - 1, inX, y + 2, k.brow);
 }
 
+/** Every mouth as pixel rows: M the mouth's colour, T the tongue, W teeth, '.' the face under it. `top` is its first row
+ *  of the 32, each row is centred on the face's middle (x 16); `wide`: the turtle's mouth grows by two columns on each
+ *  side of its middle (a row's middle pixel repeated). `lip` is the row of its upper lip: fangs hang from it, two pixels
+ *  long, under a shut mouth below its line and inside an open one. */
+const MOUTH_ART: Record<Mouth, { top: number; rows: string[]; wide?: boolean; lip: number }> = {
+  smile: { top: 26, lip: 27, wide: true, rows: ['M........M', '.MMMMMMMM.'] },
+  smileOpen: { top: 26, lip: 26, wide: true, rows: ['MMMMMMMMMM', '.MWWWWWWM.', '..MTTTTM..', '...MMMM...'] },
+  grin: { top: 25, lip: 25, wide: true, rows: ['MMMMMMMMMM', '.WWWWWWWW.', '.MTTTTTTM.', '..MMMMMM..'] },
+  laugh: { top: 24, lip: 24, wide: true, rows: ['MMMMMMMMMMMM', '.WWWWWWWWWW.', '.MMMMMMMMMM.', '.MMTTTTTTMM.', '.MMTTTTTTMM.', '..MMMMMMMM..'] },
+  roar: { top: 24, lip: 24, wide: true, rows: ['MMMMMMMMMMMMMM', 'MWWWWWWWWWWWWM', '.MMMMMMMMMMMM.', '.MMMTTTTTTMMM.', '..MTTTTTTTTM..', '..MMTTTTTTMM..', '....MMMMMM....'] },
+  smirk: { top: 25, lip: 27, rows: ['..........M.', '........MM..', '..MMMMMM....'] },
+  smirkOpen: { top: 24, lip: 25, rows: ['...........M', '.....MMMMMM.', '..MMMWWWWM..', '..MMTTTTM...', '..MMTTTTM...', '...MMMMM....'] },
+  flat: { top: 27, lip: 27, rows: ['MMMMMM'] },
+  small: { top: 26, lip: 26, rows: ['MMMM', 'MMMM'] },
+  open: { top: 25, lip: 25, wide: true, rows: ['.MMMMMM.', 'MMMMMMMM', 'MMMMMMMM', 'MTTTTTTM', '.MTTTTM.'] },
+  o: { top: 25, lip: 25, rows: ['.MMM.', 'MMMMM', 'MTTTM', 'MTTTM', '.MMM.'] },
+  oBig: { top: 24, lip: 24, rows: ['..MMMM..', '.MMMMMM.', 'MMMMMMMM', 'MMTTTTMM', 'MMTTTTMM', 'MMTTTTMM', '.MTTTTM.', '..MMMM..'] },
+  frown: { top: 26, lip: 26, wide: true, rows: ['.MMMMMMMM.', 'M........M'] },
+  frownOpen: { top: 24, lip: 24, wide: true, rows: ['...MMMM...', '..MMMMMM..', '.MMMMMMMM.', '.MMTTTTMM.', 'MM......MM'] },
+  wail: { top: 24, lip: 24, wide: true, rows: ['.MMMMMMMM.', 'MMWWWWWWMM', 'MMMMMMMMMM', 'MMTTTTTTMM', 'MMTTTTTTMM', 'MMTTTTTTMM', '.MMMMMMMM.'] },
+  wailBig: { top: 24, lip: 24, wide: true, rows: ['..MMMMMMMM..', '.MMWWWWWWMM.', 'MMMMMMMMMMMM', 'MMMTTTTTTMMM', 'MMTTTTTTTTMM', 'MMTTTTTTTTMM', '.MMTTTTTTMM.', '..MMMMMMMM..'] },
+  grit: { top: 25, lip: 25, rows: ['MMMMMMMMMM', 'MWMWMWMWMM', 'MWMWMWMWMM', 'MMMMMMMMMM'] },
+  gritOpen: { top: 24, lip: 24, wide: true, rows: ['MMMMMMMMMMMM', 'MWMWMWMWMWMM', 'MMMMMMMMMMMM', 'MMMTTTTTTMMM', 'MWMWMWMWMWMM', 'MMMMMMMMMMMM'] },
+  wavy: { top: 26, lip: 26, rows: ['.MM...MM..', 'M..M.M..M.', '....M....M'] },
+  wavyOpen: { top: 25, lip: 25, rows: ['.MM....MM.', 'M..MMMM..M', 'M.MMTTMM.M', '..MMMMMM..'] },
+};
+
 function drawMouth(g: Canvas, kind: Mouth, k: FaceLook): void {
-  const cx = 16, y = 26, w = k.round ? 2 : 0; // the turtle's mouth is wider
-  const P = { M: k.mouth, T: k.tongue, W: TOOTH };
-  switch (kind) {
-    case 'smile': g.rect(cx - 4 - w, y + 1, 8 + 2 * w, 1, k.mouth).rect(cx - 5 - w, y, 1, 1, k.mouth).rect(cx + 4 + w, y, 1, 1, k.mouth); break;
-    case 'smirk': g.rect(cx - 3, y + 1, 6, 1, k.mouth).rect(cx + 3, y, 2, 1, k.mouth).rect(cx + 5, y - 1, 1, 1, k.mouth); break;
-    case 'grin': g.rect(cx - 5 - w, y - 1, 10 + 2 * w, 1, k.mouth).rect(cx - 4 - w, y, 8 + 2 * w, 2, k.mouth).rect(cx - 3 - w, y + 2, 6 + 2 * w, 1, k.mouth).rect(cx - 3 - w, y + 1, 6 + 2 * w, 1, k.tongue).rect(cx - 4 - w, y, 8 + 2 * w, 1, TOOTH); break;
-    case 'laugh': g.rect(cx - 6 - w, y - 2, 12 + 2 * w, 1, k.mouth).rect(cx - 5 - w, y - 1, 10 + 2 * w, 4, k.mouth).rect(cx - 4 - w, y + 3, 8 + 2 * w, 1, k.mouth).rect(cx - 5 - w, y - 1, 10 + 2 * w, 1, TOOTH).rect(cx - 3 - w, y + 1, 6 + 2 * w, 2, k.tongue); break;
-    case 'small': g.rect(cx - 2, y, 4, 2, k.mouth); break;
-    case 'open': g.rect(cx - 3 - w, y - 1, 6 + 2 * w, 4, k.mouth).rect(cx - 2 - w, y + 1, 4 + 2 * w, 2, k.tongue); break;
-    case 'o': g.oval(cx - 2, y - 1, 5, 5, k.mouth).rect(cx - 1, y + 1, 3, 2, k.tongue); break;
-    case 'frown': g.rect(cx - 4, y, 8, 1, k.mouth).rect(cx - 5, y + 1, 1, 1, k.mouth).rect(cx + 4, y + 1, 1, 1, k.mouth); break;
-    case 'wail': g.rect(cx - 4 - w, y - 2, 8 + 2 * w, 1, k.mouth).rect(cx - 5 - w, y - 1, 10 + 2 * w, 5, k.mouth).rect(cx - 4 - w, y + 4, 8 + 2 * w, 1, k.mouth).rect(cx - 3 - w, y + 1, 6 + 2 * w, 3, k.tongue).rect(cx - 3 - w, y - 1, 6 + 2 * w, 1, TOOTH); break;
-    case 'grit': g.art(cx - 5, y - 1, ['MMMMMMMMMM', 'MWMWMWMWMM', 'MWMWMWMWMM', 'MMMMMMMMMM'], P); break;
-    case 'flat': g.rect(cx - 3, y + 1, 6, 1, k.mouth); break;
-    default: g.art(cx - 5, y, ['.MM...MM..', 'M..M.M..M.', '....M....M'], P);
-  }
+  const m = MOUTH_ART[kind], grow = m.wide && k.round ? 2 : 0; // the turtle's mouth is wider
+  const rows = grow ? m.rows.map((r) => r.slice(0, r.length / 2) + r[r.length / 2].repeat(2 * grow) + r.slice(r.length / 2)) : m.rows;
+  rows.forEach((r, j) => g.art(16 - Math.floor(r.length / 2), m.top + j, [r], { M: k.mouth, T: k.tongue, W: TOOTH }));
 }
 
-/** the row of the upper lip of each mouth (drawMouth's y = 26): fangs hang from it, two pixels long, under a shut
- *  mouth below its line and inside an open one */
-const LIP: Record<Mouth, number> = { smile: 27, smirk: 27, grin: 25, laugh: 24, small: 26, open: 25, o: 25, frown: 26, wail: 24, grit: 25, flat: 27, wavy: 26 };
+/** the row of the upper lip of each mouth (MOUTH_ART) */
+const LIP = Object.fromEntries(Object.entries(MOUTH_ART).map(([n, m]) => [n, m.lip])) as Record<Mouth, number>;
 function drawFangs(g: Canvas, m: Mouth): void {
   const y = LIP[m] + 1;
   g.rect(13, y, 1, 2, TOOTH).rect(18, y, 1, 2, TOOTH).px(13, y + 1, [228, 228, 236]).px(18, y + 1, [228, 228, 236]);
@@ -450,14 +516,9 @@ export function paintFace(name: FaceName, k: FaceLook, mouth: 0 | 1 | 2 = 0, bli
   if (k.cover) g.rect(0, k.cover.top, FACE_SIZE, FACE_SIZE - k.cover.top, k.cover.tone);
   const eyes = Array.isArray(f.eyes) ? f.eyes : [f.eyes, f.eyes];
   if (f.blush && k.blush) g.rect(2, 24, 5, 2, k.blush).rect(25, 24, 5, 2, k.blush);
-  if (f.green) {
-    // the cheeks and the skin over the mouth go green, the top row of it dotted lighter: the colour rises from below
-    const c = k.round ? SICK_TURTLE : SICK_GREEN;
-    for (const x0 of [1, 21]) g.rect(x0, 23, 10, 6, c[0]);
-    g.rect(11, 25, 10, 4, c[0]);
-    for (let x = 1; x < 31; x += 2) g.px(x, 22, c[1]);
-  }
   for (const side of [0, 1] as const) { drawBrow(g, f.brows, side, k); drawEye(g, blink && f.blink ? 'closed' : eyes[side], side, k); }
+  // the green rises from the chin over the skin and the lids, under the eyes it thins out
+  if (f.green) sickTint(g, k);
   if (f.tears) {
     // two streams down the cheeks, the lighter pixels one step lower on the second face: the tears run
     for (const side of [0, 1] as const) for (let j = 0; j < 10; j++) {
@@ -517,12 +578,87 @@ export function heroFaces(look: FaceLook, cover?: { skin: Bitmap; top?: number }
   return out;
 }
 
+// ---------------------------------------------------------------- the face art check (standard rule "face art")
+
+/** The box every mouth lies in, [x, y, width, height] of the 32: from under the eyes to the chin, between the cheeks. */
+export const MOUTH_BOX = [6, 22, 20, 10] as const;
+/** The least share of MOUTH_BOX in which any two of an emotion's three mouths (at rest, .m1, .m2) differ: 0.08, that is
+ *  16 pixels of the face's 32x32, four pixels of the skin by area. In a medium shot (the head a third of a frame 1080
+ *  tall) a pixel of the face is about 12 pixels of the frame, so the change is a patch of some 45 by 45 pixels: seen on
+ *  a phone. The mouths of 21 November that stood still (joy, love, wink: the mouth at rest was the open one) differed
+ *  in 0 of the box; the least pair of the mouths of decision 52 (series heroes and the painted ones) differs in 0.105. */
+export const MOUTH_MIN = 0.08;
+
+/** two pixels differ when one is drawn and the other not, or both are drawn in colours apart by more than 48 (sum of
+ *  the channels): the grain of a skin is not a change */
+function pixelDiffers(a: Bitmap, b: Bitmap, i: number): boolean {
+  const o = i * 4, ea = a.data[o + 3] > 127, eb = b.data[o + 3] > 127;
+  if (ea !== eb) return true;
+  return ea && Math.abs(a.data[o] - b.data[o]) + Math.abs(a.data[o + 1] - b.data[o + 1]) + Math.abs(a.data[o + 2] - b.data[o + 2]) > 48;
+}
+
+/** The share of MOUTH_BOX in which two faces differ (0 the same mouth, 1 every pixel of the box). */
+export function mouthChange(a: Bitmap, b: Bitmap): number {
+  const [x0, y0, w, h] = MOUTH_BOX;
+  let n = 0;
+  for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) if (pixelDiffers(a, b, y * FACE_SIZE + x)) n++;
+  return n / (w * h);
+}
+
+/** The mouths of a hero that do not move: for every emotion (and its blink) each pair of its mouth at rest, .m1 and
+ *  .m2 must differ in MOUTH_MIN of the mouth's box. Faces missing from the set are a problem too. Pure: faces in,
+ *  words out (empty: the mouths move). */
+export function mouthProblems(faces: Record<string, Bitmap>): string[] {
+  const out: string[] = [];
+  for (const n of FACE_NAMES) for (const base of FACE_SPECS[n].blink ? [n, `${n}.blink`] : [n]) {
+    const keys = MOUTH_SUFFIX.map((m) => `${base}${m}`);
+    const missing = keys.filter((k) => !faces[k]);
+    if (missing.length) { out.push(`${base}: нет лиц ${missing.join(', ')}`); continue; }
+    for (const [i, j] of [[0, 1], [0, 2], [1, 2]] as const) {
+      const d = mouthChange(faces[keys[i]], faces[keys[j]]);
+      if (d < MOUTH_MIN) out.push(`${base}: рты «${keys[i]}» и «${keys[j]}» различаются на ${Math.round(d * 100)}% области рта, нужно от ${MOUTH_MIN * 100}%`);
+    }
+  }
+  return out;
+}
+
+/** The green of a sick face as a painter of the game draws it, not a sticker over it: measured against the calm face of
+ *  the same hero, by rows of the free skin (columns that change somewhere in the lower face; hair beside the cheeks does
+ *  not). The green reaches the chin (the bottom row changed on at least 60% of the free width), from its first row down
+ *  no row falls back under half of the row above (a band with a hard lower edge, as the stripe of 21 November across
+ *  the nose and the mouth, does), and its top is thinned out (the first changed row is changed on less than 70% of the
+ *  width of the bottom one). */
+export function sickProblems(faces: Record<string, Bitmap>): string[] {
+  const sick = faces.sick, calm = faces.calm;
+  if (!sick || !calm) return ['sick: нет лица sick или calm'];
+  // the eyes squint and the brows frown on purpose: their boxes (with the corner of a lash, down to the lowest eyes a
+  // look may have) are not the skin
+  const y0 = 16, cols: number[] = [], eye = (x: number, y: number) => y < 26 && EYE_X.some((e) => x >= e - 1 && x <= e + EYE_W);
+  for (let x = 0; x < FACE_SIZE; x++) { for (let y = y0; y < FACE_SIZE; y++) if (!eye(x, y) && pixelDiffers(sick, calm, y * FACE_SIZE + x)) { cols.push(x); break; } }
+  if (!cols.length) return ['sick: лицо не отличается от calm ниже глаз'];
+  const share = (y: number) => { const c = cols.filter((x) => !eye(x, y)); return c.length ? c.filter((x) => pixelDiffers(sick, calm, y * FACE_SIZE + x)).length / c.length : 0; };
+  const rows = Array.from({ length: FACE_SIZE - y0 }, (_, i) => share(y0 + i));
+  const out: string[] = [];
+  const bottom = rows[rows.length - 1];
+  if (bottom < 0.6) out.push(`sick: зелень не доходит до подбородка (нижний ряд ${Math.round(bottom * 100)}%)`);
+  const first = rows.findIndex((s) => s > 0);
+  for (let i = first + 1; i < rows.length; i++) if (rows[i] < rows[i - 1] * 0.5) { out.push(`sick: полоса с резким нижним краем в ряду ${y0 + i}`); break; }
+  if (first >= 0 && rows[first] >= 0.7 * bottom && bottom >= 0.6) out.push(`sick: верх зелени ровной линией (ряд ${y0 + first}), нужен переход`);
+  return out;
+}
+
+/** Everything the rule "face art" asks of a hero's faces: mouths that move (mouthProblems) and a sick face that is
+ *  green from below (sickProblems). */
+export function faceArtProblems(faces: Record<string, Bitmap>): string[] {
+  return [...mouthProblems(faces), ...sickProblems(faces)];
+}
+
 /** The heroes: JJ, Mikey, JJ's sister, Love Curse. */
 export function blockyHeroes(): BlockyHero[] {
   const make = (id: string, name: string, p: { skin: Bitmap; extras: ExtraBox[] }, look: FaceLook): BlockyHero => {
     // a painted skin has no face of its own to cover (top below the picture); the half shut and the angry eye still
-    // take the skin's tone for their lid
-    const faces = heroFaces({ ...look, cover: { top: FACE_SIZE, tone: faceTone(p.skin) } });
+    // take the skin's tone for their lid, the green of a sick face leaves the skin's own hair beside the cheeks
+    const faces = heroFaces({ ...look, cover: { top: FACE_SIZE, tone: faceTone(p.skin) }, ...(look.round ? {} : { ownHair: skinHair(p.skin) }) });
     return { id, name, skin: p.skin, extras: p.extras, look, faces };
   };
   return [

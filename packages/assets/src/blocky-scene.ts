@@ -26,7 +26,13 @@ export interface SceneLight { at: [number, number, number]; color?: [number, num
 /** A prop made of blocks: its cells [x, y, z, block] and the block point its pivot stands on (default the middle of the
  *  bottom). `carry`: held on both forearms at this angle of the arms (a cake); `hand`: stood on one palm held up at
  *  this angle. Without either it stands in the place of a shot. */
-export interface ScenePropSpec { cells: [number, number, number, string][]; origin?: [number, number, number]; carry?: number; hand?: number }
+export interface BlockPropSpec { cells: [number, number, number, string][]; origin?: [number, number, number]; carry?: number; hand?: number }
+/** A creature of the game as a prop (ADR 0012, decision 52): a model of blocky-entity.ts (ENTITY_MODELS: 'bat') in one
+ *  of its frames ('spread', 'up', 'mid', 'down', 'rise', 'hang'), with the game's own texture. A pixel of the model is a
+ *  cell of a prop (2.5 studs at scale 1): at scale 1/16 the creature has the game's size beside a hero. */
+export interface EntityPropSpec { entity: string; frame: string }
+export type ScenePropSpec = BlockPropSpec | EntityPropSpec;
+export const isEntityProp = (s: ScenePropSpec): s is EntityPropSpec => 'entity' in s;
 export interface SceneDescription {
   id: string;
   steps: SceneStep[];

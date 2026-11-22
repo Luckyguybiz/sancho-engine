@@ -17,7 +17,8 @@ import { BLOCK, PLAYER_SIZE, SKIN_PX, SKIN_SIZE, playerMotors, playerRigMetrics 
 import { BlockGrid, atlasLayout, gridTiles, groundRects, meshGrid, parseTileKey, type AtlasLayout, type BlockMesh, type Tint } from './blocky-mesh.ts';
 import { solidBoxes, type ZoneSolids } from './blocky-solid.ts';
 import { lightField, lightVolume, type GameMoment } from './blocky-light.ts';
-import { buildScene, cloudBoxes, type SceneDescription, type ScenePropSpec } from './blocky-scene.ts';
+import { buildScene, cloudBoxes, isEntityProp, type BlockPropSpec, type EntityPropSpec, type SceneDescription, type ScenePropSpec } from './blocky-scene.ts';
+import { ENTITY_MODELS, entityMesh } from './blocky-entity.ts';
 import { blockyHeroes, heroFaces, skinHair, type Bitmap, type BlockyFaceLook, type BlockyHero, type ExtraBox } from './blocky-skins.ts';
 
 /** Colours the game multiplies its grey grass and leaves by in the plains. */
@@ -35,13 +36,17 @@ export const GAME_DIRS: readonly [string, string, RegExp][] = [
   ['assets/minecraft/textures/gui/sprites/boss_bar/', 'boss_bar', /^[a-z0-9_]+\.png$/],
   // the square sun and the moon of the game's sky
   ['assets/minecraft/textures/environment/', 'environment', /^(sun|moon_phases)\.png$/],
+  // the creatures a library makes props of (blocky-entity.ts, decision 52): their own textures
+  ['assets/minecraft/textures/entity/', 'entity', /^bat\.png$/],
 ];
 
-/** The pictures of a game archive, unpacked once into `cacheDir` (a marker keeps the archive's size and time): the
- *  folders of GAME_DIRS and nothing else. Returns the folder with the block textures; the others lie beside it. */
+/** The pictures of a game archive, unpacked once into `cacheDir` (a marker keeps the archive's size and time and the
+ *  version of GAME_DIRS): the folders of GAME_DIRS and nothing else. A cache of an older GAME_DIRS gets what it lacks: a
+ *  file already there with its size in the archive is not written again (a build that reads the cache meanwhile never
+ *  sees half a file). Returns the folder with the block textures; the others lie beside it. */
 export function unpackBlockTextures(jar: string, cacheDir: string): string {
   const st = fs.statSync(jar);
-  const mark = `${path.basename(jar)}|${st.size}|${Math.round(st.mtimeMs)}|3`;
+  const mark = `${path.basename(jar)}|${st.size}|${Math.round(st.mtimeMs)}|4`;
   const out = path.join(cacheDir, 'block'), marker = path.join(cacheDir, 'source.txt');
   if (fs.existsSync(marker) && fs.readFileSync(marker, 'utf8') === mark) return out;
   const buf = fs.readFileSync(jar);
@@ -53,16 +58,18 @@ export function unpackBlockTextures(jar: string, cacheDir: string): string {
   for (const [, dir] of GAME_DIRS) if (dir !== 'environment') fs.mkdirSync(path.join(cacheDir, dir), { recursive: true });
   let p = buf.readUInt32LE(endAt + 16), count = 0;
   for (let i = 0; i < n; i++) {
-    const method = buf.readUInt16LE(p + 10), csize = buf.readUInt32LE(p + 20), nlen = buf.readUInt16LE(p + 28), elen = buf.readUInt16LE(p + 30), clen = buf.readUInt16LE(p + 32), lo = buf.readUInt32LE(p + 42);
+    const method = buf.readUInt16LE(p + 10), csize = buf.readUInt32LE(p + 20), usize = buf.readUInt32LE(p + 24), nlen = buf.readUInt16LE(p + 28), elen = buf.readUInt16LE(p + 30), clen = buf.readUInt16LE(p + 32), lo = buf.readUInt32LE(p + 42);
     const name = buf.toString('utf8', p + 46, p + 46 + nlen);
     p += 46 + nlen + elen + clen;
     const into = GAME_DIRS.find(([from, , ok]) => name.startsWith(from) && ok.test(name.slice(from.length)));
     if (!into) continue;
+    if (into[1] === 'block') count++;
+    const dest = path.join(cacheDir, into[1], name.slice(into[0].length));
+    if (fs.existsSync(dest) && fs.statSync(dest).size === usize) continue;
     const lnlen = buf.readUInt16LE(lo + 26), lelen = buf.readUInt16LE(lo + 28);
     const body = buf.subarray(lo + 30 + lnlen + lelen, lo + 30 + lnlen + lelen + csize);
     fs.mkdirSync(path.join(cacheDir, into[1]), { recursive: true });
-    fs.writeFileSync(path.join(cacheDir, into[1], name.slice(into[0].length)), method === 0 ? body : inflateRawSync(body));
-    if (into[1] === 'block') count++;
+    fs.writeFileSync(dest, method === 0 ? body : inflateRawSync(body));
   }
   if (!count) throw new Error(`архив игры ${jar}: в нём нет ${BLOCK_DIR}`);
   fs.writeFileSync(marker, mark);
@@ -233,8 +240,9 @@ export interface BlockyLibrarySummary { out: string; zones: BlockyZoneSummary[];
 /** the game's own pictures a library carries besides its atlas: how many of each kind */
 export interface GamePictures { particles: number; crumbs: number; ui: number }
 
-/** the library image of a picture of the game: `blocky/particle/heart`, `blocky/ui/font`, `blocky/crumb/dirt/2` */
-export const gameImage = (kind: 'particle' | 'ui' | 'crumb', name: string): string => `blocky/${kind}/${name}`;
+/** the library image of a picture of the game: `blocky/particle/heart`, `blocky/ui/font`, `blocky/crumb/dirt/2`,
+ *  `blocky/entity/bat` (the texture of a creature) */
+export const gameImage = (kind: 'particle' | 'ui' | 'crumb' | 'entity', name: string): string => `blocky/${kind}/${name}`;
 /** where the four crumbs of a 16 px picture are cut from (4x4 px each, as the game cuts the crumbs of a block) */
 export const CRUMB_AT: readonly [number, number][] = [[2, 2], [9, 3], [4, 9], [10, 10]];
 
@@ -263,10 +271,17 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
 
   // every scene and every prop on one atlas
   const grids = o.scenes.map((s) => buildScene(s));
-  const propSpecs: Record<string, ScenePropSpec> = { cake: { cells: [[0, 0, 0, 'cake']], origin: [0.5, 0.25, 0.5], carry: CARRY_ARM } };
-  for (const s of o.scenes) for (const [name, spec] of Object.entries(s.props ?? {})) {
+  const propSpecs: Record<string, BlockPropSpec> = { cake: { cells: [[0, 0, 0, 'cake']], origin: [0.5, 0.25, 0.5], carry: CARRY_ARM } };
+  // creatures of the game (decision 52): a model of blocky-entity.ts in a frame, not blocks
+  const entitySpecs: Record<string, EntityPropSpec> = {};
+  for (const s of o.scenes) for (const [name, spec] of Object.entries(s.props ?? {}) as [string, ScenePropSpec][]) {
     if (!/^[a-z0-9_]+$/.test(name)) throw new Error(`предмет: имя «${name}» должно быть из строчных букв, цифр и подчёркивания`);
-    propSpecs[name] = spec;
+    if (isEntityProp(spec)) {
+      const m = ENTITY_MODELS[spec.entity];
+      if (!m) throw new Error(`предмет ${name}: нет модели существа «${spec.entity}» (есть: ${Object.keys(ENTITY_MODELS).join(', ')})`);
+      if (!m.frames[spec.frame]) throw new Error(`предмет ${name}: у модели ${spec.entity} нет кадра «${spec.frame}» (есть: ${Object.keys(m.frames).join(', ')})`);
+      entitySpecs[name] = spec; delete propSpecs[name];
+    } else { propSpecs[name] = spec; delete entitySpecs[name]; }
   }
   const propGrids = Object.fromEntries(Object.entries(propSpecs).map(([name, spec]) => { const g = new BlockGrid(); for (const [x, y, z, b] of spec.cells) g.set(x, y, z, b); return [name, g]; }));
   const layout = atlasLayout([...grids.flatMap((g) => gridTiles(g)), ...Object.values(propGrids).flatMap((g) => gridTiles(g))]);
@@ -438,8 +453,31 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
     for (let i = 0; i < 256; i++) { const s = i * img.channels; px.set([img.data[s], img.data[s + 1], img.data[s + 2], img.channels === 4 ? img.data[s + 3] : 255], i * 4); }
     crumbOf(`item_${name}`, px, 'textures/item');
   }
+  // creatures of the game: the mesh of the model in its frame (a pixel of the model is a cell, BLOCK studs at scale 1),
+  // its picture the game's own texture of the creature, written once a model
+  const entityImages = new Map<string, string>();
+  for (const [name, spec] of Object.entries(entitySpecs)) {
+    const { model, frames } = ENTITY_MODELS[spec.entity], frame = frames[spec.frame];
+    let image = entityImages.get(model.id);
+    if (!image) {
+      const f = path.join(path.dirname(o.textures), 'entity', `${model.texture}.png`);
+      if (!fs.existsSync(f)) throw new Error(`предмет ${name}: в распакованной игре нет textures/entity/${model.texture}.png (${f}); кэш текстур собран прежней версией, его допишет unpackBlockTextures`);
+      const img = decodePng(fs.readFileSync(f));
+      if (img.width !== model.size[0] || img.height !== model.size[1]) throw new Error(`предмет ${name}: текстура ${model.texture} ${img.width}x${img.height}, модели нужна ${model.size.join('x')}`);
+      image = gameImage('entity', model.texture);
+      const rel = `images/${libraryKey(image)}.png`;
+      write(rel, fs.readFileSync(f));
+      notes[rel] = { source: "textures/entity of the user's own copy of the game", how: 'blocky-entity' };
+      entityImages.set(model.id, image);
+    }
+    const mesh = entityMesh(model, frame.pose, { scale: BLOCK, origin: frame.origin });
+    const meshId = `blocky/prop-${name}`;
+    write(`meshes/${libraryKey(meshId)}.json`, meshJson({ ...mesh }));
+    const ext = [0, 1, 2].map((a) => { const v = mesh.positions.filter((_, i) => i % 3 === a); return Math.max(...v) - Math.min(...v); }) as [number, number, number];
+    json(`props/${name}.json`, { id: name, entity: { model: model.id, frame: spec.frame, texture: image }, parts: [part({ path: `blocky.props.${name}`, shape: 'mesh', cf: I, size: ext, mesh: { id: meshId, scale: [1, 1, 1], offset: [0, 0, 0] }, textureId: image })] });
+  }
   writeManifest(lib, notes);
-  return { out: lib, zones, atlas: layout.size, tiles: Object.keys(layout.tiles).length, heroes, props: Object.keys(propSpecs), game };
+  return { out: lib, zones, atlas: layout.size, tiles: Object.keys(layout.tiles).length, heroes, props: [...Object.keys(propSpecs), ...Object.keys(entitySpecs)], game };
 }
 
 /** A box of a skin file's hero (`boxes` of <hero>.json): as ExtraBox, its picture a file of the skins folder unwrapped

@@ -241,7 +241,7 @@ test('the library of a block world: scenes, meshes, atlas, heroes, props and pos
     const tex = unpackBlockTextures(jar, path.join(tmp, 'cache'));
     assert.deepEqual(fs.readdirSync(tex).sort(), [...Object.keys(TEXTURES), 'grass_block_side_overlay'].map((n) => `${n}.png`).sort());
     // beside the blocks: the game's things, particles, font and boss bars, each in its folder; nothing else of the archive
-    assert.deepEqual(fs.readdirSync(path.join(tmp, 'cache')).sort(), ['block', 'boss_bar', 'font', 'item', 'particle', 'source.txt']);
+    assert.deepEqual(fs.readdirSync(path.join(tmp, 'cache')).sort(), ['block', 'boss_bar', 'entity', 'font', 'item', 'particle', 'source.txt']);
     assert.deepEqual(fs.readdirSync(path.join(tmp, 'cache', 'item')).sort(), ['apple.png', 'clock_00.png']);
     assert.deepEqual([fs.readdirSync(path.join(tmp, 'cache', 'font')), fs.readdirSync(path.join(tmp, 'cache', 'boss_bar')), fs.readdirSync(path.join(tmp, 'cache', 'particle'))], [['ascii.png'], ['yellow_progress.png'], ['heart.png']]);
     const stamp = fs.statSync(path.join(tex, 'dirt.png')).mtimeMs;

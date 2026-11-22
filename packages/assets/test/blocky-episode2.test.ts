@@ -114,12 +114,21 @@ test('a face that goes green, the glowing eyes of a vampire and a low bow (episo
   const look = { iris: [170, 90, 230], irisDark: [90, 30, 150], lash: [30, 20, 40], brow: [40, 30, 50], mouth: [150, 50, 80], tongue: [230, 110, 140], blush: [250, 170, 200], white: [255, 255, 255], cover: { top: 12, tone: [248, 234, 238] } } as const;
   const at = (b: { data: Uint8Array }, x: number, y: number) => [...b.data.subarray((y * FACE_SIZE + x) * 4, (y * FACE_SIZE + x) * 4 + 3)];
   const calm = paintFace('calm', look), sick = paintFace('sick', look), glow = paintFace('glow', look);
-  // the cheeks go green where the calm face has the skin's tone; the eyes stay over the green
+  // the skin's tone goes green from the chin up (ADR 0012, decision 52): greener at the chin than on the cheeks, the
+  // skin under the eyes thinned out in a checker; the eyes squint over it
   assert.deepEqual(at(calm, 4, 26), [248, 234, 238]);
-  assert.deepEqual(at(sick, 4, 26), [...SICK_GREEN[0]]);
-  assert.deepEqual(at(sick, 26, 26), [...SICK_GREEN[0]]);
+  const greener = (p: number[]) => p[1] - (p[0] + p[2]) / 2;
+  for (const x of [2, 29]) {
+    assert.ok(greener(at(sick, x, 31)) > 60, `подбородок зелёный ${at(sick, x, 31)}`);
+    assert.ok(greener(at(sick, x, 31)) >= greener(at(sick, x, 26)) && greener(at(sick, x, 26)) > 20, 'зелень гуще к подбородку');
+  }
+  const row22 = Array.from({ length: 4 }, (_, i) => at(sick, i, 22)).map((p) => greener(p) > 20);
+  assert.ok(row22.includes(true) && row22.includes(false), 'край зелени под глазами в шахматку');
+  assert.ok(Math.abs(sick.data[(30 * FACE_SIZE + 16) * 4] - SICK_GREEN[0][0]) < 120, 'тон кожи, сдвинутый к зелёному');
   // a green turtle goes a pale yellow-green: its own green would not show the change
-  assert.deepEqual(at(paintFace('sick', { ...look, round: true }), 4, 26), [...SICK_TURTLE[0]]);
+  const turtle = at(paintFace('sick', { ...look, round: true }), 2, 31);
+  assert.ok(turtle[0] > 200 && turtle[2] < 150, `черепаха желтеет ${turtle}`);
+  assert.equal(SICK_TURTLE.length, 2);
   // the glowing eyes: red with a hot middle on both sides, no white of the eye left
   for (const x0 of [4, 20]) {
     assert.deepEqual(at(glow, x0 + 3, 14 + 5), [...GLOW_EYE[2]]);
