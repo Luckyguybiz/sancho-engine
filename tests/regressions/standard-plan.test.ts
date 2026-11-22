@@ -52,9 +52,8 @@ test('the standard on a plan: talking heads miss the speech, the shots and the b
     fs.writeFileSync(path.join(lib, 'fonts', 'round.png'), encodePng({ width: 256, height: 256, channels: 4, data: page }));
     fs.writeFileSync(path.join(lib, 'fonts', 'round.json'), JSON.stringify({ name: 'round', page: 'round.png', cell: 16, cols: 16, size: 12, em: 1000, ascender: 900, descender: -200, glyphs: Object.fromEntries([[32, [300, 0, 0, 0, 0, 2, 12]], ...Array.from({ length: 94 }, (_, i) => [i + 33, glyph(800)])]) }));
     fs.writeFileSync(path.join(lib, 'fonts', 'words.json'), JSON.stringify({ font: 'round' }));
-    // (the mouths of the painted faces of the library are being drawn anew in packages/assets: until then the plans
-    // name the faces whose mouths are not told apart)
-    const faceArt = [{ gap: 'face art jj', why: 'рты лиц рисуются заново в packages/assets' }, { gap: 'face art mikey', why: 'рты лиц рисуются заново в packages/assets' }];
+    // (the faces of the painted heroes hold the rule `face art` since decision 52: no plan names them)
+    const faceArt: { gap: string; why: string }[] = [];
 
     // ---- talking heads: a long line on a face that starts a second after the cut, a face with nothing, a wide shot with nothing
     // (and words in colours that are not the game's own)

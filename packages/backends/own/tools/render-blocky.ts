@@ -61,7 +61,7 @@ import { norm, standardTable, type Measured } from '../src/standard.ts';
 import { motionMisses, motionOf } from '../src/motion-metric.ts';
 import { loudnessSteps, readWavMono } from '../src/wav.ts';
 import { mouthSteps, mouthWindows, type Mouth } from '../src/mouth.ts';
-import { faceArtIssues, mobIssues } from '../src/library-checks.ts';
+import { faceArtMisses, mobMisses } from '../src/library-checks.ts';
 
 /** a line of words on the picture: at the bottom (speech, a title), or a badge at the top with the icon of the sun
  *  (`sun`: how high it stands, 1 noon, 0 the horizon): a deadline that stays while the story goes on under it */
@@ -986,24 +986,17 @@ function planCheck(f0: number, f1: number): PlanCheck {
   }
   // the words: the font of the series, not the pixels of the game's
   if (whole && captions.length && !ui53?.words && !accepted('words', 0)) norms.push('words: в библиотеке не назван шрифт слов серии (fonts/words.json, tools/font-page.ts): надписи рисуются пиксельным шрифтом игры');
-  // the library: the three mouths of every face told apart, the mobs the game's own
+  // the library: the mouths of every hero's faces that move, a sick face green from below, the mobs the game's own (the
+  // checks of packages/assets, decision 52)
   const roles = [...new Set(Object.keys(plan.cast).map(characterOf))], faceMiss: string[] = [], mobMiss: string[] = [];
   if (whole) {
-    const pics = new Map<string, ReturnType<typeof decodePng> | null>();
-    for (const c of roles) {
-      const file = path.join(library, 'characters', `${c}.json`);
-      if (!fs.existsSync(file)) continue;
-      const map = (JSON.parse(fs.readFileSync(file, 'utf8')) as { faces: Record<string, string> }).faces;
-      const face = (n: string) => { const id = map[n], key = `${c}/${n}`; if (!pics.has(key)) { const f = id ? path.join(library, 'images', `${libraryKey(id)}.png`) : ''; pics.set(key, f && fs.existsSync(f) ? decodePng(fs.readFileSync(f)) : null); } return pics.get(key)!; };
-      const used = new Set<string>();
-      for (const sh of plan.shots) for (const [id, a] of Object.entries(sh.actors)) if (characterOf(id) === c) { if (a.face) used.add(a.face.replace(/\..*$/, '')); for (const x of a.act ?? []) if (typeof x.face === 'string') used.add(x.face.replace(/\..*$/, '')); }
-      const issues = faceArtIssues([...used].filter((e) => map[e]), face, norm('face art').pixels);
-      if (issues.length && !accepted(`face art ${c}`, 0)) faceMiss.push(`face art ${c}: рты не различаются у ${issues.length} пар (${issues.slice(0, 6).map((x) => `${x.pair} ${x.points}`).join(', ')}${issues.length > 6 ? ', …' : ''}), норма от ${norm('face art').pixels} точек`);
-    }
+    faceMiss.push(...faceArtMisses(library, roles, (gap) => accepted(gap, 0)));
     const kinds = new Set<string>();
-    for (const sh of plan.shots) for (const p of (sh.props ?? []) as { kind?: string }[]) if (p.kind) kinds.add(p.kind);
-    const texture = (k: string) => { const f = path.join(library, 'props', `${k}.json`); return fs.existsSync(f) ? ((JSON.parse(fs.readFileSync(f, 'utf8')) as { parts?: { textureId?: string }[] }).parts?.[0]?.textureId ?? null) : null; };
-    for (const m of mobIssues([...kinds], texture)) if (!accepted(`mob ${m.kind}`, 0)) mobMiss.push(`mob ${m.kind}: ${m.why}`);
+    for (const sh of plan.shots) {
+      for (const p of (sh.props ?? []) as { kind?: string }[]) if (p.kind) kinds.add(p.kind);
+      for (const a of Object.values(sh.actors)) for (const p of a.props ?? []) kinds.add(p.kind);
+    }
+    mobMiss.push(...mobMisses(library, [...kinds], (gap) => accepted(gap, 0)));
   }
   norms.push(...faceMiss, ...mobMiss);
   // the words over the frame are in the game's own hand: its colours of chat, its font in the library
@@ -1093,7 +1086,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
       { id: 'establishing', value: `${establishMiss.length} мест из ${seenPlaces.size}`, ok: establishMiss.length === 0 },
       { id: 'gaze', value: `${kinds2('gaze')} случаев`, ok: kinds2('gaze') === 0 },
       { id: 'interaction', value: `${((touches.bodies + touches.things + touches.gives) / (total / 60)).toFixed(1)} (руки на героях ${touches.bodies}, на предметах ${touches.things}, передач ${touches.gives})`, ok: null },
-      { id: 'face art', value: `${faceMiss.length} героев с неразличимыми ртами`, ok: faceMiss.length === 0 }, { id: 'mob', value: `${mobMiss.length} мобов из блоков`, ok: mobMiss.length === 0 },
+      { id: 'face art', value: `${faceMiss.length} героев с замечаниями к лицам`, ok: faceMiss.length === 0 }, { id: 'mob', value: `${mobMiss.length} мобов не из модели игры`, ok: mobMiss.length === 0 },
     );
   }
   return { gaps, norms, measured, feet };

@@ -1,50 +1,22 @@
-// What the library of a film is held to (ADR 0012, decision 53; the owner's words of 22 Nov 2026): the faces of a hero
-// have three mouths that are told apart (`face art`), the creatures of the game are the game's own models, not built
-// of blocks (`mob`). The checks of the art itself are being made in `packages/assets` by its owner; until they come,
-// these are the measures the standard holds, on the pictures and the records of the library as they are. Pure.
-import type { Image } from '@sancho/assets/png';
+// What the library of a film is held to (ADR 0012, decisions 52 and 53; the owner's words of 22 Nov 2026): the faces of
+// a hero have mouths that move when it speaks and a sick face goes green from below (`face art`), the creatures of the
+// game are the game's own models with their textures, not built of blocks (`mob`). The measures are the checks of
+// `packages/assets` (blocky-checks.ts); here they become the misses of the standard, a hero or a thing at a time, each
+// one a plan may name in its `accept` with the reason (`face art <hero>`, `mob <thing>`).
+import { libraryFaceArtProblems, mobProblems } from '@sancho/assets/blocky-checks';
 
-/** how many points two pictures of a face differ in (a point differs by more than 30 over its three channels) */
-export function pictureDiff(a: Image, b: Image): number {
-  if (a.width !== b.width || a.height !== b.height) return a.width * a.height;
-  let n = 0;
-  for (let i = 0; i < a.width * a.height; i++) {
-    let d = 0;
-    for (let k = 0; k < 3; k++) d += Math.abs(a.data[i * a.channels + k] - b.data[i * b.channels + k]);
-    if (d > 30) n++;
+/** The misses of `face art` for the heroes a plan casts (the characters of the library): one line a hero, with how
+ *  many problems its faces have and the first of them. `accepted(gap)` tells a miss the plan names. */
+export function faceArtMisses(lib: string, heroes: readonly string[], accepted: (gap: string) => boolean = () => false): string[] {
+  const by = new Map<string, string[]>();
+  for (const p of libraryFaceArtProblems(lib, [...heroes])) {
+    const m = /^([^:]+): (.*)$/.exec(p), id = m ? m[1] : '?';
+    by.set(id, [...(by.get(id) ?? []), m ? m[2] : p]);
   }
-  return n;
+  return [...by].filter(([id]) => !accepted(`face art ${id}`)).map(([id, list]) => `face art ${id}: ${list.length} замечаний к лицам (${list.slice(0, 3).join('; ')}${list.length > 3 ? '; …' : ''})`);
 }
 
-/** The emotions of a hero whose three mouths are not told apart: the pairs (own, half open, open) that differ in fewer
- *  than `least` points. `face(name)` gives the picture of a face of the hero, or null. */
-export function faceArtIssues(emotions: readonly string[], face: (name: string) => Image | null, least: number): { emotion: string; pair: string; points: number }[] {
-  const out: { emotion: string; pair: string; points: number }[] = [];
-  for (const e of emotions) {
-    const m = { '': face(e), '.m1': face(`${e}.m1`), '.m2': face(`${e}.m2`) };
-    for (const [p, q] of [['', '.m1'], ['', '.m2'], ['.m1', '.m2']] as const) {
-      const a = m[p], b = m[q];
-      if (!a || !b) continue;
-      const d = pictureDiff(a, b);
-      if (d < least) out.push({ emotion: e, pair: `${e}${p || ''}/${e}${q}`, points: d });
-    }
-  }
-  return out;
-}
-
-/** the creatures of the game by their names (the textures of the game's `entity` folder): a thing of the library
- *  named after one of them is a mob */
-export const GAME_MOBS: readonly string[] = ['bat', 'bee', 'cat', 'chicken', 'cow', 'creeper', 'enderman', 'fox', 'frog', 'ghast', 'parrot', 'phantom', 'pig', 'rabbit', 'sheep', 'skeleton', 'slime', 'spider', 'squid', 'villager', 'wolf', 'zombie'];
-/** The mobs of a film built of blocks: a thing named after a creature of the game (`bat`, `bat_up`) whose model is
- *  painted with the atlas of the blocks instead of the creature's own texture of the game. `texture(kind)` gives what
- *  the model of a thing is painted with. */
-export function mobIssues(kinds: readonly string[], texture: (kind: string) => string | null): { kind: string; why: string }[] {
-  const out: { kind: string; why: string }[] = [];
-  for (const k of kinds) {
-    const mob = GAME_MOBS.find((m) => k === m || k.startsWith(`${m}_`));
-    if (!mob) continue;
-    const t = texture(k);
-    if (!t || /atlas/.test(t)) out.push({ kind: k, why: `${mob} собран из блоков (${t ?? 'без текстуры'}), а не из модели и текстуры игры entity/${mob}` });
-  }
-  return out;
+/** The misses of `mob` for the things a plan shows (`mob <thing>: why`). */
+export function mobMisses(lib: string, kinds: readonly string[], accepted: (gap: string) => boolean = () => false): string[] {
+  return mobProblems(lib, [...kinds]).filter((p) => !accepted(/^(mob \S+?):/.exec(p)?.[1] ?? p));
 }
