@@ -80,8 +80,13 @@ export function stagingLines(src: string, stepId: string, mark: number[] | null 
   // комментарии и общие предметы прямо перед шагом относятся к нему
   let from = start;
   while (from > 0 && /^\s*\/\//.test(all[from - 1]) && !/^\/\/ [=-]{8,}/.test(all[from - 1])) from--;
-  const eye = mark ? mark.map((v) => String(v)) : null;
-  const hit = (l: string) => !!eye && new RegExp(`eye:\\s*\\[\\s*${eye.map((v) => v.replace(/[.-]/g, (c) => `\\${c}`)).join('\\s*,\\s*')}\\s*\\]`).test(l);
+  // глаз записан числами в любом виде (7 и 7.0): сравниваются значения
+  const hit = (l: string) => {
+    const m = mark && /eye:\s*\[([^\]]*)\]/.exec(l);
+    if (!m) return false;
+    const v = m[1].split(',').map((x) => Number(x.trim()));
+    return v.length === mark!.length && v.every((x, i) => Math.abs(x - mark![i]) < 1e-9);
+  };
   return { from: from + 1, lines: all.slice(from, end).map((text, i) => ({ n: from + i + 1, text, hit: hit(text) })) };
 }
 
@@ -294,7 +299,7 @@ export function rigView(seriesDir: string, lib: string, hero: string, pose: stri
   const cast: Record<string, CastEntry> = pose2 ? { [hero]: entry, [second]: entry } : { [hero]: entry };
   const faceOf = (f: string | undefined) => (f && faces.includes(f) ? f : (ch.defaultFace ?? 'calm'));
   const actors: PlanShot['actors'] = pose2
-    ? { [hero]: { place: [-2.6, 0, 180], pose, face: faceOf(face) }, [second]: { place: [2.6, 0, 180], pose: pose2, face: faceOf(face2) } }
+    ? { [hero]: { place: [-2.35, 0, 180], pose, face: faceOf(face) }, [second]: { place: [2.35, 0, 180], pose: pose2, face: faceOf(face2) } }
     : { [hero]: { place: [0, 0, 180], pose, face: faceOf(face) } };
   const shot: PlanShot = { dur: 1, at: [0, 0, 0, 0], actors, cam: { on: hero, eye: [0, 4, 16], look: [0, 3, 0], fov: 40, auto: false } };
   const state = stateOf(lib, cast, shot, 0.9);

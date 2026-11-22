@@ -72,3 +72,4 @@ audio { height: 26px; width: 230px; }
 .view3d .note { position: absolute; left: 8px; bottom: 6px; font-size: 11px; color: #cfd3d8; background: rgba(12, 14, 16, 0.7); padding: 2px 6px; border-radius: 3px; pointer-events: none; }
 .side { width: 398px; flex: none; }
 .poses { max-height: 300px; overflow: auto; }
+.side th, .side td { white-space: nowrap; padding: 3px 5px; }

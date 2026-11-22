@@ -131,7 +131,8 @@ export async function rigScreen(main, hero, q) {
         let last = -1e9;
         for (const x of list) {
           const y = Math.max(x.p[1], last + 26); last = y;
-          const colX = side === 'left' ? minX : maxX;
+          // столбец не уходит за край вида: подписи шириной до 290 точек
+          const colX = side === 'left' ? Math.max(minX, 290) : Math.min(maxX, W - 290);
           const dot = el('div', 'dot'); dot.style.left = x.p[0] + 'px'; dot.style.top = x.p[1] + 'px';
           const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
           line.setAttribute('points', `${x.p[0]},${x.p[1]} ${colX + (side === 'left' ? 14 : -14)},${y} ${colX},${y}`);

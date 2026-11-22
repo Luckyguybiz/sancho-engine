@@ -32,7 +32,7 @@ function project(): { root: string; series: string; ep: string } {
       audio: { music: [{ t: 0, file: path.join(root, 'Carefree.mp3') }], cues: [{ t: 0.5, file: path.join(root, 'sounds', 'random', 'pop.ogg') }] },
       accept: [{ gap: `ground JJ@step ${step}`, why: 'висит' }, { gap: 'ground JJ@step 9.9', why: 'чужой шаг' }],
     }));
-    fs.writeFileSync(path.join(d, `make-act-${n}.mjs`), `const x = 1;\n// шаг ${step}: комментарий\nst.step('${step}')\n  .beat({ lens: 'point', eye: [1.5, 2, 3], look: [0, 1, 0] })\n  .beat({ lens: 'close' });\nst.step('9.9')\n  .beat({});\n`);
+    fs.writeFileSync(path.join(d, `make-act-${n}.mjs`), `const x = 1;\n// шаг ${step}: комментарий\nst.step('${step}')\n  .beat({ lens: 'point', eye: [1.50, 2.0, 3], look: [0, 1, 0] })\n  .beat({ lens: 'close' });\nst.step('9.9')\n  .beat({});\n`);
     fs.writeFileSync(path.join(d, `check-act-${n}.txt`), `план a${n}: пропусков нет\nстандарт: выполнен\n| Мерка | Норма | Референс | Эпизод | Выполнено |\n|---|---|---|---|---|\n| склеек в минуту | от 30 | 33 | 34 | да |\n| эффектов в минуту | справочно |  | 76 |  |\n`);
   }
   fs.writeFileSync(path.join(ep, 'act-1', 'stills', 't1_00.png'), '');
