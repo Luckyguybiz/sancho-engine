@@ -179,18 +179,18 @@ export const BLOCKY_DARK: Sky = {
   game: { grade: 1 },
 };
 /** A hall at night (ADR 0012, decision 51): outside the windows the night of blocky-dark, inside the warm air of the
- *  chandeliers and candles strong enough that faces and colours read on a phone. The night stays in the sky, the cold
- *  moon from the west and the deep tone; the room is lifted by a warm even fill, a warm sky hemisphere (the bounce of
- *  the walls) and the lamps of the place at three times their strength (`lamps`). Measured on the shots of act 3 of episode 2
- *  against the same frames in blocky-day: the mean brightness of a frame and of the hero's face. */
+ *  chandeliers and candles strong enough that faces and colours read on a phone. The night is held by colour, not by
+ *  darkness: the night sky in the windows, a cold moon from the west, a violet sky hemisphere and a bluish tint over an
+ *  even rosy fill, the lamps of the place 2.8 times as strong (`lamps`). Measured on six shots of act 3 of episode 2:
+ *  the mean brightness of a frame (ffmpeg signalstats YAVG) not under 45 (blocky-dark gave 25-36). */
 export const BLOCKY_NIGHT_HALL: Sky & { lamps: number } = {
-  preset: 'blocky-night-hall', sunDirection: [-0.62, 0.62, 0.3], brightness: 0.7, ambient: [176, 148, 124], outdoorAmbient: [124, 104, 108], exposure: 0,
+  preset: 'blocky-night-hall', sunDirection: [-0.62, 0.62, 0.3], brightness: 0.7, ambient: [218, 194, 202], outdoorAmbient: [132, 122, 196], exposure: 0,
   envDiffuse: 0, envSpecular: 0, shadowSoftness: 0.3, clockTime: 21,
-  colorCorrection: [{ brightness: 0.01, contrast: 0.1, saturation: 0.12, tint: [255, 240, 226] }],
+  colorCorrection: [{ brightness: 0.01, contrast: 0.08, saturation: 0.14, tint: [240, 236, 255] }],
   atmosphere: { density: 0.3, offset: 0, color: [34, 30, 62], decay: [34, 30, 62], glare: 0, haze: 0 },
   skyGradient: [[-10, 52, 38, 78], [0, 48, 36, 80], [20, 30, 28, 66], [90, 14, 14, 40]],
   sunDisc: { radius: 1.6, edge: 0.6, color: [220, 224, 255] },
-  lamps: 3,
+  lamps: 2.8,
   game: { grade: 1 },
 };
 /** Under the ground: no sun and no sky, a warm dim air; the lamps of the place (torches) do the rest. */
