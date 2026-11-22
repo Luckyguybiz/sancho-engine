@@ -100,3 +100,66 @@ test('the face of the hero of a frame: a forearm or a thing between it and the l
   assert.ok(headOverTop(lens([0, 3.4, -1.6, -1, 0, 0, 0, 1, 0, 0, 0, -1], [body('A', 0, 0)]), half, 'A')! > 0.2);
   assert.equal(headOverTop(lens(turned, [body('A', 0, -20)]), half, 'A'), null, 'голова за объективом');
 });
+
+// ---------------------------------------------------------------- decision 53 (the owner's remarks of 22 Nov 2026)
+import { GAME_HELD, ThingSolid, boxCover, faceSeen, fistBox, frameFilled, handTouches, headAngle, heldIssues, insideBox, obbOverlap, palmShift, screenBox } from '../src/plan-checks.ts';
+
+test('a thing in a hand: smaller than a hand of the game holds one, or with its middle in the fist, is a miss; one sunk in the fist goes to the palm', () => {
+  const a = body('A', 0, 0) as { parts: Record<string, CFrame> };
+  // the right arm hangs: its end at the height 1.8, x 0.9; the fist is the cube of its width there
+  const fist = fistBox(a as never, HALF, 'Right')!;
+  assert.ok(Math.abs(fist.cf[1] - 2.1) < 1e-9 && fist.half[0] === 0.3);
+  // the garlic of 0:24: 0.7 studs long, its middle in the fist
+  const garlic = { cf: at(0.9, 1.95, -0.1), half: [0.35, 0.1, 0.17] as Vec3 };
+  assert.deepEqual(heldIssues(a as never, HALF, 'Right', garlic, 0.6), [`размер 0.70 стада, в руке игры от ${(0.6 * GAME_HELD).toFixed(2)}`, 'серединой в кулаке']);
+  // a loaf of the game's size in front of the palm holds the rule
+  const loaf = { cf: at(0.9, 2.0, -0.95), half: [0.6, 0.15, 0.6] as Vec3 };
+  assert.deepEqual(heldIssues(a as never, HALF, 'Right', loaf, 0.6), []);
+  // the palm: a thing sunk in the fist goes out to the front of it, a thing held by its end stays
+  const shift = palmShift(a as never, HALF, 'Right', garlic)!;
+  const moved: Vec3 = [garlic.cf[0] + shift[0], garlic.cf[1] + shift[1], garlic.cf[2] + shift[2]];
+  assert.ok(!insideBox(moved, fist) && moved[2] < -0.3 && Math.abs(moved[0] - 0.9) < 1e-9, `${moved}`);
+  assert.equal(palmShift(a as never, HALF, 'Right', loaf), null);
+});
+
+test('the things of a place are solid: a body through a door, a lens inside a thing, a frame filled by a wall', () => {
+  // a door leaf: a slab 2 wide, 4 tall, 0.4 thick, its faces as plates of its model
+  const door = new ThingSolid([
+    [[-1, 0, -0.2], [1, 4, -0.2]], [[-1, 0, 0.2], [1, 4, 0.2]], [[-1, 0, -0.2], [-1, 4, 0.2]], [[1, 0, -0.2], [1, 4, 0.2]], [[-1, 0, -0.2], [1, 0, 0.2]], [[-1, 4, -0.2], [1, 4, 0.2]],
+  ]);
+  const place = at(0, 0, -3), torso = (z: number) => ({ cf: at(0, 2.7, z), half: [0.6, 0.9, 0.3] as Vec3 });
+  assert.equal(door.depth(torso(0), place, 1), 0, 'стоит перед дверью');
+  assert.ok(door.depth(torso(-3), place, 1) > 0.25, 'проходит сквозь створку');
+  assert.ok(door.depth(torso(-3.4), place, 2) > 0.25, 'и у двери вдвое крупнее');
+  assert.ok(door.inside([0, 2, -3], place, 1) && !door.inside([0, 2, 0], place, 1), 'объектив внутри створки');
+  // a glass face stops a body, not a look
+  const glass = new ThingSolid([[[-1, 0, 0], [1, 4, 0], true]]);
+  assert.ok(glass.depth(torso(0), at(0, 0, 0), 1) > 0.25);
+  assert.equal(glass.segment([0, 2, 5], [0, 2, -5], at(0, 0, 0), 1), null);
+  assert.ok(Math.abs(door.segment([0, 2, 5], [0, 2, -5], place, 1)! - 7.8) < 0.05);
+  // the frame: a wall right before the lens fills it, a far one does not
+  const lens = scene(at(0, 3, 0), []);
+  assert.equal(frameFilled(lens, 16 / 9, (a, b) => door.segment(a, b, at(0, 0, -1), 4)), 1);
+  assert.equal(frameFilled(lens, 16 / 9, (a, b) => door.segment(a, b, at(0, 0, -30), 1)), 0);
+});
+
+test('a face on the screen, its box under a plate, a head turned to a point, a hand on another', () => {
+  const front: CFrame = [0, 4.2, -10, -1, 0, 0, 0, 1, 0, 0, 0, -1]; // looks to +Z at the face of a body that faces -Z
+  const s = scene(front, [body('A', 0, 0)]);
+  assert.ok(faceSeen(s, body('A', 0, 0), 16 / 9));
+  assert.ok(!faceSeen(scene(at(0, 4.2, 10), [body('A', 0, 0)]), body('A', 0, 0), 16 / 9), 'со спины лица нет');
+  const b = screenBox(s, { cf: at(0, 4.2, 0), half: [0.6, 0.6, 0.6] }, 1920, 1080)!;
+  assert.ok(Math.abs((b.x0 + b.x1) / 2 - 960) < 1 && Math.abs((b.y0 + b.y1) / 2 - 540) < 1);
+  assert.equal(boxCover(b, { x0: 0, y0: 0, x1: 100, y1: 100 }), 0);
+  assert.ok(Math.abs(boxCover(b, { x0: 0, y0: 0, x1: 960, y1: 1080 }) - 0.5) < 1e-6);
+  // the face looks to -Z: a point ahead is 0 degrees off, one behind 180, one to the side 90
+  assert.ok(headAngle(body('A', 0, 0), [0, 4.2, -10])! < 1e-6);
+  assert.ok(Math.abs(headAngle(body('A', 0, 0), [0, 4.2, 10])! - 180) < 1e-6);
+  assert.ok(Math.abs(headAngle(body('A', 0, 0), [10, 4.2, 0], true)! - 90) < 1e-6);
+  // a hand on another's body is a touch; arms that hang side by side are not
+  const parts = (body('A', 0, 0) as { parts: Record<string, CFrame> }).parts;
+  const reach = body('A', 0, 0, { parts: { ...parts, 'Right Arm': [0.9, 2.7, -0.9, 1, 0, 0, 0, 0, -1, 0, 1, 0] } });
+  assert.deepEqual(handTouches([reach, body('B', 0.9, -1.9)] as never, () => HALF), [{ who: 'A', side: 'Right', to: 'B' }]);
+  assert.deepEqual(handTouches([body('A', 0, 0), body('B', 2.6, 0)] as never, () => HALF), []);
+  assert.ok(obbOverlap({ cf: at(0, 0, 0), half: [1, 1, 1] }, { cf: at(1.5, 0, 0), half: [1, 1, 1] }) && !obbOverlap({ cf: at(0, 0, 0), half: [1, 1, 1] }, { cf: at(2.5, 0, 0), half: [1, 1, 1] }));
+});

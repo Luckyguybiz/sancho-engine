@@ -45,19 +45,29 @@ test('the standard on a plan: talking heads miss the speech, the shots and the b
     fs.mkdirSync(path.join(tmp, 'font'));
     fs.writeFileSync(path.join(tmp, 'font', 'ascii.png'), encodePng({ width: 128, height: 128, channels: 4, data: new Uint8Array(128 * 128 * 4).fill(255) }));
     writeBlockyLibrary({ out: lib, textures: tex, scenes: [{ id: 'yard', steps: [{ ground: { area: [-16, -16, 16, 16] } }] }] });
+    // the words font of the series (ADR 0012, decision 53): a page of glyphs with its metrics, named by fonts/words.json
+    const glyph = (adv: number): [number, number, number, number, number, number, number] => [adv, 0, 0, 600, 700, 2, 12];
+    const page = new Uint8Array(256 * 256 * 4);
+    for (let c = 33; c < 127; c++) for (let y = 4; y < 12; y++) for (let x = 2; x < 9; x++) page.set([255, 255, 255, 255], ((Math.floor(c / 16) * 16 + y) * 256 + (c % 16) * 16 + x) * 4);
+    fs.writeFileSync(path.join(lib, 'fonts', 'round.png'), encodePng({ width: 256, height: 256, channels: 4, data: page }));
+    fs.writeFileSync(path.join(lib, 'fonts', 'round.json'), JSON.stringify({ name: 'round', page: 'round.png', cell: 16, cols: 16, size: 12, em: 1000, ascender: 900, descender: -200, glyphs: Object.fromEntries([[32, [300, 0, 0, 0, 0, 2, 12]], ...Array.from({ length: 94 }, (_, i) => [i + 33, glyph(800)])]) }));
+    fs.writeFileSync(path.join(lib, 'fonts', 'words.json'), JSON.stringify({ font: 'round' }));
+    // (the mouths of the painted faces of the library are being drawn anew in packages/assets: until then the plans
+    // name the faces whose mouths are not told apart)
+    const faceArt = [{ gap: 'face art jj', why: 'рты лиц рисуются заново в packages/assets' }, { gap: 'face art mikey', why: 'рты лиц рисуются заново в packages/assets' }];
 
     // ---- talking heads: a long line on a face that starts a second after the cut, a face with nothing, a wide shot with nothing
     // (and words in colours that are not the game's own)
     const dull = new Stage({ id: 'dull', cast: CAST, speakers: { A: { color: '#ff5a4d' }, B: { color: '#58e04a' } } });
     // (a library made without the engine's own poses has the block world's few: every actor names one)
     dull.scene([0, 0, 0, 0], { A: { place: [0, 0, 180], pose: 'hands_hips' }, B: { place: [5, 0, 180], pose: 'hands_hips' } });
-    dull.beat({ lens: 'face', on: 'A', cast: [], move: 'still', say: { who: 'A', text: 'This is a long line that I say without moving at all.', t: 1.0 } })
+    dull.beat({ lens: 'face', on: 'A', cast: [], move: 'still', say: { who: 'A', text: 'This is a long line that I say without moving at all.', t: 1.0 }, tag: [[0, 1, 'PLAN A', '#123456']] })
       .beat({ lens: 'face', on: 'B', cast: [], dur: 1.6, move: 'still' })
       .beat({ lens: 'wide', on: 'A', dur: 8 });
-    const a = checkPlan(tmp, lib, 'dull', dull.plan());
+    const a = checkPlan(tmp, lib, 'dull', dull.plan({}, faceArt));
     assert.equal(a.code, 1);
     const missed = (key: string) => new RegExp(`^  ${key}`, 'm').test(a.out);
-    for (const key of ['words: цвет надписи #ff5a4d', 'wpm:', 'speech:', 'silence:', 'late A:', 'empty: план 2', 'empty: план 3', 'face pair: планы 1 и 2', 'hang A: план 1', 'faces:', 'action:', 'still A:', 'still B:', 'frozen A: план 1', 'frozen B: план 2']) {
+    for (const key of ['words: цвет надписи #123456', 'wpm:', 'speech:', 'silence:', 'late A:', 'empty: план 2', 'empty: план 3', 'face pair: планы 1 и 2', 'hang A: план 1', 'faces:', 'action:', 'still A:', 'still B:', 'frozen A: план 1', 'frozen B: план 2']) {
       assert.ok(missed(key), `промах «${key}» найден\n${a.out}`);
     }
     assert.match(a.out, /\| актёр в кадре неподвижен \| не больше 10% своего экранного времени \| {2}\| A 100%, B 100% \| НЕТ \|/);
@@ -74,7 +84,7 @@ test('the standard on a plan: talking heads miss the speech, the shots and the b
       // the end of an act: a shot of action without a word (the music is given air)
       .beat({ lens: 'wide', on: 'A', cast: [], dur: 1.6, acts: { A: [{ t: 0, walk: [[-8, -2]], gait: 'run', dur: 1.6 }] }, snd: [[0.1, '/sounds/step.ogg', -8]] });
     type LivePlan = { lines: { dur?: number }[]; shots: { fx?: { type: string; key?: string; on?: string }[]; actors: Record<string, { pose?: string; act?: { t?: number; lift?: number }[] }> }[] };
-    const plan = live.plan() as LivePlan;
+    const plan = live.plan({}, faceArt) as LivePlan;
     for (const l of plan.lines) l.dur = 2.2;
     // the stage has given every action of the map its effect of the game: the run its crumbs, the landings their dust
     assert.ok(plan.shots[0].fx?.some((f) => f.key === 'run' && f.type === 'kick') && plan.shots[1].fx?.some((f) => f.key === 'land'));

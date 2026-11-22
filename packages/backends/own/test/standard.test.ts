@@ -25,7 +25,7 @@ test('the table of a report: a rule, its norm, the reference, what the episode s
   const t = standardTable([{ id: 'wpm', value: '48', ok: false }, { id: 'faces', value: '30% (3 из 10)', ok: true }], { only: ['plan'] });
   assert.match(t, /\| слов в минуту по ролику \| от 70 \| 64 \| 48 \| НЕТ \|/);
   assert.match(t, /\| крупных и по грудь планов \| не больше 35% планов \| {2}\| 30% \(3 из 10\) \| да \|/);
-  assert.match(t, /\| пустой план \|.*\| не измерено \|/);
+  assert.match(t, /\| пустой план, чёрный кадр \|.*\| не измерено \|/);
   assert.ok(!t.includes('склеек в минуту'), 'мерки готового файла в таблицу плана не идут');
 });
 

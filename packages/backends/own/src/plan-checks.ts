@@ -4,7 +4,7 @@
 // (render-blocky --check) runs them over every frame and stops a render on what they find.
 import { angles, inv, mul, point, position, rad } from '@sancho/core';
 import type { ActorState, CFrame, R6Part, SceneState, Vec3 } from '@sancho/schema';
-import { STOPS_BODY, STOPS_SIGHT, type Obb, type Solids } from '@sancho/assets/blocky-solid';
+import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb } from '@sancho/assets/blocky-solid';
 
 type Half = Partial<Record<R6Part, Vec3>>;
 type Posed = ActorState & { parts?: Partial<Record<R6Part, CFrame>>; bend?: Partial<Record<R6Part, number>> };
@@ -317,4 +317,187 @@ export function smoothed(values: readonly (number | null)[], half: number): (num
     for (let k = Math.max(0, i - half); k <= Math.min(values.length - 1, i + half); k++) { const x = values[k]; if (x !== null) { s += x; n++; } }
     return n ? s / n : null;
   });
+}
+
+// ---------------------------------------------------------------- the owner's remarks of 22 Nov 2026 (decision 53)
+/** a box on the screen, pixels of the frame */
+export interface ScreenBox { x0: number; y0: number; x1: number; y1: number }
+/** The box a turned box of the world takes on the screen; null when a corner of it is behind the lens. */
+export function screenBox(s: SceneState, box: Obb, width: number, height: number): ScreenBox | null {
+  const cam = inv(s.camera.cf), k = 1 / Math.tan(rad(s.camera.fovY) / 2), aspect = width / height;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let m = 0; m < 8; m++) {
+    const q = point(cam, point(box.cf, [(m & 1 ? 1 : -1) * box.half[0], (m & 2 ? 1 : -1) * box.half[1], (m & 4 ? 1 : -1) * box.half[2]]));
+    if (q[2] > -0.05) return null;
+    const x = (((q[0] / -q[2]) * k) / aspect + 1) / 2 * width, y = (1 - (q[1] / -q[2]) * k) / 2 * height;
+    x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+  }
+  return { x0, y0, x1, y1 };
+}
+/** the share of the first box the second one covers */
+export function boxCover(a: ScreenBox, b: ScreenBox): number {
+  const w = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0), h = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0), area = (a.x1 - a.x0) * (a.y1 - a.y0);
+  return w > 0 && h > 0 && area > 0 ? (w * h) / area : 0;
+}
+/** Is the face of a hero seen: the middle of its head in the frame, its front turned to the lens (more than to the
+ *  side), and, with the world's boxes, a free way from the lens to it. */
+export function faceSeen(s: SceneState, a: Posed, aspect: number, solids?: Solids | null): boolean {
+  const head = a.visible ? a.parts?.Head : undefined;
+  if (!head) return false;
+  const eye = position(s.camera.cf), hp = position(head), look: Vec3 = [-head[5], -head[8], -head[11]], to: Vec3 = [eye[0] - hp[0], eye[1] - hp[1], eye[2] - hp[2]], far = Math.hypot(to[0], to[1], to[2]);
+  if (far < 1e-6 || (look[0] * to[0] + look[1] * to[1] + look[2] * to[2]) / far < 0.25) return false;
+  const q = point(inv(s.camera.cf), hp), k = 1 / Math.tan(rad(s.camera.fovY) / 2);
+  if (q[2] > -0.05 || Math.abs(((q[0] / -q[2]) * k) / aspect) > 1 || Math.abs((q[1] / -q[2]) * k) > 1) return false;
+  if (solids) { const hit = solids.segment(eye, hp, STOPS_SIGHT); if (hit !== null && hit < far - 0.6) return false; }
+  return true;
+}
+/** The box of the face of a hero on the screen (its head), when the face is turned to the lens; null otherwise. */
+export function faceBox(s: SceneState, a: Posed, half: Half, width: number, height: number): ScreenBox | null {
+  const head = a.visible ? a.parts?.Head : undefined, hh = half.Head;
+  if (!head || !hh || !faceSeen(s, a, width / height)) return null;
+  return screenBox(s, { cf: head, half: [hh[0] * a.scale, hh[1] * a.scale, hh[2] * a.scale] }, width, height);
+}
+
+/** The fist of a hand: the end of the forearm, a cube of the arm's width (in the world). */
+export function fistBox(a: Posed, half: Half, side: 'Right' | 'Left'): Obb | null {
+  const pn = `${side} Arm` as R6Part, c = a.parts?.[pn], h = half[pn];
+  if (!c || !h) return null;
+  const k = a.scale, low = lowerHalf(c, pn, a.bend?.[pn] ?? 0);
+  return { cf: mul(low, [0, (-h[1] + h[0]) * k, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]), half: [h[0] * k, h[0] * k, h[2] * k] };
+}
+/** is a point inside a turned box */
+export function insideBox(p: Vec3, box: Obb): boolean {
+  const q = point(inv(box.cf), p);
+  return Math.abs(q[0]) <= box.half[0] && Math.abs(q[1]) <= box.half[1] && Math.abs(q[2]) <= box.half[2];
+}
+/** the size of a thing held in the hand of a hero of the game (in the third person): a generated item of the game is
+ *  0.55 of a block (its model `item/generated`, `thirdperson_righthand`), a block is 2.5 studs, a hero 5 studs tall */
+export const GAME_HELD = 0.55 * 2.5;
+/** What is wrong with a thing a hand holds (the owner's words of 22 Nov 2026: «гарлик… на 24 секунде он просто внутри
+ *  руки»): it is smaller than `share` of the size a hand of the game holds a thing at (for a body of its scale), or its
+ *  middle is inside the fist. `box` is the thing's model box in the world. */
+export function heldIssues(a: Posed, half: Half, side: 'Right' | 'Left', box: Obb, share: number): string[] {
+  const out: string[] = [], size = 2 * Math.max(...box.half), least = share * GAME_HELD * a.scale, fist = fistBox(a, half, side);
+  if (size < least - 1e-9) out.push(`размер ${size.toFixed(2)} стада, в руке игры от ${least.toFixed(2)}`);
+  if (fist && insideBox(position(box.cf), fist)) out.push('серединой в кулаке');
+  return out;
+}
+/** Where a thing held in a hand goes so that it lies in the palm, as a hand of the game holds one: its middle in front
+ *  of the palm by the half thickness of the arm and most of its own half size along that way, a little above the end
+ *  of the arm. Null when it is not sunk in the fist (a thing held by its end, an umbrella, stays as the pose put it). */
+export function palmShift(a: Posed, half: Half, side: 'Right' | 'Left', box: Obb): Vec3 | null {
+  const fist = fistBox(a, half, side), pn = `${side} Arm` as R6Part, h = half[pn], c = a.parts?.[pn];
+  if (!fist || !h || !c || !insideBox(position(box.cf), fist)) return null;
+  const low = lowerHalf(c, pn, a.bend?.[pn] ?? 0), fwd: Vec3 = [-low[5], -low[8], -low[11]], k = a.scale;
+  // the thing's half size along the way out of the palm
+  const along = Math.abs(box.cf[3] * fwd[0] + box.cf[6] * fwd[1] + box.cf[9] * fwd[2]) * box.half[0] + Math.abs(box.cf[4] * fwd[0] + box.cf[7] * fwd[1] + box.cf[10] * fwd[2]) * box.half[1] + Math.abs(box.cf[5] * fwd[0] + box.cf[8] * fwd[1] + box.cf[11] * fwd[2]) * box.half[2];
+  const target = point(low, [0, (-h[1] + 0.16) * k, -(h[2] * k + along * 0.8)]), now = position(box.cf);
+  return [target[0] - now[0], target[1] - now[1], target[2] - now[2]];
+}
+
+/** How far a head turns away from a point: the angle between where the face looks and the way to the point, degrees
+ *  (in the plane of the ground when `flat`). */
+export function headAngle(a: Posed, to: Vec3, flat = false): number | null {
+  const head = a.visible ? a.parts?.Head : undefined;
+  if (!head) return null;
+  const hp = position(head), look: Vec3 = [-head[5], flat ? 0 : -head[8], -head[11]], d: Vec3 = [to[0] - hp[0], flat ? 0 : to[1] - hp[1], to[2] - hp[2]];
+  const n = Math.hypot(look[0], look[1], look[2]) * Math.hypot(d[0], d[1], d[2]);
+  return n < 1e-9 ? null : (Math.acos(Math.max(-1, Math.min(1, (look[0] * d[0] + look[1] * d[1] + look[2] * d[2]) / n))) * 180) / Math.PI;
+}
+
+/** Who a hand touches: the other bodies whose head, body or hand a fist reaches into (or is nearer to than `near`
+ *  studs). */
+export function handTouches(actors: readonly Posed[], halfOf: (id: string) => Half | undefined, near = 0.15): { who: string; side: 'Right' | 'Left'; to: string }[] {
+  const out: { who: string; side: 'Right' | 'Left'; to: string }[] = [];
+  for (const a of actors) {
+    const ha = a.visible && a.parts ? halfOf(a.id) : undefined;
+    if (!ha) continue;
+    for (const side of ['Right', 'Left'] as const) {
+      const fist = fistBox(a, ha, side);
+      if (!fist) continue;
+      const grown: Obb = { cf: fist.cf, half: [fist.half[0] + near, fist.half[1] + near, fist.half[2] + near] };
+      for (const b of actors) {
+        const hb = b !== a && b.visible && b.parts ? halfOf(b.id) : undefined;
+        if (!hb) continue;
+        const pf = position(fist.cf), pb = position(b.parts!.Torso ?? b.root);
+        if (Math.hypot(pf[0] - pb[0], pf[1] - pb[1], pf[2] - pb[2]) > 6 * b.scale) continue;
+        // (a touch is a hand on the head, the body or the hand of another; two hands meet only when one is raised:
+        // arms that hang side by side only brush)
+        const raised = (x: Obb) => Math.abs(x.cf[7]) < 0.8, mine = raised(fist);
+        const targets = [...bodyBoxes(b, hb).filter((x) => x.part === 'Torso' || x.part === 'Head').map((x) => x.box), ...(['Right', 'Left'] as const).map((sd) => fistBox(b, hb, sd)).filter((x): x is Obb => !!x && (mine || raised(x)))];
+        if (targets.some((box) => obbOverlap(grown, box))) { out.push({ who: a.id, side, to: b.id }); break; }
+      }
+    }
+  }
+  return out;
+}
+/** do two turned boxes meet (the separating axes of both and their crossings) */
+export function obbOverlap(p: Obb, q: Obb): boolean {
+  const A: Vec3[] = [[p.cf[3], p.cf[6], p.cf[9]], [p.cf[4], p.cf[7], p.cf[10]], [p.cf[5], p.cf[8], p.cf[11]]], B: Vec3[] = [[q.cf[3], q.cf[6], q.cf[9]], [q.cf[4], q.cf[7], q.cf[10]], [q.cf[5], q.cf[8], q.cf[11]]];
+  const t: Vec3 = [q.cf[0] - p.cf[0], q.cf[1] - p.cf[1], q.cf[2] - p.cf[2]];
+  const parts = (L: Vec3) => {
+    const n = Math.hypot(L[0], L[1], L[2]);
+    if (n < 1e-6) return true;
+    let ra = 0, rb = 0;
+    for (let i = 0; i < 3; i++) { ra += Math.abs(A[i][0] * L[0] + A[i][1] * L[1] + A[i][2] * L[2]) * p.half[i]; rb += Math.abs(B[i][0] * L[0] + B[i][1] * L[1] + B[i][2] * L[2]) * q.half[i]; }
+    return Math.abs(t[0] * L[0] + t[1] * L[1] + t[2] * L[2]) <= ra + rb;
+  };
+  for (const u of [...A, ...B]) if (!parts(u)) return false;
+  for (const u of A) for (const v of B) if (!parts([u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]])) return false;
+  return true;
+}
+
+/** The solid of a thing of a place: the faces of its model as thin plates (its own space, at the scale 1), asked by a
+ *  turned box of the world through the frame and the scale the thing stands at. */
+export class ThingSolid {
+  private readonly s: Solids;
+  /** `plates`: the faces as boxes of the model's space; a face that is seen through (glass) stops a body, not a look */
+  constructor(plates: readonly (readonly [Vec3, Vec3, boolean?])[], thick = 0.02) {
+    const pad = (lo: number, hi: number) => (hi - lo < thick ? thick : 0);
+    this.s = new Solids([{ block: 1, origin: [0, 0, 0], boxes: plates.map(([lo, hi, clear]) => [lo[0] - pad(lo[0], hi[0]), lo[1] - pad(lo[1], hi[1]), lo[2] - pad(lo[2], hi[2]), hi[0] + pad(lo[0], hi[0]), hi[1] + pad(lo[1], hi[1]), hi[2] + pad(lo[2], hi[2]), clear ? STOPS_BODY : STOPS_BODY | STOPS_SIGHT]) }]);
+  }
+  /** a box of the world in the thing's own space (the thing at frame `at` and scale `k`) */
+  private local(box: Obb, at: CFrame, k: number): Obb {
+    const m = mul(inv(at), box.cf);
+    return { cf: [m[0] / k, m[1] / k, m[2] / k, ...m.slice(3)] as unknown as CFrame, half: [box.half[0] / k, box.half[1] / k, box.half[2] / k] };
+  }
+  /** How deep a box of the world sits in the thing, studs: through a face of it, or, when its middle is shut inside a
+   *  thing that is closed (a door leaf, a coffin's wall), the least way out of it. */
+  depth(box: Obb, at: CFrame, k: number): number {
+    const l = this.local(box, at, k), through = this.s.depth(l, STOPS_BODY), c: Vec3 = [l.cf[0], l.cf[1], l.cf[2]];
+    let out = Infinity;
+    for (let i = 0; i < 3; i++) for (const sign of [1, -1]) {
+      const d: Vec3 = [i === 0 ? sign : 0, i === 1 ? sign : 0, i === 2 ? sign : 0], hit = this.s.segment(c, [c[0] + d[0] * 1e4, c[1] + d[1] * 1e4, c[2] + d[2] * 1e4], STOPS_BODY);
+      if (hit === null) return through * k; // a way out: the middle is not shut inside
+      // the box goes out when its far side passes the face: its reach along the way
+      const r = Math.abs(l.cf[3 + 3 * i]) * l.half[0] + Math.abs(l.cf[4 + 3 * i]) * l.half[1] + Math.abs(l.cf[5 + 3 * i]) * l.half[2];
+      out = Math.min(out, hit + r);
+    }
+    return Math.max(through, out) * k;
+  }
+  /** how far along the way from a to b (points of the world) a face of the thing stands, studs; null when the way is free */
+  segment(a: Vec3, b: Vec3, at: CFrame, k: number, flag = STOPS_SIGHT): number | null {
+    const m = inv(at), p = point(m, a), q = point(m, b), d = this.s.segment([p[0] / k, p[1] / k, p[2] / k], [q[0] / k, q[1] / k, q[2] / k], flag);
+    return d === null ? null : d * k;
+  }
+  /** is a point of the world shut inside the thing: a face of it on all six ways out */
+  inside(p: Vec3, at: CFrame, k: number, reach = 1e4): boolean {
+    const q = point(inv(at), p), l: Vec3 = [q[0] / k, q[1] / k, q[2] / k];
+    for (const d of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) if (this.s.segment(l, [l[0] + d[0] * reach, l[1] + d[1] * reach, l[2] + d[2] * reach], STOPS_BODY) === null) return false;
+    return true;
+  }
+}
+
+/** The share of the frame a near wall fills: rays through a grid of points of the frame, each asking how far the first
+ *  thing it meets stands (`hit(from, to)`: studs, or null); a ray that meets one nearer than `near` is filled. A frame
+ *  all filled is a wall or a thing pressed to the lens: a black or a flat frame (decision 53, the black frame of 9:16). */
+export function frameFilled(s: SceneState, aspect: number, hit: (from: Vec3, to: Vec3) => number | null, near = 4, n = 5): number {
+  const eye = position(s.camera.cf), k = Math.tan(rad(s.camera.fovY) / 2);
+  let filled = 0;
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    const x = ((i + 0.5) / n * 2 - 1) * k * aspect, y = ((j + 0.5) / n * 2 - 1) * k, far = point(s.camera.cf, [x * near, y * near, -near]);
+    const d = hit(eye, far);
+    if (d !== null && d < near * Math.hypot(x, y, 1)) filled++;
+  }
+  return filled / (n * n);
 }

@@ -191,3 +191,42 @@ test('a voice take: its samples and its loudness step by step', () => {
     assert.ok(loud.slice(0, 5).every((v) => v < 0.01) && loud.slice(5).every((v) => v > 0.9));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('hands on each other (decision 53): a thing given from hand to hand, a touch, a push; the bodies come near and turn to each other', () => {
+  const st = new Stage({ id: 't', cast: { A: { role: 'a' }, B: { role: 'b' } }, sound: (n) => (n === 'random/pop' ? '/game/pop.ogg' : null) });
+  st.scene([0, 0, 0, 0], { A: { place: [0, 0, 0], pose: 'rest', props: [{ kind: 'bread', hand: 'Left', scale: 0.16 }] }, B: { place: [0, -8, 0], pose: 'rest' } });
+  st.beat({ lens: 'medium', on: 'A', dur: 2, touch: { kind: 'give', who: 'A', to: 'B', at: 1.2 } }).beat({ lens: 'medium', on: 'B', dur: 1 });
+  st.beat({ lens: 'medium', on: 'B', dur: 2, touch: [{ kind: 'touch', who: 'B', to: 'A', at: 0.4 }] });
+  const plan = st.plan() as { shots: { actors: Record<string, { place: number[]; props?: Record<string, unknown>[]; act?: Record<string, unknown>[] }> }[]; audio: { cues: { t: number; file: string }[] } };
+  const [give, after] = plan.shots, a = give.actors.A, b = give.actors.B;
+  // A goes up to B (a step: 8 studs away, the handshake's 2.6 wanted) and both reach out with the right hand
+  assert.ok(a.act!.some((x) => Array.isArray(x.walk) && Math.abs((x.walk as number[])[1] + 5.4) < 1e-6), JSON.stringify(a.act));
+  assert.ok(a.act!.some((x) => x.pose === 'hold_out_r' && Math.abs((x.t as number) - 0.85) < 1e-6) && b.act!.some((x) => x.pose === 'hold_out_r'));
+  // the thing leaves A's hand (taken in the right one to give it) at the moment it comes into B's
+  assert.deepEqual(a.props, [{ kind: 'bread', hand: 'Right', scale: 0.16, t1: 1.2 }]);
+  assert.deepEqual(b.props, [{ kind: 'bread', hand: 'Right', scale: 0.16, t0: 1.2 }]);
+  assert.deepEqual(plan.audio.cues.map((c) => [c.t, c.file]), [[1.2, '/game/pop.ogg']]);
+  // after it B holds it, A holds nothing, and they face each other
+  assert.equal(after.actors.A.props, undefined);
+  assert.deepEqual(after.actors.B.props, [{ kind: 'bread', hand: 'Right', scale: 0.16 }]);
+  assert.ok(Math.abs(((after.actors.B.place[2] - 180 + 540) % 360) - 180) < 40, `B повернулся к A: ${after.actors.B.place}`);
+  // a hand on another: the toucher's pose held as long as the touch, nothing given
+  assert.ok(plan.shots[2].actors.B.act!.some((x) => x.pose === 'hold_out_r' && typeof x.keep === 'number'));
+  assert.throws(() => st.beat({ lens: 'medium', on: 'A', touch: { kind: 'give', who: 'A', to: 'B' } }), /ничего нет/);
+  assert.throws(() => st.beat({ lens: 'medium', on: 'A', touch: { kind: 'kiss' as never, who: 'A', to: 'B' } }), /касания «kiss» нет/);
+});
+
+test('a look together (decision 53): the bodies turn to the point, the shot carries it for the heads, the hero of it is not turned to the lens; a place and its main building', () => {
+  const st = new Stage({ id: 't', cast: { A: { role: 'a' }, B: { role: 'b' }, C: { role: 'c' } } });
+  st.scene([100, 0, 0, 0], { A: { place: [0, 0, 180] }, B: { place: [4, 0, 0] }, C: { place: [-4, 0, 90] } }, undefined, { place: 'kitchen', main: { at: [0, 10, -60], size: 40 } });
+  st.beat({ lens: 'medium', on: 'A', dur: 1.5, gaze: { at: [0, 20, -60] } });
+  const plan = st.plan() as { places: Record<string, unknown>; shots: { place?: string; gaze?: { at?: number[]; who: string[] }; cam: Record<string, unknown>; actors: Record<string, { place: number[] }> }[] };
+  const s = plan.shots[0];
+  assert.deepEqual(s.gaze, { at: [0, 20, -60], who: ['A', 'B', 'C'] });
+  // all face the castle to the north (-z): yaw near 0
+  for (const id of ['A', 'B', 'C']) assert.ok(Math.abs(s.actors[id].place[2]) < 5, `${id}: ${s.actors[id].place}`);
+  assert.equal(s.cam.back, true);
+  assert.equal(s.place, 'kitchen');
+  assert.deepEqual(plan.places, { kitchen: { at: [100, 0, 0], main: { at: [100, 10, -60], size: 40 } } });
+  assert.throws(() => st.beat({ lens: 'medium', on: 'A', gaze: { on: 'Nobody' } }), /нет на сцене/);
+});

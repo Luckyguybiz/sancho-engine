@@ -36,12 +36,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { angles, at, chain, evaluate, inv, lookVector, mul, point, position, rad, resolveEpisode, rigMetricsOf, rotation, shotIndexAt, type EvalContext, type PoseLibrary, type RigMetrics, type Rules, type WarehouseProp } from '@sancho/core';
+import { angles, at, chain, evaluate, fromAxisAngle, inv, lookVector, mul, point, position, rad, vector, resolveEpisode, rigMetricsOf, rotation, shotIndexAt, type EvalContext, type PoseLibrary, type RigMetrics, type Rules, type WarehouseProp } from '@sancho/core';
 import type { ActSpec, ActorInShot, CamSpec, CastEntry, CFrame, Episode, FxSpec, LightState, R6Part, SceneState, ShotSpec, Vec3 } from '@sancho/schema';
 import { decodePng, encodePng, toRgb } from '@sancho/assets/png';
 import { libraryKey } from '@sancho/assets/keys';
 import { gameImage } from '@sancho/assets/blocky-library';
-import { GAME_COLORS, gameFont, layOver, wordsImage, type GameUi, type Words } from '../src/game-text.ts';
+import { GAME_COLORS, gameFont, layOver, plateBox, smoothFont, wordsImage, type Box, type GameUi, type SmoothFont, type SmoothFontRecord, type Words } from '../src/game-text.ts';
 import { fxImages, particleParts, particles, type Body, type FxSpec as GameFx, type Particle } from '../src/particles.ts';
 import { missingEffects } from '../src/effects.ts';
 import { beamAt, beamErrors, type Beam } from '../src/beam.ts';
@@ -54,15 +54,18 @@ import { HeadlessRenderer } from '@sancho/render/node/headless';
 import { countFrames } from '@sancho/render/node/encode';
 import { startServer } from '@sancho/render/node/server';
 import { renderVideo, segmentsDir, type ShotRange } from '../src/video.ts';
-import { Solids, type ZoneSolids } from '@sancho/assets/blocky-solid';
+import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@sancho/assets/blocky-solid';
+import { ThingSolid, boxCover, faceBox, faceSeen, fistBox, frameFilled, handTouches, headAngle, heldIssues, palmShift, screenBox, type ScreenBox } from '../src/plan-checks.ts';
 import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, lineCaptions, longestRun, lowerHalf, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
 import { norm, standardTable, type Measured } from '../src/standard.ts';
 import { motionMisses, motionOf } from '../src/motion-metric.ts';
 import { loudnessSteps, readWavMono } from '../src/wav.ts';
+import { mouthSteps, mouthWindows, type Mouth } from '../src/mouth.ts';
+import { faceArtIssues, mobIssues } from '../src/library-checks.ts';
 
 /** a line of words on the picture: at the bottom (speech, a title), or a badge at the top with the icon of the sun
  *  (`sun`: how high it stands, 1 noon, 0 the horizon): a deadline that stays while the story goes on under it */
-interface Caption { t0: number; t1: number; text: string; color: string; at?: 'top'; icon?: 'sun'; sun?: number; row?: number; /** the frame under a title is filled with this colour (a black screen) */ back?: string; /** the words of a line of a hero (not a title of a shot) */ line?: boolean }
+interface Caption { t0: number; t1: number; text: string; color: string; at?: 'top'; icon?: 'sun'; sun?: number; row?: number; /** a plate's place in the corner among the plates shown at once */ slot?: number; /** the frame under a title is filled with this colour (a black screen) */ back?: string; /** the words of a line of a hero (not a title of a shot) */ line?: boolean }
 /** a line: `voice` is its recorded take (a wav): the line lasts as long as the take, the mouth opens with its sound */
 /** `stop`: the take is cut after so many seconds (a shout broken off by a blow: the same voice starts its next sound) */
 interface Line { t: number; who: string; text: string; dur?: number; color?: string; voice?: string; gain?: number; sub?: boolean; stop?: number }
@@ -139,45 +142,78 @@ const takeOf = (l: Line) => {
   return x;
 };
 const lineDur = (l: Line) => { const d = l.dur ?? takeOf(l)?.seconds ?? Math.min(4.2, Math.max(1.2, 0.5 + 0.06 * l.text.length)); return l.stop !== undefined ? Math.min(d, l.stop) : d; };
-/** the mouths of speech over a line, one every 0.11 s: the emotion's own, half open, open */
-const MOUTHS = ['.m1', '.m2', '.m1', '', '.m2', '.m1', '.m2', ''];
 const captions: Caption[] = [...(plan.captions ?? [])];
 // the words of the lines at the bottom of the frame (plan-checks.ts, lineCaptions). `sub: false`: a line whose words a
 // title shows
 captions.push(...lineCaptions((plan.lines ?? []).filter((l) => l.sub !== false).map((l) => ({ t: l.t, dur: lineDur(l), text: l.text, color: l.color ?? plan.speakers?.[l.who]?.color ?? '#ffffff' })), (plan.captions ?? []).filter((p) => p.at === undefined && !p.back)).map((c) => ({ ...c, line: true })));
 /** what a caption of the plan is in the game's hand: a line of chat, a title, a card of time, a counter, a deadline */
-const wordsOf = (c: Caption): Words => ({ text: c.text, color: c.color, kind: c.line ? 'line' : c.at !== 'top' ? 'title' : c.icon === 'sun' ? 'deadline' : /^#?f{6}$/i.test(c.color) ? 'card' : 'counter', row: c.row, left: c.sun, back: c.back });
+const kindOf = (c: Caption): Words['kind'] => (c.line ? 'line' : c.at !== 'top' ? 'title' : c.icon === 'sun' ? 'deadline' : /^#?f{6}$/i.test(c.color) ? 'card' : 'counter');
+const wordsOf = (c: Caption): Words => ({ text: c.text, color: c.color, kind: kindOf(c), row: c.row, left: c.sun, back: c.back, slot: c.slot });
+/** a counter and a deadline shown at once stand one under the other in the corner: each takes the highest place free
+ *  when it comes and keeps it */
+const isPlate = (c: Caption) => { const k = kindOf(c); return k === 'counter' || k === 'deadline'; };
+{
+  const plates = captions.filter(isPlate).sort((p, q) => p.t0 - q.t0);
+  for (const [i, c] of plates.entries()) {
+    const taken = new Set(plates.slice(0, i).filter((o) => o.t1 > c.t0 + 1e-6).map((o) => o.slot ?? 0));
+    let k = 0;
+    while (taken.has(k)) k++;
+    if (k) c.slot = k;
+  }
+}
 /** a filled frame lies under every other piece of words of its moment, whenever each began */
 const backFirst = (p: Caption, q: Caption): number => (p.back ? 0 : 1) - (q.back ? 0 : 1) || p.t0 - q.t0;
 /** the game's font, bars and clock from the library (the pictures of the user's own copy of the game) */
-const propBoxes = new Map<string, { cf: CFrame; half: Vec3; faces: { cf: CFrame; half: Vec3 }[] } | null>();
 /** the box of a thing of the library about its own points (studs at scale 1): where its model really is, from its
  *  mesh, and each square face of the model as a thin plate (an umbrella over a head covers the face only where its
- *  canopy or handle is, not across the whole box round them; decision 51) */
-function propBox(kind: string): { cf: CFrame; half: Vec3; faces: { cf: CFrame; half: Vec3 }[] } | null {
+ *  canopy or handle is, not across the whole box round them; decision 51). `mesh` is the frame of the model in the
+ *  thing, `plates` its faces in the model's own space (the solid of the thing: decision 53) */
+interface PropModel { cf: CFrame; half: Vec3; faces: { cf: CFrame; half: Vec3 }[]; mesh: CFrame; plates: [Vec3, Vec3, boolean][]; solid?: ThingSolid }
+let atlasOnce: ReturnType<typeof decodePng> | null | undefined;
+/** is the middle of a face of a model clear (glass): the alpha of its texture there, in the atlas of the library */
+function clearAt(texture: string | undefined, u: number, v: number): boolean {
+  if (atlasOnce === undefined) { const f = texture ? path.join(library, 'images', `${libraryKey(texture)}.png`) : ''; atlasOnce = f && fs.existsSync(f) ? decodePng(fs.readFileSync(f)) : null; }
+  const a = atlasOnce;
+  if (!a || a.channels !== 4) return false;
+  const x = Math.min(a.width - 1, Math.max(0, Math.floor(u * a.width))), y = Math.min(a.height - 1, Math.max(0, Math.floor(v * a.height)));
+  return a.data[(y * a.width + x) * 4 + 3] < 128;
+}
+const propBoxes = new Map<string, PropModel | null>();
+function propBox(kind: string): PropModel | null {
   if (!propBoxes.has(kind)) {
     const f = path.join(library, 'props', `${kind}.json`);
-    let box: { cf: CFrame; half: Vec3; faces: { cf: CFrame; half: Vec3 }[] } | null = null;
+    let box: PropModel | null = null;
     if (fs.existsSync(f)) {
-      const part = ((JSON.parse(fs.readFileSync(f, 'utf8')) as { parts?: { cf: CFrame; mesh?: { id: string } }[] }).parts ?? [])[0];
+      const part = ((JSON.parse(fs.readFileSync(f, 'utf8')) as { parts?: { cf: CFrame; mesh?: { id: string }; textureId?: string }[] }).parts ?? [])[0];
       const mf = part?.mesh ? path.join(library, 'meshes', `${libraryKey(part.mesh.id)}.json`) : '';
       if (part && mf && fs.existsSync(mf)) {
-        const pos = (JSON.parse(fs.readFileSync(mf, 'utf8')) as { positions: number[] }).positions, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+        const mesh = JSON.parse(fs.readFileSync(mf, 'utf8')) as { positions: number[]; uvs?: number[] }, pos = mesh.positions, uvs = mesh.uvs ?? [], lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
         for (let i = 0; i < pos.length; i++) { lo[i % 3] = Math.min(lo[i % 3], pos[i]); hi[i % 3] = Math.max(hi[i % 3], pos[i]); }
         // a face is four points in a row of the mesh (a square of a block's side): its box, a hair thick
-        const faces: { cf: CFrame; half: Vec3 }[] = [];
+        const faces: { cf: CFrame; half: Vec3 }[] = [], plates: [Vec3, Vec3, boolean][] = [];
         for (let v = 0; v + 12 <= pos.length; v += 12) {
           const a = [Infinity, Infinity, Infinity], b = [-Infinity, -Infinity, -Infinity];
           for (let k = 0; k < 12; k++) { a[k % 3] = Math.min(a[k % 3], pos[v + k]); b[k % 3] = Math.max(b[k % 3], pos[v + k]); }
           faces.push({ cf: mul(part.cf, at([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2])), half: [Math.max(0.01, (b[0] - a[0]) / 2), Math.max(0.01, (b[1] - a[1]) / 2), Math.max(0.01, (b[2] - a[2]) / 2)] });
+          const u = (uvs[(v / 3) * 2] + uvs[(v / 3) * 2 + 2] + uvs[(v / 3) * 2 + 4] + uvs[(v / 3) * 2 + 6]) / 4, w = (uvs[(v / 3) * 2 + 1] + uvs[(v / 3) * 2 + 3] + uvs[(v / 3) * 2 + 5] + uvs[(v / 3) * 2 + 7]) / 4;
+          plates.push([[a[0], a[1], a[2]], [b[0], b[1], b[2]], uvs.length ? clearAt(part.textureId, u, w) : false]);
         }
-        box = { cf: mul(part.cf, at([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2])), half: [(hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, (hi[2] - lo[2]) / 2], faces };
+        box = { cf: mul(part.cf, at([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2])), half: [(hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, (hi[2] - lo[2]) / 2], faces, mesh: part.cf, plates };
       }
     }
     propBoxes.set(kind, box);
   }
   return propBoxes.get(kind)!;
 }
+/** a thing of a frame as boxes of the world: its model box, the frame of its model (for its solid) */
+function thingOf(q: SceneState['props'][number]): { kind: string; model: PropModel; box: Obb; at: CFrame; k: number } | null {
+  if (!q.visible || !q.asset.startsWith('wh:')) return null;
+  const kind = q.asset.slice(3), model = propBox(kind);
+  if (!model) return null;
+  const k = q.scale ?? 1, c = model.cf;
+  return { kind, model, box: { cf: mul(q.cf, [c[0] * k, c[1] * k, c[2] * k, ...c.slice(3)] as unknown as CFrame), half: [model.half[0] * k, model.half[1] * k, model.half[2] * k] }, at: mul(q.cf, [model.mesh[0] * k, model.mesh[1] * k, model.mesh[2] * k, ...model.mesh.slice(3)] as unknown as CFrame), k };
+}
+const solidOf = (m: PropModel): ThingSolid => (m.solid ??= new ThingSolid(m.plates));
 let gameImagesOnce: Set<string> | undefined;
 /** the pictures of the library that are the game's own (the manifest names their source): the keys of their files */
 function gameImages(): Set<string> {
@@ -195,29 +231,67 @@ function gameUi(): GameUi {
   const ui: GameUi = { font: gameFont(img('font')), bars: {}, clock: [] };
   for (const c of ['yellow', 'red', 'pink', 'purple', 'blue', 'green', 'white'] as const) if (fs.existsSync(file(`bossbar_${c}_background`)) && fs.existsSync(file(`bossbar_${c}_progress`))) ui.bars[c] = { background: img(`bossbar_${c}_background`), progress: img(`bossbar_${c}_progress`) };
   for (let i = 0; i < 64 && fs.existsSync(file(`clock_${String(i).padStart(2, '0')}`)); i++) ui.clock.push(img(`clock_${String(i).padStart(2, '0')}`));
+  // the words font: the one place that names it is the library's fonts/words.json (tools/font-page.ts writes it);
+  // without it, or with `game`, the words are in the game's font page (decision 53)
+  const words = wordsFont();
+  if (words) ui.words = words;
   return (uiOnce = ui);
 }
-for (const [n, l] of (plan.lines ?? []).entries()) {
-  const d = lineDur(l), si = shotAt(l.t), shot = plan.shots[si];
-  const spec = shot.actors[l.who];
-  if (!spec) continue; // the speaker is off the frame: a caption alone
-  const acts = (spec.act ??= []);
-  // the emotion in force at a moment of the shot: the actor's own, then every face its actions set (mouths apart)
-  const emotionAt = (u: number) => {
-    let f = spec.face ?? 'calm';
-    for (const x of [...acts].sort((p, q) => (p.t ?? 0) - (q.t ?? 0))) if (typeof x.face === 'string' && !(x as { talk?: boolean }).talk && (x.t ?? 0) <= u + 1e-9) f = x.face;
-    return f.replace(/\.m[12]$/, '');
-  };
-  const u0 = l.t - starts[si], u1 = Math.min(u0 + d, shot.dur - 0.02), take = takeOf(l);
-  if (take) {
-    // the mouth follows the sound of the take: open on a loud step, half open on a quiet one, shut in a gap
-    let last = '?';
-    for (let k = 0; u0 + k * 0.1 < u1; k++) {
-      const loud = Math.max(take.loud[2 * k] ?? 0, take.loud[2 * k + 1] ?? 0), m = loud > 0.42 ? '.m2' : loud > 0.12 ? '.m1' : '';
-      if (m !== last) { acts.push({ t: r3(u0 + k * 0.1), face: emotionAt(u0 + k * 0.1) + m, talk: true } as ActSpec); last = m; }
+/** the words font the library names (fonts/words.json), or none: the game's font */
+function wordsFont(): SmoothFont | undefined {
+  const choice = path.join(library, 'fonts', 'words.json');
+  if (!fs.existsSync(choice)) return undefined;
+  const name = (JSON.parse(fs.readFileSync(choice, 'utf8')) as { font?: string }).font;
+  if (!name || name === 'game') return undefined;
+  const rec = JSON.parse(fs.readFileSync(path.join(library, 'fonts', `${name}.json`), 'utf8')) as SmoothFontRecord;
+  return smoothFont(decodePng(fs.readFileSync(path.join(library, 'fonts', rec.page))), rec);
+}
+/** the picture of a face of a character by its content (a name of an emotion and its mouth, the eyes open): two names
+ *  drawn the same are one picture (decision 53: the mouths are told apart by their pictures, not by their names) */
+const facePics = new Map<string, string | null>();
+function facePicture(character: string, name: string): string | null {
+  const key = `${character}/${name}`;
+  if (!facePics.has(key)) {
+    const file = path.join(library, 'characters', `${character}.json`);
+    const id = fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf8')) as { faces?: Record<string, string> }).faces?.[name] : undefined;
+    const img = id ? path.join(library, 'images', `${libraryKey(id)}.png`) : '';
+    facePics.set(key, img && fs.existsSync(img) ? createHash('sha1').update(decodePng(fs.readFileSync(img)).data).digest('hex').slice(0, 16) : null);
+  }
+  return facePics.get(key)!;
+}
+const characterOf = (who: string) => ((plan.cast[who] as { role?: string } | undefined)?.role ?? who);
+/** the loudness of a line without a take: a voice that opens and shuts its mouth about four times a second */
+const SPOKEN = [0.3, 0.3, 0.6, 0.6, 0.3, 0.3, 0, 0, 0.6, 0.6, 0.3, 0.3, 0.6, 0.6, 0, 0];
+for (const l of plan.lines ?? []) {
+  const d = lineDur(l), end = l.t + d, take = takeOf(l), character = characterOf(l.who);
+  let steps: Mouth[] | null = null;
+  // a line goes on over a cut (a second angle inside it): the speaker's mouth moves in every shot the line sounds in
+  for (let si = shotAt(l.t); si < plan.shots.length && starts[si] < end - 1e-6; si++) {
+    const shot = plan.shots[si], spec = shot.actors[l.who];
+    if (!spec) continue; // the speaker is off the frame: a caption alone
+    const acts = (spec.act ??= []);
+    // the emotion in force at a moment of the shot: the actor's own, then every face its actions set (mouths apart)
+    const emotionAt = (u: number) => {
+      let f = spec.face ?? 'calm';
+      for (const x of [...acts].sort((p, q) => (p.t ?? 0) - (q.t ?? 0))) if (typeof x.face === 'string' && !(x as { talk?: boolean }).talk && (x.t ?? 0) <= u + 1e-9) f = x.face;
+      return f.replace(/\.m[12]$/, '');
+    };
+    const u0 = Math.max(l.t, starts[si]) - starts[si], u1 = Math.min(end - starts[si], shot.dur - 0.02);
+    if (u1 <= u0 + 1e-6) continue;
+    // the mouth follows the sound of the take (open on a loud step, half open on a quieter one, shut in a gap), told by
+    // the pictures of the emotion the line starts with
+    if (!steps) {
+      const emotion = emotionAt(u0), same = (x: Mouth, y: Mouth) => { const p = facePicture(character, emotion + x), q = facePicture(character, emotion + y); return p !== null && p === q; };
+      steps = mouthSteps(take ? take.loud : Array.from({ length: Math.ceil(d / 0.05) }, (_, i) => SPOKEN[i % SPOKEN.length]), same);
     }
-  } else for (let k = 0, u = u0; u < u1; k++, u = u0 + k * 0.11) acts.push({ t: r3(u), face: emotionAt(u) + MOUTHS[(k + n) % MOUTHS.length], talk: true } as ActSpec);
-  acts.push({ t: r3(u1), face: emotionAt(u1), talk: true } as ActSpec);
+    let last = '?';
+    for (let k = Math.max(0, Math.floor((starts[si] + u0 - l.t) / 0.1 + 1e-9)); k < steps.length; k++) {
+      const u = Math.max(u0, l.t + k * 0.1 - starts[si]);
+      if (u >= u1) break;
+      if (steps[k] !== last) { acts.push({ t: r3(u), face: emotionAt(u) + steps[k], talk: true } as ActSpec); last = steps[k]; }
+    }
+    acts.push({ t: r3(u1), face: emotionAt(u1), talk: true } as ActSpec);
+  }
 }
 // an emotion set while a line is spoken would otherwise wait for the next mouth: actions go in the order of time
 for (const s of plan.shots) for (const spec of Object.values(s.actors)) spec.act?.sort((p, q) => (p.t ?? 0) - (q.t ?? 0));
@@ -334,6 +408,64 @@ function alive(s: SceneState, time: number): SceneState {
   });
   return { ...s, actors, props };
 }
+/** where the heroes of a shot look together (decision 53; the owner's words of 22 Nov 2026 about the kitchen: «два
+ *  персонажа смотрят вообще в сторону куда-то… два персонажа вверх»): a point of the place or the head of a hero, and
+ *  who looks there (the stager turns their bodies to it, the heads turn here) */
+interface Gaze { at?: number[]; on?: string; who: string[] }
+/** the point a gaze of a shot looks at, in the world, at a moment */
+function gazePoint(s: SceneState, si: number): Vec3 | null {
+  const g = plan.shots[si].gaze as Gaze | undefined;
+  if (!g) return null;
+  if (g.on) { const h = s.actors.find((x) => x.id === g.on)?.parts?.Head; return h ? position(h) : null; }
+  if (!g.at) return null;
+  const sat = plan.shots[si].at;
+  return point(mul(at([sat[0], sat[1] ?? 0, sat[2]]), angles(0, rad(sat[3] ?? 0), 0)), [g.at[0], g.at[1] ?? 0, g.at[2] ?? 0]);
+}
+/** The heads of the heroes of a gaze turned to its point: round the neck to the side (up to 70 degrees off the body)
+ *  and up or down (up to 45), after the life of the pauses. */
+function gazed(s: SceneState, time: number): SceneState {
+  const si = shotIndexAt(resolved.shots, time), g = plan.shots[si].gaze as Gaze | undefined, to = g ? gazePoint(s, si) : null;
+  if (!g || !to) return s;
+  const wrap = (x: number) => Math.atan2(Math.sin(x), Math.cos(x)), clamp = (x: number, m: number) => Math.max(-m, Math.min(m, x));
+  const actors = s.actors.map((a) => {
+    const T = a.parts?.Torso, H = a.parts?.Head;
+    if (!g.who.includes(a.id) || a.id === g.on || !a.visible || !T || !H) return a;
+    const rig = rigMetricsOf(ctx.rigs, plan.cast, a.id), pv = rig.pivots?.Head;
+    if (!pv) return a;
+    const k = a.scale, pivot = point(T, [pv[0] * k, pv[1] * k, pv[2] * k]), hp = position(H), d: Vec3 = [to[0] - hp[0], to[1] - hp[1], to[2] - hp[2]];
+    const look = lookVector(H), body = lookVector(T), yaw = (v: Vec3) => Math.atan2(v[0], v[2]);
+    // to the side: the whole way to the point, at most 70 degrees off the body
+    const want = clamp(wrap(yaw(d) - yaw(body)), rad(70)), side = wrap(want - wrap(yaw(look) - yaw(body)));
+    const R1 = fromAxisAngle([0, 1, 0], side), turned = vector(R1, look);
+    // up or down: from where the turned face looks to the height of the point, at most 45 degrees
+    const pitch = clamp(Math.atan2(d[1], Math.hypot(d[0], d[2])), rad(45)) - Math.atan2(turned[1], Math.hypot(turned[0], turned[2]));
+    const across: Vec3 = [-turned[2], 0, turned[0]], n = Math.hypot(across[0], across[2]);
+    const R = n > 1e-6 ? mul(fromAxisAngle([across[0] / n, 0, across[2] / n], pitch), R1) : R1;
+    const M = chain(at(pivot), R, at([-pivot[0], -pivot[1], -pivot[2]]));
+    return { ...a, parts: { ...a.parts, Head: mul(M, H) } };
+  });
+  return { ...s, actors };
+}
+/** A thing a hand holds lies in the palm, as a hand of the game holds one (decision 53; the owner's words of 22 Nov
+ *  2026: «гарлик… он не в руке, на 24 секунде он просто внутри руки»): a thing whose middle the core put inside the fist
+ *  goes out of it to the front of the palm. A thing held by its end (an umbrella, a sword) stays where its pose put it. */
+function held(s: SceneState, time: number): SceneState {
+  const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], u = time - starts[si];
+  let props: SceneState['props'] | null = null;
+  for (const a of s.actors) {
+    const spec = shot.actors[a.id], half = a.visible && a.parts ? rigMetricsOf(ctx.rigs, plan.cast, a.id).half : undefined;
+    if (!spec?.props?.length || !half) continue;
+    for (const [i, pr] of spec.props.entries()) {
+      if (!ctx.whProps?.[pr.kind] || (pr.t0 !== undefined && u < pr.t0) || (pr.t1 !== undefined && u >= pr.t1)) continue;
+      const id = `${a.id}${i + 1}${pr.kind}`, k = (props ?? s.props).findIndex((q) => q.id === id), q = k >= 0 ? (props ?? s.props)[k] : undefined, thing = q ? thingOf(q) : null;
+      const shift = thing ? palmShift(a, half, pr.hand === 'Left' ? 'Left' : 'Right', thing.box) : null;
+      if (!q || !shift) continue;
+      props ??= [...s.props];
+      props[k] = { ...q, cf: [q.cf[0] + shift[0], q.cf[1] + shift[1], q.cf[2] + shift[2], ...q.cf.slice(3)] as unknown as CFrame };
+    }
+  }
+  return props ? { ...s, props } : s;
+}
 /** the light of the shot over a state, with the beam of the shot at this moment */
 const lit = (s: SceneState, time: number): SceneState => {
   const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si];
@@ -398,7 +530,7 @@ function sparked(s: SceneState, time: number): SceneState {
   const ps = sparksAt(time, s.camera.cf);
   return ps.length ? { ...s, fx: [...s.fx, { id: `game${s.shot}`, kind: 'sparks', cf: at([0, 0, 0]), age: time, seed: 0, params: {}, instances: particleParts(ps, s.camera.cf) }] } : s;
 }
-const state = (time: number): SceneState => sparked(lit(worn(alive(evaluate(ctx, time), time), time), time), time);
+const state = (time: number): SceneState => sparked(lit(worn(held(gazed(alive(evaluate(ctx, time), time), time), time), time), time), time);
 const accept = (plan.accept ?? []).map((x) => x.gap);
 /** a gap the plan knows of and explains: by its name everywhere, or as `<name>@<shot>` in one shot */
 /** the step of the script a shot belongs to (the plan of a stager carries where each step starts) */
@@ -436,13 +568,35 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const halfOf = (id: string) => rigMetricsOf(ctx.rigs, plan.cast, id).half;
   const hasProp = new Map<string, boolean>();
   const found = new Map<string, { shot: number; from: number; to: number; note?: string }[]>();
-  const note = (gap: string, time: number, more?: (last?: string) => string) => {
-    const shot = shotIndexAt(resolved.shots, time) + 1, list = found.get(gap) ?? [];
+  // (the things of a place keep their own list: a body in a block and in a thing are told apart in the words)
+  const foundThings = new Map<string, { shot: number; from: number; to: number; note?: string }[]>();
+  const note = (gap: string, time: number, more?: (last?: string) => string, bag = found) => {
+    const shot = shotIndexAt(resolved.shots, time) + 1, list = bag.get(gap) ?? [];
     let last = list[list.length - 1];
     if (last && last.shot === shot && time - last.to < 2.5 / fps) last.to = time; else { last = { shot, from: time, to: time }; list.push(last); }
     if (more) last.note = more(last.note);
-    found.set(gap, list);
+    bag.set(gap, list);
   };
+  /** a note of a thing: the deepest it went, and what */
+  const deepest = (what: string, depth: number) => (last?: string) => { const was = /до ([\d.]+) стада/.exec(last ?? ''); return was && Number(was[1]) >= depth ? last! : `${what}, до ${depth.toFixed(2)} стада`; };
+  // ---- the rules of the owner's remarks of 22 Nov 2026 (decision 53): frames flagged in a shot, held to their seconds
+  // when the shot closes; the lines of a mouth across their shots; the touches of hands
+  const N53 = { mouth: norm('mouth'), badge: norm('badge'), held: norm('held prop'), gaze: norm('gaze'), empty: norm('empty') };
+  let flags53 = new Map<string, { flags: boolean[]; min: number; text: (len: number, from: number) => string }>();
+  const flag53 = (key: string, k: number, on: boolean, min: number, text: (len: number, from: number) => string) => {
+    let x = flags53.get(key);
+    if (!x) { if (!on) return; x = { flags: [], min, text }; flags53.set(key, x); }
+    x.flags[k] = on;
+  };
+  const norms53: string[] = [];
+  const ui53 = (() => { try { return gameUi(); } catch { return null; } })();
+  const plateBoxes = new Map<Caption, Box>();
+  const corners = { frames: 0, left: 0, right: 0 };
+  const mouthPics = new Map<number, (string | null)[]>();
+  const touches = { bodies: 0, things: 0, gives: 0 };
+  let touching = new Set<string>(), touchingWas = new Map<string, number>();
+  const black: { shot: number; t: number; why: string }[] = [];
+  let thingsWas = new Map<string, CFrame>();
   const lines: string[] = [];
   // per shot: the frames where nothing happens, the frames each hero in sight does nothing, how far the feet slid
   let quiet: boolean[] = [], idle = new Map<string, boolean[]>(), slid = new Map<string, { slid: number; way: number }>();
@@ -473,7 +627,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
       feet.push({ shot: si + 1, actor: id, slid: x.slid, way: x.way });
       if (x.slid > SLIDE_ALLOW && x.slid > SLIDE_SHARE * x.way && !accepted(`slide ${id}`, si + 1)) lines.push(`slide ${id}: план ${si + 1}, ступни проехали по земле ${x.slid.toFixed(2)} стада на ногу при пути тела ${x.way.toFixed(2)}`);
     }
-    quiet = []; idle = new Map(); slid = new Map(); hidden = []; hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = [];
+    for (const [, x] of flags53) { const r = longestRun(x.flags.map(Boolean)); if (r && r.frames > x.min * fps + 1e-6) norms53.push(x.text(r.frames / fps, r.from / fps)); }
+    quiet = []; idle = new Map(); slid = new Map(); hidden = []; hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map();
   };
   // the standard (decision 38): how fast every body in sight goes, frame by frame of its shot; how large the hero is;
   // whether a face changes; how far a body walks
@@ -481,7 +636,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const baseFace = (f: string) => f.replace(/\.(m[12]|blink)/g, '');
   let prevShot = -1, prevRaw: SceneState | null = null, prev: SceneState | null = null;
   for (let i = f0; i < f1; i++) {
-    const time = i / fps, raw = evaluate(ctx, time), s = lit(worn(alive(raw, time), time), time);
+    const time = i / fps, raw = evaluate(ctx, time), s = lit(worn(held(gazed(alive(raw, time), time), time), time), time);
     const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], cut = si !== prevShot;
     if (cut) { close(prevShot); prevRaw = prev = null; }
     for (const id of standsOnNothing(ground, s.actors as never)) {
@@ -523,6 +678,94 @@ function planCheck(f0: number, f1: number): PlanCheck {
         });
       }
       for (const issue of lensIssues(solids, s, W / H, shot.cam.on as string | undefined)) note(issue, time);
+    }
+    {
+      // ---- decision 53. The things of the place: a body goes through none of them (a door, a shutter, a hatch, a
+      // curtain), a thing that moves goes into no block of the world, the lens stands in none (a black frame)
+      const k53 = quiet.length, eye = position(s.camera.cf), heroId = typeof shot.cam.on === 'string' ? shot.cam.on : undefined;
+      const things = s.props.filter((q) => /^set\d/.test(q.id)).map((q) => ({ id: q.id, cf: q.cf, t: thingOf(q) })).filter((x): x is { id: string; cf: CFrame; t: NonNullable<ReturnType<typeof thingOf>> } => !!x.t && 2 * Math.max(...x.t.box.half) >= 0.6);
+      const thingsNow = new Map<string, CFrame>();
+      for (const th of things) {
+        thingsNow.set(th.id, th.cf);
+        const was = cut ? undefined : thingsWas.get(th.id), moves = !!was && th.cf.some((v, j) => Math.abs(v - was[j]) > 1e-3);
+        const solid = solidOf(th.t.model), r = Math.hypot(...th.t.box.half), c = position(th.t.box.cf);
+        if (moves && solids) { const d = solids.depth(th.t.box, STOPS_BODY); if (d > WALL_ALLOW) note(`wall ${th.t.kind}`, time, deepest(`движется сквозь блок у ${(solids.where ?? c).map((v) => v.toFixed(1)).join(' ')}`, d), foundThings); }
+        if (Math.hypot(eye[0] - c[0], eye[1] - c[1], eye[2] - c[2]) < r + 0.3 && (solid.depth({ cf: at(eye), half: [0.2, 0.2, 0.2] }, th.t.at, th.t.k) > 0 || solid.inside(eye, th.t.at, th.t.k))) note('lens в предмете', time, () => th.t.kind, foundThings);
+        for (const a of s.actors) {
+          const half = a.visible && a.parts ? halfOf(a.id) : undefined, tp = a.parts?.Torso;
+          if (!half || !tp || Math.hypot(tp[0] - c[0], tp[1] - c[1], tp[2] - c[2]) > r + 4 * a.scale) continue;
+          let deep = 0;
+          for (const { box } of bodyBoxes(a, half)) deep = Math.max(deep, solid.depth(box, th.t.at, th.t.k));
+          if (deep > WALL_ALLOW) note(`wall ${a.id}`, time, deepest(`в предмете ${th.t.kind}`, deep), foundThings);
+          // a hand on a thing of the place that moves (a door pushed, a coffin moved): a touch of the interaction (a
+          // hand that rests on a table is not)
+          if (moves) for (const side of ['Right', 'Left'] as const) { const fist = fistBox(a, half, side); if (fist && solid.depth({ cf: fist.cf, half: [fist.half[0] + 0.12, fist.half[1] + 0.12, fist.half[2] + 0.12] }, th.t.at, th.t.k) > 0) touching.add(`${si}|${a.id}|${th.t.kind}`); }
+        }
+      }
+      thingsWas = thingsNow;
+      // a frame all filled by a wall or a thing pressed to the lens (a black frame, the back of a mirror at 9:16)
+      const nearThings = things.filter((th) => { const c = position(th.t.box.cf); return Math.hypot(eye[0] - c[0], eye[1] - c[1], eye[2] - c[2]) < Math.hypot(...th.t.box.half) + 6; });
+      // (a wall the lens stands inside is not seen from the front: its faces are drawn one way, that is the gap `lens`)
+      const fill = frameFilled(s, W / H, (from, to) => {
+        let best: number | null = null;
+        const take = (d: number | null) => { if (d !== null && d > 0.1 && (best === null || d < best)) best = d; };
+        if (solids) take(solids.segment(from, to, STOPS_SIGHT));
+        for (const th of nearThings) take(solidOf(th.t.model).segment(from, to, th.t.at, th.t.k));
+        return best;
+      });
+      if (fill >= N53.empty.share - 1e-9) black.push({ shot: si + 1, t: time, why: `кадр закрыт стеной или предметом вплотную (${Math.round(fill * 100)}% лучей)` });
+      // the hands of the heroes on each other
+      for (const t of handTouches(s.actors as never, halfOf)) touching.add(`${si}|${t.who}|${t.to}|body`);
+      // (a touch is one when it lasts a fifth of a second: a hand that brushes past is not)
+      const held53 = new Map<string, number>();
+      for (const key of touching) { const n = (touchingWas.get(key) ?? 0) + 1; held53.set(key, n); if (n === Math.round(0.2 * fps)) { if (key.endsWith('|body')) touches.bodies++; else touches.things++; } }
+      touchingWas = held53; touching = new Set();
+      // the mouth of who speaks: the picture of its face on every frame of the line where the face is seen
+      for (const [li, l] of (plan.lines ?? []).entries()) {
+        const d = lineDur(l);
+        if (time < l.t - 1e-6 || time >= l.t + d - 1e-6) continue;
+        const a = s.actors.find((x) => x.id === l.who), list = mouthPics.get(li) ?? [], k = Math.round((time - l.t) * fps);
+        list[k] = a && faceSeen(s, a as never, W / H, solids) ? facePicture(a.character, a.face.replace(/\.blink/, '')) : null;
+        mouthPics.set(li, list);
+        // who listens does not look the other way from who speaks (decision 53, the rule `gaze`)
+        const sp = a?.visible ? a.parts?.Head : undefined;
+        if (sp) for (const b of s.actors) {
+          if (b.id === l.who || !b.visible || !b.parts || (solids && sightOf(solids, s, b as never, W / H) !== 'seen')) continue;
+          const away = headAngle(b as never, position(sp), true);
+          flag53(`gaze ${b.id}|${li}`, k53, away !== null && away > N53.gaze.away, N53.gaze.seconds, (len, from) => `gaze ${b.id}: план ${si + 1}, слушает «${l.text}» (${l.who}) и ${len.toFixed(2)} с смотрит в другую сторону (с ${from.toFixed(2)} с плана, отворот больше ${N53.gaze.away} градусов)`);
+        }
+      }
+      // where the heroes of a gaze look
+      const g = shot.gaze as Gaze | undefined, gp = g ? gazePoint(s, si) : null;
+      if (g && gp) for (const id of g.who) {
+        const a = s.actors.find((x) => x.id === id), off = a ? headAngle(a as never, gp) : null;
+        flag53(`gaze ${id}|point`, k53, off !== null && off > N53.gaze.degrees, N53.gaze.held, (len, from) => `gaze ${id}: план ${si + 1}, ${len.toFixed(2)} с голова не к точке взгляда плана (с ${from.toFixed(2)} с плана, отворот больше ${N53.gaze.degrees} градусов)`);
+      }
+      // a thing held in a hand: of the size a hand of the game holds one, lying in the palm
+      for (const a of s.actors) {
+        const spec = shot.actors[a.id], half = a.visible && a.parts ? halfOf(a.id) : undefined;
+        if (!spec?.props?.length || !half) continue;
+        for (const [pi, pr] of spec.props.entries()) {
+          const q = s.props.find((x) => x.id === `${a.id}${pi + 1}${pr.kind}`), th = q && ctx.whProps?.[pr.kind] ? thingOf(q) : null;
+          if (!th) continue;
+          const issues = heldIssues(a as never, half, pr.hand === 'Left' ? 'Left' : 'Right', th.box, N53.held.share);
+          if (!accepted(`held prop ${a.id}`, si + 1)) flag53(`held ${a.id}|${pr.kind}`, k53, issues.length > 0, 0, (len, from) => `held prop ${a.id}: план ${si + 1}, ${pr.kind} в руке ${len.toFixed(2)} с (с ${from.toFixed(2)} с плана): ${issues.join(', ')}`);
+        }
+      }
+      // the plates at the top: not over the face of the hero of the shot; and where the faces are, corner by corner
+      const hero = heroId ? s.actors.find((x) => x.id === heroId) : undefined, hb = hero && hero.parts ? faceBox(s, hero as never, halfOf(hero.id) ?? {}, W, H) : null;
+      // (where the faces of the frame are: the corners a plate or two may take, a quarter of the width and a fifth of
+      // the height, told by the frames a face reaches into them)
+      corners.frames++;
+      const cw = 0.25 * W, ch = 0.2 * H, faceBoxes = s.actors.map((x) => (x.visible && x.parts ? faceBox(s, x as never, halfOf(x.id) ?? {}, W, H) : null)).filter((x): x is ScreenBox => !!x);
+      if (faceBoxes.some((f) => boxCover(f, { x0: 0, y0: 0, x1: cw, y1: ch }) > 0)) corners.left++;
+      if (faceBoxes.some((f) => boxCover(f, { x0: W - cw, y0: 0, x1: W, y1: ch }) > 0)) corners.right++;
+      if (ui53) for (const c of captions) {
+        if (!isPlate(c) || time < c.t0 - 1e-6 || time >= c.t1 - 1e-6) continue;
+        let b = plateBoxes.get(c);
+        if (!b) { b = plateBox(W, H, ui53, wordsOf(c)); plateBoxes.set(c, b); }
+        flag53(`badge ${c.text}`, k53, !!hb && boxCover(hb, b) > N53.badge.face && !accepted(`badge ${heroId}`, si + 1), N53.badge.seconds, (len, from) => `badge ${heroId}: план ${si + 1}, плашка «${c.text}» ${len.toFixed(2)} с закрывает лицо героя плана (с ${from.toFixed(2)} с плана)`);
+      }
     }
     // the hero of the shot behind another body (a second angle the stage sets by itself may land behind a back)
     const by = typeof shot.cam.on === 'string' ? bodyBlocks(s, halfOf, shot.cam.on, BLOCKED_SHARE) : null;
@@ -608,14 +851,15 @@ function planCheck(f0: number, f1: number): PlanCheck {
   // two captions on the screen at once lie one over the other (a line still shown when the next one starts)
   const over: string[] = [];
   // a badge at the top and a line at the bottom do not lie on each other: each place of the frame is told apart
-  for (const place of ['top', 0, 1] as const) {
-    const shown = captions.filter((c) => (place === 'top' ? c.at === 'top' : c.at === undefined && !c.back && (c.row ?? 0) === place) && c.t1 > f0 / fps && c.t0 < f1 / fps).sort((p, q) => p.t0 - q.t0);
+  // (the plates of the corner by their places, a card at the top by itself)
+  for (const place of ['card', 'slot0', 'slot1', 'slot2', 0, 1] as const) {
+    const shown = captions.filter((c) => (place === 'card' ? c.at === 'top' && !isPlate(c) : typeof place === 'string' ? isPlate(c) && `slot${c.slot ?? 0}` === place : c.at === undefined && !c.back && (c.row ?? 0) === place) && c.t1 > f0 / fps && c.t0 < f1 / fps).sort((p, q) => p.t0 - q.t0);
     for (let i = 1; i < shown.length; i++) {
     const p = shown[i - 1], q = shown[i];
     if (q.t0 < p.t1 - 1e-6) over.push(`caption «${q.text}» поверх «${p.text}»: план ${shotAt(q.t0) + 1}, ${(p.t1 - q.t0).toFixed(2)} с вместе`);
     }
   }
-  const kept = [...found].map(([gap, list]) => [gap, list.filter((x) => !accepted(gap, x.shot))] as const).filter(([, list]) => list.length);
+  const kept = [...found, ...foundThings].map(([gap, list]) => [gap, list.filter((x) => !accepted(gap, x.shot))] as const).filter(([, list]) => list.length);
   const gaps = [
     ...(solids ? [] : ['solid: у библиотеки нет твёрдых коробок мира (zones/<зона>.solid.json): пересоберите её, без них проход сквозь блоки, объектив и ступни не проверяются']),
     ...kept.map(([gap, list]) => `${gap}: ${list.map((x) => `план ${x.shot} с ${(x.from - starts[x.shot - 1]).toFixed(2)} по ${(x.to - starts[x.shot - 1]).toFixed(2)} с${x.note ? ` (${x.note})` : ''}`).join('; ')}`),
@@ -705,10 +949,67 @@ function planCheck(f0: number, f1: number): PlanCheck {
     for (const image of fxImages(shotFx[si])) if (!gameImages().has(libraryKey(image))) noImage.add(image);
   }
   norms.push(...lost);
+  // ---- decision 53: the mouth of who speaks, the black frames, the first shot of a place, the touches
+  const mouthMiss: string[] = [];
+  for (const [li, pics] of mouthPics) {
+    const l = plan.lines![li], take = takeOf(l), si = shotAt(l.t);
+    // (a second of a take that is mostly silent is not a second of speech)
+    const voiced = take ? (a: number, b: number) => { const v = take.loud.slice(Math.floor(a / 0.05), Math.ceil(b / 0.05)); return v.length ? v.filter((x) => x > 0.12).length / v.length : 0; } : undefined;
+    const bad = mouthWindows(pics, fps, N53.mouth.least, voiced).filter((w) => w.changes < w.need);
+    if (bad.length && !accepted(`mouth ${l.who}`, si + 1)) mouthMiss.push(`mouth ${l.who}: план ${si + 1}, «${l.text}»: за ${bad[0].len.toFixed(1)} с речи с ${(l.t + bad[0].from).toFixed(2)} с ролика рот сменился ${bad[0].changes} раз, норма от ${bad[0].need}${bad.length > 1 ? ` (таких секунд ${bad.length})` : ''}`);
+  }
+  norms.push(...mouthMiss, ...norms53);
+  // a frame all black: the lens in a block or in a thing (a frame filled under a title is black on purpose)
+  const filled = (t: number) => captions.some((c) => c.back && t >= c.t0 - 1e-6 && t < c.t1);
+  const blackBy = new Map<number, { from: number; to: number; why: string }>();
+  for (const b of black) { if (filled(b.t)) continue; const x = blackBy.get(b.shot); if (x) x.to = b.t; else blackBy.set(b.shot, { from: b.t, to: b.t, why: b.why }); }
+  for (const [shot, x] of blackBy) if (!accepted('empty black', shot)) norms.push(`empty black: план ${shot}, чёрный кадр с ${(x.from - starts[shot - 1]).toFixed(2)} по ${Math.min(plan.shots[shot - 1].dur, x.to - starts[shot - 1] + 1 / fps).toFixed(2)} с плана (${x.why})`);
+  // the first shot of every place in the film: a wide shot of it, long enough to see it
+  const NEST = norm('establishing'), zoneList = readLib<{ id: string; bounds: { min: number[]; max: number[] } }[]>('zones/index.json');
+  const placeOf = (si: number) => { const sh = plan.shots[si], a0 = sh.at; return (sh.place as string | undefined) ?? zoneList.find((z) => a0[0] >= z.bounds.min[0] && a0[0] <= z.bounds.max[0] && a0[2] >= z.bounds.min[2] && a0[2] <= z.bounds.max[2])?.id ?? `${a0[0]},${a0[2]}`; };
+  const seenPlaces = new Set<string>(), establishMiss: string[] = [];
+  for (const si of inRange) {
+    const place = placeOf(si);
+    if (seenPlaces.has(place)) continue;
+    seenPlaces.add(place);
+    const sh = plan.shots[si], cam = sh.cam as CamSpec & { eye?: number[]; look?: number[] }, main = (plan as { places?: Record<string, { main?: { at: number[]; size: number } }> }).places?.[place]?.main;
+    const size = main?.size ?? NEST.size, toward = main ? main.at : cam.look;
+    const far = cam.eye && toward ? Math.hypot(cam.eye[0] - toward[0], (cam.eye[1] ?? 0) - (toward[1] ?? 0), cam.eye[2] - toward[2]) : 0;
+    const wide = cam.rig === 'wide' || far >= size - 1e-6;
+    if ((!wide || sh.dur < NEST.seconds - 1e-6) && !accepted('establishing', si + 1)) establishMiss.push(`establishing: план ${si + 1}, первое появление места ${place}: ${!wide ? `объектив ${cam.rig ?? `точка в ${far.toFixed(1)} стада`}, нужен wide или своя точка от ${size} стад` : ''}${!wide && sh.dur < NEST.seconds ? '; ' : ''}${sh.dur < NEST.seconds - 1e-6 ? `длится ${sh.dur.toFixed(2)} с, нужно от ${NEST.seconds}` : ''}`);
+  }
+  norms.push(...establishMiss);
+  // the things given from hand to hand: a thing leaves a hand at the moment the same thing comes into another
+  for (const si of inRange) {
+    const held = Object.entries(plan.shots[si].actors).flatMap(([id, a]) => (a.props ?? []).map((p) => ({ id, ...p })));
+    touches.gives += held.filter((p) => p.t1 !== undefined && held.some((q) => q.id !== p.id && q.kind === p.kind && q.t0 !== undefined && Math.abs(q.t0 - p.t1!) < 0.06)).length;
+  }
+  // the words: the font of the series, not the pixels of the game's
+  if (whole && captions.length && !ui53?.words && !accepted('words', 0)) norms.push('words: в библиотеке не назван шрифт слов серии (fonts/words.json, tools/font-page.ts): надписи рисуются пиксельным шрифтом игры');
+  // the library: the three mouths of every face told apart, the mobs the game's own
+  const roles = [...new Set(Object.keys(plan.cast).map(characterOf))], faceMiss: string[] = [], mobMiss: string[] = [];
+  if (whole) {
+    const pics = new Map<string, ReturnType<typeof decodePng> | null>();
+    for (const c of roles) {
+      const file = path.join(library, 'characters', `${c}.json`);
+      if (!fs.existsSync(file)) continue;
+      const map = (JSON.parse(fs.readFileSync(file, 'utf8')) as { faces: Record<string, string> }).faces;
+      const face = (n: string) => { const id = map[n], key = `${c}/${n}`; if (!pics.has(key)) { const f = id ? path.join(library, 'images', `${libraryKey(id)}.png`) : ''; pics.set(key, f && fs.existsSync(f) ? decodePng(fs.readFileSync(f)) : null); } return pics.get(key)!; };
+      const used = new Set<string>();
+      for (const sh of plan.shots) for (const [id, a] of Object.entries(sh.actors)) if (characterOf(id) === c) { if (a.face) used.add(a.face.replace(/\..*$/, '')); for (const x of a.act ?? []) if (typeof x.face === 'string') used.add(x.face.replace(/\..*$/, '')); }
+      const issues = faceArtIssues([...used].filter((e) => map[e]), face, norm('face art').pixels);
+      if (issues.length && !accepted(`face art ${c}`, 0)) faceMiss.push(`face art ${c}: рты не различаются у ${issues.length} пар (${issues.slice(0, 6).map((x) => `${x.pair} ${x.points}`).join(', ')}${issues.length > 6 ? ', …' : ''}), норма от ${norm('face art').pixels} точек`);
+    }
+    const kinds = new Set<string>();
+    for (const sh of plan.shots) for (const p of (sh.props ?? []) as { kind?: string }[]) if (p.kind) kinds.add(p.kind);
+    const texture = (k: string) => { const f = path.join(library, 'props', `${k}.json`); return fs.existsSync(f) ? ((JSON.parse(fs.readFileSync(f, 'utf8')) as { parts?: { textureId?: string }[] }).parts?.[0]?.textureId ?? null) : null; };
+    for (const m of mobIssues([...kinds], texture)) if (!accepted(`mob ${m.kind}`, 0)) mobMiss.push(`mob ${m.kind}: ${m.why}`);
+  }
+  norms.push(...faceMiss, ...mobMiss);
   // the words over the frame are in the game's own hand: its colours of chat, its font in the library
-  const palette = new Set(Object.values(GAME_COLORS)), odd = [...new Set(captions.map((c) => c.color.toLowerCase()).filter((c) => !palette.has(c)))];
+  const palette = new Set([...Object.values(GAME_COLORS), ...Object.values(plan.speakers ?? {}).map((x) => x.color.toLowerCase())]), odd = [...new Set(captions.map((c) => c.color.toLowerCase()).filter((c) => !palette.has(c)))];
   if (whole) for (const c of odd) if (!accepted('words', 0)) norms.push(`words: цвет надписи ${c} не из палитры чата игры (${Object.entries(GAME_COLORS).map(([k, v]) => `${k} ${v}`).join(', ')})`);
-  if (whole && captions.length && !fs.existsSync(path.join(library, 'images', `${libraryKey(gameImage('ui', 'font'))}.png`))) norms.push(`words: в библиотеке нет шрифта игры: надписи рисуются только им (собери библиотеку из архива игры)`);
+  if (whole && captions.length && !ui53) norms.push(`words: в библиотеке нет картинок надписей игры (шрифта, полос, часов): собери библиотеку из архива игры`);
   for (const image of noImage) norms.push(`fx source: картинки ${image} нет среди текстур игры в библиотеке (собери библиотеку из архива игры)`);
   // the lines that start late
   const late = lateLines(said, starts, { cut: norm('late').cut, line: norm('late').line }).filter((x) => x.line.t >= f0 / fps - 1e-6 && x.line.t < f1 / fps && !accepted(`late ${x.line.who}`, shotAt(x.line.t) + 1));
@@ -786,6 +1087,13 @@ function planCheck(f0: number, f1: number): PlanCheck {
       { id: 'action', value: `${pct(actShare)} (${acting.length} из ${n})`, ok: actShare >= NA.min },
       { id: 'sound', value: `${count('sound')} чужих`, ok: count('sound') === 0 }, { id: 'music loop', value: `${gaps.filter((x) => x.kind === 'loop').length} кусков`, ok: gaps.every((x) => x.kind !== 'loop') }, { id: 'music quiet', value: `${gaps.filter((x) => x.kind === 'quiet').length} мест`, ok: gaps.every((x) => x.kind !== 'quiet') },
       { id: 'music', value: tracks.length ? `${music.length} замечаний на ${tracks.length} кусков` : 'расписания нет', ok: tracks.length ? music.length === 0 : null },
+      { id: 'mouth', value: `${mouthMiss.length} реплик из ${mouthPics.size} с лицом в кадре`, ok: mouthMiss.length === 0 },
+      { id: 'badge', value: `${kinds2('badge')} случаев; лица в верхнем углу (четверть ширины, пятая часть высоты): слева ${pct(corners.left / Math.max(1, corners.frames))}, справа ${pct(corners.right / Math.max(1, corners.frames))} кадров`, ok: kinds2('badge') === 0 },
+      { id: 'held prop', value: `${kinds2('held prop')} случаев`, ok: kinds2('held prop') === 0 },
+      { id: 'establishing', value: `${establishMiss.length} мест из ${seenPlaces.size}`, ok: establishMiss.length === 0 },
+      { id: 'gaze', value: `${kinds2('gaze')} случаев`, ok: kinds2('gaze') === 0 },
+      { id: 'interaction', value: `${((touches.bodies + touches.things + touches.gives) / (total / 60)).toFixed(1)} (руки на героях ${touches.bodies}, на предметах ${touches.things}, передач ${touches.gives})`, ok: null },
+      { id: 'face art', value: `${faceMiss.length} героев с неразличимыми ртами`, ok: faceMiss.length === 0 }, { id: 'mob', value: `${mobMiss.length} мобов из блоков`, ok: mobMiss.length === 0 },
     );
   }
   return { gaps, norms, measured, feet };

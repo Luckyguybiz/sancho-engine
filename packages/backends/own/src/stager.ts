@@ -55,6 +55,12 @@ export interface Beat {
   eye?: [number, number, number]; look?: [number, number, number]; fov?: number;
   /** more fields of the camera as the engine takes them (shake, punch) */
   cam?: Record<string, unknown>;
+  /** where the heroes look together (decision 53): a point of the place or a hero; `who` (default: everyone in the shot
+   *  but the one looked at) turn their bodies to it at the start of the beat and their heads all the way */
+  gaze?: Look;
+  /** hands of the heroes on each other (decision 53): a thing given from hand to hand, a hand on another, a pull, a push,
+   *  a hug; the bodies turn to each other and come near enough, the hands reach out at the moment */
+  touch?: Touch | Touch[];
   /** a second angle inside the shot: the moment and the lens of it (or several). Without it a shot with a line that is
    *  longer than the standard lets is cut by the stage itself, on a word, by a lens of another size; `false`: this
    *  shot is never cut (a freeze, a flight in one piece) */
@@ -65,6 +71,18 @@ export interface Beat {
 export interface Cut { at?: number; lens?: Lens; on?: string; az?: number; move?: Move; amount?: number; eye?: [number, number, number]; look?: [number, number, number]; fov?: number; cam?: Record<string, unknown> }
 /** the lens of a second angle by the lens of the first: a step nearer, or back from a face */
 const NEXT: Record<Lens, Lens> = { wide: 'full', full: 'medium', medium: 'close', close: 'medium', face: 'medium', low: 'medium', worm: 'medium', high: 'full', top: 'full', side: 'medium', behind: 'medium', point: 'medium' };
+
+/** where heroes look together: a point of the place (x, y, z; y is the height over the ground of the place) or a hero */
+export interface Look { at?: [number, number, number]; on?: string; who?: string[] }
+/** a hand of a hero on another: `give` hands the thing `item` (default: the first thing `who` holds) to `to` at `at`
+ *  seconds; `touch` puts a hand on `to` (a shoulder, an arm); `pull` pulls `to` nearer by its hands; `push` pushes it
+ *  away; `hug` hugs it. `dur`: how long the hand stays (touch, hug) */
+export interface Touch { kind: 'give' | 'touch' | 'pull' | 'push' | 'hug'; who: string; to: string; at?: number; item?: string; dur?: number }
+/** how near the bodies stand for a kind of touch (middle to middle, studs, a hero of 5 studs) and the pose of the hand */
+const TOUCH: Record<Touch['kind'], { near: number; pose: string; other?: string }> = {
+  give: { near: 2.6, pose: 'hold_out_r', other: 'hold_out_r' }, touch: { near: 2.0, pose: 'hold_out_r' }, pull: { near: 2.2, pose: 'pull_back' },
+  push: { near: 1.9, pose: 'push_hands' }, hug: { near: 1.6, pose: 'hug', other: 'hug' },
+};
 
 /** `sub: false`: the words are not written at the bottom (a title of the shot shows them) */
 export interface Say { who: string; text: string; t?: number; over?: number; sub?: boolean }
@@ -161,12 +179,20 @@ export class Stage {
   private lastFace: { voiced: boolean } | null = null;
   /** what the stage changed by the rules of the standard, in words */
   readonly notes: string[] = [];
+  private place: string | undefined;
+  /** the things in the hands of a shot when a touch changes them (a thing given), and what each hand holds after it */
+  private readonly shotProps = new Map<string, Record<string, unknown>[]>();
+  private readonly afterProps = new Map<string, Record<string, unknown>[]>();
+  private readonly places: Record<string, { at: number[]; main?: { at: number[]; size: number } }> = {};
 
   constructor(o: StageOptions) { this.o = o; }
 
   /** a new place: where it stands in the world, its light, who stands where (the stage is cleared) */
-  scene(at: number[], who: Record<string, Standing>, light?: string, o: { ambient?: Ambient; ground?: string } = {}): this {
+  scene(at: number[], who: Record<string, Standing>, light?: string, o: { ambient?: Ambient; ground?: string; place?: string; main?: { at: [number, number, number]; size: number } } = {}): this {
     this.ground = o.ground ?? 'dirt';
+    // the place and its main building (decision 53, the rule `establishing`): the first shot of a place shows it whole
+    this.place = o.place;
+    if (o.place) this.places[o.place] = { at: at.slice(0, 3), ...(o.main ? { main: { at: [at[0] + o.main.at[0], (at[1] ?? 0) + o.main.at[1], at[2] + o.main.at[2]], size: o.main.size } } : {}) };
     this.at = at; this.light = light; this.base = []; this.actors = new Map(Object.entries(who).map(([k, v]) => [k, { ...v }]));
     this.ambient = o.ambient;
     return this;
@@ -182,10 +208,17 @@ export class Stage {
   /** marks the start of a step of the script (for the report: where each step begins) */
   step(id: string): this { this.stepOf.push({ id, t: this.t }); return this; }
 
-  beat(b: Beat): this {
+  beat(beat0: Beat): this {
+    let b = beat0;
     // the faces before the beat sets its own: a face the beat changes carries its effect (anger, fear, love)
     const facesBefore = new Map([...this.actors].map(([k, v]) => [k, v.face]));
     if (b.set) this.put(b.set);
+    // a look together and the touches turn the bodies and bring them near before the shot is built
+    let gaze: { at?: number[]; on?: string; who: string[] } | null = null;
+    if (b.gaze) gaze = this.lookOf(b);
+    const touchActs = this.touchesOf(b);
+    if (touchActs.length) b = { ...b, acts: { ...(b.acts ?? {}) } };
+    for (const { who, acts } of touchActs) (b.acts as Record<string, Act[]>)[who] = [...(b.acts?.[who] ?? []), ...acts];
     const hero = this.actors.get(b.on);
     if (!hero) throw new Error(`план ${this.shots.length + 1}: героя ${b.on} нет на сцене`);
     const k = this.n++;
@@ -243,7 +276,8 @@ export class Stage {
     const dur = count / GRID;
     // the lens: the recipe's rig round the hero, on the side the beat names or the recipe's own (mirrored every
     // other beat, so two shots of one kind do not look the same), moving unless told to stand
-    const cam = this.lensCam(lens, b.on, k, { az: b.az, move: beat.move, amount: beat.amount, eye: b.eye, look: b.look, fov: b.fov, cam: b.cam });
+    // (who looks with the others does not turn to the lens: the cheat to the lens is off for the hero of a look)
+    const cam = this.lensCam(lens, b.on, k, { az: b.az, move: beat.move, amount: beat.amount, eye: b.eye, look: b.look, fov: b.fov, cam: gaze?.who.includes(b.on) ? { ...(b.cam ?? {}), back: true } : b.cam });
     const names = b.cast ? [b.on, ...b.cast.filter((x) => x !== b.on)] : [...this.actors.keys()];
     const actors: Record<string, unknown> = {}, paceOn = new Map<string, string>();
     for (const name of names) {
@@ -273,7 +307,8 @@ export class Stage {
       let auto: GestureAct[] = [];
       if (style && b.auto !== false && a.life !== false) {
         // while the plan itself carries the body (a walk, a slide) nothing is added; before and after it the body lives
-        const carried = own.filter((x) => x.walk !== undefined || x.enter !== undefined || x.move !== undefined).map((x) => [x.t ?? 0, (x.t ?? 0) + (typeof x.dur === 'number' ? x.dur : dur)] as [number, number]);
+        // (a hand held out to another, a hug: the pose is kept as long as the touch lasts)
+        const carried = own.filter((x) => x.walk !== undefined || x.enter !== undefined || x.move !== undefined || typeof x.keep === 'number').map((x) => [x.t ?? 0, (x.t ?? 0) + (typeof x.keep === 'number' ? x.keep : typeof x.dur === 'number' ? x.dur : dur)] as [number, number]);
         const inCarry = (t: number) => carried.some(([p, q]) => t >= p - 0.1 && t < q + 0.05);
         const poses = !boundPose(a.pose) && !(a.props?.length) && !own.some((x) => x.pose !== undefined) && !carried.length, base = a.pose ?? 'rest';
         const mine = spoken.filter((l) => l.who === name), seed = seedOf(`${name}${this.shots.length}`);
@@ -289,7 +324,8 @@ export class Stage {
       // in a shot of a face a jump of its hero is a low one: a high one takes the head out of the frame
       const cap = name === b.on && lens === 'face' ? norm('headroom').face : name === b.on && lens === 'close' ? norm('headroom').close : 0;
       if (cap) acts = acts.map((x) => (typeof x.lift === 'number' && x.lift > cap && x.lift < 1 ? { ...x, lift: cap } : x));
-      actors[name] = { place: a.place[3] === undefined || a.place[3] === null ? a.place.slice(0, 3) : a.place, ...(a.pose ? { pose: a.pose } : {}), face: a.face ?? 'calm', ...(a.props?.length ? { props: a.props } : {}), ...(a.wear?.length ? { wear: a.wear } : {}), ...(a.life === false ? { life: false } : {}), ...(acts.length ? { act: acts } : {}) };
+      const props = this.shotProps.get(name) ?? a.props;
+      actors[name] = { place: a.place[3] === undefined || a.place[3] === null ? a.place.slice(0, 3) : a.place, ...(a.pose ? { pose: a.pose } : {}), face: a.face ?? 'calm', ...(props?.length ? { props } : {}), ...(a.wear?.length ? { wear: a.wear } : {}), ...(a.life === false ? { life: false } : {}), ...(acts.length ? { act: acts } : {}) };
     }
     const props = [...(b.bare ? [] : this.base), ...(b.props ?? [])];
     // the air of the scene lives where the heroes do not fill the frame: a few small things fly about the hero
@@ -318,7 +354,7 @@ export class Stage {
     const fx = ([...(b.fx ?? []), ...air, ...auto.fx.filter((f) => !((f.type === 'hearts' || f.type === 'eat') && own(f.type, f.on)))] as Record<string, unknown>[])
       .map((f, i) => ({ ...(GROUNDED.has(f.type as string) && f.tex === undefined ? { tex: this.ground } : {}), ...f, seed: (this.shots.length + 1) * 131 + i }));
     for (const [u, name, gain, on, key] of auto.snd) { const file = key === 'eat' && own('eat', on) ? null : this.o.sound?.(name); if (file) this.cues.push({ t: r3(this.t + u), file, gain }); }
-    const whole = { dur, at: this.at, actors, cam, ...(fx.length ? { fx } : {}), ...(props.length ? { props } : {}), ...(b.light ?? this.light ? { light: b.light ?? this.light } : {}), ...(b.beam ? { beam: b.beam } : {}) } as PlanShot;
+    const whole = { dur, at: this.at, actors, cam, ...(fx.length ? { fx } : {}), ...(props.length ? { props } : {}), ...(b.light ?? this.light ? { light: b.light ?? this.light } : {}), ...(b.beam ? { beam: b.beam } : {}), ...(gaze ? { gaze } : {}), ...(this.place ? { place: this.place } : {}) } as PlanShot;
     // a second angle inside the shot: the ones the beat names, or the stage's own where a shot with a line is long
     const pieces: PlanShot[] = [whole];
     let from = 0, lensNow = lens;
@@ -365,11 +401,84 @@ export class Stage {
         if (typeof x.face === 'string') a.face = x.face;
       }
     }
+    // a thing given stays in the hand that took it
+    for (const [name, props] of this.afterProps) { const a = this.actors.get(name); if (a) a.props = props; }
+    this.shotProps.clear(); this.afterProps.clear();
     this.walked.clear();
     for (const [name, gait] of paceOn) this.walked.set(name, gait);
     this.frames += count;
     this.t = this.frames / GRID;
     return this;
+  }
+
+  /** the turn (degrees, the stage's way: 0 looks to -z, 90 to -x) of a body at `from` that faces `to` (x, z) */
+  private static yawTo(from: readonly (number | undefined)[], to: readonly (number | undefined)[]): number { return r3((Math.atan2(-(to[0]! - from[0]!), -(to[1]! - from[1]!)) * 180) / Math.PI); }
+  private scaleOf(name: string): number { return ((this.o.cast[name] as { scale?: number } | undefined)?.scale) ?? 1; }
+
+  /** A look together: every looker's body turns to the point (or the hero looked at); the heads turn in the tool. */
+  private lookOf(b: Beat): { at?: number[]; on?: string; who: string[] } {
+    const g = b.gaze!, names = b.cast ? [b.on, ...b.cast.filter((x) => x !== b.on)] : [...this.actors.keys()];
+    if (g.on && !this.actors.has(g.on)) throw new Error(`план ${this.shots.length + 1}: смотреть на ${g.on}, а его нет на сцене`);
+    if (!g.on && !g.at) throw new Error(`план ${this.shots.length + 1}: у взгляда нет ни точки (at), ни героя (on)`);
+    const who = (g.who ?? names).filter((x) => x !== g.on);
+    for (const name of who) {
+      const a = this.actors.get(name);
+      if (!a) throw new Error(`план ${this.shots.length + 1}: смотрит ${name}, а его нет на сцене`);
+      const p = g.on ? this.actors.get(g.on)!.place : [g.at![0], g.at![2]];
+      if (Math.hypot(p[0] - a.place[0], p[1] - a.place[1]) > 0.3) a.place = [a.place[0], a.place[1], Stage.yawTo(a.place, p), a.place[3]];
+    }
+    return { ...(g.on ? { on: g.on } : { at: g.at }), who };
+  }
+
+  /** The touches of a beat: the bodies turned to each other and brought near enough (a step when there is time for it),
+   *  the hands reaching out at the moment, a thing given leaving one hand and coming into the other. */
+  private touchesOf(b: Beat): { who: string; acts: Act[] }[] {
+    const list = b.touch ? (Array.isArray(b.touch) ? b.touch : [b.touch]) : [], out: { who: string; acts: Act[] }[] = [];
+    const add = (who: string, ...acts: Act[]) => out.push({ who, acts });
+    for (const t of list) {
+      const a = this.actors.get(t.who), o = this.actors.get(t.to), spec = TOUCH[t.kind];
+      if (!a || !o) throw new Error(`план ${this.shots.length + 1}: ${t.kind} ${t.who} -> ${t.to}: ${!a ? t.who : t.to} нет на сцене`);
+      if (!spec) throw new Error(`план ${this.shots.length + 1}: касания «${t.kind}» нет (есть: ${Object.keys(TOUCH).join(', ')})`);
+      const at = t.at ?? 0.6, k = (this.scaleOf(t.who) + this.scaleOf(t.to)) / 2, need = spec.near * k;
+      const dx = o.place[0] - a.place[0], dz = o.place[1] - a.place[1], d = Math.hypot(dx, dz) || 1, ux = dx / d, uz = dz / d;
+      // near enough: a step to the place in front of the other when the beat has time for it, otherwise it stands there
+      // from the cut
+      const spot = [r3(o.place[0] - ux * need), r3(o.place[1] - uz * need)];
+      if (Math.abs(d - need) > 0.3) {
+        const walkFor = at - 0.35;
+        if (d > need && walkFor >= (d - need) / 10 && walkFor > 0.25) add(t.who, { t: 0, walk: spot, dur: r3(walkFor) });
+        else a.place = [spot[0], spot[1], a.place[2], a.place[3]];
+      }
+      // facing each other; two right hands that meet turn a little to the left, so the hands come together
+      const meet = t.kind === 'give' ? r3((Math.atan((0.94 * k) / (need / 2)) * 180 / Math.PI) * 0.8) : 0;
+      a.place = [a.place[0], a.place[1], r3(Stage.yawTo([a.place[0], a.place[1]], o.place) + meet), a.place[3]];
+      if (spec.other) o.place = [o.place[0], o.place[1], r3(Stage.yawTo(o.place, [a.place[0], a.place[1]]) + meet), o.place[3]];
+      const base = (x: Standing) => x.pose ?? 'rest', hold = t.dur ?? (t.kind === 'hug' ? 1.0 : 0.9);
+      if (t.kind === 'give') {
+        const mine = this.shotProps.get(t.who) ?? a.props ?? [], i = mine.findIndex((p) => (!t.item || p.kind === t.item) && p.t1 === undefined);
+        if (i < 0) throw new Error(`план ${this.shots.length + 1}: ${t.who} отдаёт ${t.item ?? 'вещь'}, а в руке у него ${t.item ? 'её нет' : 'ничего нет'}`);
+        // (a thing in the left hand goes to the right one that reaches out: the hold of the other hand)
+        const thing: Record<string, unknown> = { ...mine[i], hand: 'Right' }, { t0: _t0, t1: _t1, ...kept } = thing;
+        this.shotProps.set(t.who, mine.map((p, j) => (j === i ? { ...thing, t1: r3(at) } : p)));
+        this.shotProps.set(t.to, [...(this.shotProps.get(t.to) ?? o.props ?? []), { ...kept, t0: r3(at) }]);
+        this.afterProps.set(t.who, mine.filter((_, j) => j !== i));
+        this.afterProps.set(t.to, [...(this.afterProps.get(t.to) ?? o.props ?? []), kept]);
+        add(t.who, { t: r3(Math.max(0, at - 0.35)), pose: spec.pose, dur: 0.3, keep: 0.65 }, { t: r3(at + 0.3), pose: base(a), dur: 0.3 });
+        add(t.to, { t: r3(Math.max(0, at - 0.25)), pose: spec.other!, dur: 0.25, keep: 0.65 }, { t: r3(at + 0.4), pose: base(o), dur: 0.3 });
+        const pop = this.o.sound?.('random/pop');
+        if (pop) this.cues.push({ t: r3(this.t + at), file: pop, gain: -10 });
+      } else if (t.kind === 'push') {
+        add(t.who, { t: r3(Math.max(0, at - 0.15)), pose: spec.pose, dur: 0.15, keep: 0.6 }, { t: r3(at + 0.45), pose: base(a), dur: 0.3 });
+        add(t.to, { t: r3(at), move: [r3(ux * 1.6 * k), r3(uz * 1.6 * k)], dur: 0.35 });
+      } else if (t.kind === 'pull') {
+        add(t.who, { t: r3(Math.max(0, at - 0.2)), pose: spec.pose, dur: 0.2, keep: 0.8 }, { t: r3(at + 0.6), pose: base(a), dur: 0.3 });
+        add(t.to, { t: r3(at), move: [r3(-ux * 0.9 * k), r3(-uz * 0.9 * k)], dur: 0.4 });
+      } else {
+        add(t.who, { t: r3(Math.max(0, at - 0.3)), pose: spec.pose, dur: 0.3, keep: hold + 0.3 }, { t: r3(at + hold), pose: base(a), dur: 0.3 });
+        if (spec.other) add(t.to, { t: r3(Math.max(0, at - 0.3)), pose: spec.other, dur: 0.3, keep: hold + 0.3 }, { t: r3(at + hold), pose: base(o), dur: 0.3 });
+      }
+    }
+    return out;
   }
 
   /** The lens of a shot by its recipe: the rig round the hero, on the side the beat names or the recipe's own (mirrored
@@ -422,7 +531,7 @@ export class Stage {
       life: this.o.life ?? true, ...(this.o.steps ?? true ? { steps: true } : {}),
       shots: this.shots, lines: this.lines, captions: this.captions,
       audio: { ...rest, cues: [...cues, ...this.cues].sort((p, q) => (p.t as number) - (q.t as number)) },
-      accept, _steps: this.stepOf, ...(this.notes.length ? { _notes: this.notes } : {}),
+      accept, _steps: this.stepOf, ...(this.notes.length ? { _notes: this.notes } : {}), ...(Object.keys(this.places).length ? { places: this.places } : {}),
     };
   }
   get seconds(): number { return this.t; }
