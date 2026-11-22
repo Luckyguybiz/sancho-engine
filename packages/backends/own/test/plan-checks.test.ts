@@ -87,6 +87,12 @@ test('the face of the hero of a frame: a forearm or a thing between it and the l
   // a thing before the face covers it too; one behind the head does not
   assert.ok(faceCovered(lens(turned, [body('A', 0, 0)]), half, 'A', 16 / 9, [{ name: 'cake', box: { cf: at(0, 4.2, -2), half: [1, 1, 0.3] } }])!.share > 0.9);
   assert.equal(faceCovered(lens(turned, [body('A', 0, 0)]), half, 'A', 16 / 9, [{ name: 'cake', box: { cf: at(0, 4.2, 3), half: [1, 1, 0.3] } }])!.share, 0);
+  // a thing with its faces covers only where a face of it is: an umbrella's canopy over the head and its handle beside
+  // the face, whose box round them holds the whole face (decision 51)
+  const umbrella = { name: 'umbrella', box: { cf: at(0.4, 5, -0.9), half: [1.2, 1.6, 1.2] as Vec3 }, faces: [{ cf: at(0.2, 6.2, -0.4), half: [1.2, 0.01, 1.2] as Vec3 }, { cf: at(1.3, 4.6, -0.9), half: [0.1, 1.4, 0.1] as Vec3 }] };
+  assert.equal(faceCovered(lens(turned, [body('A', 0, 0)]), half, 'A', 16 / 9, [umbrella])!.share, 0, 'купол над головой, ручка сбоку');
+  assert.ok(faceCovered(lens(turned, [body('A', 0, 0)]), half, 'A', 16 / 9, [{ name: 'umbrella', box: umbrella.box }])!.share > 0.9, 'та же вещь коробкой закрывала лицо');
+  assert.ok(faceCovered(lens(turned, [body('A', 0, 0)]), half, 'A', 16 / 9, [{ ...umbrella, faces: [{ cf: at(0, 4.2, -1.5), half: [0.8, 0.8, 0.01] as Vec3 }] }])!.share > 0.5, 'грань перед лицом закрывает');
   // seen from behind the face is not in the frame at all: nothing to cover
   assert.equal(faceCovered(lens(at(0, 4.2, 10), [body('A', 0, 0)]), half, 'A', 16 / 9), null);
   // the eyes: in the frame at the height of the lens, over its top when the lens stands so near and low that they leave it

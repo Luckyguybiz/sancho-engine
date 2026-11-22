@@ -125,21 +125,24 @@ export function forearmBoxes(a: Posed, half: Half): { part: string; box: Obb }[]
 /** How much of the face of the hero of a frame the lens does not see behind a hand, a forearm (its own or another's)
  *  or a thing: the share of the points of the front of its head whose way to the lens goes through one of them, and
  *  what covers the most. Null when the face is turned away from the lens or is not in the frame. `things` are the
- *  boxes of the things of the frame (what is held, what stands before the lens). */
-export function faceCovered(s: SceneState, halfOf: (id: string) => Half | undefined, subject: string, aspect: number, things: readonly { name: string; box: Obb }[] = []): { share: number; by: string } | null {
+ *  boxes of the things of the frame (what is held, what stands before the lens), each with the plates of its faces when
+ *  it has them: then a way covers only where it meets one (an umbrella over a head, not the box round it). */
+export function faceCovered(s: SceneState, halfOf: (id: string) => Half | undefined, subject: string, aspect: number, things: readonly { name: string; box: Obb; faces?: readonly Obb[] }[] = []): { share: number; by: string } | null {
   const hero = (s.actors as Posed[]).find((a) => a.id === subject), head = hero?.visible ? hero.parts?.Head : undefined, hh = hero ? halfOf(hero.id)?.Head : undefined;
   if (!hero || !head || !hh) return null;
   const eye = position(s.camera.cf), hp = position(head), look: Vec3 = [-head[5], -head[8], -head[11]], to: Vec3 = [eye[0] - hp[0], eye[1] - hp[1], eye[2] - hp[2]], far = Math.hypot(to[0], to[1], to[2]);
   if (far < 1e-6 || (look[0] * to[0] + look[1] * to[1] + look[2] * to[2]) / far < 0.25) return null;
   const cam = inv(s.camera.cf), q = point(cam, hp), kf = 1 / Math.tan(rad(s.camera.fovY) / 2);
   if (q[2] > -0.05 || Math.abs(((q[0] / -q[2]) * kf) / aspect) > 1 || Math.abs((q[1] / -q[2]) * kf) > 1) return null;
-  const blockers: { name: string; box: Obb }[] = [...things];
+  const blockers: { name: string; box: Obb; faces?: readonly Obb[] }[] = [...things];
   for (const a of s.actors as Posed[]) { const half = a.visible && a.parts ? halfOf(a.id) : undefined; if (half) for (const f of forearmBoxes(a, half)) blockers.push({ name: `${a.id} ${f.part}`, box: f.box }); }
   const hits = new Map<string, number>(), n = 8, k = hero.scale;
   let covered = 0;
   for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
     const pt = point(head, [((i + 0.5) / n * 2 - 1) * hh[0] * k * 0.92, ((j + 0.5) / n * 2 - 1) * hh[1] * k * 0.92, -(hh[2] * k + 0.02)]);
-    const by = blockers.find((b) => { const t = segmentBox(eye, pt, b.box); return t !== null && t < 0.995; });
+    // a thing with its faces covers where the way meets one of them (its box first: most ways miss it whole)
+    const hit = (box: Obb) => { const t = segmentBox(eye, pt, box); return t !== null && t < 0.995; };
+    const by = blockers.find((b) => hit(b.box) && (!b.faces || b.faces.some(hit)));
     if (by) { covered++; hits.set(by.name, (hits.get(by.name) ?? 0) + 1); }
   }
   return { share: covered / (n * n), by: [...hits].sort((p, r) => r[1] - p[1])[0]?.[0] ?? '' };

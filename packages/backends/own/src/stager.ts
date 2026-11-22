@@ -42,6 +42,8 @@ export interface Beat {
   /** a change of standing at the start of the beat (a new pose, a face, a place, what is held) */
   set?: Record<string, Partial<Standing>>;
   fx?: Record<string, unknown>[]; props?: Record<string, unknown>[]; light?: string;
+  /** a beam of sun through a window (src/beam.ts): from where, the point of the floor, its creep; the shot's own */
+  beam?: Record<string, unknown>;
   snd?: [number, string, number?][]; /** a title of the shot: from, to, words, colour, and the colour of a frame filled under it (a black screen) */ title?: [number, number, string, string?, string?][];
   /** a badge at the top of the frame: from, to, the words, how high the sun of its icon stands (1 noon, 0 the horizon) */
   badge?: [number, number, string, number?][];
@@ -316,7 +318,7 @@ export class Stage {
     const fx = ([...(b.fx ?? []), ...air, ...auto.fx.filter((f) => !((f.type === 'hearts' || f.type === 'eat') && own(f.type, f.on)))] as Record<string, unknown>[])
       .map((f, i) => ({ ...(GROUNDED.has(f.type as string) && f.tex === undefined ? { tex: this.ground } : {}), ...f, seed: (this.shots.length + 1) * 131 + i }));
     for (const [u, name, gain, on, key] of auto.snd) { const file = key === 'eat' && own('eat', on) ? null : this.o.sound?.(name); if (file) this.cues.push({ t: r3(this.t + u), file, gain }); }
-    const whole = { dur, at: this.at, actors, cam, ...(fx.length ? { fx } : {}), ...(props.length ? { props } : {}), ...(b.light ?? this.light ? { light: b.light ?? this.light } : {}) } as PlanShot;
+    const whole = { dur, at: this.at, actors, cam, ...(fx.length ? { fx } : {}), ...(props.length ? { props } : {}), ...(b.light ?? this.light ? { light: b.light ?? this.light } : {}), ...(b.beam ? { beam: b.beam } : {}) } as PlanShot;
     // a second angle inside the shot: the ones the beat names, or the stage's own where a shot with a line is long
     const pieces: PlanShot[] = [whole];
     let from = 0, lensNow = lens;

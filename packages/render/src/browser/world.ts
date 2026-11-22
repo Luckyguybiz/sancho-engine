@@ -101,6 +101,9 @@ export class World {
   readonly height: number;
   tune: Tune;
   private sun = new THREE.DirectionalLight(0xffffff, 1);
+  /** a beam of sun through a window (ADR 0012, decision 51): one spot with its own shadow map, seen only in a state
+   *  whose light names it (an unseen light is not in the scene's lighting: a frame without a beam is the frame it was) */
+  private beam = new THREE.SpotLight(0xffffff, 0, 0, 0.2, 0.5, 0);
   private ambient = new THREE.AmbientLight(0xffffff, 1);
   private hemi = new THREE.HemisphereLight(0xbfd8ff, 0x8a7f70, 1);
   private zoneGroup = new THREE.Group();
@@ -165,8 +168,10 @@ export class World {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.camera.aspect = opts.width / opts.height;
-    this.scene.add(this.zoneGroup, this.dynamicGroup, this.sun, this.sun.target, this.ambient, this.hemi, this.localLights);
+    this.scene.add(this.zoneGroup, this.dynamicGroup, this.sun, this.sun.target, this.ambient, this.hemi, this.localLights, this.beam, this.beam.target);
     this.sun.castShadow = true;
+    this.beam.visible = false;
+    this.beam.castShadow = true;
   }
 
   async init(): Promise<void> {
@@ -809,6 +814,8 @@ export class World {
   private applyGameLight(s: SceneState): void {
     const L = s.light, t = this.tune, sky = this.gameSkyNow!;
     this.sun.visible = false; this.sun.intensity = 0;
+    // the game's light has no lamps: a beam of the plan is not drawn in it
+    this.beam.visible = false;
     this.hemi.visible = false;
     // what is drawn by the lamps of three.js still (a label, a picture on a face) sees the open sky's light
     const o = this.game!.open.value;
@@ -891,9 +898,11 @@ export class World {
     // an interior zone of the warehouse ('…+warm-interior' in the zone index) takes the interior grade instead of the
     // outdoor one, as Warehouse.light does in Studio: warmer tint, a little less contrast and saturation
     const interior = this.usesPlaceLight && this.interiorAtCamera();
-    // a room is lit by its lamps and the bounce of its walls, not by the open sky
+    // a room is lit by its lamps and the bounce of its walls, not by the open sky; a light may name the strength of the
+    // lamps of the place (`lamps`: the chandeliers of a hall at night, decision 51)
     this.envScale = interior ? t.interiorEnv : 1;
-    this.localScale = interior ? t.interiorLocal : 1;
+    this.localScale = (interior ? t.interiorLocal : 1) * ((L as LightState & { lamps?: number }).lamps ?? 1);
+    this.setBeam((L as LightState & { beam?: BeamState }).beam);
     this.hemi.intensity = t.hemi * (interior ? t.interiorHemi : 1);
     this.ambient.intensity = t.ambient * (interior ? t.interiorAmbient : 1);
     if (this.scene.environment) this.scene.environmentIntensity = L.envDiffuse * t.env * this.envScale;
@@ -913,6 +922,31 @@ export class World {
       this.bloomNode.radius.value = b ? Math.min(1, b.size / 56) : 0;
       this.bloomNode.threshold.value = b ? Math.min(0.99, b.threshold / 1.6) : 1;
     }
+  }
+
+  /** The beam of the state's light, or none. A spot from `from` to the point of the floor `to`: full light within 0.7
+   *  of `size` round the point, nothing past 1.3 of it (a soft edge), no falling off with distance (the sun), its own
+   *  shadow map (the frame of a window, a body in its way); it lights what stands in it, the bodies too. */
+  private setBeam(b: BeamState | undefined): void {
+    if (!b) { this.beam.visible = false; this.beam.intensity = 0; return; }
+    const from = new THREE.Vector3(b.from[0], b.from[1], b.from[2]), to = new THREE.Vector3(b.to[0], b.to[1], b.to[2]);
+    const d = Math.max(0.5, from.distanceTo(to)), outer = Math.atan2(b.size * 1.3, d), inner = Math.atan2(b.size * 0.7, d);
+    this.beam.visible = true;
+    this.beam.position.copy(from);
+    this.beam.target.position.copy(to);
+    this.beam.target.updateMatrixWorld();
+    this.beam.angle = outer;
+    this.beam.penumbra = 1 - inner / outer;
+    this.beam.color.setRGB(b.color[0] / 255, b.color[1] / 255, b.color[2] / 255, SRGB);
+    this.beam.intensity = BEAM_POWER * this.tune.sun * b.power;
+    const sh = this.beam.shadow;
+    sh.mapSize.set(2048, 2048);
+    sh.bias = -0.0004;
+    sh.normalBias = 0.04;
+    sh.radius = 3;
+    sh.camera.near = 0.5;
+    sh.camera.far = d * 2 + 20;
+    sh.camera.updateProjectionMatrix();
   }
 
   private propDefs = new Map<string, Promise<{ parts: PartRecord[] } | null>>();
@@ -1136,6 +1170,13 @@ const INTERIOR_GRADE = { brightness: 0, contrast: 0.18, saturation: 0.3, tint: [
 
 /** zones/<id>.light.json of a place of blocks (blocky-light.ts lightVolume) */
 interface LightVolumeJson { block: number; origin: [number, number, number]; min: [number, number, number]; size: [number, number, number]; levels: string }
+
+/** A beam of sun through a window in the light of a state (decision 51; render-blocky makes it of the shot's `beam`):
+ *  where it comes from and the point of the floor it falls on (world studs, at this moment), the radius of its patch
+ *  (studs), its strength (1: a little over the sun of the film) and colour (sRGB 0-255). */
+export interface BeamState { from: [number, number, number]; to: [number, number, number]; size: number; power: number; color: [number, number, number] }
+/** the strength of a beam of power 1, times the film's sun (tune.sun) */
+const BEAM_POWER = 4;
 
 /** The sun disc of a lighting preset, measured from Studio frames: radius and soft edge in degrees, finished colour. */
 export interface SunDisc { radius: number; edge: number; color: number[] }

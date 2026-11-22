@@ -178,6 +178,21 @@ export const BLOCKY_DARK: Sky = {
   sunDisc: { radius: 1.6, edge: 0.6, color: [220, 224, 255] },
   game: { grade: 1 },
 };
+/** A hall at night (ADR 0012, decision 51): outside the windows the night of blocky-dark, inside the warm air of the
+ *  chandeliers and candles strong enough that faces and colours read on a phone. The night stays in the sky, the cold
+ *  moon from the west and the deep tone; the room is lifted by a warm even fill, a warm sky hemisphere (the bounce of
+ *  the walls) and the lamps of the place at three times their strength (`lamps`). Measured on the shots of act 3 of episode 2
+ *  against the same frames in blocky-day: the mean brightness of a frame and of the hero's face. */
+export const BLOCKY_NIGHT_HALL: Sky & { lamps: number } = {
+  preset: 'blocky-night-hall', sunDirection: [-0.62, 0.62, 0.3], brightness: 0.7, ambient: [176, 148, 124], outdoorAmbient: [124, 104, 108], exposure: 0,
+  envDiffuse: 0, envSpecular: 0, shadowSoftness: 0.3, clockTime: 21,
+  colorCorrection: [{ brightness: 0.01, contrast: 0.1, saturation: 0.12, tint: [255, 240, 226] }],
+  atmosphere: { density: 0.3, offset: 0, color: [34, 30, 62], decay: [34, 30, 62], glare: 0, haze: 0 },
+  skyGradient: [[-10, 52, 38, 78], [0, 48, 36, 80], [20, 30, 28, 66], [90, 14, 14, 40]],
+  sunDisc: { radius: 1.6, edge: 0.6, color: [220, 224, 255] },
+  lamps: 3,
+  game: { grade: 1 },
+};
 /** Under the ground: no sun and no sky, a warm dim air; the lamps of the place (torches) do the rest. */
 export const BLOCKY_CAVE: Sky = {
   preset: 'blocky-cave', sunDirection: [0.1, 0.9, 0.4], brightness: 0.25, ambient: [176, 148, 122], outdoorAmbient: [150, 122, 100], exposure: 0,
@@ -302,7 +317,7 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
   json('zones/index.json', index);
   json('lighting/blocky-day.json', BLOCKY_DAY);
   json('lighting/blocky-sunset.json', BLOCKY_SUNSET);
-  for (const sky of [BLOCKY_LATE, BLOCKY_GOLDEN, BLOCKY_PINK, BLOCKY_DARK, BLOCKY_CAVE]) json(`lighting/${sky.preset}.json`, sky);
+  for (const sky of [BLOCKY_LATE, BLOCKY_GOLDEN, BLOCKY_PINK, BLOCKY_DARK, BLOCKY_NIGHT_HALL, BLOCKY_CAVE]) json(`lighting/${sky.preset}.json`, sky);
   json('library.json', { zoneIndex: 'zones/index.json', lighting: 'lighting/blocky-day.json', look: { pixel: true, tune: BLOCKY_TUNE } });
 
   // heroes: the skin (painted, or the caller's file), every face, the boxes the body wears, the body of the player
@@ -506,6 +521,11 @@ export const BLOCKY_POSES = {
   hug_side_r: { rshoulder: [0, 76, 90], relbow: 74, lshoulder: [34, 72, 0], torso: [4, 0, -4], neck: [4, 0, -12], use: 'обнимает стоящего слева от него: правая рука спереди согнута, левая за его спиной' },
   hug_side_l: { lshoulder: [0, 76, 90], lelbow: 74, rshoulder: [34, 72, 0], torso: [4, 0, 4], neck: [4, 0, 12], use: 'обнимает стоящего справа от него: левая рука спереди согнута, правая за его спиной' },
   hold_high: { rshoulder: [172, 0, 0], lshoulder: [14, 8, 0], use: 'держит добычу в поднятой руке' },
+  // an umbrella over the head (decision 51): a thing held on the palm stands 70 degrees off the forearm, so the forearm
+  // goes nearly level, forward and out from the side; the handle rises beside the face, leaning in by about 28 degrees,
+  // and the canopy comes over the middle of the head (found by a search over the shoulder and the elbow, the hand check
+  // from five sides)
+  umbrella_up: { rshoulder: [70, 55, 20], relbow: 15, lshoulder: [8, 6, 0], use: 'держит зонт над головой (umbrella в правой руке): ручка сбоку от лица, купол над головой' },
   sit_ground: { ...SIT, rshoulder: [20, 0, 0], lshoulder: [20, 0, 0], use: 'сидит на земле, ноги вперёд' },
   sit_ground_sad: { ...SIT, rshoulder: [28, 0, 0], lshoulder: [28, 0, 0], torso: [6, 0, 0], neck: [8, 0, 0], use: 'сидит на земле понуро, руки на коленях' },
   sit_sob: { ...SIT, rshoulder: [36, 0, 0], lshoulder: [36, 0, 0], torso: [15, 0, 0], neck: [20, 0, 0], use: 'сидит и всхлипывает: корпус и голова вниз' },

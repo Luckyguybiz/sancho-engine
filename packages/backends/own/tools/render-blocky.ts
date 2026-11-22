@@ -18,7 +18,7 @@
 // hero in sight takes, the seconds nobody takes a fifth of it, the count of close shots.
 //
 // PLAN.json: { id, fps, width, height, cast, speakers: { <actor>: { color } },
-//   shots: [{ dur, at, actors, cam, fx, props, light }], lines: [{ t, who, text, dur?, color? }], captions: [{ t0, t1, text, color }],
+//   shots: [{ dur, at, actors, cam, fx, props, light, beam }], lines: [{ t, who, text, dur?, color? }], captions: [{ t0, t1, text, color }],
 //   audio: { music: { file, gain?, fadeIn?, fadeOut? }, cues: [{ t, file, gain?, from?, dur? }] }, accept: [{ gap, why }],
 //   life: true | { breath, sway, look }, steps: true, lighting: 'game' }.
 // `lighting: 'game'` lights the world as the game itself does (ADR 0012, decision 47): faces by their way, smooth
@@ -29,7 +29,9 @@
 // `life` is the profile of a horizontal cartoon: between its actions a body breathes (the head nods a little, free arms
 // swing a little), sways about its feet and turns its head to who speaks. Off unless the plan asks: the engine's rule
 // for the vertical videos (a body at rest is still) stays as it is. An actor of a shot with `life: false` stands still.
-// A shot's `light` names a lighting of the library (lighting/<name>.json) instead of its day. --stills draws single
+// A shot's `light` names a lighting of the library (lighting/<name>.json) instead of its day. A shot's `beam` is a beam of
+// sun through a window (src/beam.ts, ADR 0012 decision 51): a soft warm patch on the floor that may creep, lights the
+// bodies in it and is shaded by the frame of the window; the film's light only. --stills draws single
 // frames (the middle of every shot, or --at: seconds, or shot@seconds into it) instead of the video.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -42,6 +44,7 @@ import { gameImage } from '@sancho/assets/blocky-library';
 import { GAME_COLORS, gameFont, layOver, wordsImage, type GameUi, type Words } from '../src/game-text.ts';
 import { fxImages, particleParts, particles, type Body, type FxSpec as GameFx, type Particle } from '../src/particles.ts';
 import { missingEffects } from '../src/effects.ts';
+import { beamAt, beamErrors, type Beam } from '../src/beam.ts';
 import { groundBoxes, standsOnNothing } from '@sancho/assets/ground';
 import type { PartRecord } from '@sancho/schema';
 import { runProgram, tryProgram } from '@sancho/platform';
@@ -72,7 +75,7 @@ interface BlockyPlan {
   id: string; fps: number; width: number; height: number;
   cast: Record<string, CastEntry>;
   speakers?: Record<string, { color: string }>;
-  shots: { dur: number; light?: string; at: number[]; actors: Record<string, ActorInShot>; cam: CamSpec; fx?: FxSpec[]; [k: string]: unknown }[];
+  shots: { dur: number; light?: string; beam?: Beam; at: number[]; actors: Record<string, ActorInShot>; cam: CamSpec; fx?: FxSpec[]; [k: string]: unknown }[];
   lines?: Line[];
   captions?: Caption[];
   audio?: {
@@ -107,6 +110,8 @@ const library = path.resolve(lib);
 const planText = fs.readFileSync(path.resolve(planFile), 'utf8');
 const plan = JSON.parse(planText) as BlockyPlan;
 if (plan.lighting !== undefined && plan.lighting !== 'cinema' && plan.lighting !== 'game') throw new Error(`план: lighting «${plan.lighting}», бывает cinema или game`);
+// a beam of sun through a window (decision 51): its field is checked before anything is drawn
+for (const [i, sh] of plan.shots.entries()) if (sh.beam !== undefined) { const e = beamErrors(sh.beam); if (e.length) throw new Error(`план ${i + 1}: ${e.join('; ')}`); }
 /** the look constants of the plan's frames: its way of lighting, then what --tune asks */
 const planTune0 = { ...(plan.lighting ? { lighting: plan.lighting } : {}), ...(opt('--tune') ? JSON.parse(opt('--tune')!) as Record<string, unknown> : {}) };
 const planTune = Object.keys(planTune0).length ? planTune0 : undefined;
@@ -145,19 +150,28 @@ const wordsOf = (c: Caption): Words => ({ text: c.text, color: c.color, kind: c.
 /** a filled frame lies under every other piece of words of its moment, whenever each began */
 const backFirst = (p: Caption, q: Caption): number => (p.back ? 0 : 1) - (q.back ? 0 : 1) || p.t0 - q.t0;
 /** the game's font, bars and clock from the library (the pictures of the user's own copy of the game) */
-const propBoxes = new Map<string, { cf: CFrame; half: Vec3 } | null>();
-/** the box of a thing of the library about its own points (studs at scale 1): where its model really is, from its mesh */
-function propBox(kind: string): { cf: CFrame; half: Vec3 } | null {
+const propBoxes = new Map<string, { cf: CFrame; half: Vec3; faces: { cf: CFrame; half: Vec3 }[] } | null>();
+/** the box of a thing of the library about its own points (studs at scale 1): where its model really is, from its
+ *  mesh, and each square face of the model as a thin plate (an umbrella over a head covers the face only where its
+ *  canopy or handle is, not across the whole box round them; decision 51) */
+function propBox(kind: string): { cf: CFrame; half: Vec3; faces: { cf: CFrame; half: Vec3 }[] } | null {
   if (!propBoxes.has(kind)) {
     const f = path.join(library, 'props', `${kind}.json`);
-    let box: { cf: CFrame; half: Vec3 } | null = null;
+    let box: { cf: CFrame; half: Vec3; faces: { cf: CFrame; half: Vec3 }[] } | null = null;
     if (fs.existsSync(f)) {
       const part = ((JSON.parse(fs.readFileSync(f, 'utf8')) as { parts?: { cf: CFrame; mesh?: { id: string } }[] }).parts ?? [])[0];
       const mf = part?.mesh ? path.join(library, 'meshes', `${libraryKey(part.mesh.id)}.json`) : '';
       if (part && mf && fs.existsSync(mf)) {
         const pos = (JSON.parse(fs.readFileSync(mf, 'utf8')) as { positions: number[] }).positions, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
         for (let i = 0; i < pos.length; i++) { lo[i % 3] = Math.min(lo[i % 3], pos[i]); hi[i % 3] = Math.max(hi[i % 3], pos[i]); }
-        box = { cf: mul(part.cf, at([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2])), half: [(hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, (hi[2] - lo[2]) / 2] };
+        // a face is four points in a row of the mesh (a square of a block's side): its box, a hair thick
+        const faces: { cf: CFrame; half: Vec3 }[] = [];
+        for (let v = 0; v + 12 <= pos.length; v += 12) {
+          const a = [Infinity, Infinity, Infinity], b = [-Infinity, -Infinity, -Infinity];
+          for (let k = 0; k < 12; k++) { a[k % 3] = Math.min(a[k % 3], pos[v + k]); b[k % 3] = Math.max(b[k % 3], pos[v + k]); }
+          faces.push({ cf: mul(part.cf, at([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2])), half: [Math.max(0.01, (b[0] - a[0]) / 2), Math.max(0.01, (b[1] - a[1]) / 2), Math.max(0.01, (b[2] - a[2]) / 2)] });
+        }
+        box = { cf: mul(part.cf, at([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2])), half: [(hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, (hi[2] - lo[2]) / 2], faces };
       }
     }
     propBoxes.set(kind, box);
@@ -214,7 +228,7 @@ const episode: Episode = {
   words: starts.map((s, i) => ({ i, word: `shot${i + 1}`, start: s, end: s + 0.1 })),
   cast: plan.cast,
   // the effects of a shot are not the core's: they are the game's own particles (particles.ts), laid in below
-  shots: plan.shots.map(({ dur: _dur, light: _light, fx: _fx, ...s }, i) => ({ ...s, w: i }) as ShotSpec),
+  shots: plan.shots.map(({ dur: _dur, light: _light, beam: _beam, fx: _fx, ...s }, i) => ({ ...s, w: i }) as ShotSpec),
 };
 const RULES = { hook: { seconds: 0, min_orbit: 0, physical_poses: [] }, crowd: { min_actors: 99 } } as unknown as Rules;
 const resolved = resolveEpisode(episode, RULES);
@@ -320,10 +334,12 @@ function alive(s: SceneState, time: number): SceneState {
   });
   return { ...s, actors, props };
 }
-/** the light of the shot over a state */
+/** the light of the shot over a state, with the beam of the shot at this moment */
 const lit = (s: SceneState, time: number): SceneState => {
-  const light = plan.shots[shotIndexAt(resolved.shots, time)].light;
-  return light ? { ...s, light: { ...lightOf(light), flash: s.light.flash } } : s;
+  const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si];
+  const light = shot.light ? { ...lightOf(shot.light), flash: s.light.flash } : s.light;
+  const beam = shot.beam ? beamAt(shot.beam, shot.at, time - starts[si]) : null;
+  return beam ? { ...s, light: { ...light, beam } as LightState } : light === s.light ? s : { ...s, light };
 };
 /** What the actors of a shot wear (a bow tie, a veil, a rope round the chest): props of the library on a part of the
  *  body, where the part is at this moment. `at` is the place of the prop's foot in the part's frame (studs: x to the
@@ -515,8 +531,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
     // a hand, a forearm or a thing over the hero's face; its head out of the top of the frame
     if (typeof shot.cam.on === 'string') {
       const things = s.props.filter((q) => q.visible && q.asset.startsWith('wh:') && propBox(q.asset.slice(3))).map((q) => {
-        const b = propBox(q.asset.slice(3))!, k = q.scale ?? 1, local = [b.cf[0] * k, b.cf[1] * k, b.cf[2] * k, ...b.cf.slice(3)] as unknown as CFrame;
-        return { name: q.asset.slice(3), box: { cf: mul(q.cf, local), half: [b.half[0] * k, b.half[1] * k, b.half[2] * k] as Vec3 } };
+        const b = propBox(q.asset.slice(3))!, k = q.scale ?? 1;
+        const put = (x: { cf: CFrame; half: Vec3 }) => ({ cf: mul(q.cf, [x.cf[0] * k, x.cf[1] * k, x.cf[2] * k, ...x.cf.slice(3)] as unknown as CFrame), half: [x.half[0] * k, x.half[1] * k, x.half[2] * k] as Vec3 });
+        return { name: q.asset.slice(3), box: put(b), faces: b.faces.map(put) };
       });
       const cover = faceCovered(s, halfOf, shot.cam.on, W / H, things);
       masked.push(!!cover && cover.share > NHAND.share);

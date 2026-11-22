@@ -61,10 +61,12 @@ export function cutBreaks(shot: PlanShot, at: number): boolean {
  *  rest of the time, and the lens the caller gives. */
 export function splitShot(shot: PlanShot, at: number, cam: Rec): [PlanShot, PlanShot] {
   if (!(at > 0 && at < shot.dur)) throw new Error(`разрез плана в ${at} с, а план длится ${shot.dur} с`);
-  const { fx, props, ...rest } = shot;
+  const { fx, props, beam, ...rest } = shot;
   const fx2 = (fx ?? []).map((f) => fxAfter(f, at)).filter((f): f is Rec => !!f), props2 = (props ?? []).map((p) => propAfter(p, at)).filter((p): p is Rec => !!p);
+  // a beam of sun creeps on over the cut as a thing of the place moves (its point of the floor is its `at`)
+  const beam2 = beam ? propAfter(beam as Rec, at) : null;
   // (`continued`: the part goes on from a moment of a shot, it does not begin anything)
   const second: PlanShot = { ...rest, continued: true, dur: shot.dur - at, actors: Object.fromEntries(Object.entries(shot.actors).map(([k, v]) => [k, actorAt(v, at)])), cam,
-    ...(fx2.length ? { fx: fx2 } : {}), ...(props2.length ? { props: props2 } : {}) };
+    ...(fx2.length ? { fx: fx2 } : {}), ...(props2.length ? { props: props2 } : {}), ...(beam2 ? { beam: beam2 } : {}) };
   return [{ ...shot, dur: at }, second];
 }

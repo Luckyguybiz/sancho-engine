@@ -110,8 +110,9 @@ export function mergeActs<T extends { t?: number; pose?: unknown; lift?: unknown
   return [...own, ...kept].sort((p, q) => (p.t ?? 0) - (q.t ?? 0));
 }
 
-/** A pose that holds the body (it sits, lies, carries, digs, hides): the hero keeps it and only springs. */
-export const boundPose = (pose: string | undefined): boolean => !!pose && /^(sit|kneel|lying|lie_|carry|duck|hole|pit|dig|sneak|hug|squeezed|cheeks|trance|look_back|wave_walk|fall|flung|stuff|pull|reach|cower|sad_slump|eat|hold_high|cast_|dizzy|hand_behind|crouch|hide|push|run_|walk_)/.test(pose);
+/** A pose that holds the body (it sits, lies, carries, digs, hides, holds an umbrella over the head): the hero keeps it
+ *  and only springs. */
+export const boundPose = (pose: string | undefined): boolean => !!pose && /^(sit|kneel|lying|lie_|carry|duck|hole|pit|dig|sneak|hug|squeezed|cheeks|trance|look_back|wave_walk|fall|flung|stuff|pull|reach|cower|sad_slump|eat|hold_high|umbrella|cast_|dizzy|hand_behind|crouch|hide|push|run_|walk_)/.test(pose);
 
 /** The poses that put a hand over the face, and from which sides of the lens (degrees round the hero from its face, to
  *  its left hand more than zero; a margin for a lens that moves is in the numbers). Measured by the check of a plan
