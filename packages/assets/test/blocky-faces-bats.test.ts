@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { encodePng } from '../src/png.ts';
 import { zip } from '../src/pack.ts';
-import { FACE_NAMES, FACE_SIZE, MOUTH_BOX, MOUTH_MIN, blockyHeroes, faceArtProblems, heroFaces, mouthChange, mouthProblems, sickProblems, skinHair, type BlockyFaceLook, type Bitmap } from '../src/blocky-skins.ts';
+import { FACE_NAMES, FACE_SIZE, MOUTH_BOX, MOUTH_MIN, blockyHeroes, faceArtProblems, heroFaces, mouthChange, mouthProblems, sickProblems, skinFront, skinHair, type BlockyFaceLook, type Bitmap } from '../src/blocky-skins.ts';
 import { BAT_FLYING, BAT_FRAMES, BAT_MODEL, ENTITY_MODELS, entityMesh, isMobKind, sampleAnimation } from '../src/blocky-entity.ts';
 import { unpackBlockTextures, writeBlockyLibrary } from '../src/blocky-library.ts';
 import { libraryFaceArtProblems, mobProblems } from '../src/blocky-checks.ts';
@@ -17,7 +17,7 @@ import { libraryFaceArtProblems, mobProblems } from '../src/blocky-checks.ts';
 /** the heroes of the series as the library makes them: the painted ones, and those of skin files with the settings of
  *  the series (JJ: eyes from row 15 under a long fringe; Lily; Mina with fangs), each from a skin with hair beside the
  *  cheeks, a face of its own covered from row 12 */
-function seriesHeroes(): [string, Record<string, Bitmap>][] {
+function seriesHeroes(): [string, Record<string, Bitmap>, Bitmap][] {
   const painted = blockyHeroes();
   const skin = painted.find((h) => h.id === 'jj_sister')!.skin;
   const base = painted[0].look;
@@ -26,8 +26,8 @@ function seriesHeroes(): [string, Record<string, Bitmap>][] {
     ['lily', { iris: [186, 124, 70], irisDark: [104, 62, 30], lash: [70, 40, 22], brow: [110, 64, 34], mouth: [164, 66, 76], tongue: [240, 124, 134], blush: [250, 168, 176] }],
     ['vampire_girl', { iris: [176, 96, 236], irisDark: [96, 36, 156], lash: [30, 20, 40], brow: [40, 30, 54], mouth: [156, 46, 78], tongue: [236, 112, 142], blush: [250, 176, 204], fangs: true }],
   ];
-  return [...painted.map((h) => [h.id, h.faces] as [string, Record<string, Bitmap>]),
-    ...files.map(([id, look]) => [id, heroFaces({ ...base, ...look, hair: skinHair(skin) }, { skin, top: 12 })] as [string, Record<string, Bitmap>])];
+  return [...painted.map((h) => [h.id, h.faces, h.skin] as [string, Record<string, Bitmap>, Bitmap]),
+    ...files.map(([id, look]) => [id, heroFaces({ ...base, ...look, hair: skinHair(skin) }, { skin, top: 12 }), skin] as [string, Record<string, Bitmap>, Bitmap])];
 }
 
 test('face art: every hero of the series moves its mouth in every emotion (rest, .m1, .m2 pairwise apart in MOUTH_MIN)', () => {
@@ -57,15 +57,53 @@ test('face art: every hero of the series moves its mouth in every emotion (rest,
   assert.match(mouthProblems(missing)[0], /^calm: нет лиц calm\.m1/);
 });
 
-test('face art: a sick face is green from the chin up and thins out under the eyes; the stripe of 21 November fails', () => {
-  for (const [id, faces] of seriesHeroes()) assert.deepEqual(faceArtProblems(faces), [], id);
-  // the old drawing: a flat band of one green across the cheeks and over the mouth, rows 23 to 28, a dotted row over it
-  const faces = blockyHeroes()[2].faces, band = { width: FACE_SIZE, height: FACE_SIZE, data: Uint8Array.from(faces.calm.data) };
-  const put = (x: number, y: number) => band.data.set([122, 184, 78, 255], (y * FACE_SIZE + x) * 4);
-  for (let y = 23; y < 29; y++) for (let x = 1; x < 31; x++) put(x, y);
-  for (let x = 1; x < 31; x += 2) put(x, 22);
-  const p = sickProblems({ ...faces, sick: band });
-  assert.ok(p.some((x) => /не доходит до подбородка/.test(x)) && p.some((x) => /резким нижним краем/.test(x)), p.join('; '));
+/** a face as it is seen: its pixels where it is drawn, the skin's own face where it is clear */
+const seenFace = (face: Bitmap, skin: Bitmap): Bitmap => {
+  const under = skinFront(skin), data = Uint8Array.from(face.data);
+  for (let i = 0; i < FACE_SIZE * FACE_SIZE; i++) if (data[i * 4 + 3] <= 127) data.set([...under.data.subarray(i * 4, i * 4 + 3), 255], i * 4);
+  return { width: FACE_SIZE, height: FACE_SIZE, data };
+};
+const rgb = (b: Bitmap, x: number, y: number) => [...b.data.subarray((y * FACE_SIZE + x) * 4, (y * FACE_SIZE + x) * 4 + 3)];
+const apart = (a: number[], b: number[]) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
+
+test('face art: the sick face has no border of the tone across the face; the whole skin goes green evenly', () => {
+  for (const [id, faces, skin] of seriesHeroes()) {
+    assert.deepEqual(faceArtProblems(faces, skin), [], id);
+    // seen over the skin: between no two rows of the face (eyes aside) does the colour of the skin jump on half of its width or
+    // more where the calm face does not jump; the cheeks and the shadow under the eyes are patches, not rows
+    const sick = seenFace(faces.sick, skin), calm = seenFace(faces.calm, skin);
+    // the eyes and the brows over them (a sick face frowns) are not the skin
+    const eye = (x: number, y: number) => y >= 6 && y < 26 && [4, 20].some((e) => x >= e - 1 && x <= e + 8);
+    // the skin: what the calm face shows near its middle colour (hair, a mouth, a turtle's spots are not)
+    const lower = Array.from({ length: 20 * FACE_SIZE }, (_, i) => rgb(calm, i % FACE_SIZE, 12 + Math.floor(i / FACE_SIZE)));
+    const med = [0, 1, 2].map((c) => lower.map((p) => p[c]).sort((a, b) => a - b)[lower.length >> 1]);
+    const skinAt = (x: number, y: number) => !eye(x, y) && apart(rgb(calm, x, y), med) <= 60;
+    for (let y = 0; y < FACE_SIZE - 1; y++) {
+      const cols = Array.from({ length: FACE_SIZE }, (_, x) => x).filter((x) => skinAt(x, y) && skinAt(x, y + 1));
+      if (cols.length < 8) continue;
+      const jumps = cols.filter((x) => apart(rgb(sick, x, y), rgb(sick, x, y + 1)) > apart(rgb(calm, x, y), rgb(calm, x, y + 1)) + 24);
+      assert.ok(jumps.length < cols.length / 2, `${id}: граница тона между рядами ${y} и ${y + 1}: ${jumps.length} из ${cols.length}`);
+    }
+    // the forehead under the cover, the side of the face and the chin change alike
+    if (id !== 'mikey') assert.ok(apart(rgb(sick, 16, 13), rgb(calm, 16, 13)) > 30 && apart(rgb(sick, 16, 13), rgb(sick, 16, 31)) <= 40, `${id}: лоб и подбородок одного тона`);
+  }
+  // the stripe of 21 November (a band of one green across the cheeks and over the mouth, rows 23 to 28, a dotted row
+  // over it) and the green lower half of 22 November (rows 24 down, a checkered edge over it) both fail
+  // on a skin whose cheeks are plain skin (the painted JJ covered from row 12 as the JJ of the series is): the sister's
+  // skin of the heroes above has her white hood beside the face, and what is measured there is the cheeks alone
+  const skin = blockyHeroes()[0].skin, faces = heroFaces({ ...blockyHeroes()[0].look, eyeY: 15 }, { skin, top: 12 });
+  assert.deepEqual(faceArtProblems(faces, skin), []);
+  const paint = (rows: (y: number, x: number) => number[] | null) => {
+    const b = { width: FACE_SIZE, height: FACE_SIZE, data: Uint8Array.from(faces.calm.data) };
+    for (let y = 0; y < FACE_SIZE; y++) for (let x = 0; x < FACE_SIZE; x++) { const c = rows(y, x); if (c) b.data.set([...c, 255], (y * FACE_SIZE + x) * 4); }
+    return b;
+  };
+  const stripe = paint((y, x) => (x >= 1 && x < 31 && ((y >= 23 && y < 29) || (y === 22 && x % 2)) ? [122, 184, 78] : null));
+  const half = paint((y, x) => (y >= 24 || (y >= 20 && (x + y) % 2 === 0) ? [150, 186, 96] : null));
+  for (const [name, bad] of [['полоса 21.11', stripe], ['низ лица 22.11', half]] as const) {
+    const p = sickProblems({ ...faces, sick: bad }, skin);
+    assert.ok(p.some((x) => /граница тона поперёк лица/.test(x)) && p.some((x) => /нужно от 80%/.test(x)), `${name}: ${p.join('; ')}`);
+  }
   assert.deepEqual(sickProblems({ calm: faces.calm }), ['sick: нет лица sick или calm']);
 });
 

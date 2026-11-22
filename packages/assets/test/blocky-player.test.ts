@@ -157,7 +157,8 @@ test('the faces: every emotion with its mouths of speech and its blink, eyes as 
       assert.equal(face.data.length, FACE_SIZE * FACE_SIZE * 4);
       let drawn = 0;
       for (let i = 3; i < face.data.length; i += 4) if (face.data[i]) drawn++;
-      assert.ok(drawn >= 20 && drawn < FACE_SIZE * FACE_SIZE * 0.5, `${h.id}/${n}: закрашено ${drawn}`);
+      // a face covers less than half of the head; the sick one tints the whole skin under it (decision 52)
+      assert.ok(drawn >= 20 && (n.startsWith('sick') || drawn < FACE_SIZE * FACE_SIZE * 0.5), `${h.id}/${n}: закрашено ${drawn}`);
       sums.set(n, Buffer.from(face.data).toString('base64'));
     }
     // the emotions differ, a mouth of speech differs from the mouth at rest, a blink from open eyes

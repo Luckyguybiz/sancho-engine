@@ -282,8 +282,8 @@ export interface FaceLook {
   hair?: Bitmap;
   /** two small fangs from the upper lip (a vampire), white on every mouth */
   fangs?: boolean;
-  /** the hair a painted skin has on its own face (skinHair of it): not drawn, but the green of a sick face leaves it */
-  ownHair?: Bitmap;
+  /** the skin's own face under the drawn one (skinFront): not drawn, the green of a sick face tints its skin */
+  under?: Bitmap;
 }
 const TEAR: Color = [86, 190, 250], TEAR_LIGHT: Color = [190, 232, 255], TOOTH: Color = [250, 250, 250];
 export const HEART_EYE: Color = [240, 40, 110];
@@ -318,9 +318,9 @@ export const FACE_SPECS: Record<FaceName, FaceSpec> = {
   love: { eyes: 'heart', brows: 'none', mouth: 'grin', talk: ['smileOpen', 'laugh'], blush: true },
   dizzy: { eyes: 'cross', brows: 'sad', mouth: 'wavy', talk: ['wavyOpen', 'oBig'] },
   closed: { eyes: 'closed', brows: 'none', mouth: 'smile', talk: ['smileOpen', 'open'] },
-  // episode 2: the face goes green from a smell (garlic), and the red eyes of a vampire that glow in the dark. The green
-  // rises from the chin to under the eyes, a shade of the skin's own tone with a dithered edge (sickTint); the eyes
-  // squint, the mouth stays a mouth over it
+  // episode 2: the face goes green from a smell (garlic), and the red eyes of a vampire that glow in the dark. The whole
+  // skin of the face goes a little green, the cheeks and under the eyes a little more (sickTint); the eyes squint, the
+  // mouth stays a mouth over it
   sick: { eyes: 'squint', brows: 'sad', mouth: 'wavy', talk: ['wavyOpen', 'open'], sweat: true, blink: true, green: true },
   glow: { eyes: 'glow', brows: 'angry', mouth: 'smirk', talk: ['smirkOpen', 'gritOpen'] },
 };
@@ -416,47 +416,40 @@ function drawEye(g: Canvas, kind: Eyes, side: 0 | 1, k: FaceLook): void {
 const SKIN_FALLBACK: Color = [240, 200, 164];
 /** the eye of a vampire in the dark: a deep red rim, a bright red, a hot middle */
 export const GLOW_EYE: readonly [Color, Color, Color] = [[150, 10, 20], [255, 36, 36], [255, 214, 190]];
-/** the green a face that feels sick goes to (the skin's tone is mixed towards it, sickTint), and the darker green of
- *  its speckles and of the shadow under the eyes */
-export const SICK_GREEN: readonly [Color, Color] = [[92, 200, 84], [52, 132, 50]];
+/** the green a face that feels sick goes to: its skin is mixed towards it (sickTint) */
+export const SICK_GREEN: Color = [60, 196, 96];
 /** on a green turtle the same green would not show: its sick colour is a pale yellow-green */
-export const SICK_TURTLE: readonly [Color, Color] = [[214, 214, 96], [150, 150, 58]];
+export const SICK_TURTLE: Color = [214, 214, 96];
+/** how far the skin goes to the sick colour: the whole face evenly, the cheeks a little deeper in three steps from their
+ *  rim to their middle (a soft shade, not a patch with an edge), a row under each eye deeper still, as a shadow */
+export const SICK_MIX = { even: 0.42, rim: 0.46, mid: 0.5, cheek: 0.54, under: 0.62 } as const;
 const mixC = (a: Color, b: Color, t: number): Color => [clamp8(a[0] + (b[0] - a[0]) * t), clamp8(a[1] + (b[1] - a[1]) * t), clamp8(a[2] + (b[2] - a[2]) * t)];
+/** how near (the sum of the channels) a pixel of a skin is to its tone to be skin: the grain of a painted skin stays
+ *  within about 40, a light strand of hair (Love Curse's fringe, 73) is not skin */
+const SKIN_NEAR = 60;
+const dist = (a: readonly number[], b: readonly number[]) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
 
-/** How green each row of a sick face is (a share of the way from the skin's tone to the sick colour) and which of its
- *  pixels take it: whole rows from the chin up to the mouth, then lighter rows, and an edge under the eyes where the
- *  green thins out in a checker and in single pixels, as a painter of the game dithers a shade. Rows are counted from
- *  the bottom of the eyes, so a hero whose eyes sit lower is green from lower. */
-function sickRow(row: number, eyeBottom: number): { t: number; mask: (x: number, y: number) => boolean } | null {
-  const d = row - eyeBottom; // 0 is the first row under the eyes
-  const every = () => true;
-  if (d >= 5) return { t: 0.78, mask: every };
-  if (d >= 2) return { t: 0.66, mask: every };
-  if (d >= 0) return { t: 0.56, mask: (x) => (x + row) % 2 === 0 || d === 1 };
-  if (d >= -2) return { t: 0.48, mask: (x) => (x + row) % 2 === 0 };
-  if (d >= -4) return { t: 0.4, mask: (x) => (x * 3 + row) % 4 === 0 };
-  return null;
-}
-
-/** The green over a face that feels sick: every pixel of the skin under the face (not yet drawn, or a lid of the skin's
- *  tone) in the green rows takes the tone mixed towards the sick colour, speckled with a darker green (the seeded grain
- *  of the face), a darker row under each eye. Eyes, brows and the sweat stay as they are; the mouth is drawn over it. */
+/** The green over a face that feels sick (decision 52, redone after the coordinator's frame of act 3: a lower half of
+ *  green with a checkered edge read as a thing on the face). Every pixel of skin on the face goes the same way to the
+ *  sick colour, from the top of the forehead to the chin: the cover of the skin's tone and the lids of that tone, and
+ *  where the face is clear, the skin under it (`under`: its own colour, grain and all, within SKIN_NEAR of the tone; a
+ *  turtle is skin all over). The cheeks (an oval under each eye) and a row under each eye go a little deeper, as a
+ *  shade does: no row of the face where the colour changes across its whole width. Eyes, brows, the sweat and the hair
+ *  stay; the mouth is drawn over it. */
 function sickTint(g: Canvas, k: FaceLook): void {
-  const tone = k.cover?.tone ?? SKIN_FALLBACK, [c, dark] = k.round ? SICK_TURTLE : SICK_GREEN;
-  const eyeBottom = (k.eyeY ?? EYE_Y) + EYE_H;
-  const isTone = (o: number) => !(k.ownHair && k.ownHair.data[o + 3] > 127) && (g.b.data[o + 3] === 0 || (g.b.data[o] === tone[0] && g.b.data[o + 1] === tone[1] && g.b.data[o + 2] === tone[2]));
-  for (let y = 0; y < FACE_SIZE; y++) {
-    const r = sickRow(y, eyeBottom);
-    if (!r) continue;
-    for (let x = 0; x < FACE_SIZE; x++) {
-      const o = (y * FACE_SIZE + x) * 4;
-      if (!r.mask(x, y) || !isTone(o)) continue;
-      const speck = r.t >= 0.66 && grain(x, y, 17) < 0.12;
-      g.px(x, y, mixC(tone, speck ? dark : c, speck ? 0.7 : r.t));
-    }
+  const tone = k.cover?.tone ?? SKIN_FALLBACK, c = k.round ? SICK_TURTLE : SICK_GREEN;
+  const eyeBottom = (k.eyeY ?? EYE_Y) + EYE_H, cy = eyeBottom + 2.5;
+  const cheek = (x: number, y: number, r: number) => [5.5, 25.5].some((cx) => ((x - cx) / (3.6 * r)) ** 2 + ((y - cy) / (2.8 * r)) ** 2 <= 1);
+  const underEye = (x: number, y: number) => y === eyeBottom && EYE_X.some((e) => x >= e + 1 && x <= e + EYE_W - 2);
+  for (let y = 0; y < FACE_SIZE; y++) for (let x = 0; x < FACE_SIZE; x++) {
+    const o = (y * FACE_SIZE + x) * 4, d = g.b.data;
+    let base: Color | null = null;
+    if (d[o + 3] > 127) { if (d[o] === tone[0] && d[o + 1] === tone[1] && d[o + 2] === tone[2]) base = tone; }
+    else if (k.under) { const u: Color = [k.under.data[o], k.under.data[o + 1], k.under.data[o + 2]]; if (k.round || dist(u, tone) <= SKIN_NEAR) base = u; }
+    if (!base) continue;
+    const t = underEye(x, y) ? SICK_MIX.under : cheek(x, y, 0.5) ? SICK_MIX.cheek : cheek(x, y, 0.75) ? SICK_MIX.mid : cheek(x, y, 1) ? SICK_MIX.rim : SICK_MIX.even;
+    g.px(x, y, mixC(base, c, t));
   }
-  // the shadow under each eye: a row of the darker green, its ends rounded off
-  for (const x0 of EYE_X) g.rect(x0 + 1, eyeBottom, EYE_W - 2, 1, mixC(tone, dark, 0.55));
 }
 
 function drawBrow(g: Canvas, kind: Brows, side: 0 | 1, k: FaceLook): void {
@@ -549,6 +542,19 @@ export function skinHair(skin: Bitmap): Bitmap {
   return out;
 }
 
+/** The skin's own face as a picture of the face's size: the head's front with its second layer over it, each pixel of
+ *  the skin four by four. A face is drawn over it; a sick face tints its skin (sickTint) and is measured on it
+ *  (sickProblems). */
+export function skinFront(skin: Bitmap): Bitmap {
+  const [x0, y0] = skinRect('Head', 'front'), [hx, hy] = skinRect('Head', 'front', 'over');
+  const out = bitmap(FACE_SIZE, FACE_SIZE), k = FACE_SIZE / 8;
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+    const ob = ((y0 + y) * skin.width + x0 + x) * 4, oo = ((hy + y) * skin.width + hx + x) * 4, o = skin.data[oo + 3] > 127 ? oo : ob;
+    for (let j = 0; j < k; j++) for (let i = 0; i < k; i++) put(out, x * k + i, y * k + j, [skin.data[o], skin.data[o + 1], skin.data[o + 2]]);
+  }
+  return out;
+}
+
 const JJ_FACE: FaceLook = { iris: [78, 140, 232], irisDark: [30, 60, 130], lash: [48, 28, 16], brow: [70, 40, 22], mouth: [112, 44, 40], tongue: [232, 112, 112], blush: [240, 160, 150], white: [252, 252, 252] };
 const SIS_FACE: FaceLook = { iris: [70, 210, 236], irisDark: [20, 104, 140], lash: [56, 30, 18], brow: [100, 58, 32], mouth: [150, 50, 60], tongue: [244, 124, 134], blush: [246, 150, 150], white: [252, 252, 252] };
 const LOVE_FACE: FaceLook = { iris: [244, 90, 170], irisDark: [150, 30, 96], lash: [90, 30, 70], brow: [214, 70, 150], mouth: [170, 40, 80], tongue: [250, 130, 150], blush: [255, 140, 170], white: [255, 250, 252] };
@@ -569,7 +575,7 @@ export function faceTone(skin: Bitmap): Color {
 /** Every face of a look. `skin`: a skin from a file has a face of its own drawn on it, so the faces cover it from
  *  `top` (rows of the 32) down with the tone of that skin. */
 export function heroFaces(look: FaceLook, cover?: { skin: Bitmap; top?: number }): Record<string, Bitmap> {
-  const k: FaceLook = cover ? { ...look, cover: { top: cover.top ?? 12, tone: faceTone(cover.skin) } } : look;
+  const k: FaceLook = cover ? { ...look, cover: { top: cover.top ?? 12, tone: faceTone(cover.skin) }, under: look.under ?? skinFront(cover.skin) } : look;
   const out: Record<string, Bitmap> = {};
   for (const n of FACE_NAMES) MOUTH_SUFFIX.forEach((m, i) => {
     out[`${n}${m}`] = paintFace(n, k, i as 0 | 1 | 2);
@@ -622,43 +628,61 @@ export function mouthProblems(faces: Record<string, Bitmap>): string[] {
   return out;
 }
 
-/** The green of a sick face as a painter of the game draws it, not a sticker over it: measured against the calm face of
- *  the same hero, by rows of the free skin (columns that change somewhere in the lower face; hair beside the cheeks does
- *  not). The green reaches the chin (the bottom row changed on at least 60% of the free width), from its first row down
- *  no row falls back under half of the row above (a band with a hard lower edge, as the stripe of 21 November across
- *  the nose and the mouth, does), and its top is thinned out (the first changed row is changed on less than 70% of the
- *  width of the bottom one). */
-export function sickProblems(faces: Record<string, Bitmap>): string[] {
+/** A sick face as the coordinator asked after the frame of act 3 (23 November): the whole skin of the face goes green
+ *  evenly, without a border of the tone across it. Measured on what is seen: each face over the skin's own face
+ *  (skinFront of `skin`; without it the clear pixels of a face are not seen and not counted). The skin is what the calm
+ *  face shows within SKIN_NEAR of its middle colour (the median from row 12 down) outside the boxes of the eyes and
+ *  brows and the place of the mouth (hair, a mouth, a turtle's dark spots are not skin). Two problems: the skin changes
+ *  (by more than 30, the sum of the channels) on less than 80% of it (a patch of green, a band); the change, averaged
+ *  over the skin of a row, differs by more than 24 between two rows two apart (a border across the face, sharp or
+ *  dithered over two rows, as the stripe of 21 November and the green lower half of 22 November had; the deeper cheeks
+ *  and the shadow under the eyes are patches and move the average of a row by about 10). */
+export function sickProblems(faces: Record<string, Bitmap>, skin?: Bitmap): string[] {
   const sick = faces.sick, calm = faces.calm;
   if (!sick || !calm) return ['sick: нет лица sick или calm'];
-  // the eyes squint and the brows frown on purpose: their boxes (with the corner of a lash, down to the lowest eyes a
-  // look may have) are not the skin
-  const y0 = 16, cols: number[] = [], eye = (x: number, y: number) => y < 26 && EYE_X.some((e) => x >= e - 1 && x <= e + EYE_W);
-  for (let x = 0; x < FACE_SIZE; x++) { for (let y = y0; y < FACE_SIZE; y++) if (!eye(x, y) && pixelDiffers(sick, calm, y * FACE_SIZE + x)) { cols.push(x); break; } }
-  if (!cols.length) return ['sick: лицо не отличается от calm ниже глаз'];
-  const share = (y: number) => { const c = cols.filter((x) => !eye(x, y)); return c.length ? c.filter((x) => pixelDiffers(sick, calm, y * FACE_SIZE + x)).length / c.length : 0; };
-  const rows = Array.from({ length: FACE_SIZE - y0 }, (_, i) => share(y0 + i));
+  const under = skin ? skinFront(skin) : null;
+  const seen = (f: Bitmap, x: number, y: number): Color | null => {
+    const o = (y * FACE_SIZE + x) * 4;
+    if (f.data[o + 3] > 127) return [f.data[o], f.data[o + 1], f.data[o + 2]];
+    return under ? [under.data[o], under.data[o + 1], under.data[o + 2]] : null;
+  };
+  const y0 = 12, lower: Color[] = [];
+  for (let y = y0; y < FACE_SIZE; y++) for (let x = 0; x < FACE_SIZE; x++) { const c = seen(calm, x, y); if (c) lower.push(c); }
+  if (!lower.length) return ['sick: на лице calm не видно кожи'];
+  const med = [0, 1, 2].map((ch) => lower.map((c) => c[ch]).sort((a, b) => a - b)[lower.length >> 1]);
+  // the eyes squint and the brows frown on purpose, and the white of a pale hero's eye is as light as its skin: the
+  // boxes of the eyes and brows (down to the lowest eyes a look may have) and the place of the mouth are never skin
+  const eye = (x: number, y: number) => y < 26 && EYE_X.some((e) => x >= e - 1 && x <= e + EYE_W);
+  const mouth = (x: number, y: number) => y >= 22 && x >= 8 && x <= 23;
+  const skinAt = (x: number, y: number) => { if (eye(x, y) || mouth(x, y)) return false; const c = seen(calm, x, y); return !!c && dist(c, med) <= SKIN_NEAR; };
+  const change = (x: number, y: number) => { const s = seen(sick, x, y); return s ? dist(s, seen(calm, x, y)!) : 765; };
   const out: string[] = [];
-  const bottom = rows[rows.length - 1];
-  if (bottom < 0.6) out.push(`sick: зелень не доходит до подбородка (нижний ряд ${Math.round(bottom * 100)}%)`);
-  const first = rows.findIndex((s) => s > 0);
-  for (let i = first + 1; i < rows.length; i++) if (rows[i] < rows[i - 1] * 0.5) { out.push(`sick: полоса с резким нижним краем в ряду ${y0 + i}`); break; }
-  if (first >= 0 && rows[first] >= 0.7 * bottom && bottom >= 0.6) out.push(`sick: верх зелени ровной линией (ряд ${y0 + first}), нужен переход`);
+  let n = 0, changed = 0;
+  for (let y = y0; y < FACE_SIZE; y++) for (let x = 0; x < FACE_SIZE; x++) if (skinAt(x, y)) { n++; if (change(x, y) > 30) changed++; }
+  if (!n) return ['sick: на лице calm не видно кожи'];
+  if (changed / n < 0.8) out.push(`sick: тон меняется на ${Math.round((100 * changed) / n)}% кожи лица, нужно от 80% (зелень пятном или полосой, а не всё лицо)`);
+  for (let y = y0; y < FACE_SIZE - 2; y++) {
+    const cols = Array.from({ length: FACE_SIZE }, (_, x) => x).filter((x) => skinAt(x, y) && skinAt(x, y + 2));
+    if (cols.length < 8) continue;
+    const mean = (r: number) => cols.reduce((a, x) => a + change(x, r), 0) / cols.length;
+    const d = Math.abs(mean(y + 2) - mean(y));
+    if (d > 24) { out.push(`sick: граница тона поперёк лица между рядами ${y} и ${y + 2} (тон кожи меняется на ${Math.round(d)})`); break; }
+  }
   return out;
 }
 
-/** Everything the rule "face art" asks of a hero's faces: mouths that move (mouthProblems) and a sick face that is
- *  green from below (sickProblems). */
-export function faceArtProblems(faces: Record<string, Bitmap>): string[] {
-  return [...mouthProblems(faces), ...sickProblems(faces)];
+/** Everything the rule "face art" asks of a hero's faces: mouths that move (mouthProblems) and a sick face green all
+ *  over without a border across it (sickProblems, measured over `skin` when it is given). */
+export function faceArtProblems(faces: Record<string, Bitmap>, skin?: Bitmap): string[] {
+  return [...mouthProblems(faces), ...sickProblems(faces, skin)];
 }
 
 /** The heroes: JJ, Mikey, JJ's sister, Love Curse. */
 export function blockyHeroes(): BlockyHero[] {
   const make = (id: string, name: string, p: { skin: Bitmap; extras: ExtraBox[] }, look: FaceLook): BlockyHero => {
     // a painted skin has no face of its own to cover (top below the picture); the half shut and the angry eye still
-    // take the skin's tone for their lid, the green of a sick face leaves the skin's own hair beside the cheeks
-    const faces = heroFaces({ ...look, cover: { top: FACE_SIZE, tone: faceTone(p.skin) }, ...(look.round ? {} : { ownHair: skinHair(p.skin) }) });
+    // take the skin's tone for their lid, the green of a sick face tints the skin's own face under it
+    const faces = heroFaces({ ...look, cover: { top: FACE_SIZE, tone: faceTone(p.skin) }, under: skinFront(p.skin) });
     return { id, name, skin: p.skin, extras: p.extras, look, faces };
   };
   return [

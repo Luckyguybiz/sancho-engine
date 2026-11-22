@@ -1,6 +1,6 @@
 // Checks of a library of a block world for the standard of a cartoon (ADR 0012, decision 52), as functions the rules
 // of packages/backends/own can call on the library of a plan: "face art" (every hero's mouths move when it speaks, a
-// sick face goes green from below) and "mob" (a creature of the game is the game's own model with its texture, not a
+// sick face goes green all over) and "mob" (a creature of the game is the game's own model with its texture, not a
 // lump of blocks). Each returns the problems in words; none is a pass.
 
 import fs from 'node:fs';
@@ -19,7 +19,8 @@ function readImage(lib: string, id: string): Bitmap | null {
 }
 
 /** The rule "face art" on a library: for every blocky hero of characters/ (a record with a skin) the faces of its
- *  record read from images/ and checked by faceArtProblems (mouths that move, a sick face green from below). `heroes`
+ *  record read from images/ and checked by faceArtProblems over its skin (mouths that move, a sick face green all over
+ *  without a border of the tone across it). `heroes`
  *  narrows it to the roles a plan casts. Each problem begins with the hero's id. */
 export function libraryFaceArtProblems(lib: string, heroes?: string[]): string[] {
   const dir = path.join(lib, 'characters'), out: string[] = [];
@@ -27,11 +28,14 @@ export function libraryFaceArtProblems(lib: string, heroes?: string[]): string[]
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.json')).sort()) {
     const id = f.slice(0, -5);
     if (heroes && !heroes.includes(id)) continue;
-    const ch = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) as { skin?: unknown; faces?: Record<string, string> };
+    const ch = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) as { skin?: { image: string }; faces?: Record<string, string> };
     if (!ch.skin || !ch.faces) continue;
+    // the faces are seen over the skin's own face: the sick face is measured on what shows
+    const skin = readImage(lib, ch.skin.image);
+    if (!skin) out.push(`${id}: нет картинки скина ${ch.skin.image}`);
     const faces: Record<string, Bitmap> = {};
     for (const [n, image] of Object.entries(ch.faces)) { const b = readImage(lib, image); if (b) faces[n] = b; else out.push(`${id}: нет картинки лица ${n} (${image})`); }
-    out.push(...faceArtProblems(faces).map((p) => `${id}: ${p}`));
+    out.push(...faceArtProblems(faces, skin ?? undefined).map((p) => `${id}: ${p}`));
   }
   return out;
 }

@@ -8,7 +8,7 @@ import path from 'node:path';
 import { BlockGrid, atlasLayout, blockModel, gridTiles, groundRects, meshGrid, parseBlock } from '../src/blocky-mesh.ts';
 import { solidBoxes, STOPS_BODY, STOPS_SIGHT } from '../src/blocky-solid.ts';
 import { BLOCKY_POSES, fileHeroes, writeBlockyLibrary } from '../src/blocky-library.ts';
-import { FACE_SIZE, GLOW_EYE, SICK_GREEN, SICK_TURTLE, heroFaces, paintFace } from '../src/blocky-skins.ts';
+import { FACE_SIZE, GLOW_EYE, SICK_GREEN, SICK_MIX, SICK_TURTLE, heroFaces, paintFace } from '../src/blocky-skins.ts';
 import { BLOCK, PLAYER_SIZE, boxRect } from '../src/blocky-player.ts';
 import { encodePng } from '../src/png.ts';
 
@@ -114,21 +114,17 @@ test('a face that goes green, the glowing eyes of a vampire and a low bow (episo
   const look = { iris: [170, 90, 230], irisDark: [90, 30, 150], lash: [30, 20, 40], brow: [40, 30, 50], mouth: [150, 50, 80], tongue: [230, 110, 140], blush: [250, 170, 200], white: [255, 255, 255], cover: { top: 12, tone: [248, 234, 238] } } as const;
   const at = (b: { data: Uint8Array }, x: number, y: number) => [...b.data.subarray((y * FACE_SIZE + x) * 4, (y * FACE_SIZE + x) * 4 + 3)];
   const calm = paintFace('calm', look), sick = paintFace('sick', look), glow = paintFace('glow', look);
-  // the skin's tone goes green from the chin up (ADR 0012, decision 52): greener at the chin than on the cheeks, the
-  // skin under the eyes thinned out in a checker; the eyes squint over it
+  // the whole skin goes a little green the same way (ADR 0012, decision 52 as redone on 23 November): the forehead
+  // under the cover, the side of the face and the chin take the same mix of the tone towards the sick green, the cheeks
+  // a little more; the eyes squint over it
   assert.deepEqual(at(calm, 4, 26), [248, 234, 238]);
-  const greener = (p: number[]) => p[1] - (p[0] + p[2]) / 2;
-  for (const x of [2, 29]) {
-    assert.ok(greener(at(sick, x, 31)) > 60, `подбородок зелёный ${at(sick, x, 31)}`);
-    assert.ok(greener(at(sick, x, 31)) >= greener(at(sick, x, 26)) && greener(at(sick, x, 26)) > 20, 'зелень гуще к подбородку');
-  }
-  const row22 = Array.from({ length: 4 }, (_, i) => at(sick, i, 22)).map((p) => greener(p) > 20);
-  assert.ok(row22.includes(true) && row22.includes(false), 'край зелени под глазами в шахматку');
-  assert.ok(Math.abs(sick.data[(30 * FACE_SIZE + 16) * 4] - SICK_GREEN[0][0]) < 120, 'тон кожи, сдвинутый к зелёному');
+  const mix = (t: number) => [0, 1, 2].map((c) => Math.round(look.cover.tone[c] + (SICK_GREEN[c] - look.cover.tone[c]) * t));
+  for (const [x, y] of [[16, 12], [1, 20], [30, 31], [16, 31], [16, 22]]) assert.deepEqual(at(sick, x, y), mix(SICK_MIX.even), `${x},${y}`);
+  assert.deepEqual(at(sick, 5, 27), mix(SICK_MIX.cheek), 'щека чуть глубже');
+  assert.ok(at(sick, 16, 20)[1] > at(sick, 16, 20)[0], 'зеленее, чем красное');
   // a green turtle goes a pale yellow-green: its own green would not show the change
-  const turtle = at(paintFace('sick', { ...look, round: true }), 2, 31);
-  assert.ok(turtle[0] > 200 && turtle[2] < 150, `черепаха желтеет ${turtle}`);
-  assert.equal(SICK_TURTLE.length, 2);
+  const turtle = at(paintFace('sick', { ...look, round: true }), 16, 31);
+  assert.deepEqual(turtle, [0, 1, 2].map((c) => Math.round(look.cover.tone[c] + (SICK_TURTLE[c] - look.cover.tone[c]) * SICK_MIX.even)));
   // the glowing eyes: red with a hot middle on both sides, no white of the eye left
   for (const x0 of [4, 20]) {
     assert.deepEqual(at(glow, x0 + 3, 14 + 5), [...GLOW_EYE[2]]);
