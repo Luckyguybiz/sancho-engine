@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sancho · Студия мультфильма</title>
+<link rel="stylesheet" href="/studio/style.css">
+<script type="importmap">
+{ "imports": {
+  "three": "/vendor/three/build/three.webgpu.js",
+  "three/webgpu": "/vendor/three/build/three.webgpu.js",
+  "three/tsl": "/vendor/three/build/three.tsl.js",
+  "three/addons/": "/vendor/three/examples/jsm/",
+  "@sancho/assets/": "/pkg/assets/",
+  "@sancho/schema/": "/pkg/schema/",
+  "@sancho/render/": "/src/"
+} }
+</script>
+</head>
+<body>
+<div class="shell">
+  <aside class="nav">
+    <div class="brand">Sancho · Студия мультфильма</div>
+    <nav id="nav">
+      <a data-r="series" href="#/series">Серия</a>
+      <a data-r="episode" href="#/episode">Эпизод</a>
+      <a data-r="shot" href="#/shot">План</a>
+      <a data-r="rig" href="#/rig">Риг</a>
+      <a data-r="world" href="#/world">Мир</a>
+    </nav>
+    <div class="navfoot" id="navfoot">Только просмотр: студия читает файлы проекта и ничего не меняет.</div>
+  </aside>
+  <main id="main"></main>
+</div>
+<script type="module" src="/studio/app.js"></script>
+</body>
+</html>
