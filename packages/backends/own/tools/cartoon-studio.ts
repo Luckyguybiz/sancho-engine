@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { evaluate, resolveEpisode, type EvalContext, type PoseLibrary, type RigMetrics, type Rules, type WarehouseProp } from '@sancho/core';
 import type { CastEntry, Episode, LightState, SceneState, ShotSpec } from '@sancho/schema';
 import { libraryKey } from '@sancho/assets/keys';
+import { beamAt, type Beam } from '../src/beam.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ENGINE = path.resolve(HERE, '../../../..');
@@ -244,6 +245,8 @@ export function shotView(seriesDir: string, id: string, act: number, n: number) 
     episode: id, act, n, of: a.plan.shots.length, t0: r3(t0), dur: shot.dur, lens: lensOf(cam), step: stepId, stepIndex: stepId ? stepsOfAct.indexOf(stepId) : -1,
     still: a.stills[n - 1] ? `/proj/${shownPath(path.join(a.dir, 'stills', a.stills[n - 1]!), root)}` : null,
     stillsDir: shownPath(path.join(a.dir, 'stills'), root),
+    // кадр снят раньше последней записи плана акта: план могли поправить после съёмки кадров
+    stillOlder: a.stills[n - 1] ? fs.statSync(path.join(a.dir, 'stills', a.stills[n - 1]!)).mtimeMs < fs.statSync(path.join(a.dir, `plan-act-${act}.json`)).mtimeMs : false,
     record: { ...rest, cam, actors, fx: fx ?? [], props: props ?? [] },
     scriptStep: step, lines, staging: staging ? { file: shownPath(makeFile, root), ...staging } : null, accept, notes,
     colors: Object.fromEntries(Object.entries(series.heroes).map(([k, h]) => [k, h.color])),
@@ -278,9 +281,14 @@ export function stateOf(lib: string, cast: Record<string, CastEntry>, shot: Plan
     whProps: readJson<{ props: Record<string, WarehouseProp> }>(path.join(lib, 'props/metrics.json')).props,
     frame: { top: 0, head_target: 0.2, hero_target: 0.3 },
   };
-  const s = evaluate(ctx, Math.min(t, Math.max(0, shot.dur - 1e-3)));
+  const u = Math.min(t, Math.max(0, shot.dur - 1e-3));
+  const s = evaluate(ctx, u);
+  // свет плана и луч солнца плана, как их кладёт render-blocky (lit)
   const lf = path.join(lib, 'lighting', `${shot.light ?? 'blocky-day'}.json`);
-  return fs.existsSync(lf) ? { ...s, light: readJson<LightState>(lf) } : s;
+  if (shot.light && !fs.existsSync(lf)) throw new Error(`в библиотеке нет света ${shot.light} (lighting/${shot.light}.json)`);
+  const light = fs.existsSync(lf) ? readJson<LightState>(lf) : s.light;
+  const beam = shot.beam ? beamAt(shot.beam as unknown as Beam, shot.at, u) : null;
+  return { ...s, light: beam ? ({ ...light, beam } as LightState) : light };
 }
 
 /** Экран рига: герой стоит в позе с лицом, состояние ядра, углы позы из библиотеки, лица героя. Без места: на небе.

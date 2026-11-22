@@ -182,7 +182,7 @@ async function shotScreen(id, act, n) {
   add(box, head(`План · акт ${act}, план ${v.n} из ${v.of}`, `шаг ${v.step ?? '?'} · с ${num(v.t0, 2)} по ${num(v.t0 + v.dur, 2)} с от начала акта · ${num(v.dur, 2)} с · объектив ${v.lens}`), nav);
   const row = el('div', 'row'); row.style.marginTop = '10px';
   const left = el('div', 'col'); left.style.width = '960px'; left.style.flex = 'none';
-  if (v.still) { const img = el('img', 'still'); img.src = v.still; img.alt = 'кадр просмотра'; add(left, img, el('div', 'faint', `Кадр просмотра из ${v.stillsDir} (середина плана, снят render-blocky --stills).`)); }
+  if (v.still) { const img = el('img', 'still'); img.src = v.still; img.alt = 'кадр просмотра'; add(left, img, el('div', 'faint', `Кадр просмотра из ${v.stillsDir} (середина плана, снят render-blocky --stills).${v.stillOlder ? ' Кадры акта сняты раньше последней записи плана: план могли поправить после съёмки.' : ''}`)); }
   else add(left, el('div', 'empty', `Кадра этого плана нет в ${v.stillsDir}: снимите кадры акта (render-blocky --stills).`));
   const r = v.record;
   add(left, el('h2', null, 'Запись плана'));
@@ -190,7 +190,8 @@ async function shotScreen(id, act, n) {
   const kv = el('div', 'kv');
   const pair = (k, val) => add(kv, el('span', null, k), el('span', 'mono', val));
   pair('объектив', `${cam.rig ?? 'point'} на ${cam.on ?? '?'}${cam.eye ? ` · глаз [${cam.eye.join(', ')}] → цель [${(cam.look || []).join(', ')}] · fov ${cam.fov}` : ''}${cam.az !== undefined ? ` · az ${cam.az}` : ''}${cam.push ? ` · наезд ${cam.push}` : ''}${cam.orbit ? ` · облёт ${cam.orbit}` : ''}`);
-  pair('место', `at [${(r.at || []).join(', ')}]${r.light ? ` · свет ${r.light}` : ''}`);
+  pair('место', `at [${(r.at || []).join(', ')}] · свет ${r.light ?? 'по умолчанию'}`);
+  if (r.beam) pair('луч', `солнце из [${r.beam.from.join(', ')}] на пол [${r.beam.at.join(', ')}]${r.beam.to ? ` → [${r.beam.to.join(', ')}]${r.beam.dur ? ` за ${r.beam.dur} с` : ''}` : ''}${r.beam.power !== undefined ? ` · сила ${r.beam.power}` : ''}`);
   pair('эффекты', r.fx.length ? r.fx.map((f) => `${f.type}${f.on ? ' на ' + f.on : ''}${f.t !== undefined ? ' @' + f.t : ''}`).join(', ') : 'нет');
   pair('предметы', `${r.props.length}${r.props.some((p) => p.to) ? ' · летят: ' + r.props.filter((p) => p.to).map((p) => p.kind).join(', ') : ''}`);
   add(left, kv);
