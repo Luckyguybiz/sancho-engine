@@ -258,3 +258,53 @@ test('the signs of the reference: a sticker over the hair for fright and anger, 
   assert.throws(() => paintEmote('wink'), /такого нет/);
 });
 
+
+test('a hero\'s own emotions (the reference\'s Mikey): the skin\'s dot eyes when calm, white eyes in a fright, a drop of a tear, his own mouth in speech', () => {
+  const GREEN = [83, 178, 55], DOT = [5, 5, 5], TONGUE = [235, 9, 0];
+  // a turtle's face: dots at the edges of row 4, an open mouth with a tongue in rows 5-6
+  const s = bitmap(SKIN_SIZE, SKIN_SIZE);
+  fill(s, 8, 8, 8, 8, GREEN); fill(s, 8, 12, 1, 1, DOT); fill(s, 15, 12, 1, 1, DOT);
+  fill(s, 10, 13, 4, 1, DOT); fill(s, 11, 14, 1, 1, DOT); fill(s, 12, 14, 2, 1, TONGUE);
+  const look: BlockyFaceLook = {
+    ...LOOK, style: 'flat', eyes: { x: [0, 6], y: 3 }, iris: DOT as never, irisDark: DOT as never, irisBox: [0.5, 0.5], lower: 0, lid: [0, 88, 0], brows: false,
+    restMouth: 'skin', blush: null, mouthClear: [[2, 5, 4, 1], [3, 6, 3, 1]], tearDrop: true, glints: 'inner', shutRow: 2, talkMouth: 'skin',
+    eyesOf: { calm: 'skin', sad: 'skinLow', cry: 'skinLow', cry2: 'open', fear: 'open', anger: 'open', joy: 'sparkle', laugh: 'closed' },
+  };
+  const faces = heroFaces(look, { skin: s, top: 32 });
+  const a = (f: string, x: number, y: number) => at(faces[f], x, y);
+  // calm: nothing drawn over the skin's dots (the eye's box stays clear)
+  for (const [x, y] of [[1, 17], [29, 17], [4, 13]]) assert.equal(a('calm', x, y)[3], 0, `спокойный: точка скина (${x},${y})`);
+  // a blink of the calm face: a dark green bar in the lower half of the dot's row
+  assert.deepEqual(a('calm.blink', 2, 18).slice(0, 3), [0, 88, 0]); assert.notDeepEqual(a('calm.blink', 2, 16).slice(0, 3), [0, 88, 0]);
+  // fear and anger: white boxes of two skin pixels at the edges, a pupil of half a pixel off the inner edge, no brow
+  for (const f of ['fear', 'anger']) {
+    assert.deepEqual(a(f, 1, 13).slice(0, 3), WHITE); assert.deepEqual(a(f, 4, 15).slice(0, 3), DOT); assert.deepEqual(a(f, 26, 15).slice(0, 3), DOT);
+    assert.deepEqual(a(f, 6, 12).slice(0, 3), WHITE, `${f}: без брови`);
+  }
+  // cry: the dot pressed to its lower half, a drop of one skin pixel under it; cry2: the white eyes over the drop
+  assert.deepEqual(a('cry', 1, 19).slice(0, 3), DOT); assert.notDeepEqual(a('cry', 1, 16).slice(0, 3), DOT);
+  for (const f of ['cry', 'cry2']) for (const x of [1, 30]) assert.deepEqual(a(f, x, 21).slice(0, 3), [0, 150, 255], `${f}: капля под глазом`);
+  assert.equal(a('cry', 6, 22)[3], 0, 'не ручей: рядом с каплей чисто');
+  // joy: shining eyes, the iris from the inner edge, the large pale glint at its inner top, the small one at its outer bottom
+  assert.deepEqual(a('joy', 7, 15).slice(0, 3), DOT); assert.deepEqual(a('joy', 5, 15).slice(0, 3), [224, 228, 240]); assert.deepEqual(a('joy', 3, 18).slice(0, 3), [224, 228, 240]);
+  assert.deepEqual(a('joy', 0, 15).slice(0, 3), WHITE, 'белое снаружи от зрачка');
+  // laugh: the shut bars; no blush (the look has none)
+  assert.deepEqual(a('laugh', 2, 19).slice(0, 3), [0, 88, 0]);
+  // speech: his own mouth, squeezed (the tongue right under a thin black bar) and stretched (a taller black)
+  assert.deepEqual(a('calm.m1', 12, 20).slice(0, 3), DOT); assert.deepEqual(a('calm.m1', 18, 22).slice(0, 3), TONGUE); assert.notDeepEqual(a('calm.m1', 18, 26).slice(0, 3), TONGUE);
+  assert.deepEqual(a('calm.m2', 12, 25).slice(0, 3), DOT); assert.deepEqual(a('calm.m2', 18, 28).slice(0, 3), TONGUE);
+});
+
+test('the reference\'s girls: a small mouth right under the eyes, no mouth at rest, fangs at a narrow mouth\'s corners', () => {
+  const look: BlockyFaceLook = { ...FLAT, eyes: { x: [1, 5], y: 5 }, mouthTop: 28, restMouth: 'none', fangs: true,
+    mouthOf: { joy: 'smile', surprise: 'flat', laugh: 'smileOpen' }, talkMouths: ['cute', 'oBig'] };
+  const faces = heroFaces(look);
+  const drawn = (f: string, y0: number, y1: number) => { let n = 0; for (let y = y0; y < y1; y++) for (let x = 12; x < 20; x++) if (at(faces[f], x, y)[3] > 0) n++; return n; }; // between the eyes
+  // at rest: no mouth in joy and in a fright (shut mouths are not drawn); in a laugh the open one, from row 28
+  assert.equal(drawn('joy', 24, 32), 0); assert.equal(drawn('surprise', 24, 32), 0);
+  assert.ok(drawn('laugh', 28, 32) > 10 && drawn('laugh', 24, 28) === 0, 'смех: рот с ряда 28');
+  // speech: the small mouth (6 wide) and the big one, both under the eyes, the fangs white at the small one's corners
+  assert.ok(drawn('calm.m1', 28, 32) > 6 && drawn('calm.m1', 24, 28) === 0);
+  assert.deepEqual(at(faces['calm.m1'], 14, 29).slice(0, 3), [250, 250, 250], 'клык у угла маленького рта');
+  assert.ok(drawn('calm.m2', 28, 32) > drawn('calm.m1', 28, 32), 'второй рот речи больше');
+});

@@ -322,7 +322,38 @@ export interface FaceLook {
   mouthClear?: [number, number, number, number][];
   /** flat look: the colour of the tears (the game's blue unless said) */
   tear?: Color;
+  /** flat look: the eyes of an emotion of this hero instead of the ones FACE_SPECS gives (one kind, or the viewer's left
+   *  and right): the reference draws each hero's emotions its own way. 'skin': the skin's own eye stays as it is, nothing
+   *  is drawn (the reference's Mikey: calm, he looks with the dots of his skin, the white eyes only in a fright or in
+   *  anger); 'skinLow': the skin's eye, the outer lower pixel of the eye's box, pressed down to its lower half (a sad,
+   *  a crying eye) */
+  eyesOf?: Partial<Record<FaceName, FlatEyes | [FlatEyes, FlatEyes]>>;
+  /** flat look: a tear is a drop of one skin pixel under the outer column of each eye (the reference's Mikey), not a
+   *  stream down to the chin */
+  tearDrop?: boolean;
+  /** flat look: the glints of shining eyes (sparkle). 'outer' (the default, the reference's girl): a glint of half a skin
+   *  pixel towards the iris's outer top, one of a quarter towards its inner bottom. 'inner' (the reference's Mikey): the
+   *  iris a row taller, a glint two by three of the 32 at its inner top, a single one at its outer bottom, of a pale blue */
+  glints?: 'outer' | 'inner';
+  /** flat look: rows of the 32 from the bottom of an eye's box up to the bar of a shut eye (3 unless said; the
+   *  reference's Mikey shuts his eyes in the lower half of the skin's eye pixel: 2) */
+  shutRow?: number;
+  /** the mouths of speech. 'drawn' (the default): the emotion's own family. 'skin': the skin's own mouth (the
+   *  rectangles of mouthClear, as the skin draws them) squeezed to half its height (.m1) and stretched to one and a half
+   *  (.m2): a hero whose mouth is part of his skin (the reference's Mikey, an open mouth with a red tongue) speaks with it */
+  talkMouth?: 'drawn' | 'skin';
+  /** the mouth at rest of an emotion of this hero instead of the one FACE_SPECS gives (the reference's girls keep a
+   *  small mouth in joy and fright: 'o', 'smileOpen') */
+  mouthOf?: Partial<Record<FaceName, Mouth>>;
+  /** the two mouths of speech of this hero in every emotion (half open, open) instead of each emotion's family (the
+   *  reference's girls speak with a small mouth: 'cute', 'o') */
+  talkMouths?: [Mouth, Mouth];
+  /** the row of the 32 every mouth of this hero starts at, instead of its own (the reference's girls: their eyes take
+   *  rows 5 and 6 of the skin, the mouth sits right under them in row 7, 28 of the 32; what passes the chin is cut) */
+  mouthTop?: number;
 }
+/** the eyes a look may give an emotion (FaceLook.eyesOf) */
+export type FlatEyes = 'open' | 'wide' | 'happy' | 'closed' | 'half' | 'squint' | 'angry' | 'heart' | 'cross' | 'glow' | 'sparkle' | 'skin' | 'skinLow';
 const TEAR: Color = [86, 190, 250], TEAR_LIGHT: Color = [190, 232, 255], TOOTH: Color = [250, 250, 250];
 /** the stream of tears of the flat look: its edges, its middle and the glint that runs in it */
 const FLAT_TEAR_LIGHT: Color = [110, 196, 255], FLAT_TEAR_GLINT: Color = [215, 240, 255];
@@ -332,15 +363,17 @@ const BLUSH_LINE: Color = [255, 214, 222], HEART_RIM: Color = [120, 0, 30];
 const HEART_OUTLINED = ['.oo....oo.', 'ohro..orro', 'orrroorrro', 'orrrrrrrro', 'orrrrrrrro', '.orrrrrro.', '..orrrro..', '...orro...', '....oo....'];
 /** the tears of the flat look: the blue of the reference's */
 const FLAT_TEAR: Color = [0, 150, 255];
+/** the glints of the shining eyes of the reference's Mikey: a pale blue, not the white of the eye */
+const FLAT_GLINT: Color = [224, 228, 240];
 export const HEART_EYE: Color = [240, 40, 110];
 
 /** `sparkle` is drawn by the flat look only: the eyes of its joy (a large iris with two glints) */
-type Eyes = 'open' | 'wide' | 'happy' | 'closed' | 'sob' | 'angry' | 'half' | 'squint' | 'heart' | 'cross' | 'glow' | 'sparkle';
+type Eyes = 'open' | 'wide' | 'happy' | 'closed' | 'sob' | 'angry' | 'half' | 'squint' | 'heart' | 'cross' | 'glow' | 'sparkle' | 'skin' | 'skinLow';
 type Brows = 'none' | 'flat' | 'up' | 'sad' | 'angry';
 /** The mouths, by families: shut, half open and wide open of a smile (smile, smileOpen, grin, laugh, roar), of a plain
  *  mouth (flat, small, open, o, oBig), of a sad one (frown, frownOpen, wail, wailBig), of an angry one (grit, gritOpen),
  *  of a crooked one (smirk, smirkOpen) and of a queasy one (wavy, wavyOpen). */
-type Mouth = 'smile' | 'smileOpen' | 'grin' | 'laugh' | 'roar' | 'smirk' | 'smirkOpen' | 'flat' | 'small' | 'open' | 'o' | 'oBig'
+type Mouth = 'smile' | 'smileOpen' | 'grin' | 'laugh' | 'roar' | 'smirk' | 'smirkOpen' | 'flat' | 'small' | 'open' | 'o' | 'oBig' | 'cute'
   | 'frown' | 'frownOpen' | 'wail' | 'wailBig' | 'grit' | 'gritOpen' | 'wavy' | 'wavyOpen';
 interface FaceSpec { eyes: Eyes | [Eyes, Eyes]; brows: Brows; mouth: Mouth; talk: [Mouth, Mouth]; tears?: 0 | 1 | 2; blush?: boolean; sweat?: boolean; blink?: boolean; green?: boolean }
 
@@ -458,11 +491,24 @@ function drawFlatEye(g: Canvas, kind: Eyes, side: 0 | 1, k: FaceLook): void {
       break;
     case 'sparkle': {
       // joy: the white a row taller above, the iris three quarters of it from its inner lower corner, a glint of half a
-      // skin pixel towards its outer top and one of a quarter towards its inner bottom, the lid under the white
-      const sw = w - 2, sh = h - 2;
+      // skin pixel towards its outer top and one of a quarter towards its inner bottom, the lid under the white.
+      // Mikey's (glints 'inner', measured at 2:30 of the reference): the iris a row taller, the large glint at its inner
+      // top, the small one at its outer bottom, both a pale blue
+      const own = k.glints === 'inner', sw = w - 2, sh = own ? h - 1 : h - 2;
       g.rect(x, y - 1, w, h + 1, k.white).rect(inner(0, sw), y + h - sh, sw, sh, k.iris);
-      g.rect(inner(sw - 3, 2), y + h - sh + 1, 2, 2, k.white).px(inner(1, 1), y + h - 2, k.white);
-      g.rect(x, y + h, w, 2, lid);
+      if (own) g.rect(inner(1, 2), y + h - sh + 1, 2, 3, FLAT_GLINT).px(inner(sw - 2, 1), y + h - 2, FLAT_GLINT);
+      else g.rect(inner(sw - 3, 2), y + h - sh + 1, 2, 2, k.white).px(inner(1, 1), y + h - 2, k.white);
+      // (Mikey's shining eye has no lid under it: the white goes down to his mouth)
+      if (!own || lower) g.rect(x, y + h, w, 2, lid);
+      break;
+    }
+    case 'skin':
+      // the skin's own eye, as the skin draws it: nothing over it
+      break;
+    case 'skinLow': {
+      // the skin's eye (the outer lower pixel of the box) pressed to its lower half: its upper half takes the skin's tone
+      const ex = side === 0 ? x : x + w - q, ey = y + h - q, hq = Math.floor(q / 2);
+      g.rect(ex, ey, q, hq, tone).rect(ex, ey + hq, q, q - hq, k.iris);
       break;
     }
     case 'happy':
@@ -470,7 +516,7 @@ function drawFlatEye(g: Canvas, kind: Eyes, side: 0 | 1, k: FaceLook): void {
       g.rect(x, y, w, h, tone).rect(x + 1, y + 2, w - 2, 2, k.lash).rect(x, y + 4, 2, 2, k.lash).rect(x + w - 2, y + 4, 2, 2, k.lash);
       break;
     case 'closed':
-      g.rect(x, y, w, h, tone).rect(x, y + h - 3, w, 2, lid);
+      g.rect(x, y, w, h, tone).rect(x, y + h - (k.shutRow ?? 3), w, 2, lid);
       break;
     case 'sob':
       // squeezed shut: an arc of blocks, its ends up
@@ -620,6 +666,8 @@ const MOUTH_ART: Record<Mouth, { top: number; rows: string[]; wide?: boolean; li
   small: { top: 26, lip: 26, rows: ['MMMM', 'MMMM'] },
   open: { top: 25, lip: 25, wide: true, rows: ['.MMMMMM.', 'MMMMMMMM', 'MMMMMMMM', 'MTTTTTTM', '.MTTTTM.'] },
   o: { top: 25, lip: 25, rows: ['.MMM.', 'MMMMM', 'MTTTM', 'MTTTM', '.MMM.'] },
+  // the small open mouth of the reference's girls (3:04-3:08): a straight upper lip, dark inside, the tongue at its bottom
+  cute: { top: 26, lip: 26, rows: ['MMMMMM', 'MMTTMM', '.MMMM.'] },
   oBig: { top: 24, lip: 24, rows: ['..MMMM..', '.MMMMMM.', 'MMMMMMMM', 'MMTTTTMM', 'MMTTTTMM', 'MMTTTTMM', '.MTTTTM.', '..MMMM..'] },
   frown: { top: 26, lip: 26, wide: true, rows: ['.MMMMMMMM.', 'M........M'] },
   frownOpen: { top: 24, lip: 24, wide: true, rows: ['...MMMM...', '..MMMMMM..', '.MMMMMMMM.', '.MMTTTTMM.', 'MM......MM'] },
@@ -637,14 +685,18 @@ const SHUT_MOUTHS: ReadonlySet<Mouth> = new Set<Mouth>(['smile', 'flat', 'small'
 function drawMouth(g: Canvas, kind: Mouth, k: FaceLook): void {
   const m = MOUTH_ART[kind], grow = m.wide && k.round ? 2 : 0; // the turtle's mouth is wider
   const rows = grow ? m.rows.map((r) => r.slice(0, r.length / 2) + r[r.length / 2].repeat(2 * grow) + r.slice(r.length / 2)) : m.rows;
-  rows.forEach((r, j) => g.art(16 - Math.floor(r.length / 2), m.top + j, [r], { M: k.mouth, T: k.tongue, W: TOOTH }));
+  const top = k.mouthTop ?? m.top;
+  rows.forEach((r, j) => { if (top + j < FACE_SIZE) g.art(16 - Math.floor(r.length / 2), top + j, [r], { M: k.mouth, T: k.tongue, W: TOOTH }); });
 }
 
 /** the row of the upper lip of each mouth (MOUTH_ART) */
 const LIP = Object.fromEntries(Object.entries(MOUTH_ART).map(([n, m]) => [n, m.lip])) as Record<Mouth, number>;
-function drawFangs(g: Canvas, m: Mouth): void {
-  const y = LIP[m] + 1;
-  g.rect(13, y, 1, 2, TOOTH).rect(18, y, 1, 2, TOOTH).px(13, y + 1, [228, 228, 236]).px(18, y + 1, [228, 228, 236]);
+function drawFangs(g: Canvas, m: Mouth, k?: FaceLook): void {
+  // a mouth moved to its own row (mouthTop) takes its lip along, and a narrow one there has its fangs at its corners
+  // (the episode 2 vampire keeps its fangs where they were)
+  const art = MOUTH_ART[m], y = (k?.mouthTop !== undefined ? k.mouthTop + LIP[m] - art.top : LIP[m]) + 1;
+  const len = Math.max(...art.rows.map((r) => r.length)), x0 = 16 - Math.floor(len / 2), [a, b] = len < 8 && k?.mouthTop !== undefined ? [x0 + 1, x0 + len - 2] : [13, 18];
+  g.rect(a, y, 1, 2, TOOTH).rect(b, y, 1, 2, TOOTH).px(a, y + 1, [228, 228, 236]).px(b, y + 1, [228, 228, 236]);
 }
 
 // ---------------------------------------------------------------- emotes over a head
@@ -699,7 +751,8 @@ export function paintFace(name: FaceName, k: FaceLook, mouth: 0 | 1 | 2 = 0, bli
   const f = FACE_SPECS[name], g = new Canvas();
   if (k.cover) g.rect(0, k.cover.top, FACE_SIZE, FACE_SIZE - k.cover.top, k.cover.tone);
   if (k.clear) { const q = FACE_SIZE / 8; for (const [x, y, w, h] of k.clear) g.rect(Math.round(x * q), Math.round(y * q), Math.round(w * q), Math.round(h * q), k.cover?.tone ?? SKIN_FALLBACK); }
-  const eyes = Array.isArray(f.eyes) ? f.eyes : [f.eyes, f.eyes];
+  const own = k.style === 'flat' ? k.eyesOf?.[name] : undefined;
+  const eyes: Eyes[] = own ? (Array.isArray(own) ? own : [own, own]) : Array.isArray(f.eyes) ? f.eyes : [f.eyes, f.eyes];
   if (f.blush && k.blush) {
     // the flat look: a bar under each eye, as wide as the eye; its joy has the lid there instead
     if (k.style === 'flat') {
@@ -714,11 +767,15 @@ export function paintFace(name: FaceName, k: FaceLook, mouth: 0 | 1 | 2 = 0, bli
   }
   // the flat look draws its joy with open eyes that shine (the reference), not with the arcs of a laugh
   // and cries with its eyes open over the tears
-  const flat = k.style === 'flat', eyeOf = (e: Eyes): Eyes => (!flat ? e : name === 'joy' && e === 'happy' ? (k.sparkle ? 'sparkle' : 'open') : e === 'sob' ? 'open' : e);
+  const flat = k.style === 'flat', eyeOf = (e: Eyes): Eyes => (!flat || own ? e : name === 'joy' && e === 'happy' ? (k.sparkle ? 'sparkle' : 'open') : e === 'sob' ? 'open' : e);
   for (const side of [0, 1] as const) { if (k.brows !== false) drawBrow(g, f.brows, side, k); drawEye(g, blink && f.blink ? 'closed' : eyeOf(eyes[side]), side, k); }
   // the green rises from the chin over the skin and the lids, under the eyes it thins out
   if (f.green) sickTint(g, k);
-  if (f.tears && flat) {
+  if (f.tears && flat && k.tearDrop) {
+    // a drop of one skin pixel under the outer column of each eye (the reference's Mikey, 2:02-2:08)
+    const q = FACE_SIZE / 8;
+    for (const side of [0, 1] as const) { const b = eyeBox(k, side); g.rect(side === 0 ? b.x : b.x + b.w - q, b.y + b.h, q, q, k.tear ?? FLAT_TEAR); }
+  } else if (f.tears && flat) {
     // a stream from under the outer half of each eye down to the chin, a skin pixel wide (wider on the second face),
     // dark at its edges and light in its middle, a glint in it that has run a step lower on the second face
     for (const side of [0, 1] as const) {
@@ -736,12 +793,13 @@ export function paintFace(name: FaceName, k: FaceLook, mouth: 0 | 1 | 2 = 0, bli
     }
   }
   if (f.sweat && !flat) g.art(27, 8, ['.t.', 'ttt', 'tlt', '.t.'], { t: TEAR, l: TEAR_LIGHT });
-  const m = mouth === 0 ? f.mouth : f.talk[mouth - 1], rest = k.restMouth ?? 'drawn';
+  const m = mouth === 0 ? (k.mouthOf?.[name] ?? f.mouth) : (k.talkMouths ?? f.talk)[mouth - 1], rest = k.restMouth ?? 'drawn';
   // a face that does not speak may keep the skin's own mouth, or have none while its mouth is shut
   if (!(mouth === 0 && (rest === 'skin' || (rest === 'none' && SHUT_MOUTHS.has(m))))) {
     if (k.mouthClear) { const q = FACE_SIZE / 8; for (const [x, y, w, h] of k.mouthClear) g.rect(Math.round(x * q), Math.round(y * q), Math.round(w * q), Math.round(h * q), k.cover?.tone ?? SKIN_FALLBACK); }
-    drawMouth(g, m, k);
-    if (k.fangs) drawFangs(g, m);
+    if (mouth > 0 && k.talkMouth === 'skin' && k.under && k.mouthClear?.length) skinMouth(g, k, mouth === 1 ? 0.5 : 1.5);
+    else drawMouth(g, m, k);
+    if (k.fangs) drawFangs(g, m, k);
   }
   if (k.hair) for (let i = 0; i < FACE_SIZE * FACE_SIZE; i++) if (k.hair.data[i * 4 + 3] > 127) put(g.b, i % FACE_SIZE, Math.floor(i / FACE_SIZE), [k.hair.data[i * 4], k.hair.data[i * 4 + 1], k.hair.data[i * 4 + 2]]);
   return g.b;
@@ -768,6 +826,20 @@ export function legacySkin(old: Bitmap): Bitmap {
     flip(sx, sy + 4, 4, 12, dx + 8, dy + 4); flip(sx + 12, sy + 4, 4, 12, dx + 12, dy + 4); // the right side from the left one, the back
   }
   return out;
+}
+
+/** The skin's own mouth (the box round the rectangles of mouthClear) drawn again from its top row, its height times
+ *  `k` (half: a mouth that closes in speech; one and a half: one that opens wide), every row of it a row of the skin's
+ *  mouth; the columns stay as they are. */
+function skinMouth(g: Canvas, k: FaceLook, scale: number): void {
+  const q = FACE_SIZE / 8, rs = k.mouthClear!;
+  const x0 = Math.round(Math.min(...rs.map((r) => r[0])) * q), x1 = Math.round(Math.max(...rs.map((r) => r[0] + r[2])) * q);
+  const y0 = Math.round(Math.min(...rs.map((r) => r[1])) * q), y1 = Math.round(Math.max(...rs.map((r) => r[1] + r[3])) * q);
+  const h = y1 - y0, nh = Math.max(1, Math.min(FACE_SIZE - y0, Math.round(h * scale))), u = k.under!;
+  for (let ty = 0; ty < nh; ty++) {
+    const sy = y0 + Math.min(h - 1, Math.floor((ty * h) / nh));
+    for (let x = x0; x < x1; x++) { const o = (sy * u.width + x) * 4; put(g.b, x, y0 + ty, [u.data[o], u.data[o + 1], u.data[o + 2]]); }
+  }
 }
 
 /** The hair a skin has over its face, as a picture of the face's size: the pixels of the head's front that have the

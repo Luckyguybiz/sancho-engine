@@ -229,11 +229,12 @@ export function particles(fx: readonly FxSpec[], u: number, sc: Scene): Particle
         break;
       }
       case 'emote': {
-        // a white bubble with a sign beside the head (on the lens's right of it, a little over the crown): it pops in,
-        // hangs with a small rise for its time and fades in the last fifth of it
+        // a white bubble with a sign beside the head, as the reference hangs its signs (Takuto, 2:26 and 5:44): on the
+        // lens's right of the head, its middle a head and a third away from the head's middle and a quarter of a head
+        // over it, about the head's size; it pops in, hangs with a small rise for its time and fades in its last fifth
         const icon = typeof e.icon === 'string' && (EMOTES as readonly string[]).includes(e.icon) ? e.icon : 'like', life = Math.max(0.4, num(e.dur, 1.4));
-        const p = place(t, 'top');
-        if (p) seeds.push({ born: t, from: add(p, sc.right ? [sc.right[0] * 1.05 * k, 0.55 * k, sc.right[2] * 1.05 * k] : [0, 0.9 * k, 0]), v: [0, 0.18 * k, 0], weight: 0, life, size: num(e.size, 1) * 1.25 * k, images: [img('emote', icon)], color: WHITE, fade: 0.2, pop: true });
+        const p = place(t, 'head');
+        if (p) seeds.push({ born: t, from: add(p, sc.right ? [sc.right[0] * 1.35 * k, 0.3 * k, sc.right[2] * 1.35 * k] : [0, 1.3 * k, 0]), v: [0, 0.12 * k, 0], weight: 0, life, size: num(e.size, 1) * 1.25 * k, images: [img('emote', icon)], color: WHITE, fade: 0.2, pop: true });
         break;
       }
       case 'flash': { const p = place(t, 'chest'); if (p) still(seeds, p, t, [img('particle', 'flash')], 0.22, num(e.size, 4), color ?? [255, 250, 225], 1); break; }

@@ -44,6 +44,8 @@ test('the kinds of effects: every one makes particles of the pictures of the gam
   // is a like
   const em = at([{ type: 'emote', icon: 'question', on: 'B', t: 0, dur: 1 }], 0.5);
   assert.equal(em.length, 1); assert.equal(em[0].image, 'blocky/emote/question');
+  // beside the head as the reference hangs it: a head and a third to the lens's right, at about the head's height
+  assert.ok(em[0].at[0] - 10 > 1.2 && em[0].at[0] - 10 < 1.5 && em[0].at[1] - 4.2 > 0.2 && em[0].at[1] - 4.2 < 0.5, `облачко сбоку у головы: ${em[0].at}`);
   assert.equal(at([{ type: 'emote', icon: 'question', on: 'B', t: 0, dur: 1 }], 1.05).length, 0, 'облачко ушло');
   assert.deepEqual(fxImages([{ type: 'emote', icon: 'nope' }]), ['blocky/emote/like']);
   // the crumbs of a drag stay where they were kicked up while the body goes on

@@ -206,6 +206,18 @@ export const BLOCKY_NIGHT_HALL: Sky & { lamps: number } = {
   lamps: 2.8,
   game: { grade: 1 },
 };
+/** A night of the reference cartoons made from skins (Takuto, 7:23-7:56 and 10:30): the sky near black, the trees dark,
+ *  but the heroes and the ground near them lit almost as by day by a white moon, their colours whole. Measured: the mean
+ *  brightness of a frame 40 to 80 of 255 (blocky-dark gave 31, its blue light took the colours). */
+export const BLOCKY_MOON: Sky = {
+  preset: 'blocky-moon', sunDirection: [-0.45, 0.75, 0.45], brightness: 1.5, ambient: [150, 154, 172], outdoorAmbient: [112, 118, 146], exposure: 0,
+  envDiffuse: 0, envSpecular: 0, shadowSoftness: 0.3, clockTime: 22,
+  colorCorrection: [{ brightness: 0, contrast: 0.08, saturation: 0.05, tint: [236, 238, 255] }],
+  atmosphere: { density: 0.35, offset: 0, color: [10, 12, 24], decay: [10, 12, 24], glare: 0, haze: 0 },
+  skyGradient: [[-10, 16, 18, 34], [0, 14, 16, 32], [20, 8, 10, 22], [90, 4, 5, 12]],
+  sunDisc: { radius: 1.4, edge: 0.5, color: [236, 240, 255] },
+  game: { grade: 1 },
+};
 /** Under the ground: no sun and no sky, a warm dim air; the lamps of the place (torches) do the rest. */
 export const BLOCKY_CAVE: Sky = {
   preset: 'blocky-cave', sunDirection: [0.1, 0.9, 0.4], brightness: 0.25, ambient: [176, 148, 122], outdoorAmbient: [150, 122, 100], exposure: 0,
@@ -228,7 +240,7 @@ export const BLOCKY_TUNE = { sun: 2.0, hemi: 1.0, ambient: 1.4, env: 0, bg: 1, e
  *  (a depth bias of 0.04 studs along the light: the engine's own, 0.36 studs, left the ground beside a foot lit), and
  *  the background of a close shot blurred by a depth of field focused on the hero (dof 4: a house behind a hero in a
  *  medium shot is soft, a wide shot nearly sharp, as in the reference). */
-export const REFERENCE_TUNE = { toneMapping: 'none', sun: 3.0, ambient: 1.0, hemi: 0.85, shadowBias: 0.04, shadowNormalBias: 0.03, dof: 4 } as const;
+export const REFERENCE_TUNE = { toneMapping: 'none', sun: 3.0, ambient: 1.0, hemi: 0.85, shadowBias: 0.04, shadowNormalBias: 0.03, dof: 2 } as const;
 
 export interface BlockyLibraryOptions {
   out: string;
@@ -351,7 +363,7 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
   json('zones/index.json', index);
   json('lighting/blocky-day.json', BLOCKY_DAY);
   json('lighting/blocky-sunset.json', BLOCKY_SUNSET);
-  const skies = [BLOCKY_PLAIN, BLOCKY_LATE, BLOCKY_GOLDEN, BLOCKY_PINK, BLOCKY_DARK, BLOCKY_NIGHT_HALL, BLOCKY_CAVE];
+  const skies = [BLOCKY_PLAIN, BLOCKY_LATE, BLOCKY_GOLDEN, BLOCKY_PINK, BLOCKY_DARK, BLOCKY_MOON, BLOCKY_NIGHT_HALL, BLOCKY_CAVE];
   for (const sky of skies) json(`lighting/${sky.preset}.json`, sky);
   const lighting = o.lighting ?? 'blocky-day';
   if (![BLOCKY_DAY, BLOCKY_SUNSET, ...skies].some((sky) => sky.preset === lighting)) throw new Error(`свет библиотеки «${lighting}»: такого нет`);
