@@ -5,7 +5,7 @@
 import type { CFrame, Vec3, RGB, Episode, Resolved, ResolvedShot, SceneState, ActorState, PropState, LabelState, FxState, LightState, PartRecord, R6Joint, R6Part } from '@sancho/schema';
 import { add, sub, scale, dot, cross, len, unit, UP, cf, at, mul, chain, inv, point, position, rotation, angles, rad, deg, lookAt, fromAxisAngle, vector } from './cframe.ts';
 import { actionOffsets, angleTo, beatPulse, bodyActions, cameraGrowth, ease, eyesAt, gaitOffsets, growKeys, growthAt, knockedAt, snoreZs, walkAt, walkKeys } from './motion.ts';
-import { legTo, soleUp, standing, stepsAt, turnOnSpot, type Legs, type Side, type StepState } from './steps.ts';
+import { DEFAULT_STEP_LOOK, REFERENCE_STEP_LOOK, legTo, soleUp, standing, stepsAt, turnOnSpot, type Legs, type Side, type StepLook, type StepState } from './steps.ts';
 
 // ---------------------------------------------------------------- inputs
 
@@ -42,8 +42,11 @@ export interface EvalContext {
   /** warehouse props (ServerStorage.WH.Props, backends/studio/tools/prop_metrics.py): held the way Warehouse.luau WH.prop holds them */
   whProps?: Record<string, WarehouseProp>;
   /** planted steps (ADR 0012): a walk whose feet stand where they stepped, with knees, a turn on the spot before the
-   *  way and arcs at its corners (steps.ts). Off: the swing of ADR 0008, frame for frame. */
+   *  way and arcs at its corners (steps.ts). Off: the swing of ADR 0008, frame for frame. `stepLook` is how the upper body
+   *  goes with them: 'reference' (wide straight arms, an upright body: the cartoons made from skins) or its own numbers;
+   *  the engine's own look unless said. */
   steps?: boolean;
+  stepLook?: 'reference' | StepLook;
 }
 
 export interface WarehouseProp { scale: number; box_center: Vec3; box_size: Vec3; grip: Vec3 | null; hold: boolean }
@@ -567,7 +570,8 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     for (const wkey of walkKeys(acts, [start[0] ?? 0, start[1] ?? 0, start[2] ?? 0])) {
       if (ctx.steps) {
         if (u < wkey.t && !(wkey as { enter?: boolean }).enter) continue;
-        const st = stepsAt(u - wkey.t, [place[0], place[1], place[2] ?? 0], wkey, (c.scale ?? 1) * gNow, legsOf(rig));
+        const look = ctx.stepLook === 'reference' ? REFERENCE_STEP_LOOK : ctx.stepLook ?? DEFAULT_STEP_LOOK;
+        const st = stepsAt(u - wkey.t, [place[0], place[1], place[2] ?? 0], wkey, (c.scale ?? 1) * gNow, legsOf(rig), look);
         if (!st) continue;
         place = [st.x, st.z, st.yaw, place[3]];
         stepNow = st.active ? st : null;

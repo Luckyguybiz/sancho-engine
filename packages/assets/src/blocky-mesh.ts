@@ -15,7 +15,8 @@ export type Dir = 'down' | 'up' | 'north' | 'south' | 'west' | 'east';
 export const DIRS: readonly Dir[] = ['down', 'up', 'north', 'south', 'west', 'east'];
 const NORMAL: Record<Dir, [number, number, number]> = { down: [0, -1, 0], up: [0, 1, 0], north: [0, 0, -1], south: [0, 0, 1], west: [-1, 0, 0], east: [1, 0, 0] };
 
-export type Tint = 'grass' | 'foliage';
+/** the colours the game multiplies a grey picture by: its plains' grass and leaves, and the fixed ones of spruce and birch */
+export type Tint = 'grass' | 'foliage' | 'spruce' | 'birch';
 /** One face of a cuboid: the texture (a file stem of textures/block), an optional overlay drawn over it, the tint of
  *  the grey textures the game colours by biome, and the part of the tile [u0, v0, u1, v1] in sixteenths (v down). */
 export interface FaceSpec { tex: string; overlay?: string; tint?: Tint; overlayTint?: Tint; uv?: [number, number, number, number] }
@@ -25,6 +26,8 @@ export interface Cross { tex: string; tint?: Tint }
 export interface BlockModel {
   elements?: Element[];
   cross?: Cross;
+  /** a plant in a pot: its cross stands this many sixteenths up and is this share of a block wide (1 unless said) */
+  crossLift?: number; crossSize?: number;
   /** a whole opaque cube: it hides the faces of its solid neighbours and shades their corners */
   solid?: boolean;
   /** a whole cube with holes (glass): its faces towards the same block are dropped */
@@ -78,6 +81,18 @@ const CUBES: Record<string, Record<Dir, FaceSpec>> = {
     'mossy_stone_bricks', 'cracked_stone_bricks', 'smooth_stone', 'dark_oak_planks', 'crimson_planks', 'polished_blackstone', 'polished_blackstone_bricks', 'gilded_blackstone',
     'red_nether_bricks', 'nether_bricks', 'amethyst_block', 'crying_obsidian'].map((n) => [n, all({ tex: n })])),
   deepslate: column('deepslate', 'deepslate_top'),
+  // the village of the first video (Takuto, «Dark JJ Sister Is Marrying JJ?!»): a house of cherry wood with white stone,
+  // a house of white terracotta, a shop of concrete
+  ...Object.fromEntries(['calcite', 'diorite', 'polished_diorite', 'andesite', 'polished_andesite', 'granite', 'mossy_cobblestone', 'gravel', 'cherry_planks', 'birch_planks',
+    'quartz_bricks', 'clay', 'smooth_basalt', 'mud_bricks', 'pink_petals_block'].filter((n) => n !== 'pink_petals_block').map((n) => [n, all({ tex: n })])),
+  smooth_quartz: all({ tex: 'quartz_block_bottom' }), quartz_block: column('quartz_block_side', 'quartz_block_top'), quartz_pillar: column('quartz_pillar', 'quartz_pillar_top'),
+  sandstone: { ...all({ tex: 'sandstone' }), up: { tex: 'sandstone_top' }, down: { tex: 'sandstone_bottom' } }, smooth_sandstone: all({ tex: 'sandstone_top' }),
+  chiseled_bookshelf: { ...all({ tex: 'chiseled_bookshelf_side' }), up: { tex: 'chiseled_bookshelf_top' }, down: { tex: 'chiseled_bookshelf_top' }, north: { tex: 'chiseled_bookshelf_occupied' }, south: { tex: 'chiseled_bookshelf_occupied' } },
+  composter: { ...all({ tex: 'composter_side' }), up: { tex: 'composter_compost' }, down: { tex: 'composter_bottom' } },
+  // a town: its gardens, its market, the roofs of its tower
+  pumpkin: column('pumpkin_side', 'pumpkin_top'), melon: column('melon_side', 'melon_top'),
+  smoker: { ...all({ tex: 'smoker_side' }), up: { tex: 'smoker_top' }, down: { tex: 'smoker_bottom' }, south: { tex: 'smoker_front' } },
+  ...Object.fromEntries(['tuff', 'polished_tuff', 'tuff_bricks', 'stone', 'dripstone_block', 'moss_block', 'mud', 'packed_mud', 'terracotta'].map((n) => [n, all({ tex: n })])),
   barrel: { ...all({ tex: 'barrel_side' }), up: { tex: 'barrel_top' }, down: { tex: 'barrel_bottom' } },
   crafting_table: { ...all({ tex: 'crafting_table_side' }), up: { tex: 'crafting_table_top' }, down: { tex: 'oak_planks' }, north: { tex: 'crafting_table_front' }, south: { tex: 'crafting_table_front' } },
   grass_block: {
@@ -85,11 +100,11 @@ const CUBES: Record<string, Record<Dir, FaceSpec>> = {
     up: { tex: 'grass_block_top', tint: 'grass' }, down: { tex: 'dirt' },
   },
 };
-const MORE_STEPS: Record<string, string> = { dark_oak: 'dark_oak_planks', deepslate_brick: 'deepslate_bricks', deepslate_tile: 'deepslate_tiles', polished_deepslate: 'polished_deepslate', polished_blackstone_brick: 'polished_blackstone_bricks', crimson: 'crimson_planks' };
+const MORE_STEPS: Record<string, string> = { brick: 'bricks', stone: 'stone', granite: 'granite', mud_brick: 'mud_bricks', tuff_brick: 'tuff_bricks', cherry: 'cherry_planks', birch: 'birch_planks', smooth_quartz: 'quartz_block_bottom', quartz: 'quartz_block_side', diorite: 'diorite', polished_diorite: 'polished_diorite', andesite: 'andesite', calcite: 'calcite', smooth_sandstone: 'sandstone_top', mossy_cobblestone: 'mossy_cobblestone', dark_oak: 'dark_oak_planks', deepslate_brick: 'deepslate_bricks', deepslate_tile: 'deepslate_tiles', polished_deepslate: 'polished_deepslate', polished_blackstone_brick: 'polished_blackstone_bricks', crimson: 'crimson_planks' };
 const STAIRS: Record<string, string> = { oak_stairs: 'oak_planks', cobblestone_stairs: 'cobblestone', spruce_stairs: 'spruce_planks', stone_brick_stairs: 'stone_bricks', ...Object.fromEntries(Object.entries(MORE_STEPS).map(([k, t]) => [`${k}_stairs`, t])) };
 const SLABS: Record<string, string> = { oak_slab: 'oak_planks', cobblestone_slab: 'cobblestone', spruce_slab: 'spruce_planks', stone_brick_slab: 'stone_bricks', ...Object.fromEntries(Object.entries(MORE_STEPS).map(([k, t]) => [`${k}_slab`, t])) };
 /** woods with a log, a fence, a door and a trapdoor of their own */
-const WOODS = /^(oak|spruce|dark_oak)$/;
+const WOODS = /^(oak|spruce|dark_oak|birch|cherry)$/;
 
 /** The model of a block state. An unknown block is an error: a scene never gets a silent stand-in. */
 export function blockModel(s: BlockState): BlockModel {
@@ -109,6 +124,9 @@ export function blockModel(s: BlockState): BlockModel {
     const f = { ...all({ tex: 'pumpkin_side' }), up: { tex: 'pumpkin_top' }, down: { tex: 'pumpkin_top' }, [props.facing ?? 'south']: { tex: name } };
     return { elements: [cube(f as Record<Dir, FaceSpec>)], solid: true };
   }
+  // a wall of stone: a post in the middle of its block, a little wider than a fence and lower (the game's post 8x16x8)
+  const wall = /^(cobblestone|mossy_cobblestone|stone_brick|brick|andesite|diorite)_wall$/.exec(name);
+  if (wall) { const t = wall[1] === 'stone_brick' ? 'stone_bricks' : wall[1] === 'brick' ? 'bricks' : wall[1]; return { stand: 16, elements: [{ from: [4, 0, 4], to: [12, 16, 12], faces: all({ tex: t }) }] }; }
   const fence = /^([a-z_]+)_fence$/.exec(name);
   if (fence && WOODS.test(fence[1])) return { elements: [{ from: [6, 0, 6], to: [10, 16, 10], faces: all({ tex: `${fence[1]}_planks` }) }] };
   if (name === 'torch') {
@@ -122,7 +140,25 @@ export function blockModel(s: BlockState): BlockModel {
     const f = axis === 'y' ? { ...all(side), up: end, down: end } : axis === 'x' ? { ...all(side), east: end, west: end } : { ...all(side), north: end, south: end };
     return { elements: [cube(f)], solid: true };
   }
-  if (/^(oak|spruce|dark_oak)_leaves$/.test(name)) return { elements: [cube(all({ tex: name, tint: 'foliage' }))] };
+  if (/^(oak|spruce|dark_oak|birch)_leaves$/.test(name)) return { elements: [cube(all({ tex: name, tint: name === 'spruce_leaves' ? 'spruce' : name === 'birch_leaves' ? 'birch' : 'foliage' }))] };
+  // the pink leaves of a cherry are their own colour in the game, not the plains' green
+  if (name === 'cherry_leaves' || name === 'azalea_leaves') return { elements: [cube(all({ tex: name }))] };
+  // a plant in a flower pot: the pot of the game's model (6x6x6 of its picture) and the plant over it, smaller
+  const potted = /^potted_([a-z_]+)$/.exec(name);
+  if (potted && PLANTS[potted[1]]) {
+    const side: FaceSpec = { tex: 'flower_pot', uv: [5, 10, 11, 16] }, top: FaceSpec = { tex: 'dirt', uv: [5, 5, 11, 11] }, bottom: FaceSpec = { tex: 'flower_pot', uv: [5, 5, 11, 11] };
+    return { elements: [{ from: [5, 0, 5], to: [11, 6, 11], faces: { north: side, south: side, west: side, east: side, up: top, down: bottom } }], cross: PLANTS[potted[1]], crossLift: 4, crossSize: 0.75 };
+  }
+  // a bed as blocks (the game draws its bed as a creature): a mattress 9 sixteenths high on short legs, red with a
+  // white pillow at its head; `part` head or foot, `facing` the way its head points
+  const bed = /^([a-z_]+)_bed$/.exec(name);
+  if (bed) {
+    const wool: FaceSpec = { tex: `${bed[1]}_wool` }, white: FaceSpec = { tex: 'white_wool' }, wood: FaceSpec = { tex: 'oak_planks' };
+    const els: Element[] = [{ from: [0, 3, 0], to: [16, 9, 16], faces: all(wool) }];
+    for (const [x, z] of [[0, 0], [13, 0], [0, 13], [13, 13]]) els.push({ from: [x, 0, z], to: [x + 3, 3, z + 3], faces: all(wood) });
+    if (props.part === 'head') els.push(...boxes([[2, 9, 1, 14, 11, 7]], all(white), QUARTERS[props.facing ?? 'north']));
+    return { stand: 9, elements: els };
+  }
   if (name === 'glass') return { elements: [cube(all({ tex: 'glass' }))], joins: true };
   if (/^[a-z_]+_stained_glass$/.test(name)) return { elements: [cube(all({ tex: name }))], joins: true };
   // a pane and iron bars: a sheet two sixteenths thick across the middle of the block, along x or along z (no joints)
@@ -385,15 +421,15 @@ export function meshGrid(grid: BlockGrid, atlas: AtlasLayout, o: { origin?: [num
       const key = tileKey(m.cross);
       // two planes corner to corner, each with both of its sides; the normal looks up, so a plant takes the light of
       // the ground it grows on from either side, as the game draws plants without a shade of their own
-      const d = 0.8, lo = 8 - 8 * d, hi = 8 + 8 * d;
+      const d = 0.8 * (m.crossSize ?? 1), lo = 8 - 8 * d, hi = 8 + 8 * d, lift = m.crossLift ?? 0, top = 16 * (m.crossSize ?? 1);
       const planes: [number, number, number, number][] = [[lo, lo, hi, hi], [hi, hi, lo, lo], [lo, hi, hi, lo], [hi, lo, lo, hi]];
       // the game draws a plant without a shade of its way, in the light of its own cell
       if (field) flat(1, [bx, by, bz], emission(s));
       for (const [xa, za, xb, zb] of planes) {
-        const c: [number, number, number][] = [[ox + xa, oy + 16, oz + za], [ox + xb, oy + 16, oz + zb], [ox + xb, oy, oz + zb], [ox + xa, oy, oz + za]];
+        const c: [number, number, number][] = [[ox + xa, oy + lift + top, oz + za], [ox + xb, oy + lift + top, oz + zb], [ox + xb, oy + lift, oz + zb], [ox + xa, oy + lift, oz + za]];
         quad(c, [0, 1, 0], key, [0, 0, 16, 16], [1, 1, 1, 1]);
       }
-      continue;
+      if (!m.elements) continue;
     }
     for (const e of m.elements ?? []) {
       const whole = e.from[0] === 0 && e.from[1] === 0 && e.from[2] === 0 && e.to[0] === 16 && e.to[1] === 16 && e.to[2] === 16;

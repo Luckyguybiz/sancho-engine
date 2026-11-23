@@ -38,7 +38,8 @@ test('the blocks of a castle: dark stone and wood cubes, logs on their axis, pan
   assert.equal(model('dark_oak_trapdoor[open=true]').stand, undefined);
   assert.deepEqual(model('dark_oak_door[half=upper,facing=north]').elements![0].faces.north, { tex: 'dark_oak_door_top', uv: [0, 0, 16, 16] });
   assert.ok(model('cobweb').cross && model('dark_oak_fence').elements);
-  assert.throws(() => model('birch_log'), /нет модели/);
+  // (birch and cherry woods came with the village of the next series, decision 58: an acacia still has no model)
+  assert.throws(() => model('acacia_log'), /нет модели/);
   assert.throws(() => model('acacia_door'), /нет модели/);
   // a castle of these blocks has a mesh, a floor of trapdoors and a hall one can stand in
   const g = grid([[0, 0, 0, 'deepslate_bricks'], [1, 0, 0, 'dark_oak_trapdoor[half=top]'], [0, 1, 0, 'lantern[hanging=true]'], [2, 1, 0, 'glass_pane'], [3, 1, 0, 'red_candle']]);

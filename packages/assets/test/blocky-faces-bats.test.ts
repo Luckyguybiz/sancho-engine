@@ -139,7 +139,7 @@ test('the bat of the game: its parts, the unwrap of its texture as the game\'s c
     }
   }
   assert.ok(isMobKind('bat') && isMobKind('bat_hang') && !isMobKind('battery') && !isMobKind('cake'));
-  assert.deepEqual(Object.keys(ENTITY_MODELS), ['bat']);
+  assert.deepEqual(Object.keys(ENTITY_MODELS), ['bat', 'villager', 'villager_seller']);
 });
 
 test('the bat\'s flight: the game\'s keys, a beat of half a second, wings up, down and between; asleep upside down', () => {
@@ -191,7 +191,7 @@ test('a library makes the game\'s bat a prop: its texture from the game, a mesh 
     // write again what is there
     const tex = unpackBlockTextures(jar, cache);
     fs.rmSync(path.join(cache, 'entity'), { recursive: true });
-    fs.writeFileSync(path.join(cache, 'source.txt'), fs.readFileSync(path.join(cache, 'source.txt'), 'utf8').replace(/\|4$/, '|3'));
+    fs.writeFileSync(path.join(cache, 'source.txt'), fs.readFileSync(path.join(cache, 'source.txt'), 'utf8').replace(/\|\d+$/, '|3'));
     const stamp = fs.statSync(path.join(tex, 'dirt.png')).mtimeMs;
     unpackBlockTextures(jar, cache);
     assert.deepEqual(fs.readdirSync(path.join(cache, 'entity')), ['bat.png'], 'только мышь');

@@ -13,12 +13,17 @@ export type SceneStep =
   /** layers from the bottom up; each layer is rows from north to south, each row letters from west to east;
    *  ' ' and '.' leave the cell, '_' empties it */
   | { layers: { at: [number, number, number]; palette: Record<string, string>; rows: string[][] } }
-  /** an oak: a trunk and a crown of leaves */
-  | { tree: [number, number, number]; height?: number; seed?: number }
+  /** a tree: a trunk and a crown of leaves; `kind` oak (the default), birch, spruce or cherry, grown as the game grows them */
+  | { tree: [number, number, number]; height?: number; seed?: number; kind?: TreeKind }
+  /** trees on the free grass of a rectangle (on top of its hills too): each cell takes one with the given chance, none
+   *  nearer than `gap` blocks to another nor inside an `avoid` rectangle; the kinds by the seed */
+  | { forest: { area: [number, number, number, number]; chance: number; seed: number; kinds?: TreeKind[]; gap?: number; avoid?: [number, number, number, number][] } }
   /** a path along a line of points [x, z], `width` blocks wide: the top block of the ground there becomes the path */
   | { path: { points: [number, number][]; width?: number; block?: string } }
   /** plants on free grass of a rectangle: each cell takes one with the given chance, chosen by the seed */
   | { scatter: { area: [number, number, number, number]; blocks: string[]; chance: number; seed: number; on?: string } };
+
+export type TreeKind = 'oak' | 'birch' | 'spruce' | 'cherry';
 
 export interface CloudSpec { y: number; area: [number, number, number, number]; seed: number; count: number }
 /** A lamp of a scene: where it hangs (blocks), its colour, how bright and how far it shines (studs). */
@@ -85,17 +90,20 @@ export function buildScene(desc: SceneDescription): BlockGrid {
         g.set(ax + x, ay + y, az + z, b);
       })));
     } else if ('tree' in step) {
-      const [x, y, z] = step.tree, h = step.height ?? 5, seed = step.seed ?? 1;
-      // the crown as the game grows an oak: two wide layers, two narrow ones, the corners thinned by the seed
-      for (let dy = h - 2; dy <= h + 1; dy++) {
-        const r = dy <= h - 1 ? 2 : 1;
-        for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
-          const corner = Math.abs(dx) === r && Math.abs(dz) === r;
-          if (corner && (dy === h + 1 || hash(x + dx + dy, z + dz, seed) < 0.5)) continue;
-          if (!g.get(x + dx, y + dy, z + dz)) g.set(x + dx, y + dy, z + dz, 'oak_leaves');
-        }
+      growTree(g, step.tree, step.kind ?? 'oak', step.height, step.seed ?? 1);
+    } else if ('forest' in step) {
+      const { area: [x0, z0, x1, z1], chance, seed, kinds = ['oak'], gap = 3, avoid = [] } = step.forest;
+      const placed: [number, number][] = [];
+      for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
+        if (hash(x, z, seed) >= chance) continue;
+        if (avoid.some(([a0, b0, a1, b1]) => x >= Math.min(a0, a1) && x <= Math.max(a0, a1) && z >= Math.min(b0, b1) && z <= Math.max(b0, b1))) continue;
+        if (placed.some(([px, pz]) => Math.abs(px - x) < gap && Math.abs(pz - z) < gap)) continue;
+        const top = g.top(x, z);
+        if (top === null || g.get(x, top, z)?.name !== 'grass_block') continue;
+        const kind = kinds[Math.floor(hash(z, x, seed + 3) * kinds.length) % kinds.length];
+        growTree(g, [x, top + 1, z], kind, undefined, Math.floor(hash(x, z, seed + 7) * 1000));
+        placed.push([x, z]);
       }
-      for (let dy = 0; dy < h; dy++) g.set(x, y + dy, z, 'oak_log');
     } else if ('path' in step) {
       const { points, width = 2, block = 'dirt_path' } = step.path;
       for (let i = 0; i + 1 < points.length; i++) {
@@ -121,6 +129,51 @@ export function buildScene(desc: SceneDescription): BlockGrid {
     } else throw new Error(`сцена ${desc.id}: неизвестный шаг ${JSON.stringify(step).slice(0, 80)}`);
   }
   return g;
+}
+
+/** A tree of the game on a cell: the trunk from `at` up and the crown, by its kind. Leaves never take the place of a
+ *  block that is there. */
+function growTree(g: BlockGrid, at: [number, number, number], kind: TreeKind, height: number | undefined, seed: number): void {
+  const [x, y, z] = at;
+  const leaf = (dx: number, dy: number, dz: number, b: string) => { if (!g.get(x + dx, y + dy, z + dz)) g.set(x + dx, y + dy, z + dz, b); };
+  const r01 = (a: number, b: number) => hash(x + a, z + b, seed);
+  if (kind === 'spruce') {
+    // a cone: rings of 2, 1, 2, 1 ... from a little over the ground to the tip, a single leaf at the top
+    const h = height ?? 7 + Math.floor(r01(1, 1) * 3);
+    for (let dy = 2; dy <= h; dy++) {
+      const r = dy === h ? 0 : (h - dy) % 2 === 0 ? 1 : Math.min(2, 1 + Math.floor((h - dy) / 3));
+      for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) if (!(Math.abs(dx) === r && Math.abs(dz) === r && r > 1)) leaf(dx, dy, dz, 'spruce_leaves');
+    }
+    leaf(0, h + 1, 0, 'spruce_leaves');
+    for (let dy = 0; dy < h; dy++) g.set(x, y + dy, z, 'spruce_log');
+    return;
+  }
+  if (kind === 'cherry') {
+    // a short trunk under a wide flat crown, the game's pink
+    const h = height ?? 4 + Math.floor(r01(2, 2) * 2);
+    for (let dy = h - 1; dy <= h + 1; dy++) {
+      const r = dy === h + 1 ? 2 : 3;
+      for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
+        if (Math.abs(dx) + Math.abs(dz) > r + 1) continue;
+        if ((Math.abs(dx) === r || Math.abs(dz) === r) && r01(dx * 3 + dy, dz) < 0.35) continue;
+        leaf(dx, dy, dz, 'cherry_leaves');
+      }
+    }
+    for (let dy = 0; dy < h; dy++) g.set(x, y + dy, z, 'cherry_log');
+    return;
+  }
+  // an oak or a birch: two wide layers, two narrow ones, the corners thinned by the seed (a birch is taller)
+  const h = height ?? (kind === 'birch' ? 6 + Math.floor(r01(3, 3) * 2) : 5 + Math.floor(r01(3, 3) * 2));
+  const leaves = kind === 'birch' ? 'birch_leaves' : 'oak_leaves', log = kind === 'birch' ? 'birch_log' : 'oak_log';
+  for (let dy = h - 2; dy <= h + 1; dy++) {
+    const r = dy <= h - 1 ? 2 : 1;
+    for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
+      const corner = Math.abs(dx) === r && Math.abs(dz) === r;
+      if (corner && (dy === h + 1 || hash(x + dx + dy, z + dz, seed) < 0.5)) continue;
+      leaf(dx, dy, dz, leaves);
+    }
+  }
+  for (let dy = 0; dy < h; dy++) g.set(x, y + dy, z, log);
 }
 
 /** The clouds of a scene as boxes in blocks: [x, y, z, width, height, depth], by the seed. */

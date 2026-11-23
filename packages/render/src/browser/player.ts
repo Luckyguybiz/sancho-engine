@@ -10,15 +10,27 @@ import { angles, mul, toMatrix, type CFrame } from '@sancho/assets/cframe';
 import type { ActorState, CharacterAsset, R6Part } from '@sancho/assets/contract';
 import { R6_PARTS } from '@sancho/assets/contract';
 import { partCFrames, type Motors } from '@sancho/assets/r6';
-import { PLAYER_SIZE, SKIN_PX, extraBox, facePlane, skinBox, skinHalfBox, type BoxMesh } from '@sancho/assets/blocky-player';
+import { PLAYER_SIZE, SKIN_PX, extraBox, facePlane, shellMesh, skinBox, skinHalfBox, type BodyModel, type BoxMesh, type ShellCell } from '@sancho/assets/blocky-player';
+
+/** the plane of a face's sticker (a drop of sweat, the sign of anger): STICKER_SPAN skin pixels wide over the head's
+ *  front (blocky-skins), in front of a hair of blocks a pixel thick */
+function stickerPlane(): BoxMesh {
+  const h = 6 * SKIN_PX, z = -(4 + 1.25) * SKIN_PX;
+  return { positions: [h, h, z, -h, h, z, -h, -h, z, h, -h, z], normals: [0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1], uvs: [0, 0, 1, 0, 1, 1, 0, 1], indices: [0, 2, 1, 0, 3, 2] };
+}
 import type { Library } from './library.ts';
 import { entityMaterial, type LightUniform } from './game-light.ts';
 
 /** A box a body wears on a part: its size and the place of its centre from the part's centre in skin pixels (x to the
  *  actor's right, y up, z to its back), and its own picture. */
-export interface PlayerExtra { name: string; attach: R6Part; size: number[]; offset: number[]; image: string }
-/** A character asset drawn as the blocky player: it names its skin. */
-export type PlayerAsset = CharacterAsset & { skin: { image: string; layout: 'player-64' }; motors?: Motors; extras?: PlayerExtra[] };
+export interface PlayerExtra { name: string; attach: R6Part; size: number[]; offset: number[]; image: string; scale?: number }
+/** A character asset drawn as the blocky player: it names its skin, and the body the skin is drawn for when its arms
+ *  are the slim ones (three pixels wide; without `model` the arms are four wide). */
+export type PlayerAsset = CharacterAsset & {
+  /** `hat`: the head's second layer as blocks `thick` skin pixels deep (a hood with a rim, a fringe that stands off the
+   *  face): its cells as rows of five numbers (ShellCell: x, y, z, u, v). Without it the layer is a thin sheet */
+  skin: { image: string; layout: 'player-64'; model?: BodyModel; hat?: { thick: number; cells: number[] } }; motors?: Motors; extras?: PlayerExtra[];
+};
 export const isPlayerAsset = (a: CharacterAsset): a is PlayerAsset => !!(a as Partial<PlayerAsset>).skin;
 
 /** how far the second layer stands off the part, skin pixels: the head's more, as in the game */
@@ -49,6 +61,9 @@ export class PlayerView {
   private fore = {} as Record<Arm, { base: THREE.Mesh; over: THREE.Mesh }>;
   private faceMesh!: THREE.Mesh;
   private faceMat!: THREE.Material & { map: THREE.Texture | null };
+  private stickerMesh!: THREE.Mesh;
+  private stickerMat!: THREE.Material & { map: THREE.Texture | null };
+  private stickerId = '';
   /** the game's own light (lighting 'game'): the light where the body stands, set by the world every frame */
   private readonly game: { light: LightUniform } | null;
   private faceId = '';
@@ -73,6 +88,7 @@ export class PlayerView {
       ? entityMaterial(this.game.light, { alphaTest })
       : new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0, ...(alphaTest ? { alphaTest } : {}) });
     const mat = make(), overMat = make(0.5);
+    const model = this.asset.skin.model ?? 'wide';
     if (skin) { mat.map = skin; overMat.map = skin; } else mat.color.setRGB(1, 0.84, 0);
     const add = (g: THREE.BufferGeometry, m: THREE.Material, name: string): THREE.Mesh => {
       const mesh = new THREE.Mesh(g, m);
@@ -82,12 +98,15 @@ export class PlayerView {
       return mesh;
     };
     for (const p of R6_PARTS) {
-      this.base[p] = add(geometry(isArm(p) ? skinHalfBox(p, 'upper', 'base', 0) : skinBox(p, 'base', 0)), mat, `${this.asset.id}.${p}`);
+      this.base[p] = add(geometry(isArm(p) ? skinHalfBox(p, 'upper', 'base', 0, model) : skinBox(p, 'base', 0, model)), mat, `${this.asset.id}.${p}`);
       // without a skin there is no second layer to cut out of it
-      this.over[p] = add(geometry(isArm(p) ? skinHalfBox(p, 'upper', 'over', OVER.other) : skinBox(p, 'over', p === 'Head' ? OVER.Head : OVER.other)), overMat, `${this.asset.id}.${p}.over`);
+      const hat = p === 'Head' ? this.asset.skin.hat : undefined;
+      const cells: ShellCell[] = [];
+      if (hat) for (let i = 0; i + 4 < hat.cells.length; i += 5) cells.push({ x: hat.cells[i], y: hat.cells[i + 1], z: hat.cells[i + 2], u: hat.cells[i + 3], v: hat.cells[i + 4] });
+      this.over[p] = add(geometry(hat ? shellMesh(cells, p, hat.thick, model) : isArm(p) ? skinHalfBox(p, 'upper', 'over', OVER.other, model) : skinBox(p, 'over', p === 'Head' ? OVER.Head : OVER.other, model)), overMat, `${this.asset.id}.${p}.over`);
       this.over[p].visible = !!skin;
       if (isArm(p)) {
-        this.fore[p] = { base: add(geometry(skinHalfBox(p, 'lower', 'base', 0)), mat, `${this.asset.id}.${p}.fore`), over: add(geometry(skinHalfBox(p, 'lower', 'over', OVER.other)), overMat, `${this.asset.id}.${p}.fore.over`) };
+        this.fore[p] = { base: add(geometry(skinHalfBox(p, 'lower', 'base', 0, model)), mat, `${this.asset.id}.${p}.fore`), over: add(geometry(skinHalfBox(p, 'lower', 'over', OVER.other, model)), overMat, `${this.asset.id}.${p}.fore.over`) };
         this.fore[p].over.visible = !!skin;
       }
     }
@@ -98,6 +117,7 @@ export class PlayerView {
       m.map = t;
       // the box stands at its place on the part: the part's own matrix then carries it
       const g = geometry(extraBox(e.size));
+      if (e.scale && e.scale !== 1) g.scale(e.scale, e.scale, e.scale);
       g.translate(e.offset[0] * SKIN_PX, e.offset[1] * SKIN_PX, e.offset[2] * SKIN_PX);
       this.extras.push({ mesh: add(g, m, `${this.asset.id}.${e.name}`), attach: e.attach });
     }
@@ -106,6 +126,10 @@ export class PlayerView {
     this.faceMesh = add(geometry(facePlane()), this.faceMat, `${this.asset.id}.face`);
     this.faceMesh.castShadow = false;
     this.faceMesh.visible = false;
+    this.stickerMat = make(0.5);
+    this.stickerMesh = add(geometry(stickerPlane()), this.stickerMat, `${this.asset.id}.sticker`);
+    this.stickerMesh.castShadow = false; this.stickerMesh.receiveShadow = false;
+    this.stickerMesh.visible = false;
   }
 
   /** The face of the state; lids more than half down show the same face blinking (`<emotion>.blink`, with the mouth
@@ -117,6 +141,14 @@ export class PlayerView {
     const own = this.asset.faces[name];
     this.faceGap = own ? null : `face ${this.asset.id}/${name}`;
     const id = own ?? this.asset.faces[this.asset.defaultFace];
+    // the sticker of the face (`<face>!`): shown with it, hidden without one
+    const st = own ? this.asset.faces[`${name}!`] : undefined;
+    if ((st ?? '') !== this.stickerId) {
+      this.stickerId = st ?? '';
+      const t = st ? await this.lib.texture(st) : null;
+      this.stickerMat.map = t; this.stickerMat.needsUpdate = true;
+      this.stickerMesh.visible = !!t;
+    }
     if (!id) return;
     if (id !== this.faceId) {
       this.faceId = id;
@@ -146,6 +178,8 @@ export class PlayerView {
     }
     this.faceMesh.matrix.fromArray(toMatrix(cfs.Head, k, k, k));
     this.faceMesh.matrixWorldNeedsUpdate = true;
+    this.stickerMesh.matrix.fromArray(toMatrix(cfs.Head, k, k, k));
+    this.stickerMesh.matrixWorldNeedsUpdate = true;
     for (const e of this.extras) { e.mesh.matrix.fromArray(toMatrix(cfs[e.attach], k, k, k)); e.mesh.matrixWorldNeedsUpdate = true; }
   }
 
@@ -159,6 +193,7 @@ export class PlayerView {
     }
     for (const a of ARMS) this.fore[a].base.userData.idKey = this.fore[a].over.userData.idKey = `${prefix}/body`;
     this.faceMesh.userData.idKey = `${prefix}/head`;
+    this.stickerMesh.userData.idKey = `${prefix}/hat`;
     for (const e of this.extras) e.mesh.userData.idKey = `${prefix}/${e.attach === 'Head' ? 'hat' : 'body'}`;
   }
 

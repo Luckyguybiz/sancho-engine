@@ -13,16 +13,16 @@ import { angles, type CFrame } from './cframe.ts';
 import { libraryKey } from './keys.ts';
 import { writeManifest } from './manifest.ts';
 import { decodePng, encodePng, type Image } from './png.ts';
-import { BLOCK, PLAYER_SIZE, SKIN_PX, SKIN_SIZE, playerMotors, playerRigMetrics } from './blocky-player.ts';
+import { BLOCK, PLAYER_SIZE, SKIN_PX, SKIN_SIZE, playerMotors, playerRigMetrics, playerSize, skinModel, skinShellCells, type BodyModel } from './blocky-player.ts';
 import { BlockGrid, atlasLayout, gridTiles, groundRects, meshGrid, parseTileKey, type AtlasLayout, type BlockMesh, type Tint } from './blocky-mesh.ts';
 import { solidBoxes, type ZoneSolids } from './blocky-solid.ts';
 import { lightField, lightVolume, type GameMoment } from './blocky-light.ts';
 import { buildScene, cloudBoxes, isEntityProp, type BlockPropSpec, type EntityPropSpec, type SceneDescription, type ScenePropSpec } from './blocky-scene.ts';
 import { ENTITY_MODELS, entityMesh } from './blocky-entity.ts';
-import { blockyHeroes, heroFaces, skinHair, type Bitmap, type BlockyFaceLook, type BlockyHero, type ExtraBox } from './blocky-skins.ts';
+import { EMOTE_ICONS, blockyHeroes, heroFaces, legacySkin, paintEmote, skinHair, type Bitmap, type BlockyFaceLook, type BlockyHero, type ExtraBox } from './blocky-skins.ts';
 
 /** Colours the game multiplies its grey grass and leaves by in the plains. */
-export const TINTS: Record<Tint, [number, number, number]> = { grass: [145, 189, 89], foliage: [119, 171, 47] };
+export const TINTS: Record<Tint, [number, number, number]> = { grass: [145, 189, 89], foliage: [119, 171, 47], spruce: [97, 153, 97], birch: [128, 167, 85] };
 
 const BLOCK_DIR = 'assets/minecraft/textures/block/';
 /** What leaves a game archive, and into which folder of the cache: the pictures of its blocks, of its particles (the
@@ -37,7 +37,7 @@ export const GAME_DIRS: readonly [string, string, RegExp][] = [
   // the square sun and the moon of the game's sky
   ['assets/minecraft/textures/environment/', 'environment', /^(sun|moon_phases)\.png$/],
   // the creatures a library makes props of (blocky-entity.ts, decision 52): their own textures
-  ['assets/minecraft/textures/entity/', 'entity', /^bat\.png$/],
+  ['assets/minecraft/textures/entity/', 'entity', /^(bat|villager\/villager|villager\/type\/[a-z]+|villager\/profession\/[a-z_]+)\.png$/],
 ];
 
 /** The pictures of a game archive, unpacked once into `cacheDir` (a marker keeps the archive's size and time and the
@@ -46,7 +46,7 @@ export const GAME_DIRS: readonly [string, string, RegExp][] = [
  *  sees half a file). Returns the folder with the block textures; the others lie beside it. */
 export function unpackBlockTextures(jar: string, cacheDir: string): string {
   const st = fs.statSync(jar);
-  const mark = `${path.basename(jar)}|${st.size}|${Math.round(st.mtimeMs)}|4`;
+  const mark = `${path.basename(jar)}|${st.size}|${Math.round(st.mtimeMs)}|5`;
   const out = path.join(cacheDir, 'block'), marker = path.join(cacheDir, 'source.txt');
   if (fs.existsSync(marker) && fs.readFileSync(marker, 'utf8') === mark) return out;
   const buf = fs.readFileSync(jar);
@@ -68,7 +68,7 @@ export function unpackBlockTextures(jar: string, cacheDir: string): string {
     if (fs.existsSync(dest) && fs.statSync(dest).size === usize) continue;
     const lnlen = buf.readUInt16LE(lo + 26), lelen = buf.readUInt16LE(lo + 28);
     const body = buf.subarray(lo + 30 + lnlen + lelen, lo + 30 + lnlen + lelen + csize);
-    fs.mkdirSync(path.join(cacheDir, into[1]), { recursive: true });
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, method === 0 ? body : inflateRawSync(body));
   }
   if (!count) throw new Error(`архив игры ${jar}: в нём нет ${BLOCK_DIR}`);
@@ -134,6 +134,12 @@ export const BLOCKY_DAY: Sky = {
   skyGradient: [[-10, 196, 218, 255], [0, 196, 218, 255], [8, 170, 202, 255], [25, 138, 180, 255], [55, 120, 167, 255], [90, 112, 160, 252]],
   sunDisc: { radius: 2.6, edge: 0.5, color: [255, 252, 236] },
 };
+
+/** The day of the reference cartoons made from skins (measured on Takuto, «Dark JJ Sister Is Marrying JJ?!», 23 Nov
+ *  2026): the light is white, so a colour of a skin comes out on a lit side as it is drawn (the skin of a face
+ *  255, 188, 153 gave 254, 188, 153; under the day above 233, 163, 129, and its white went blue). The same sun and
+ *  sky as the day; no grade. It wants the picture without tone mapping (the library's `tune`, toneMapping 'none'). */
+export const BLOCKY_PLAIN: Sky = { ...BLOCKY_DAY, preset: 'blocky-plain', ambient: [255, 255, 255], outdoorAmbient: [255, 255, 255], colorCorrection: [] };
 
 /** The sunset: a low sun from the west, long shadows, a warm picture under an orange sky that turns violet above. */
 export const BLOCKY_SUNSET: Sky = {
@@ -216,6 +222,14 @@ export const BLOCKY_CAVE: Sky = {
  *  fitted to Roblox, a wide shadow area for an open scene, the lamps of a scene as they are written. */
 export const BLOCKY_TUNE = { sun: 2.0, hemi: 1.0, ambient: 1.4, env: 0, bg: 1, exposure: 1, toneMapping: 'neutral', bloomScale: 0, fog: 0.0016, shadowRadius: 90, shadowMap: 4096, maxLights: 4, localLight: 1, materialDetail: 0 };
 
+/** The look of the cartoons made from skins (measured on Takuto, «Dark JJ Sister Is Marrying JJ?!», 23 Nov 2026), with
+ *  the white day (BLOCKY_PLAIN): the colours of a skin as drawn (no tone curve), a shadow on the ground about 0.7 of the
+ *  lit ground (the reference: 94-110 against 130-160; the engine's day gave 0.8), and the shadow starting at the sole
+ *  (a depth bias of 0.04 studs along the light: the engine's own, 0.36 studs, left the ground beside a foot lit), and
+ *  the background of a close shot blurred by a depth of field focused on the hero (dof 4: a house behind a hero in a
+ *  medium shot is soft, a wide shot nearly sharp, as in the reference). */
+export const REFERENCE_TUNE = { toneMapping: 'none', sun: 3.0, ambient: 1.0, hemi: 0.85, shadowBias: 0.04, shadowNormalBias: 0.03, dof: 4 } as const;
+
 export interface BlockyLibraryOptions {
   out: string;
   scenes: SceneDescription[];
@@ -233,6 +247,11 @@ export interface BlockyLibraryOptions {
    *  say { "faceTop": rows of 32 from where the faces cover the skin's own face, "extras": false }; a <hero>.json with
    *  `hero` makes a new hero of a skin the engine does not paint, `boxes` gives a hero boxes drawn in files (SkinConfig) */
   skins?: string;
+  /** the light a shot has when it names none: a lighting of the library (blocky-day unless said; blocky-plain is the
+   *  white day of the reference) */
+  lighting?: string;
+  /** the look of the library over its own (BLOCKY_TUNE): toneMapping 'none' keeps the colours of the skins as drawn */
+  tune?: Partial<Record<keyof typeof BLOCKY_TUNE, unknown>> & { shadowBias?: number; shadowNormalBias?: number; [k: string]: unknown };
 }
 
 export interface BlockyZoneSummary { zone: string; blocks: number; quads: number; ground: number; bounds: ZoneChunk['bounds'] }
@@ -332,22 +351,32 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
   json('zones/index.json', index);
   json('lighting/blocky-day.json', BLOCKY_DAY);
   json('lighting/blocky-sunset.json', BLOCKY_SUNSET);
-  for (const sky of [BLOCKY_LATE, BLOCKY_GOLDEN, BLOCKY_PINK, BLOCKY_DARK, BLOCKY_NIGHT_HALL, BLOCKY_CAVE]) json(`lighting/${sky.preset}.json`, sky);
-  json('library.json', { zoneIndex: 'zones/index.json', lighting: 'lighting/blocky-day.json', look: { pixel: true, tune: BLOCKY_TUNE } });
+  const skies = [BLOCKY_PLAIN, BLOCKY_LATE, BLOCKY_GOLDEN, BLOCKY_PINK, BLOCKY_DARK, BLOCKY_NIGHT_HALL, BLOCKY_CAVE];
+  for (const sky of skies) json(`lighting/${sky.preset}.json`, sky);
+  const lighting = o.lighting ?? 'blocky-day';
+  if (![BLOCKY_DAY, BLOCKY_SUNSET, ...skies].some((sky) => sky.preset === lighting)) throw new Error(`свет библиотеки «${lighting}»: такого нет`);
+  json('library.json', { zoneIndex: 'zones/index.json', lighting: `lighting/${lighting}.json`, look: { pixel: true, tune: o.tune ? { ...BLOCKY_TUNE, ...o.tune } : BLOCKY_TUNE } });
 
   // heroes: the skin (painted, or the caller's file), every face, the boxes the body wears, the body of the player
   const rigs: Record<string, ReturnType<typeof playerRigMetrics>> = {};
   const heroes: BlockyLibrarySummary['heroes'] = [];
   for (const h of [...blockyHeroes(), ...(o.skins ? fileHeroes(o.skins) : [])]) {
     let skin = h.skin, faces = h.faces, extras = h.extras, from: 'painted' | 'file' = 'painted';
+    // the body of the skin: a painted one is drawn for wide arms, a file says by its own pixels (or its <hero>.json)
+    let model: BodyModel = 'wide';
+    let hat: { thick: number; cells: number[] } | undefined;
     const file = o.skins ? path.join(o.skins, `${h.id}.png`) : '';
     if (file && fs.existsSync(file)) {
       const img = decodePng(fs.readFileSync(file));
-      if (img.width !== SKIN_SIZE || img.height !== SKIN_SIZE) throw new Error(`скин ${file}: ${img.width}x${img.height}, нужен ${SKIN_SIZE}x${SKIN_SIZE}`);
-      const data = new Uint8Array(SKIN_SIZE * SKIN_SIZE * 4);
-      for (let i = 0; i < SKIN_SIZE * SKIN_SIZE; i++) { for (let k = 0; k < 3; k++) data[i * 4 + k] = img.data[i * img.channels + k]; data[i * 4 + 3] = img.channels === 4 ? img.data[i * 4 + 3] : 255; }
-      skin = { width: SKIN_SIZE, height: SKIN_SIZE, data };
+      // a skin of the game is 64x64, or 64x32 as before version 1.8 (one arm and one leg drawn, no second layer but the head's)
+      const old = img.width === SKIN_SIZE && img.height === SKIN_SIZE / 2;
+      if (img.width !== SKIN_SIZE || (img.height !== SKIN_SIZE && !old)) throw new Error(`скин ${file}: ${img.width}x${img.height}, нужен ${SKIN_SIZE}x${SKIN_SIZE} или ${SKIN_SIZE}x${SKIN_SIZE / 2}`);
+      const n = img.width * img.height, data = new Uint8Array(n * 4);
+      for (let i = 0; i < n; i++) { for (let k = 0; k < 3; k++) data[i * 4 + k] = img.data[i * img.channels + k]; data[i * 4 + 3] = img.channels === 4 ? img.data[i * 4 + 3] : 255; }
+      skin = old ? legacySkin({ width: img.width, height: img.height, data }) : { width: SKIN_SIZE, height: SKIN_SIZE, data };
       const cfg = skinConfig(o.skins!, h.id);
+      model = cfg.model ?? skinModel(skin);
+      if (cfg.hat) { if (!(cfg.hat > 0 && cfg.hat <= 2)) throw new Error(`скин ${file}: hat ${cfg.hat}, толщина второго слоя головы от 0 до 2 пикселей`); hat = { thick: cfg.hat, cells: skinShellCells(skin, 'Head', model).filter((c) => c.y >= 0).flatMap((c) => [c.x, c.y, c.z, c.u, c.v]) }; } // (the layer under the head would stand in the shoulders)
       // the file's skin has a face of its own drawn on the head: the faces cover it with the skin's tone. Its hair can
       // lie back over the drawn face (hairOver), the eyes start lower under a long fringe (eyeY), the colours of the
       // eyes and brows follow the skin (look)
@@ -360,17 +389,17 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
     write(`images/${libraryKey(skinId)}.png`, png(skin));
     const faceIds: Record<string, string> = {};
     for (const [n, b] of Object.entries(faces)) { faceIds[n] = `blocky/face-${h.id}-${n}`; write(`images/${libraryKey(faceIds[n])}.png`, png(b)); }
-    const extraRecords = extras.map((e) => { const image = `blocky/extra-${h.id}-${e.name}`; write(`images/${libraryKey(image)}.png`, png(e.image)); return { name: e.name, attach: e.attach, size: e.size, offset: e.offset, image }; });
+    const extraRecords = extras.map((e) => { const image = `blocky/extra-${h.id}-${e.name}`; write(`images/${libraryKey(image)}.png`, png(e.image)); return { name: e.name, attach: e.attach, size: e.size, offset: e.offset, image, ...(e.scale !== undefined && e.scale !== 1 ? { scale: e.scale } : {}) }; });
     const tone = [skin.data[(11 * 64 + 12) * 4], skin.data[(11 * 64 + 12) * 4 + 1], skin.data[(11 * 64 + 12) * 4 + 2]] as [number, number, number];
-    const asset: CharacterAsset & { skin: { image: string; layout: 'player-64' }; extras: typeof extraRecords; bodySizes: Record<R6Part, readonly number[]>; motors: ReturnType<typeof playerMotors> } = {
+    const asset: CharacterAsset & { skin: { image: string; layout: 'player-64'; model?: BodyModel; hat?: { thick: number; cells: number[] } }; extras: typeof extraRecords; bodySizes: Record<R6Part, readonly number[]>; motors: ReturnType<typeof playerMotors> } = {
       id: h.id, name: h.name, rig: 'R6',
       bodyColors: { Head: tone, Torso: tone, 'Left Arm': tone, 'Right Arm': tone, 'Left Leg': tone, 'Right Leg': tone },
       head: { kind: 'classic', scale: [1.25, 1.25, 1.25] }, faces: faceIds, defaultFace: 'calm',
       outfits: { 1: { shirt: null, pants: null, tshirt: null, accessories: [] } },
-      skin: { image: skinId, layout: 'player-64' }, extras: extraRecords, bodySizes: PLAYER_SIZE, motors: playerMotors(),
+      skin: { image: skinId, layout: 'player-64', ...(model === 'slim' ? { model } : {}), ...(hat ? { hat } : {}) }, extras: extraRecords, bodySizes: playerSize(model), motors: playerMotors(model),
     };
     json(`characters/${h.id}.json`, asset);
-    rigs[`${h.id}__1`] = playerRigMetrics();
+    rigs[`${h.id}__1`] = playerRigMetrics(model);
     heroes.push({ id: h.id, skin: from, faces: Object.keys(faces).length });
   }
   json('rigs.json', { _doc: 'Body metrics of the blocky heroes for the core (EvalContext.rigs), by role__outfit.', actors: rigs });
@@ -418,6 +447,12 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
     notes[rel] = { source: `${source} of the user's own copy of the game`, how: `blocky-${kind}` };
     game[kind === 'particle' ? 'particles' : kind === 'crumb' ? 'crumbs' : 'ui']++;
   };
+  // the emotes over a head (a bubble with a sign): the engine's own pictures, the game has none
+  for (const icon of Object.keys(EMOTE_ICONS)) {
+    const rel = `images/${libraryKey(`blocky/emote/${icon}`)}.png`;
+    write(rel, png(paintEmote(icon)));
+    notes[rel] = { source: 'the engine\'s own picture of a 2D emote (the reference cartoons draw them by hand, the game has none)', how: 'blocky-emote' };
+  }
   if (fs.existsSync(beside('particle'))) for (const f of fs.readdirSync(beside('particle')).filter((x) => x.endsWith('.png')).sort()) put('particle', f.slice(0, -4), fs.readFileSync(path.join(beside('particle'), f)), 'textures/particle');
   if (fs.existsSync(path.join(beside('font'), 'ascii.png'))) put('ui', 'font', fs.readFileSync(path.join(beside('font'), 'ascii.png')), 'textures/font');
   // the square sun and the full moon (the first of the moon's eight phases) of the game's sky
@@ -464,10 +499,25 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
       if (!fs.existsSync(f)) throw new Error(`предмет ${name}: в распакованной игре нет textures/entity/${model.texture}.png (${f}); кэш текстур собран прежней версией, его допишет unpackBlockTextures`);
       const img = decodePng(fs.readFileSync(f));
       if (img.width !== model.size[0] || img.height !== model.size[1]) throw new Error(`предмет ${name}: текстура ${model.texture} ${img.width}x${img.height}, модели нужна ${model.size.join('x')}`);
-      image = gameImage('entity', model.texture);
+      image = gameImage('entity', model.layers || model.paint ? model.id : model.texture);
       const rel = `images/${libraryKey(image)}.png`;
-      write(rel, fs.readFileSync(f));
-      notes[rel] = { source: "textures/entity of the user's own copy of the game", how: 'blocky-entity' };
+      if (!model.layers && !model.paint) write(rel, fs.readFileSync(f));
+      else {
+        // the texture with the game's layers over it (the clothes of a biome), then what the engine paints
+        const [tw, th] = model.size, px = new Uint8Array(tw * th * 4);
+        const over = (im: Image) => { for (let i = 0; i < tw * th; i++) { const s = i * im.channels, a = im.channels === 4 ? im.data[s + 3] : 255; if (a > 0) px.set([im.data[s], im.data[s + 1], im.data[s + 2], 255], i * 4); } };
+        over(img);
+        for (const l of model.layers ?? []) {
+          const lf = path.join(path.dirname(o.textures), 'entity', `${l}.png`);
+          if (!fs.existsSync(lf)) throw new Error(`предмет ${name}: в распакованной игре нет textures/entity/${l}.png`);
+          const li = decodePng(fs.readFileSync(lf));
+          if (li.width !== tw || li.height !== th) throw new Error(`предмет ${name}: слой ${l} ${li.width}x${li.height}, модели нужна ${tw}x${th}`);
+          over(li);
+        }
+        if (model.paint) model.paint.rows.forEach((row, j) => [...row].forEach((ch, i) => { const c = model.paint!.palette[ch]; if (c) px.set([...c, 255], ((model.paint!.at[1] + j) * tw + model.paint!.at[0] + i) * 4); }));
+        write(rel, encodePng({ width: tw, height: th, channels: 4, data: px }));
+      }
+      notes[rel] = { source: "textures/entity of the user's own copy of the game", how: model.paint ? 'blocky-entity, with a picture painted by the engine' : 'blocky-entity' };
       entityImages.set(model.id, image);
     }
     const mesh = entityMesh(model, frame.pose, { scale: BLOCK, origin: frame.origin });
@@ -482,10 +532,17 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
 
 /** A box of a skin file's hero (`boxes` of <hero>.json): as ExtraBox, its picture a file of the skins folder unwrapped
  *  as boxRect lays it (2 depth + 2 width wide, depth + height tall). */
-export interface SkinBoxSpec { name: string; attach: R6Part; size: [number, number, number]; offset: [number, number, number]; image: string }
+export interface SkinBoxSpec { name: string; attach: R6Part; size: [number, number, number]; offset: [number, number, number]; image: string; scale?: number }
 /** What <hero>.json beside a skin file says. `hero` makes a hero of a skin the engine does not paint (a new hero of a
  *  series: its name; the role is the file's name); `boxes` gives it boxes beside its six (buns of hair, a cape). */
-export interface SkinConfig { faceTop?: number; extras?: boolean; hairOver?: boolean; eyeY?: number; look?: Partial<BlockyFaceLook>; hero?: { name: string }; boxes?: SkinBoxSpec[] }
+export interface SkinConfig {
+  faceTop?: number; extras?: boolean; hairOver?: boolean; eyeY?: number; look?: Partial<BlockyFaceLook>; hero?: { name: string }; boxes?: SkinBoxSpec[];
+  /** the body the skin is drawn for, when its pixels do not say it right (skinModel): arms four pixels wide or three */
+  model?: BodyModel;
+  /** the head's second layer as blocks this many skin pixels deep (1 in the reference: a hood with a rim, a fringe
+   *  that stands off the face); without it the layer is the thin sheet of the game */
+  hat?: number;
+}
 
 function skinConfig(dir: string, id: string): SkinConfig {
   const f = path.join(dir, `${id}.json`);
@@ -521,7 +578,8 @@ function fileBoxes(dir: string, id: string, specs: SkinBoxSpec[]): ExtraBox[] {
     if (img.width !== 2 * d + 2 * w || img.height !== d + h) throw new Error(`скин ${id}: картинка ${b.image} ${img.width}x${img.height}, коробке ${w}x${h}x${d} нужна ${2 * d + 2 * w}x${d + h}`);
     const data = new Uint8Array(img.width * img.height * 4);
     for (let i = 0; i < img.width * img.height; i++) { for (let k = 0; k < 3; k++) data[i * 4 + k] = img.data[i * img.channels + k]; data[i * 4 + 3] = img.channels === 4 ? img.data[i * 4 + 3] : 255; }
-    return { name: b.name, attach: b.attach, size: b.size, offset: b.offset, image: { width: img.width, height: img.height, data } };
+    if (b.scale !== undefined && !(b.scale > 0 && b.scale <= 4)) throw new Error(`скин ${id}: коробка ${b.name}, scale ${b.scale}: от 0 до 4`);
+    return { name: b.name, attach: b.attach, size: b.size, offset: b.offset, image: { width: img.width, height: img.height, data }, ...(b.scale !== undefined ? { scale: b.scale } : {}) };
   });
 }
 

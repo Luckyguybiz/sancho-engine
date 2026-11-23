@@ -12,6 +12,18 @@ export type Side = 'Right' | 'Left';
  *  width and half depth of the sole. Studs. */
 export interface Legs { len: number; hip: number; halfX: number; halfZ: number }
 
+/** How the upper body goes with the steps, a gait at a time: the swing of the arms (degrees a side at the full stride
+ *  of a walk long enough; a shorter step swings less), the lean of the torso and the bend of the elbows, degrees. */
+export interface GaitLook { arms: number; lean: number; elbow: number }
+/** The look of the steps: a walk and a run. The engine's own (DEFAULT_STEP_LOOK) is a natural gait; the cartoons made
+ *  from skins swing straight arms wide and keep the body upright (REFERENCE_STEP_LOOK). */
+export interface StepLook { walk: GaitLook; run: GaitLook }
+export const DEFAULT_STEP_LOOK: StepLook = { walk: { arms: 20, lean: 4, elbow: 10 }, run: { arms: 38, lean: 14, elbow: 70 } };
+/** measured on the reference cartoon (Takuto, «Dark JJ Sister Is Marrying JJ?!», 1:19.4-1:20.1, side view, 1080p): a
+ *  step 0.27 s, the arms swing as far as the legs, about 34 degrees a side, straight, the body upright. A run is not in
+ *  the measured frames: its arms swing wider and it leans a little, its elbows bend less than the engine's own. */
+export const REFERENCE_STEP_LOOK: StepLook = { walk: { arms: 34, lean: 0, elbow: 0 }, run: { arms: 50, lean: 8, elbow: 30 } };
+
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const smooth = (x: number) => { const v = clamp01(x); return v * v * (3 - 2 * v); };
 const deg = (r: number) => (r * 180) / Math.PI, rad = (d: number) => (d * Math.PI) / 180;
@@ -169,7 +181,7 @@ export interface StepState {
 
 /** The body and the feet of an actor that walks by a key, x seconds after its word. `from` is its place and facing
  *  before the walk, `size` its scale. Null: the key moves nobody (no way). */
-export function stepsAt(x: number, from: readonly [number, number, number], key: WalkKey, size: number, legs: Legs): StepState | null {
+export function stepsAt(x: number, from: readonly [number, number, number], key: WalkKey, size: number, legs: Legs, look: StepLook = DEFAULT_STEP_LOOK): StepState | null {
   const w = planWalk(from, key, size, legs);
   if (!w) return null;
   const enter = (key as WalkKey & { enter?: boolean }).enter, L = w.route.len, Lg = legs.len;
@@ -231,9 +243,10 @@ export function stepsAt(x: number, from: readonly [number, number, number], key:
   const lift = hip - Lg;
   // the arms against the legs: the arm of a side is forward when its foot is behind
   const i = Math.min(w.count - 1, Math.max(0, Math.floor(s / w.step))), q = Math.sin((Math.PI * (s - i * w.step)) / w.step) * (i % 2 ? -1 : 1) * go;
-  const amp = w.run ? 38 : 20 * Math.min(1, w.step / (0.9 * Lg));
+  const g = w.run ? look.run : look.walk;
+  const amp = w.run ? g.arms : g.arms * Math.min(1, w.step / (0.9 * Lg));
   const swing = { [w.first]: -amp * q, [second]: amp * q } as Record<Side, number>;
-  return { x: here.x, z: here.z, yaw, active: true, lift, feet, swing, lean: (w.run ? 14 : 4) * go, elbow: (w.run ? 70 : 10) * go, go, run: w.run, dist: s, length: L };
+  return { x: here.x, z: here.z, yaw, active: true, lift, feet, swing, lean: g.lean * go, elbow: g.elbow * go, go, run: w.run, dist: s, length: L };
 }
 
 /** A turn on the spot with two small steps: the foot of the side it turns to goes to its new place over the first half

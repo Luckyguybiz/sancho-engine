@@ -28,7 +28,9 @@ export interface Scene {
 }
 
 const WHITE: RGB = [255, 255, 255];
-const img = (kind: 'particle' | 'crumb', name: string) => `blocky/${kind}/${name}`;
+const img = (kind: 'particle' | 'crumb' | 'emote', name: string) => `blocky/${kind}/${name}`;
+/** the signs an emote may show (blocky-skins EMOTE_ICONS: the library paints them) */
+export const EMOTES = ['like', 'heart', 'question', 'exclaim', 'idea'] as const;
 const frames = (name: string, n: number, back = false) => Array.from({ length: n }, (_, i) => img('particle', `${name}_${back ? n - 1 - i : i}`));
 /** the frames of the game's pictures that play through a life */
 const GENERIC = frames('generic', 8, true), SPELL = frames('spell', 8, true), EFFECT = frames('effect', 8, true), SPARK = frames('spark', 8, true), EXPLOSION = frames('explosion', 16), SWEEP = frames('sweep', 8),
@@ -134,6 +136,7 @@ export const FX_KINDS: Record<string, string> = {
   drag: 'струя крошек и пыли от ступней, пока тело тащат', land: 'приземление: облачко и крошки, при сильном ударе больше', eat: 'крошки еды от рта', hearts: 'сердца над головой',
   heart_shot: 'залп сердец с хвостом заклинания', sparkles: 'искры идеи и радости', angry: 'злость над головой', note: 'ноты', sweat: 'капли испуга', tears: 'слёзы', dizzy: 'звёзды по кругу над головой',
   spell: 'заклинание: завитки вверх', runes: 'руны у рук на заряде', flash: 'вспышка', explosion: 'взрыв', sweep: 'взмах удара', crit: 'звёзды удара', splash: 'брызги воды', smoke: 'дым', flame: 'огонь', petals: 'лепестки в воздухе', spark: 'искры снятого проклятия',
+  emote: 'облачко со значком над головой: like, heart, question, exclaim, idea (рисунок движка, в игре таких нет)',
 };
 
 /** The particles of the effects of a shot at a moment `u` of it. */
@@ -225,6 +228,14 @@ export function particles(fx: readonly FxSpec[], u: number, sc: Scene): Particle
         }
         break;
       }
+      case 'emote': {
+        // a white bubble with a sign beside the head (on the lens's right of it, a little over the crown): it pops in,
+        // hangs with a small rise for its time and fades in the last fifth of it
+        const icon = typeof e.icon === 'string' && (EMOTES as readonly string[]).includes(e.icon) ? e.icon : 'like', life = Math.max(0.4, num(e.dur, 1.4));
+        const p = place(t, 'top');
+        if (p) seeds.push({ born: t, from: add(p, sc.right ? [sc.right[0] * 1.05 * k, 0.55 * k, sc.right[2] * 1.05 * k] : [0, 0.9 * k, 0]), v: [0, 0.18 * k, 0], weight: 0, life, size: num(e.size, 1) * 1.25 * k, images: [img('emote', icon)], color: WHITE, fade: 0.2, pop: true });
+        break;
+      }
       case 'flash': { const p = place(t, 'chest'); if (p) still(seeds, p, t, [img('particle', 'flash')], 0.22, num(e.size, 4), color ?? [255, 250, 225], 1); break; }
       case 'explosion': {
         const p = place(t, 'chest'), size = num(e.size, 5);
@@ -278,6 +289,7 @@ export function fxImages(fx: readonly FxSpec[]): string[] {
     if (e.type === 'smoke') all(BIG_SMOKE);
     if (e.type === 'petals') all(CHERRY);
     if (e.type === 'spark') all(SPARK);
+    if (e.type === 'emote') out.add(img('emote', typeof e.icon === 'string' && (EMOTES as readonly string[]).includes(e.icon) ? e.icon : 'like'));
   }
   return [...out].sort();
 }

@@ -4,6 +4,7 @@
 // names only what changes; a beat with a line lasts as long as the take of its voice. The result is the plan
 // render-blocky draws. Pure: the takes are looked up through a function the caller gives.
 import { createHash } from 'node:crypto';
+import type { StepLook } from '@sancho/core';
 import { norm } from './standard.ts';
 import { STYLES, boundPose, coversFace, listenActs, mergeActs, seedOf, speakActs, wordsOfTake, type Alignment, type GestureAct, type Word } from './gestures.ts';
 import { autoEffects, type Acting } from './effects.ts';
@@ -117,7 +118,10 @@ export interface StageOptions {
   take?: (key: string) => Take | null;
   /** where a sound of the game lies, by its name in the game (`random/eat1`): the effects of the map bring their sounds */
   sound?: (name: string) => string | null | undefined;
-  life?: boolean; steps?: boolean;
+  life?: boolean;
+  /** planted steps (on unless false); `{ look: 'reference' }` swings straight arms wide with an upright body (the
+   *  cartoons made from skins, core StepLook) */
+  steps?: boolean | { look: 'reference' | StepLook };
   /** how lively the lens is: every amount of motion (of a recipe or of a beat) times this (default 1) */
   motion?: number;
   /** degrees a lens that pushes or pulls also turns round what it looks at, to one side and the other by turns: the
@@ -529,7 +533,7 @@ export class Stage {
     return {
       id: this.o.id, fps: this.o.fps ?? 30, width: this.o.width ?? 1920, height: this.o.height ?? 1080, cast: this.o.cast,
       speakers: Object.fromEntries(Object.entries(this.o.speakers ?? {}).map(([k, v]) => [k, { color: v.color }])),
-      life: this.o.life ?? true, ...(this.o.steps ?? true ? { steps: true } : {}),
+      life: this.o.life ?? true, ...(this.o.steps ?? true ? { steps: typeof this.o.steps === 'object' ? this.o.steps : true } : {}),
       shots: this.shots, lines: this.lines, captions: this.captions,
       audio: { ...rest, cues: [...cues, ...this.cues].sort((p, q) => (p.t as number) - (q.t as number)) },
       accept, _steps: this.stepOf, ...(this.notes.length ? { _notes: this.notes } : {}), ...(Object.keys(this.places).length ? { places: this.places } : {}),

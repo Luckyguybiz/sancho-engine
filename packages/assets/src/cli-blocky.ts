@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { REPO_ROOT, libraryDir } from './library-dir.ts';
-import { unpackBlockTextures, writeBlockyLibrary } from './blocky-library.ts';
+import { REFERENCE_TUNE, unpackBlockTextures, writeBlockyLibrary } from './blocky-library.ts';
 import type { SceneDescription } from './blocky-scene.ts';
 
 const a = process.argv.slice(2);
@@ -18,7 +18,7 @@ const opt = (n: string) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : 
 const all = (n: string) => a.flatMap((x, i) => (x === n && a[i + 1] ? [a[i + 1]] : []));
 const scenes = all('--scene'), out = opt('--out');
 if (!scenes.length || !out || (!opt('--textures') && !opt('--jar'))) {
-  console.log('cli-blocky.ts --scene SCENE.json [--scene MORE.json ...] --out LIB_DIR (--textures DIR | --jar GAME.jar [--cache DIR]) [--from LIB] [--skins DIR]');
+  console.log('cli-blocky.ts --scene SCENE.json [--scene MORE.json ...] --out LIB_DIR (--textures DIR | --jar GAME.jar [--cache DIR]) [--from LIB] [--skins DIR] [--look reference] [--light NAME] [--tone none|neutral]');
   process.exit(2);
 }
 const textures = opt('--textures') ? path.resolve(opt('--textures')!) : unpackBlockTextures(path.resolve(opt('--jar')!), path.resolve(opt('--cache') ?? path.join(REPO_ROOT, '.cache', 'blocky', 'textures')));
@@ -28,5 +28,9 @@ const s = writeBlockyLibrary({
   out: path.resolve(out), scenes: scenes.map((f) => JSON.parse(fs.readFileSync(path.resolve(f), 'utf8')) as SceneDescription), textures, from,
   skins: opt('--skins') ? path.resolve(opt('--skins')!) : undefined,
   crumbs: opt('--crumbs') ? opt('--crumbs')!.split(',').filter(Boolean) : undefined,
+  // --look reference: the white day and the light of the cartoons made from skins (REFERENCE_TUNE); --light and --tone
+  // say their own over it
+  lighting: opt('--light') ?? (opt('--look') === 'reference' ? 'blocky-plain' : undefined),
+  tune: opt('--look') === 'reference' || opt('--tone') ? { ...(opt('--look') === 'reference' ? REFERENCE_TUNE : {}), ...(opt('--tone') ? { toneMapping: opt('--tone')! } : {}) } : undefined,
 });
 console.log(JSON.stringify(s, null, 1));

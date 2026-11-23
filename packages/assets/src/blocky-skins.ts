@@ -71,7 +71,9 @@ class Skin {
 
 /** A box a body wears beside its six parts: its size and the place of its centre from the centre of the part it sits
  *  on, in skin pixels (x to the actor's right, y up, z to its back), and its own picture, unwrapped as boxRect lays it. */
-export interface ExtraBox { name: string; attach: R6Part; size: [number, number, number]; offset: [number, number, number]; image: Bitmap }
+/** `scale`: the box drawn this many times its size about its own middle (a clip a pixel and a third wide from a picture
+ *  of whole pixels) */
+export interface ExtraBox { name: string; attach: R6Part; size: [number, number, number]; offset: [number, number, number]; image: Bitmap; scale?: number }
 
 class Box {
   readonly b: Bitmap; readonly size: [number, number, number]; private readonly seed: number;
@@ -284,11 +286,56 @@ export interface FaceLook {
   fangs?: boolean;
   /** the skin's own face under the drawn one (skinFront): not drawn, the green of a sick face tints its skin */
   under?: Bitmap;
+  /** how the eyes and brows are drawn. 'drawn' (the default): lashes, a shaded iris, thin slanted brows. 'flat': the
+   *  look of a skin of the game and of the reference cartoons made from skins: an eye is a white box of whole skin
+   *  pixels, the iris and the pupil are squares that change their size and place with the emotion, glints are
+   *  squares, a shut eye is a bar of a darker skin tone, brows are blocks; no lashes and no outlines */
+  style?: 'drawn' | 'flat';
+  /** flat look: where the eyes are on the face, in pixels of the skin (0-8 from the face's top left; quarters allowed):
+   *  x of the viewer's left and right eye, y, width and height of one eye (2 by 2 unless said) */
+  eyes?: { x: [number, number]; y: number; w?: number; h?: number };
+  /** rectangles [x, y, w, h] in pixels of the skin that take the skin's tone before a face is drawn: the skin's own
+   *  eyes and mouth where the drawn ones do not lie over them */
+  clear?: [number, number, number, number][];
+  /** flat look: the colour of a shut eye's bar (a darker skin tone unless said) */
+  lid?: Color;
+  /** flat look: the size of the iris of an open eye in pixels of the skin, [width, height]: the inner half of the eye
+   *  unless said (a skin's eye of a white and a coloured pixel); [0.5, 0.5] is a small square pupil in the white */
+  irisBox?: [number, number];
+  /** flat look: the iris of `irisBox` stands in the lower inner corner of the eye, the white above it and on its outer
+   *  side (the reference's girl); without it a small iris is in the middle of the eye's height, a little off its inner edge */
+  irisLow?: boolean;
+  /** flat look: rows of the 32 the lower lid takes at the bottom of an open eye, a bar of the lid's colour under the
+   *  white (2 unless said; 0: the white fills the eye's box) */
+  lower?: number;
+  /** flat look: a lighter square in the iris of an open eye (a skin whose eye has one) */
+  glint?: boolean;
+  /** flat look: joy with shining eyes (a large iris with two glints); without it joy keeps the open eyes of the look */
+  sparkle?: boolean;
+  /** false: no brows are drawn (a fringe lies where they would be, or the skin has its own) */
+  brows?: boolean;
+  /** the mouth of a face that does not speak. 'drawn' (the default): the emotion's own mouth. 'none': a shut mouth is
+   *  not drawn (a skin without a mouth: the reference's heroes show a mouth when they grin, shout or speak), an open one
+   *  is. 'skin': the skin's own mouth stays as it is in every emotion. The mouths of speech (.m1, .m2) are always drawn */
+  restMouth?: 'drawn' | 'none' | 'skin';
+  /** rectangles [x, y, w, h] in pixels of the skin that take the skin's tone before a mouth is drawn: the skin's own mouth */
+  mouthClear?: [number, number, number, number][];
+  /** flat look: the colour of the tears (the game's blue unless said) */
+  tear?: Color;
 }
 const TEAR: Color = [86, 190, 250], TEAR_LIGHT: Color = [190, 232, 255], TOOTH: Color = [250, 250, 250];
+/** the stream of tears of the flat look: its edges, its middle and the glint that runs in it */
+const FLAT_TEAR_LIGHT: Color = [110, 196, 255], FLAT_TEAR_GLINT: Color = [215, 240, 255];
+/** the strokes across a blush and the rim of a heart eye */
+const BLUSH_LINE: Color = [255, 214, 222], HEART_RIM: Color = [120, 0, 30];
+/** a heart eye of the flat look: 10x9, its rim `o`, its red `r`, a glint `h` */
+const HEART_OUTLINED = ['.oo....oo.', 'ohro..orro', 'orrroorrro', 'orrrrrrrro', 'orrrrrrrro', '.orrrrrro.', '..orrrro..', '...orro...', '....oo....'];
+/** the tears of the flat look: the blue of the reference's */
+const FLAT_TEAR: Color = [0, 150, 255];
 export const HEART_EYE: Color = [240, 40, 110];
 
-type Eyes = 'open' | 'wide' | 'happy' | 'closed' | 'sob' | 'angry' | 'half' | 'squint' | 'heart' | 'cross' | 'glow';
+/** `sparkle` is drawn by the flat look only: the eyes of its joy (a large iris with two glints) */
+type Eyes = 'open' | 'wide' | 'happy' | 'closed' | 'sob' | 'angry' | 'half' | 'squint' | 'heart' | 'cross' | 'glow' | 'sparkle';
 type Brows = 'none' | 'flat' | 'up' | 'sad' | 'angry';
 /** The mouths, by families: shut, half open and wide open of a smile (smile, smileOpen, grin, laugh, roar), of a plain
  *  mouth (flat, small, open, o, oBig), of a sad one (frown, frownOpen, wail, wailBig), of an angry one (grit, gritOpen),
@@ -358,7 +405,92 @@ class Canvas {
 const EYE_X = [4, 20] as const, EYE_Y = 14, EYE_W = 8, EYE_H = 10;
 const HEART_ART = ['.rr..rr.', 'rrrrrrrr', 'rhrrrrrr', 'rrrrrrrr', '.rrrrrr.', '..rrrr..', '...rr...'];
 
+/** the eyes of the flat look unless the look says its own: two by two skin pixels at x 1 and 5, y 4 (the commonest skin) */
+const FLAT_EYES = { x: [1, 5], y: 4, w: 2, h: 2 } as const;
+interface EyeBox { x: number; y: number; w: number; h: number }
+/** the box an eye is drawn in, pixels of the 32 */
+function eyeBox(k: FaceLook, side: 0 | 1): EyeBox {
+  if (k.style !== 'flat') return { x: EYE_X[side], y: k.eyeY ?? EYE_Y, w: EYE_W, h: EYE_H };
+  const e = k.eyes ?? FLAT_EYES, q = FACE_SIZE / 8;
+  return { x: Math.round(e.x[side] * q), y: Math.round(e.y * q), w: Math.round((e.w ?? FLAT_EYES.w) * q), h: Math.round((e.h ?? FLAT_EYES.h) * q) };
+}
+/** a square spiral in an eye of eight by eight: knocked silly */
+const SPIRAL_ART = ['dddddddd', 'd......d', 'd.dddd.d', 'd.d..d.d', 'd.d.dd.d', 'd.d....d', 'd.dddddd', 'd.......'];
+
+/** An eye of the flat look, measured on the reference cartoon (Takuto, «Dark JJ Sister Is Marrying JJ?!»): squares
+ *  only. An open eye is the white with the iris on its inner side over a bar of the lower lid; a shut eye is that bar
+ *  alone; a wide eye is a taller white with a small square pupil and no lid; the eyes of joy have a large iris with two
+ *  glints. The inner side of an eye is the one towards the nose. */
+function drawFlatEye(g: Canvas, kind: Eyes, side: 0 | 1, k: FaceLook): void {
+  const { x, y, w, h } = eyeBox(k, side), half = Math.floor(w / 2), q = FACE_SIZE / 8;
+  const tone = k.cover?.tone ?? SKIN_FALLBACK, lid = k.lid ?? ([clamp8(tone[0] * 0.88), clamp8(tone[1] * 0.79), clamp8(tone[2] * 0.68)] as Color);
+  /** x of a block `bw` wide that starts `d` pixels from the inner edge of the eye */
+  const inner = (d: number, bw: number) => (side === 0 ? x + w - d - bw : x + d);
+  const outerX = side === 0 ? x : x + w - half, innerX = side === 0 ? x + w - half : x;
+  const lower = Math.max(0, Math.min(h - 2, k.lower ?? 2));
+  // the iris: the inner half of the eye, or the look's own square a little off the inner edge in the middle of the white
+  const iw = k.irisBox ? Math.min(w, Math.max(1, Math.round(k.irisBox[0] * q))) : half, ih0 = k.irisBox ? Math.max(1, Math.round(k.irisBox[1] * q)) : h;
+  const off = k.irisBox && !k.irisLow ? Math.floor((w - iw) / 3) : 0;
+  /** the white `rows` tall from row `top` of the box with the iris in it, the lower lid under it down to the box's end */
+  const open = (top: number, rows: number) => {
+    const ih = Math.min(ih0, rows), iy = k.irisLow ? top + rows - ih : top + Math.floor((rows - ih) / 2);
+    g.rect(x, y, w, h, tone).rect(x, y + top, w, rows, k.white).rect(inner(off, iw), y + iy, iw, ih, k.iris);
+    if (k.glint && ih >= 4 && iw >= 4) g.rect(inner(off + iw - 3, 2), y + iy + 1, 2, 2, mixC(k.iris, k.white, 0.6));
+    if (top + rows < h) g.rect(x, y + top + rows, w, h - top - rows, lid);
+  };
+  switch (kind) {
+    case 'open': open(0, h - lower); break;
+    case 'half':
+      // the lower lid a row higher: a sad or a bored eye
+      open(0, h - Math.max(lower, 2) - 1);
+      break;
+    case 'squint':
+      // lids from above and from below, a slit between
+      open(2, h - 2 - Math.max(lower, 2));
+      break;
+    case 'angry':
+      // a brow of two steps down to the nose that cuts the eye
+      open(0, h - lower); g.rect(outerX, y, w - half, 1, k.lash).rect(innerX, y, half, 1, tone).rect(innerX, y + 1, half, 2, k.lash);
+      break;
+    case 'wide':
+      // the white a row taller above and below, the pupil a small square in its middle, no lid
+      g.rect(x, y - 1, w, h + 2, k.white).rect(x + half - 1, y + Math.floor(h / 2) - 1, 2, 2, k.iris);
+      break;
+    case 'sparkle': {
+      // joy: the white a row taller above, the iris three quarters of it from its inner lower corner, a glint of half a
+      // skin pixel towards its outer top and one of a quarter towards its inner bottom, the lid under the white
+      const sw = w - 2, sh = h - 2;
+      g.rect(x, y - 1, w, h + 1, k.white).rect(inner(0, sw), y + h - sh, sw, sh, k.iris);
+      g.rect(inner(sw - 3, 2), y + h - sh + 1, 2, 2, k.white).px(inner(1, 1), y + h - 2, k.white);
+      g.rect(x, y + h, w, 2, lid);
+      break;
+    }
+    case 'happy':
+      // shut with a smile: an arc of blocks, its ends down
+      g.rect(x, y, w, h, tone).rect(x + 1, y + 2, w - 2, 2, k.lash).rect(x, y + 4, 2, 2, k.lash).rect(x + w - 2, y + 4, 2, 2, k.lash);
+      break;
+    case 'closed':
+      g.rect(x, y, w, h, tone).rect(x, y + h - 3, w, 2, lid);
+      break;
+    case 'sob':
+      // squeezed shut: an arc of blocks, its ends up
+      g.rect(x, y, w, h, tone).rect(x, y + 2, 2, 2, k.lash).rect(x + w - 2, y + 2, 2, 2, k.lash).rect(x + 1, y + 4, w - 2, 2, k.lash);
+      break;
+    case 'heart':
+      // a heart a pixel larger than the eye on every side, outlined in a dark red, a glint at its upper left
+      g.rect(x, y, w, h, tone).art(x - 1, y - 1, HEART_OUTLINED, { o: HEART_RIM, r: HEART_EYE, h: [255, 215, 225] });
+      break;
+    case 'glow':
+      // a red pupil with a hot middle in the white, no lid
+      g.rect(x, y, w, h, k.white).rect(x + half - 2, y + Math.floor(h / 2) - 2, 4, 4, GLOW_EYE[1]).rect(x + half - 1, y + Math.floor(h / 2) - 1, 2, 2, GLOW_EYE[2]);
+      break;
+    default:
+      g.rect(x, y, w, h, k.white).art(x, y, SPIRAL_ART, { d: k.lash });
+  }
+}
+
 function drawEye(g: Canvas, kind: Eyes, side: 0 | 1, k: FaceLook): void {
+  if (k.style === 'flat') { drawFlatEye(g, kind, side, k); return; }
   const x = EYE_X[side], y = k.eyeY ?? EYE_Y;
   const lashCorner = () => { if (!k.round) g.rect(side === 0 ? x - 1 : x + EYE_W, y, 1, 2, k.lash); };
   switch (kind) {
@@ -438,9 +570,10 @@ const dist = (a: readonly number[], b: readonly number[]) => Math.abs(a[0] - b[0
  *  stay; the mouth is drawn over it. */
 function sickTint(g: Canvas, k: FaceLook): void {
   const tone = k.cover?.tone ?? SKIN_FALLBACK, c = k.round ? SICK_TURTLE : SICK_GREEN;
-  const eyeBottom = (k.eyeY ?? EYE_Y) + EYE_H, cy = eyeBottom + 2.5;
+  const boxes = [eyeBox(k, 0), eyeBox(k, 1)];
+  const eyeBottom = boxes[0].y + boxes[0].h, cy = eyeBottom + 2.5;
   const cheek = (x: number, y: number, r: number) => [5.5, 25.5].some((cx) => ((x - cx) / (3.6 * r)) ** 2 + ((y - cy) / (2.8 * r)) ** 2 <= 1);
-  const underEye = (x: number, y: number) => y === eyeBottom && EYE_X.some((e) => x >= e + 1 && x <= e + EYE_W - 2);
+  const underEye = (x: number, y: number) => y === eyeBottom && boxes.some((b) => x >= b.x + 1 && x <= b.x + b.w - 2);
   for (let y = 0; y < FACE_SIZE; y++) for (let x = 0; x < FACE_SIZE; x++) {
     const o = (y * FACE_SIZE + x) * 4, d = g.b.data;
     let base: Color | null = null;
@@ -454,6 +587,14 @@ function sickTint(g: Canvas, k: FaceLook): void {
 
 function drawBrow(g: Canvas, kind: Brows, side: 0 | 1, k: FaceLook): void {
   if (kind === 'none') return;
+  if (k.style === 'flat') {
+    // two blocks over the eye, the inner one (towards the nose) higher or lower than the outer one
+    const b = eyeBox(k, side), half = Math.floor(b.w / 2), top = b.y - 4;
+    const outer = side === 0 ? b.x : b.x + b.w - half, inner = side === 0 ? b.x + b.w - half : b.x;
+    const dy = kind === 'flat' ? [0, 0] : kind === 'up' ? [-1, -2] : kind === 'sad' ? [1, -1] : [-1, 1];
+    g.rect(outer, top + dy[0], b.w - half, 2, k.brow).rect(inner, top + dy[1], half, 2, k.brow);
+    return;
+  }
   const x = EYE_X[side], y = (k.eyeY ?? EYE_Y) - 4;
   // the inner end is the one towards the nose
   const inX = side === 0 ? x + EYE_W - 1 : x, outX = side === 0 ? x : x + EYE_W - 1;
@@ -490,6 +631,9 @@ const MOUTH_ART: Record<Mouth, { top: number; rows: string[]; wide?: boolean; li
   wavyOpen: { top: 25, lip: 25, rows: ['.MM....MM.', 'M..MMMM..M', 'M.MMTTMM.M', '..MMMMMM..'] },
 };
 
+/** the mouths that are shut: a look without a mouth at rest (restMouth 'none') does not draw them */
+const SHUT_MOUTHS: ReadonlySet<Mouth> = new Set<Mouth>(['smile', 'flat', 'small', 'frown', 'smirk', 'wavy']);
+
 function drawMouth(g: Canvas, kind: Mouth, k: FaceLook): void {
   const m = MOUTH_ART[kind], grow = m.wide && k.round ? 2 : 0; // the turtle's mouth is wider
   const rows = grow ? m.rows.map((r) => r.slice(0, r.length / 2) + r[r.length / 2].repeat(2 * grow) + r.slice(r.length / 2)) : m.rows;
@@ -503,28 +647,127 @@ function drawFangs(g: Canvas, m: Mouth): void {
   g.rect(13, y, 1, 2, TOOTH).rect(18, y, 1, 2, TOOTH).px(13, y + 1, [228, 228, 236]).px(18, y + 1, [228, 228, 236]);
 }
 
+// ---------------------------------------------------------------- emotes over a head
+
+/** The signs the reference cartoons show over a head in a white bubble with a dark rim (a strawberry, a number, a
+ *  heart): 16x16 pictures, the sign in its middle 8x8. The game has none of them; they are painted here. */
+export const EMOTE_ICONS: Record<string, { rows: string[]; palette: Record<string, Color> }> = {
+  like: { rows: ['....bb..', '...bbb..', '...bb...', 'bb.bbbbb', 'bb.bbbbB', 'bb.bbbbb', 'bb.bbbbB', 'bb..bbb.'], palette: { b: [40, 110, 220], B: [20, 70, 170] } },
+  heart: { rows: ['.rr..rr.', 'rhrrrrrr', 'rrrrrrrr', 'rrrrrrrr', '.rrrrrr.', '..rrrr..', '...rr...', '........'], palette: { r: [230, 30, 50], h: [255, 200, 210] } },
+  question: { rows: ['..dddd..', '.dd..dd.', '.....dd.', '....dd..', '...dd...', '...dd...', '........', '...dd...'], palette: { d: [40, 40, 48] } },
+  exclaim: { rows: ['...rr...', '...rr...', '...rr...', '...rr...', '...rr...', '........', '...rr...', '...rr...'], palette: { r: [225, 30, 40] } },
+  idea: { rows: ['..yyyy..', '.yyhyyy.', '.yyyyyy.', '.yyyyyy.', '..yyyy..', '...gg...', '..gggg..', '...gg...'], palette: { y: [255, 214, 50], h: [255, 250, 200], g: [140, 140, 150] } },
+};
+const BUBBLE = ['..oooooooooooo..', '.owwwwwwwwwwwwo.', 'owwwwwwwwwwwwwwo', 'owwwwwwwwwwwwwwo', 'owwwwwwwwwwwwwwo', 'owwwwwwwwwwwwwwo', 'owwwwwwwwwwwwwwo', 'owwwwwwwwwwwwwwo',
+  'owwwwwwwwwwwwwwo', 'owwwwwwwwwwwwwwo', 'owwwwwwwwwwwwwwo', '.owwwwwwwwwwwwo.', '..ooowwoooooooo.', '....owo.........', '...oo...........', '................'];
+/** The picture of an emote: the bubble with its sign inside (rows 2-9, columns 4-11). */
+export function paintEmote(icon: string): Bitmap {
+  const e = EMOTE_ICONS[icon];
+  if (!e) throw new Error(`значок «${icon}»: такого нет (есть: ${Object.keys(EMOTE_ICONS).join(', ')})`);
+  const g = bitmap(16, 16);
+  BUBBLE.forEach((row, j) => [...row].forEach((ch, i) => { if (ch === 'o') put(g, i, j, [30, 30, 36]); else if (ch === 'w') put(g, i, j, [255, 255, 255]); }));
+  e.rows.forEach((row, j) => [...row].forEach((ch, i) => { const c = e.palette[ch]; if (c) put(g, 4 + i, 2 + j, c); }));
+  return g;
+}
+
+// ---------------------------------------------------------------- stickers over the hair
+
+/** The 2D signs the reference cartoons stick on a head: a drop of sweat at its upper corner (fright, worry) and the
+ *  red sign of anger (four strokes round a point) at the other. They stand in front of the hair (a fringe of blocks
+ *  would hide them on the face itself) and may reach past the head's edge: a picture of STICKER_SIZE pixels on a plane
+ *  STICKER_SPAN skin pixels wide over the head's front (the head is its middle 8, 32 pixels of the picture). */
+export const STICKER_SIZE = 48, STICKER_SPAN = 12;
+/** the emotions of the flat look that wear a sticker, and which */
+export const FLAT_STICKERS: Partial<Record<FaceName, 'sweat' | 'vein'>> = { fear: 'sweat', worry: 'sweat', sick: 'sweat', surprise: 'sweat', anger: 'vein', shout: 'vein' };
+const SWEAT_ART = ['...oo...', '..ollo..', '..ollo..', '.ollllo.', '.ollllo.', 'ollllllo', 'owlllllo', 'owlllllo', 'ollllllo', '.ollllo.', '..oooo..'];
+const VEIN_ART = ['...rr..rr...', '...rr..rr...', '.rrrd..drrr.', 'rrd......drr', 'rr........rr', '............', '............', 'rr........rr', 'rrd......drr', '.rrrd..drrr.', '...rr..rr...', '...rr..rr...'];
+/** The sticker of an emotion of a look, or nothing. The viewer's right is the hero's left. */
+export function paintSticker(name: FaceName, k: FaceLook): Bitmap | null {
+  const kind = k.style === 'flat' ? FLAT_STICKERS[name] : undefined;
+  if (!kind) return null;
+  const g = bitmap(STICKER_SIZE, STICKER_SIZE);
+  const art = (x: number, y: number, rows: string[], pal: Record<string, Color>) => rows.forEach((row, j) => [...row].forEach((ch, i) => { const c = pal[ch]; if (c) put(g, x + i, y + j, c); }));
+  // the head is 8..39 of the picture: the drop stands over the upper corner at the viewer's right, half off the head;
+  // the sign of anger over the corner at the viewer's left
+  if (kind === 'sweat') art(36, 6, SWEAT_ART, { o: [40, 110, 200], l: [140, 210, 255], w: [255, 255, 255] });
+  else art(4, 4, VEIN_ART, { r: [235, 35, 45], d: [150, 0, 14] });
+  return g;
+}
+
 /** One face: `mouth` 0 the emotion's own, 1 and 2 the mouths of speech; `blink` shuts open eyes. */
 export function paintFace(name: FaceName, k: FaceLook, mouth: 0 | 1 | 2 = 0, blink = false): Bitmap {
   const f = FACE_SPECS[name], g = new Canvas();
   if (k.cover) g.rect(0, k.cover.top, FACE_SIZE, FACE_SIZE - k.cover.top, k.cover.tone);
+  if (k.clear) { const q = FACE_SIZE / 8; for (const [x, y, w, h] of k.clear) g.rect(Math.round(x * q), Math.round(y * q), Math.round(w * q), Math.round(h * q), k.cover?.tone ?? SKIN_FALLBACK); }
   const eyes = Array.isArray(f.eyes) ? f.eyes : [f.eyes, f.eyes];
-  if (f.blush && k.blush) g.rect(2, 24, 5, 2, k.blush).rect(25, 24, 5, 2, k.blush);
-  for (const side of [0, 1] as const) { drawBrow(g, f.brows, side, k); drawEye(g, blink && f.blink ? 'closed' : eyes[side], side, k); }
+  if (f.blush && k.blush) {
+    // the flat look: a bar under each eye, as wide as the eye; its joy has the lid there instead
+    if (k.style === 'flat') {
+      // a pink patch under each eye with three short strokes of a lighter pink across it (/ / /), as the reference blushes
+      if (name !== 'joy') for (const side of [0, 1] as const) {
+        const b = eyeBox(k, side), y = b.y + b.h + 1;
+        g.rect(b.x - 1, y, b.w + 2, 3, k.blush);
+        for (let i = 0; i < 3; i++) { const x = b.x + i * 3; g.px(x, y + 2, BLUSH_LINE).px(x + 1, y + 1, BLUSH_LINE).px(x + 2, y, BLUSH_LINE); }
+      }
+    }
+    else g.rect(2, 24, 5, 2, k.blush).rect(25, 24, 5, 2, k.blush);
+  }
+  // the flat look draws its joy with open eyes that shine (the reference), not with the arcs of a laugh
+  // and cries with its eyes open over the tears
+  const flat = k.style === 'flat', eyeOf = (e: Eyes): Eyes => (!flat ? e : name === 'joy' && e === 'happy' ? (k.sparkle ? 'sparkle' : 'open') : e === 'sob' ? 'open' : e);
+  for (const side of [0, 1] as const) { if (k.brows !== false) drawBrow(g, f.brows, side, k); drawEye(g, blink && f.blink ? 'closed' : eyeOf(eyes[side]), side, k); }
   // the green rises from the chin over the skin and the lids, under the eyes it thins out
   if (f.green) sickTint(g, k);
-  if (f.tears) {
+  if (f.tears && flat) {
+    // a stream from under the outer half of each eye down to the chin, a skin pixel wide (wider on the second face),
+    // dark at its edges and light in its middle, a glint in it that has run a step lower on the second face
+    for (const side of [0, 1] as const) {
+      const b = eyeBox(k, side), w = f.tears === 2 ? 6 : 4, x = side === 0 ? b.x : b.x + b.w - w, y0 = b.y + b.h;
+      for (let y = y0; y < FACE_SIZE; y++) {
+        g.rect(x, y, w, 1, k.tear ?? FLAT_TEAR).rect(x + 1, y, w - 2, 1, FLAT_TEAR_LIGHT);
+        if ((y - y0 + f.tears) % 4 === 0) g.px(x + 1, y, FLAT_TEAR_GLINT);
+      }
+    }
+  } else if (f.tears) {
     // two streams down the cheeks, the lighter pixels one step lower on the second face: the tears run
     for (const side of [0, 1] as const) for (let j = 0; j < 10; j++) {
-      const x = EYE_X[side] + 2, y = (k.eyeY ?? EYE_Y) + 8 + j;
+      const b = eyeBox(k, side), x = b.x + 2, y = b.y + b.h - 2 + j;
       g.rect(x, y, 3, 1, (j + f.tears) % 3 === 0 ? TEAR_LIGHT : TEAR);
     }
   }
-  if (f.sweat) g.art(27, 8, ['.t.', 'ttt', 'tlt', '.t.'], { t: TEAR, l: TEAR_LIGHT });
-  const m = mouth === 0 ? f.mouth : f.talk[mouth - 1];
-  drawMouth(g, m, k);
-  if (k.fangs) drawFangs(g, m);
+  if (f.sweat && !flat) g.art(27, 8, ['.t.', 'ttt', 'tlt', '.t.'], { t: TEAR, l: TEAR_LIGHT });
+  const m = mouth === 0 ? f.mouth : f.talk[mouth - 1], rest = k.restMouth ?? 'drawn';
+  // a face that does not speak may keep the skin's own mouth, or have none while its mouth is shut
+  if (!(mouth === 0 && (rest === 'skin' || (rest === 'none' && SHUT_MOUTHS.has(m))))) {
+    if (k.mouthClear) { const q = FACE_SIZE / 8; for (const [x, y, w, h] of k.mouthClear) g.rect(Math.round(x * q), Math.round(y * q), Math.round(w * q), Math.round(h * q), k.cover?.tone ?? SKIN_FALLBACK); }
+    drawMouth(g, m, k);
+    if (k.fangs) drawFangs(g, m);
+  }
   if (k.hair) for (let i = 0; i < FACE_SIZE * FACE_SIZE; i++) if (k.hair.data[i * 4 + 3] > 127) put(g.b, i % FACE_SIZE, Math.floor(i / FACE_SIZE), [k.hair.data[i * 4], k.hair.data[i * 4 + 1], k.hair.data[i * 4 + 2]]);
   return g.b;
+}
+
+/** A skin of the game as it was before version 1.8 (64x32: one arm and one leg drawn, a second layer on the head only)
+ *  as a skin of today (64x64), the way the game itself reads it: the left arm and the left leg are the right ones
+ *  mirrored (each face flipped, the outer and the inner side change places), the new second layers stay clear. */
+export function legacySkin(old: Bitmap): Bitmap {
+  if (old.width !== SKIN_SIZE || old.height !== SKIN_SIZE / 2) throw new Error(`старый скин это ${SKIN_SIZE}x${SKIN_SIZE / 2}, а не ${old.width}x${old.height}`);
+  const out = bitmap(SKIN_SIZE, SKIN_SIZE);
+  out.data.set(old.data);
+  /** a rectangle of the old skin to a place of the new one, flipped left to right */
+  const flip = (sx: number, sy: number, w: number, h: number, dx: number, dy: number) => {
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+      const s = ((sy + j) * SKIN_SIZE + sx + w - 1 - i) * 4, d = ((dy + j) * SKIN_SIZE + dx + i) * 4;
+      for (let c = 0; c < 4; c++) out.data[d + c] = old.data[s + c];
+    }
+  };
+  // a limb's island is 16 by 16 from its corner: top and bottom in a row over right, front, left, back (4 wide each)
+  for (const [sx, sy, dx, dy] of [[0, 16, 16, 48], [40, 16, 32, 48]]) {
+    flip(sx + 4, sy, 4, 4, dx + 4, dy); flip(sx + 8, sy, 4, 4, dx + 8, dy);            // top, bottom
+    flip(sx + 8, sy + 4, 4, 12, dx, dy + 4); flip(sx + 4, sy + 4, 4, 12, dx + 4, dy + 4); // the left side from the right one, the front
+    flip(sx, sy + 4, 4, 12, dx + 8, dy + 4); flip(sx + 12, sy + 4, 4, 12, dx + 12, dy + 4); // the right side from the left one, the back
+  }
+  return out;
 }
 
 /** The hair a skin has over its face, as a picture of the face's size: the pixels of the head's front that have the
@@ -581,6 +824,8 @@ export function heroFaces(look: FaceLook, cover?: { skin: Bitmap; top?: number }
     out[`${n}${m}`] = paintFace(n, k, i as 0 | 1 | 2);
     if (FACE_SPECS[n].blink) out[`${n}.blink${m}`] = paintFace(n, k, i as 0 | 1 | 2, true);
   });
+  // the sticker of an emotion goes with every face of it (its mouths, its blink): `<face>!`
+  for (const n of FACE_NAMES) { const st = paintSticker(n, k); if (st) for (const key of Object.keys(out)) if (key === n || key.startsWith(`${n}.`)) out[`${key}!`] = st; }
   return out;
 }
 

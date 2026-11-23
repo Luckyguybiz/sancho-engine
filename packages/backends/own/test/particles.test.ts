@@ -36,9 +36,16 @@ test('the kinds of effects: every one makes particles of the pictures of the gam
     const fx: FxSpec[] = [{ type, on: 'A', to: 'B', t: 0, dur: 1, tex: 'dirt' }];
     const ps = [0.05, 0.3, 0.6, 0.9].flatMap((u) => at(fx, u));
     assert.ok(ps.length > 0, `эффект ${type} даёт частицы`);
-    assert.ok(ps.every((p) => /^blocky\/(particle|crumb)\//.test(p.image) && p.size > 0 && p.alpha >= 0 && p.alpha <= 1 && p.at.every(Number.isFinite)), type);
+    // the pictures of the game, but for an emote: a bubble with a sign the engine paints (the game has none)
+    assert.ok(ps.every((p) => (type === 'emote' ? /^blocky\/emote\//.test(p.image) : /^blocky\/(particle|crumb)\//.test(p.image)) && p.size > 0 && p.alpha >= 0 && p.alpha <= 1 && p.at.every(Number.isFinite)), type);
     assert.ok(fxImages(fx).length > 0 && ps.every((p) => fxImages(fx).includes(p.image)), `картинки эффекта ${type} названы для проверки библиотеки`);
   }
+  // an emote: one bubble of its sign beside the head (on the lens's side), over the crown, for its time; an unknown sign
+  // is a like
+  const em = at([{ type: 'emote', icon: 'question', on: 'B', t: 0, dur: 1 }], 0.5);
+  assert.equal(em.length, 1); assert.equal(em[0].image, 'blocky/emote/question');
+  assert.equal(at([{ type: 'emote', icon: 'question', on: 'B', t: 0, dur: 1 }], 1.05).length, 0, 'облачко ушло');
+  assert.deepEqual(fxImages([{ type: 'emote', icon: 'nope' }]), ['blocky/emote/like']);
   // the crumbs of a drag stay where they were kicked up while the body goes on
   const drag = at([{ type: 'drag', on: 'A', t: 0, dur: 2 }], 1.5).filter((p) => p.image.includes('crumb'));
   assert.ok(drag.some((p) => p.at[0] < 5.2) && drag.every((p) => p.at[0] < 8.5), 'частицы отстают от идущего');

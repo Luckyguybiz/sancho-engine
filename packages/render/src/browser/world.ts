@@ -6,6 +6,7 @@ import * as THREE from 'three/webgpu';
 import { Fn, acos, asin, cameraPosition, clamp, dot, float, instancedBufferAttribute, mix, mrt, normalWorld, output, pass, positionWorld, renderOutput, smoothstep, sRGBTransferOETF, texture, uniform, vec2, vec3, vec4 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
+import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
 import { mul as mulCF, toMatrix, type CFrame } from '@sancho/assets/cframe';
 import type { CharacterAsset, DecalRecord, FaceName, LabelState, LightState, PartRecord, SceneState, ZoneChunk } from '@sancho/assets/contract';
 import { CharacterView } from './character.ts';
@@ -32,9 +33,17 @@ export interface Tune {
   fog: number;          // exponential fog density per stud at Atmosphere.Density 0.3
   shadowRadius: number; // shadow area half size around the camera focus, studs
   shadowMap: number;
+  /** how far behind a surface its own shadow starts, studs along the light (unset: the engine's depth bias of -0.0004
+   *  of the shadow camera's range, 0.36 studs, under which a hero's shadow stood off its soles) */
+  shadowBias?: number;
+  /** how far a surface is pushed out along its normal before it is looked up in the shadow map, studs (unset: 0.04) */
+  shadowNormalBias?: number;
   samples: number;      // MSAA samples of the scene pass (1: none; MSAA resolve under GPU load differed by a level at edges, B10)
   /** antialiasing of the finished frame: fxaa (a pure shader on the graded picture, same bytes every run) or none */
   aa: 'fxaa' | 'none';
+  /** depth of field (0 off): the size of the blur of what is far from the focus, as the reference cartoons made from
+   *  skins blur the background of a close shot. The focus is the hero nearest the middle of the frame (focusOn) */
+  dof?: number;
   /** Neon: its sRGB colour times this, clipped, drawn finished (Studio: (255, 250, 225) comes out (254, 254, 244)) */
   neon: number;
   ccOrder: 'tint-first' | 'tint-last';
@@ -115,6 +124,8 @@ export class World {
   private target!: THREE.RenderTarget;
   private u = {
     tint: uniform(new THREE.Color(1, 1, 1)), brightness: uniform(0), contrast: uniform(0), saturation: uniform(0), flash: uniform(0), exposure: uniform(0.725),
+    // depth of field: the distance in focus, how far from it a thing is still sharp, the size of the blur (studs)
+    focus: uniform(10), focal: uniform(6), bokeh: uniform(0),
   };
   private bloomNode: ReturnType<typeof bloom> | null = null;
   private chunks = new Map<string, { group: THREE.Group; bounds: ZoneChunk['bounds']; lights: ZoneLight[]; gaps: string[]; ground: GroundBox[]; levels?: { v: LightVolumeJson; bytes: Uint8Array } }>();
@@ -141,6 +152,8 @@ export class World {
   private skyKey = '';
   private envDiffuse = 0.5;
   private pipelineKey = '';
+  /** a pipeline with the depth of field that has not drawn yet */
+  private dofFresh = false;
   private hidden: string[] = [];
   private usesPlaceLight = false;
   private envScale = 1;
@@ -193,7 +206,9 @@ export class World {
     const unlit = scenePass.getTextureNode('unlit');
     const fin = scenePass.getTextureNode('final') as unknown as ReturnType<typeof vec4>;
     this.bloomNode = bloom(color, 0, 0, 1);
-    const hdr = color.add(this.bloomNode);
+    const lit = color.add(this.bloomNode);
+    // depth of field over the lit picture (before the tone curve, as a lens does it), when the look asks for it
+    const hdr = t.dof ? dof(lit, scenePass.getViewZNode(), this.u.focus, this.u.focal, this.u.bokeh) : lit;
     const tm: Record<Exclude<Tune['toneMapping'], 'roblox'>, THREE.ToneMapping> = {
       aces: THREE.ACESFilmicToneMapping, agx: THREE.AgXToneMapping, neutral: THREE.NeutralToneMapping, reinhard: THREE.ReinhardToneMapping, none: THREE.NoToneMapping,
     };
@@ -239,13 +254,14 @@ export class World {
     const finished = t.aa === 'fxaa' ? fxaa(graded) : graded;
     this.pipeline = new THREE.RenderPipeline(this.renderer, t.debug === 'skymask' ? skyMask : finished);
     this.pipeline.outputColorTransform = false;
-    this.pipelineKey = `${t.samples}|${t.aa}|${t.toneMapping}|${t.ccOrder}|${t.debug}`;
+    this.pipelineKey = `${t.samples}|${t.aa}|${t.toneMapping}|${t.ccOrder}|${t.debug}|${t.dof ? 'dof' : ''}`;
+    this.dofFresh = !!t.dof;
   }
 
   /** Change look constants; the post chain is rebuilt only when its structure changes. */
   setTune(t: Partial<Tune>): void {
     this.tune = { ...this.tune, ...t };
-    if (`${this.tune.samples}|${this.tune.aa}|${this.tune.toneMapping}|${this.tune.ccOrder}|${this.tune.debug}` !== this.pipelineKey) this.buildPipeline();
+    if (`${this.tune.samples}|${this.tune.aa}|${this.tune.toneMapping}|${this.tune.ccOrder}|${this.tune.debug}|${this.tune.dof ? 'dof' : ''}` !== this.pipelineKey) this.buildPipeline();
     if (this.scene.background && 'backgroundIntensity' in this.scene) this.scene.backgroundIntensity = this.tune.bg;
   }
 
@@ -573,6 +589,10 @@ export class World {
     if (key) { mat.userData.shared = true; this.decalMats.set(key, mat); }
     // a decal lies on its part, never in front of the sky: normal blending keeps its light (B20)
     mat.userData.finalMode = 'none';
+    // a picture on a clear plate that is not fading (a particle of an effect, an emote over a head) stands in the air
+    // and may stand in front of the sky, whose finished pixels a transparent surface leaves on top of it: drawn as a
+    // cut-out (its pixels are solid or clear, as the game's are), it is opaque and the sky goes from under it
+    if (p.transparency >= 1 && d.lit === false && d.transparency === 0) { mat.transparent = false; mat.alphaTest = 0.5; }
     mat.color.setRGB(d.color[0] / 255, d.color[1] / 255, d.color[2] / 255, SRGB);
     // a picture that the light of the scene does not shade (a particle of the game is as bright in a shadow as in the
     // sun): its colour goes out as its own light, nothing is taken from the lamps
@@ -738,6 +758,7 @@ export class World {
     this.dynamicGroup.add(transient);
     if (this.game) this.gameLights(lit);
     this.applyLight(s);
+    this.focusOn(s);
     // the room's lamps once more: whether the camera is indoors (applyLight) scales them
     this.placeLights();
     if (this.skyPending) await this.skyPending;
@@ -850,6 +871,28 @@ export class World {
     if (this.bloomNode) this.bloomNode.strength.value = 0;
   }
 
+  /** The focus of the depth of field: the head of the visible hero nearest the middle of the frame (the one the lens
+   *  looks at), its distance along the lens; nobody in front of the lens: far. A close focus blurs the background more
+   *  (a close shot), a far one hardly (a wide shot), as a lens does. */
+  private focusOn(s: SceneState): void {
+    if (!this.tune.dof) { this.u.bokeh.value = 0; return; }
+    const c = s.camera.cf, eye = new THREE.Vector3(c[0], c[1], c[2]);
+    // the lens looks along its -Z (the third column of its rotation, turned over)
+    const dir = new THREE.Vector3(-c[5], -c[8], -c[11]).normalize();
+    let best = Infinity, focus = 40;
+    for (const a of s.actors) {
+      if (!a.visible) continue;
+      const head = new THREE.Vector3(a.root[0], a.root[1] + 1.9 * a.scale, a.root[2]).sub(eye);
+      const along = head.dot(dir);
+      if (along < 0.5) continue;
+      const off = head.clone().addScaledVector(dir, -along).length() / along;
+      if (off < 0.7 && off < best) { best = off; focus = along; }
+    }
+    this.u.focus.value = focus;
+    this.u.focal.value = Math.max(2.5, focus * 0.45);
+    this.u.bokeh.value = this.tune.dof * Math.min(1.6, Math.max(0.25, 14 / focus));
+  }
+
   private applyLight(s: SceneState): void {
     if (this.game) { this.applyGameLight(s); return; }
     const L = s.light, t = this.tune;
@@ -857,6 +900,17 @@ export class World {
     // shadow area: a box around the point the camera looks at
     const look = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
     const focus = this.camera.position.clone().addScaledVector(look, Math.min(t.shadowRadius * 0.6, 25));
+    // the box moves with the camera by whole texels of the shadow map: a box that slid with a moving lens drew every
+    // shadow's edge anew each frame and the edges crawled (a tracking shot, a push); across the light it stands on the
+    // grid of its texels, along the light it may go where it likes. The basis is the shadow camera's own (lookAt from
+    // the sun with up +Y).
+    {
+      const texel = (2 * t.shadowRadius) / t.shadowMap;
+      const ax = new THREE.Vector3().crossVectors(Math.abs(sd.y) > 0.999 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0), sd).normalize();
+      const ay = new THREE.Vector3().crossVectors(sd, ax).normalize();
+      const fx = Math.round(focus.dot(ax) / texel) * texel, fy = Math.round(focus.dot(ay) / texel) * texel, fz = focus.dot(sd);
+      focus.copy(ax).multiplyScalar(fx).addScaledVector(ay, fy).addScaledVector(sd, fz);
+    }
     this.sun.position.copy(focus).addScaledVector(sd, 400);
     this.sun.target.position.copy(focus);
     this.sun.target.updateMatrixWorld();
@@ -866,8 +920,8 @@ export class World {
     sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r; sc.near = 1; sc.far = 900;
     sc.updateProjectionMatrix();
     this.sun.shadow.mapSize.set(t.shadowMap, t.shadowMap);
-    this.sun.shadow.bias = -0.0004;
-    this.sun.shadow.normalBias = 0.04;
+    this.sun.shadow.bias = t.shadowBias === undefined ? -0.0004 : -t.shadowBias / (sc.far - sc.near);
+    this.sun.shadow.normalBias = t.shadowNormalBias ?? 0.04;
     this.sun.shadow.radius = 3;
     const oa = L.outdoorAmbient, am = L.ambient;
     this.hemi.color.setRGB(oa[0] / 255, oa[1] / 255, oa[2] / 255, SRGB);
@@ -1055,6 +1109,9 @@ export class World {
     this.nextNodeFrame();
     this.finalModes();
     this.renderer.setRenderTarget(this.target);
+    // the depth of field sizes its own targets on its first pass: the first frame of a new pipeline with it came out
+    // one flat colour, so that pipeline draws once more before its first picture is kept
+    if (this.tune.dof && this.dofFresh) { this.pipeline.render(); this.nextNodeFrame(); this.dofFresh = false; }
     this.pipeline.render();
     this.renderer.setRenderTarget(null);
     const data = (await this.renderer.readRenderTargetPixelsAsync(this.target, 0, 0, this.width, this.height)) as Uint8Array;

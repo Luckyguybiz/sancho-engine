@@ -14,11 +14,28 @@ import type { Vec3 } from './contract.ts';
 
 /** A cube of a part: its corner and size in pixels in the part's frame (the game's addBox), and the corner of its
  *  island on the texture (texOffs). A size of 0 on an axis is a plane (a wing, an ear): only its two wide faces. */
-export interface EntityCube { tex: [number, number]; from: Vec3; size: Vec3 }
+export interface EntityCube {
+  tex: [number, number]; from: Vec3; size: Vec3;
+  /** the game's CubeDeformation: the cube grown by so many pixels on every side, its island on the texture the same */
+  inflate?: number;
+  /** the game's mirror(): the picture of every face turned over left to right, the two sides change places */
+  mirror?: boolean;
+}
 /** A part: its cubes, where its pivot stands in its parent's frame (PartPose.offset) and the parts that hang on it. */
-export interface EntityPart { name: string; cubes: EntityCube[]; offset: Vec3; children?: EntityPart[] }
+export interface EntityPart {
+  name: string; cubes: EntityCube[]; offset: Vec3; children?: EntityPart[];
+  /** the part's own turn in degrees (PartPose.offsetAndRotation, there in radians): a pose turns it further */
+  rot?: Vec3;
+}
 /** A model: the stem of its texture under textures/entity, the texture's size, the parts on the root. */
-export interface EntityModel { id: string; texture: string; size: [number, number]; parts: EntityPart[] }
+export interface EntityModel {
+  id: string; texture: string; size: [number, number]; parts: EntityPart[];
+  /** pictures of the game laid over the texture in this order (the clothes of a villager's biome and profession) */
+  layers?: string[];
+  /** what the engine paints over them: a thing the game does not have (a hat of a seller), drawn by code into a free
+   *  part of the texture its own cubes take; rows of an island of `at` by the letters of `palette` */
+  paint?: { at: [number, number]; rows: string[]; palette: Record<string, [number, number, number]> };
+}
 
 /** The bat of the game 1.21.10 (BatModel.createBodyLayer, 32x32 texture): a body 3x5x2 and a head 4x3x2 on the same
  *  pivot, two ears (planes) on the head, on each side of the body a wing of two planes (2x7 at the body, a tip 6x8 on
@@ -40,6 +57,47 @@ export const BAT_MODEL: EntityModel = {
       { name: 'left_ear', offset: [1.1, -3, 0], cubes: [{ tex: [8, 15], from: [-0.1, -3, 0], size: [3, 5, 0] }] },
     ] },
   ],
+};
+
+/** The villager of the game (VillagerModel.createBodyModel, 64x64 texture): a head 8x10x8 with a nose 2x4x2 and a hat
+ *  layer over it (the clothes of a biome on the head), a body 8x12x6 under a robe 8x20x6 grown by half a pixel, the arms
+ *  crossed in front (two 4x8x4 and a bar 8x4x4 between them, turned 0.75 radians down from a pivot over the chest),
+ *  legs 4x12x4. The game paints it with villager.png and lays the biome's clothes over it (type/plains.png). */
+const VILLAGER_PARTS: EntityPart[] = [
+  { name: 'head', offset: [0, 0, 0], cubes: [{ tex: [0, 0], from: [-4, -10, -4], size: [8, 10, 8] }], children: [
+    { name: 'hat', offset: [0, 0, 0], cubes: [{ tex: [32, 0], from: [-4, -10, -4], size: [8, 10, 8], inflate: 0.51 }] },
+    { name: 'nose', offset: [0, -2, 0], cubes: [{ tex: [24, 0], from: [-1, -1, -6], size: [2, 4, 2] }] },
+  ] },
+  { name: 'body', offset: [0, 0, 0], cubes: [{ tex: [16, 20], from: [-4, 0, -3], size: [8, 12, 6] }], children: [
+    { name: 'jacket', offset: [0, 0, 0], cubes: [{ tex: [0, 38], from: [-4, 0, -3], size: [8, 20, 6], inflate: 0.5 }] },
+  ] },
+  { name: 'arms', offset: [0, 3, -1], rot: [(-0.75 * 180) / Math.PI, 0, 0], cubes: [
+    { tex: [44, 22], from: [-8, -2, -2], size: [4, 8, 4] }, { tex: [44, 22], from: [4, -2, -2], size: [4, 8, 4], mirror: true }, { tex: [40, 38], from: [-4, 2, -2], size: [8, 4, 4] },
+  ] },
+  { name: 'right_leg', offset: [-2, 12, 0], cubes: [{ tex: [0, 22], from: [-2, 0, -2], size: [4, 12, 4] }] },
+  { name: 'left_leg', offset: [2, 12, 0], cubes: [{ tex: [0, 22], from: [-2, 0, -2], size: [4, 12, 4], mirror: true }] },
+];
+export const VILLAGER_MODEL: EntityModel = { id: 'villager', texture: 'villager/villager', size: [64, 64], layers: ['villager/type/plains'], parts: VILLAGER_PARTS };
+
+/** The ice-cream seller of the reference (3:04-3:22): the villager with a cap of red, yellow and blue panels over a
+ *  green brim, a cone on its front. The game has no such cap: its picture is painted into the free island of the
+ *  hat's rim (texOffs 30, 47: the rim of the professions with a wide hat, which this model does not have). */
+const CAP = { at: [30, 47] as [number, number], size: [8, 6, 8] as Vec3 };
+export const SELLER_MODEL: EntityModel = {
+  ...VILLAGER_MODEL, id: 'villager_seller',
+  parts: VILLAGER_PARTS.map((p) => (p.name !== 'head' ? p : { ...p, children: [...(p.children ?? []), { name: 'cap', offset: [0, 0, 0], cubes: [{ tex: CAP.at, from: [-4, -15, -4], size: CAP.size, inflate: 0.6 }] }] })),
+  paint: {
+    at: CAP.at,
+    // the island of a cube 8x6x8: the top and the bottom (8x8 each) in a row over the four sides (8 wide, 6 tall): a
+    // front of orange with a cone of cream on it, sides of red and blue stripes, a green band at the bottom (3:08)
+    rows: [
+      '........RRBBRRBB........', '........RRBBRRBB........', '........RRBBRRBB........', '........RRBBRRBB........',
+      '........RRBBRRBB........', '........RRBBRRBB........', '........RRBBRRBB........', '........RRBBRRBB........',
+      'RRBBRRBBYYYWWYYYRRBBRRBBRRBBRRBB', 'RRBBRRBBYYWWWWYYRRBBRRBBRRBBRRBB', 'RRBBRRBBYYYCCYYYRRBBRRBBRRBBRRBB',
+      'RRBBRRBBYYYCCYYYRRBBRRBBRRBBRRBB', 'RRBBRRBBYYYYCYYYRRBBRRBBRRBBRRBB', 'GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG',
+    ],
+    palette: { R: [216, 32, 32], Y: [246, 186, 40], B: [47, 127, 216], W: [250, 250, 240], C: [200, 140, 60], G: [60, 154, 44] },
+  },
 };
 
 /** A key of an animation channel: its time in seconds and its value (degrees for a turn, pixels for a shift, both as
@@ -116,8 +174,23 @@ export const BAT_FRAMES: Record<string, EntityFrame> = {
   hang: { pose: sampleAnimation(BAT_RESTING, 0), origin: 'top', use: 'спит вниз головой, висит на точке предмета' },
 };
 
+/** The frames of a villager: standing with its arms crossed, its head turned to a side or down (it looks at someone,
+ *  it nods), a step of its walk (the game swings its legs 1.4 x 0.5 radians at most; a step a quarter of that). */
+export const VILLAGER_FRAMES: Record<string, EntityFrame> = {
+  stand: { pose: {}, origin: 'ground', use: 'стоит, руки скрещены' },
+  look_left: { pose: { head: { rot: [0, 30, 0] } }, origin: 'ground', use: 'повернул голову влево' },
+  look_right: { pose: { head: { rot: [0, -30, 0] } }, origin: 'ground', use: 'повернул голову вправо' },
+  nod: { pose: { head: { rot: [18, 0, 0] } }, origin: 'ground', use: 'кивает, голова вниз' },
+  step_a: { pose: { right_leg: { rot: [24, 0, 0] }, left_leg: { rot: [-24, 0, 0] } }, origin: 'ground', use: 'шаг: правая нога назад' },
+  step_b: { pose: { right_leg: { rot: [-24, 0, 0] }, left_leg: { rot: [24, 0, 0] } }, origin: 'ground', use: 'шаг: правая нога вперёд' },
+};
+
 /** The creatures a library can make props of, with their frames. */
-export const ENTITY_MODELS: Record<string, { model: EntityModel; frames: Record<string, EntityFrame> }> = { bat: { model: BAT_MODEL, frames: BAT_FRAMES } };
+export const ENTITY_MODELS: Record<string, { model: EntityModel; frames: Record<string, EntityFrame> }> = {
+  bat: { model: BAT_MODEL, frames: BAT_FRAMES },
+  villager: { model: VILLAGER_MODEL, frames: VILLAGER_FRAMES },
+  villager_seller: { model: SELLER_MODEL, frames: VILLAGER_FRAMES },
+};
 
 /** Is a prop of this name a creature of the game (its name is a model's or begins with it and "_")? The rule "mob" of
  *  the standard asks such props to be the game's model, not blocks. */
@@ -167,15 +240,20 @@ export function entityMesh(model: EntityModel, pose: EntityPose, o: { scale: num
     for (const p of parts) {
       const a = pose[p.name] ?? {}, pos = a.pos ?? [0, 0, 0];
       // a shift is the game's posVec: its y is up, the model's y down
-      const m = mul(parent, partMatrix([p.offset[0] + pos[0], p.offset[1] - pos[1], p.offset[2] + pos[2]], a.rot ?? [0, 0, 0]));
+      const own = p.rot ?? [0, 0, 0], more = a.rot ?? [0, 0, 0];
+      const m = mul(parent, partMatrix([p.offset[0] + pos[0], p.offset[1] - pos[1], p.offset[2] + pos[2]], [own[0] + more[0], own[1] + more[1], own[2] + more[2]]));
       for (const cube of p.cubes) {
-        const [x0, y0, z0] = cube.from, [w, h, d] = cube.size;
-        for (const f of CUBE_FACES) {
+        const [w, h, d] = cube.size, g = cube.inflate ?? 0;
+        const [x0, y0, z0] = [cube.from[0] - g, cube.from[1] - g, cube.from[2] - g], [W, H, D] = [w + 2 * g, h + 2 * g, d + 2 * g];
+        for (const f0 of CUBE_FACES) {
+          // a mirrored cube: the sides change their pictures and every picture is turned over left to right
+          const f = !cube.mirror ? f0 : f0.n[0] ? { ...f0, uv: CUBE_FACES[f0.n[0] < 0 ? 4 : 2].uv } : f0;
+          const flipU = !!cube.mirror;
           // a plane has no faces along its zero side (the game makes them with no area)
           if ((f.n[0] && (h === 0 || d === 0)) || (f.n[1] && (w === 0 || d === 0)) || (f.n[2] && (w === 0 || h === 0))) continue;
-          const c = f.corners.map((b) => apply(m, [x0 + (b & 1 ? w : 0), y0 + (b & 2 ? h : 0), z0 + (b & 4 ? d : 0)]));
+          const c = f.corners.map((b) => apply(m, [x0 + (b & 1 ? W : 0), y0 + (b & 2 ? H : 0), z0 + (b & 4 ? D : 0)]));
           const [u1, v1, u2, v2] = f.uv(w, h, d);
-          quads.push({ c, n: turn(m, f.n), uv: [cube.tex[0] + u1, cube.tex[1] + v1, cube.tex[0] + u2, cube.tex[1] + v2] });
+          quads.push({ c, n: turn(m, f.n), uv: flipU ? [cube.tex[0] + u2, cube.tex[1] + v1, cube.tex[0] + u1, cube.tex[1] + v2] : [cube.tex[0] + u1, cube.tex[1] + v1, cube.tex[0] + u2, cube.tex[1] + v2] });
         }
       }
       if (p.children) walk(p.children, m);

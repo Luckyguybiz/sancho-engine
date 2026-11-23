@@ -36,7 +36,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { angles, at, chain, evaluate, fromAxisAngle, inv, lookVector, mul, point, position, rad, vector, resolveEpisode, rigMetricsOf, rotation, shotIndexAt, type EvalContext, type PoseLibrary, type RigMetrics, type Rules, type WarehouseProp } from '@sancho/core';
+import { angles, at, chain, evaluate, fromAxisAngle, inv, lookVector, mul, point, position, rad, vector, resolveEpisode, rigMetricsOf, rotation, shotIndexAt, type EvalContext, type PoseLibrary, type RigMetrics, type Rules, type StepLook, type WarehouseProp } from '@sancho/core';
 import type { ActSpec, ActorInShot, CamSpec, CastEntry, CFrame, Episode, FxSpec, LightState, R6Part, SceneState, ShotSpec, Vec3 } from '@sancho/schema';
 import { decodePng, encodePng, toRgb } from '@sancho/assets/png';
 import { libraryKey } from '@sancho/assets/keys';
@@ -98,8 +98,9 @@ interface BlockyPlan {
   _steps?: { id: string; t: number }[];
   /** life in the pauses (the horizontal cartoon's profile; off by default): true, or the share of each motion */
   life?: boolean | { breath?: number; sway?: number; look?: number };
-  /** planted steps (off by default): feet that stand where they stepped, knees, a turn before the way, arcs at corners */
-  steps?: boolean;
+  /** planted steps (off by default): feet that stand where they stepped, knees, a turn before the way, arcs at corners;
+   *  `{ look: 'reference' }` swings straight arms wide with an upright body (the cartoons made from skins) */
+  steps?: boolean | { look: 'reference' | StepLook };
   /** how the world is lit: 'cinema' (the default: the sun with its shadow map) or 'game' (the game's own light) */
   lighting?: 'cinema' | 'game';
 }
@@ -219,7 +220,7 @@ let gameImagesOnce: Set<string> | undefined;
 function gameImages(): Set<string> {
   if (gameImagesOnce) return gameImagesOnce;
   const mf = path.join(library, 'manifest.json'), out = new Set<string>();
-  if (fs.existsSync(mf)) for (const e of (JSON.parse(fs.readFileSync(mf, 'utf8')) as { entries: { path: string; source?: string }[] }).entries) if (/of the user's own copy of the game$/.test(e.source ?? '') && e.path.startsWith('images/')) out.add(e.path.slice(7).replace(/\.png$/, ''));
+  if (fs.existsSync(mf)) for (const e of (JSON.parse(fs.readFileSync(mf, 'utf8')) as { entries: { path: string; source?: string }[] }).entries) if ((/of the user's own copy of the game$/.test(e.source ?? '') || (e as { how?: string }).how === 'blocky-emote') && e.path.startsWith('images/')) out.add(e.path.slice(7).replace(/\.png$/, ''));
   return (gameImagesOnce = out);
 }
 let uiOnce: GameUi | undefined;
@@ -314,7 +315,7 @@ const ctx: EvalContext = {
   whProps: readLib<{ props: Record<string, WarehouseProp> }>('props/metrics.json').props,
   // the plan's cameras are set by hand (cam.auto false or an eye): the portrait safe zone of the engine is not used
   frame: { top: 0, head_target: 0.2, hero_target: 0.3 },
-  ...(plan.steps ? { steps: true } : {}),
+  ...(plan.steps ? { steps: true, ...(typeof plan.steps === 'object' ? { stepLook: plan.steps.look } : {}) } : {}),
 };
 const fps = plan.fps, W = plan.width, H = plan.height;
 const lights = new Map<string, LightState>();
