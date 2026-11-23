@@ -206,6 +206,11 @@ test('hands on each other (decision 53): a thing given from hand to hand, a touc
   assert.deepEqual(a.props, [{ kind: 'bread', hand: 'Right', scale: 0.16, t1: 1.2 }]);
   assert.deepEqual(b.props, [{ kind: 'bread', hand: 'Right', scale: 0.16, t0: 1.2 }]);
   assert.deepEqual(plan.audio.cues.map((c) => [c.t, c.file]), [[1.2, '/game/pop.ogg']]);
+  // B draws the thing to itself the moment it has it: a thing in a hand held out stands up before the face of who
+  // took it (the sheet «было / стало», item 12: an envelope over Mikey's face 0.4 s)
+  const reach = b.act!.find((x) => x.pose === 'hold_out_r')!, back = b.act!.find((x) => x.pose === 'rest')!;
+  assert.ok((reach.t as number) + (reach.dur as number) + (reach.keep as number) <= 1.2 + 0.05 + 1e-6, JSON.stringify(b.act));
+  assert.ok(Math.abs((back.t as number) - 1.25) < 1e-6, JSON.stringify(b.act));
   // after it B holds it, A holds nothing, and they face each other
   assert.equal(after.actors.A.props, undefined);
   assert.deepEqual(after.actors.B.props, [{ kind: 'bread', hand: 'Right', scale: 0.16 }]);

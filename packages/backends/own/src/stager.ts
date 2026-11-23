@@ -464,7 +464,8 @@ export class Stage {
         this.afterProps.set(t.who, mine.filter((_, j) => j !== i));
         this.afterProps.set(t.to, [...(this.afterProps.get(t.to) ?? o.props ?? []), kept]);
         add(t.who, { t: r3(Math.max(0, at - 0.35)), pose: spec.pose, dur: 0.3, keep: 0.65 }, { t: r3(at + 0.3), pose: base(a), dur: 0.3 });
-        add(t.to, { t: r3(Math.max(0, at - 0.25)), pose: spec.other!, dur: 0.25, keep: 0.65 }, { t: r3(at + 0.4), pose: base(o), dur: 0.3 });
+        // (who takes draws the thing to itself at once: a thing in a hand held out stands up before its own face)
+        add(t.to, { t: r3(Math.max(0, at - 0.25)), pose: spec.other!, dur: 0.25, keep: 0.05 }, { t: r3(at + 0.05), pose: base(o), dur: 0.25 });
         const pop = this.o.sound?.('random/pop');
         if (pop) this.cues.push({ t: r3(this.t + at), file: pop, gain: -10 });
       } else if (t.kind === 'push') {
