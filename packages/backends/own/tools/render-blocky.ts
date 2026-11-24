@@ -1492,16 +1492,33 @@ try {
         pieces.push(`[mp${n}]`); n++;
       }
     }
+    // a film has hundreds of takes and sounds: named all at once they do not fit one command of the system (Windows
+    // takes 32 thousand characters), so they are mixed in batches into stems of the roll's length (float samples: a sum
+    // over full scale is kept, not cut), and the last mix takes the stems
+    const BATCH = 40;
+    const stemOf = (name: string, items: { file: string; filter: (i: number) => string }[]): string | null => {
+      if (!items.length) return null;
+      const parts: string[] = [];
+      for (let b = 0; b < items.length; b += BATCH) {
+        const batch = items.slice(b, b + BATCH), out = path.join(work, `${name}-${parts.length + 1}.wav`);
+        const fc = batch.map((it, i) => `[${i}:a]${it.filter(i)}[s${i}]`).join(';') + `;${batch.map((_, i) => `[s${i}]`).join('')}amix=inputs=${batch.length}:normalize=0:duration=longest,atrim=0:${len.toFixed(3)},apad=whole_dur=${len.toFixed(3)}[a]`;
+        runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...batch.flatMap((it) => ['-i', it.file]), '-filter_complex', fc, '-map', '[a]', '-ar', '48000', '-ac', '2', '-c:a', 'pcm_f32le', out]);
+        parts.push(out);
+      }
+      if (parts.length === 1) return parts[0];
+      const out = path.join(work, `${name}.wav`);
+      runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...parts.flatMap((f) => ['-i', f]), '-filter_complex', `${parts.map((_, i) => `[${i}:a]`).join('')}amix=inputs=${parts.length}:normalize=0:duration=longest[a]`, '-map', '[a]', '-ar', '48000', '-ac', '2', '-c:a', 'pcm_f32le', out]);
+      return out;
+    };
     // the voices: every line's take at its moment
     const voices: string[] = [];
-    for (const l of voiced) {
+    const voiceStem = stemOf('voices', voiced.map((l) => {
       const ms = Math.round((l.t - t0s) * 1000);
-      inputs.push('-i', l.voice!);
       // a line broken off (`stop`) ends there with a fade of a twentieth of a second, not with a click
       const broken = l.stop !== undefined ? `atrim=0:${l.stop.toFixed(3)},afade=t=out:st=${Math.max(0, l.stop - 0.05).toFixed(3)}:d=0.05,` : '';
-      chain.push(`[${n}:a]${broken}${stereo},volume=${l.gain ?? 0}dB,adelay=${ms}|${ms}[v${n}]`);
-      voices.push(`[v${n}]`); n++;
-    }
+      return { file: l.voice!, filter: () => `${broken}${stereo},volume=${l.gain ?? 0}dB,adelay=${ms}|${ms}` };
+    }));
+    if (voiceStem) { inputs.push('-i', voiceStem); chain.push(`[${n}:a]${stereo}[v${n}]`); voices.push(`[v${n}]`); n++; }
     if (pieces.length) {
       chain.push(pieces.length > 1 ? `${pieces.join('')}amix=inputs=${pieces.length}:normalize=0:duration=longest[mraw]` : `${pieces[0]}anull[mraw]`);
       const duck = audio.duck ?? 8;
@@ -1513,14 +1530,13 @@ try {
         mix.push('[m]', '[vmix]');
       } else { chain.push('[mraw]anull[m]'); mix.push('[m]', ...voices); }
     } else mix.push(...voices);
-    for (const c of [...(audio.cues ?? []), ...stepCues].filter((x) => x.t >= t0s - 1e-6 && x.t < t1s)) {
+    const cueStem = stemOf('cues', [...(audio.cues ?? []), ...stepCues].filter((x) => x.t >= t0s - 1e-6 && x.t < t1s).map((c) => {
       if (!fs.existsSync(c.file)) throw new Error(`звук: нет файла ${c.file}`);
-      inputs.push('-i', c.file);
       const ms = Math.round((c.t - t0s) * 1000);
       const cut = c.from !== undefined || c.dur !== undefined ? `atrim=${(c.from ?? 0).toFixed(3)}${c.dur !== undefined ? `:${((c.from ?? 0) + c.dur).toFixed(3)}` : ''},asetpts=PTS-STARTPTS,${c.dur !== undefined ? `afade=t=out:st=${Math.max(0, c.dur - 0.08).toFixed(3)}:d=0.08,` : ''}` : '';
-      chain.push(`[${n}:a]${stereo},${cut}volume=${c.gain ?? 0}dB,adelay=${ms}|${ms}[c${n}]`);
-      mix.push(`[c${n}]`); n++;
-    }
+      return { file: c.file, filter: () => `${stereo},${cut}volume=${c.gain ?? 0}dB,adelay=${ms}|${ms}` };
+    }));
+    if (cueStem) { inputs.push('-i', cueStem); chain.push(`[${n}:a]${stereo}[c${n}]`); mix.push(`[c${n}]`); n++; }
     const raw = path.join(work, 'mix.wav');
     chain.push(`${mix.join('')}amix=inputs=${mix.length}:normalize=0:duration=longest,atrim=0:${len.toFixed(3)},apad=whole_dur=${len.toFixed(3)}[a]`);
     runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...inputs, '-filter_complex', chain.join(';'), '-map', '[a]', '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s24le', raw]);
