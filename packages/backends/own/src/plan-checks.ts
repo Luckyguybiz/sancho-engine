@@ -501,3 +501,39 @@ export function frameFilled(s: SceneState, aspect: number, hit: (from: Vec3, to:
   }
   return filled / (n * n);
 }
+
+/** How much of the frame something near fills in front of the hero of the shot (ADR 0012, decision 63; the owner's
+ *  «камеры в спину что-то закрывает»): rays through an nx by ny grid of the frame, each stopped at `share` of the way
+ *  to the hero's head; a ray that meets another actor's body, or a block (`solidHit`: studs to the first block, or null)
+ *  above the ground the hero stands on, before that is filled. The floor under the lens does not count; neither does
+ *  the hero's own body. Null: the hero is not in the frame. */
+export function foreground(s: SceneState, halfOf: (id: string) => Half | undefined, subject: string, aspect: number, solidHit: (from: Vec3, to: Vec3) => number | null, o: { share?: number; nx?: number; ny?: number } = {}): { share: number; by: string } | null {
+  const hero = (s.actors as Posed[]).find((a) => a.id === subject);
+  if (!hero || !hero.visible || !hero.parts?.Head) return null;
+  const eye = position(s.camera.cf), head = position(hero.parts.Head), floor = position(hero.root)[1] + 0.6;
+  const dist = Math.hypot(head[0] - eye[0], head[1] - eye[1], head[2] - eye[2]);
+  if (dist < 0.5) return null;
+  const near = dist * (o.share ?? 0.8), k = Math.tan(rad(s.camera.fovY) / 2), nx = o.nx ?? 7, ny = o.ny ?? 5;
+  const bodies = (s.actors as Posed[]).filter((a) => a.id !== subject && a.visible && a.parts).flatMap((a) => {
+    const h = halfOf(a.id);
+    return h ? bodyBoxes(a, h).map((b) => ({ id: a.id, box: b.box })) : [];
+  });
+  const by = new Map<string, number>();
+  let filled = 0;
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+    const x = ((i + 0.5) / nx * 2 - 1) * k * aspect, y = ((j + 0.5) / ny * 2 - 1) * k, len = near * Math.hypot(x, y, 1);
+    const far = point(s.camera.cf, [x * near, y * near, -near]);
+    let who: string | null = null, best = Infinity;
+    for (const b of bodies) { const t = segmentBox(eye, far, b.box); if (t !== null && t < best) { best = t; who = b.id; } }
+    if (!who) {
+      const d = solidHit(eye, far);
+      if (d !== null && d < len - 1e-6) {
+        const at = d / len, y0 = eye[1] + (far[1] - eye[1]) * at;
+        if (y0 > floor) who = 'блок';
+      }
+    }
+    if (who) { filled++; by.set(who, (by.get(who) ?? 0) + 1); }
+  }
+  const top = [...by.entries()].sort((p, q) => q[1] - p[1])[0];
+  return { share: filled / (nx * ny), by: top ? top[0] : '' };
+}

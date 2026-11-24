@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { CFrame, R6Part, SceneState, Vec3 } from '@sancho/schema';
 import { STOPS_BODY, STOPS_SIGHT, Solids } from '@sancho/assets/blocky-solid';
-import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, forearmBoxes, headOverTop, lensIssues, lensMotion, longestRun, sightOf, soles } from '../src/plan-checks.ts';
+import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, forearmBoxes, foreground, headOverTop, lensIssues, lensMotion, longestRun, sightOf, soles } from '../src/plan-checks.ts';
 
 const at = (x: number, y: number, z: number): CFrame => [x, y, z, 1, 0, 0, 0, 1, 0, 0, 0, 1];
 const HALF: Partial<Record<R6Part, Vec3>> = { Head: [0.6, 0.6, 0.6], Torso: [0.6, 0.9, 0.3], 'Right Arm': [0.3, 0.9, 0.3], 'Left Arm': [0.3, 0.9, 0.3], 'Right Leg': [0.3, 0.9, 0.3], 'Left Leg': [0.3, 0.9, 0.3] };
@@ -162,4 +162,25 @@ test('a face on the screen, its box under a plate, a head turned to a point, a h
   assert.deepEqual(handTouches([reach, body('B', 0.9, -1.9)] as never, () => HALF), [{ who: 'A', side: 'Right', to: 'B' }]);
   assert.deepEqual(handTouches([body('A', 0, 0), body('B', 2.6, 0)] as never, () => HALF), []);
   assert.ok(obbOverlap({ cf: at(0, 0, 0), half: [1, 1, 1] }, { cf: at(1.5, 0, 0), half: [1, 1, 1] }) && !obbOverlap({ cf: at(0, 0, 0), half: [1, 1, 1] }, { cf: at(2.5, 0, 0), half: [1, 1, 1] }));
+});
+
+test('the foreground: a back or a block near the lens fills the frame before the hero; the floor and a body far behind do not', () => {
+  const south = at(0, 4.2, 10), half = () => HALF; // the lens at the height of a head, 10 studs before the hero, looks to -Z
+  const hit = (from: Vec3, to: Vec3) => world.segment(from, to, STOPS_SIGHT);
+  const free = foreground(scene(south, [body('A', 0, 0)]), half, 'A', 16 / 9, hit);
+  assert.ok(free && free.share === 0, `свободный кадр: ${free?.share}`);
+  // another hero 1.5 studs before the lens: its back fills most of the frame (a shot over the shoulder gone too near)
+  const back = foreground(scene(south, [body('A', 0, 0), body('B', 0.6, 8.5)]), half, 'A', 16 / 9, hit);
+  assert.ok(back && back.share > 0.33 && back.by === 'B', `спина у объектива: ${JSON.stringify(back)}`);
+  // the same hero standing beside the hero (as far as it) and one behind it do not count
+  const beside = foreground(scene(south, [body('A', 0, 0), body('B', 3, 0), body('C', 0, -4)]), half, 'A', 16 / 9, hit);
+  assert.ok(beside && beside.share === 0, `рядом и позади: ${JSON.stringify(beside)}`);
+  // a wall between the lens and the hero (the wall of the world at z -6..-4, the lens behind it looking at a hero beyond)
+  const wall = foreground(scene(at(0, 4.2, 2), [body('A', 0, -12)]), half, 'A', 16 / 9, hit);
+  assert.ok(wall && wall.share > 0.33 && wall.by === 'блок', `стена: ${JSON.stringify(wall)}`);
+  // a lens looking down at a hero far away sees the floor before it: the floor does not count
+  const down: CFrame = [0, 12, 12, 1, 0, 0, 0, 0.8, 0.6, 0, -0.6, 0.8];
+  const floor = foreground(scene(down, [body('A', 0, 0)]), half, 'A', 16 / 9, hit);
+  assert.ok(floor && floor.share === 0, `пол: ${JSON.stringify(floor)}`);
+  assert.equal(foreground(scene(south, [body('B', 0, 5)]), half, 'A', 16 / 9, hit), null, 'героя нет');
 });
