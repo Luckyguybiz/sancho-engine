@@ -357,7 +357,8 @@ function fxHearts(center: Vec3, u: number, hh: number, right: Vec3, up: Vec3, ba
     const e = age / life, a = rnd(i * 7 + 3) * 6.283, r = (o.r ?? 0.9) * hh * (0.5 + rnd(i * 3 + 1) * 0.6);
     const sway = Math.sin(age * 5 + i) * 0.12 * hh;
     const c = add(add(add(center, scale(right, Math.cos(a) * r + sway)), [0, (0.1 + e * 1.5) * hh + Math.sin(a) * 0.25 * hh, 0]), scale(back, 0.75 * hh));
-    out.push(...heart(c, (0.22 + rnd(i * 5 + 2) * 0.16) * hh * (o.size ?? 1) * Math.min(1, age / 0.12), right, up, back, color, e > 0.7 ? (e - 0.7) / 0.3 : 0));
+    // (smaller since 24.11, the owner: «ту мач»)
+    out.push(...heart(c, (0.15 + rnd(i * 5 + 2) * 0.1) * hh * (o.size ?? 1) * Math.min(1, age / 0.12), right, up, back, color, e > 0.7 ? (e - 0.7) / 0.3 : 0));
   }
   return out;
 }
@@ -554,7 +555,9 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
           q.torso[0] += 12; q.root = [0, 0, 0];
           lift += 0.25 * Math.abs(Math.sin(ph));
         } else if (a.cycle === 'wave') {
-          q.rshoulder[1] += 150; q.rshoulder[2] += 25 * Math.sin(ph * 1.5);
+          // the arm up beside the head whatever the pose had it doing (a pose that raised it already took it on round
+          // through the body), waved from side to side about twice a second (the owner, 24.11: it jerked)
+          q.rshoulder[1] = 150; q.rshoulder[2] = 22 * Math.sin(ph * 0.7);
         } else if (a.cycle === 'shake') {
           q.neck[1] += 30 * Math.sin(ph * 1.6); q.torso[2] += 6 * Math.sin(ph * 1.6);
         }

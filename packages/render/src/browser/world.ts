@@ -21,6 +21,11 @@ import { gameLook, gameSky, levelsAt, lightmapAt, type GameLook, type GameMoment
 import { GAME_FAR, GameLight, SPOT, entityMaterial, gameDome, spotMesh, type LightUniform } from './game-light.ts';
 
 /** Look constants that bring three.js lighting to Roblox Future lighting; fitted against Studio frames. */
+/** the pictures of the signs over a head: drawn over everything (no depth test) */
+const SIGN_IMAGES = /^blocky\/(emote\/|particle\/(heart|note|angry|glint|critical_hit)$)/;
+/** an emote's bubble over the other signs (stars of joy do not cover its picture) */
+const signOrder = (image: string) => (image.startsWith('blocky/emote/') ? 30 : 20);
+
 export interface Tune {
   sun: number;          // directional light at Lighting.Brightness 3
   hemi: number;         // sky (OutdoorAmbient) and ground hemisphere fill
@@ -584,7 +589,10 @@ export class World {
     // an effect are hundreds of such plates a second: a material of its own for each would be built anew every frame)
     const key = d.kind === 'decal' ? `${d.image}|${d.color.join(',')}|${d.transparency}|${p.material}|${d.lit === false ? 'u' : 'l'}` : '';
     const kept = key ? this.decalMats.get(key) : undefined;
-    if (kept) { into.add(this.facePlane(p, d.face, kept)); return true; }
+    // a sign over a head (an emote, a heart, a note, the sign of anger, the stars of a daze) is drawn over everything,
+    // as the reference cartoons lay theirs on the picture: it never sinks into a head or a wall (the owner, 24.11)
+    const sign = SIGN_IMAGES.test(d.image);
+    if (kept) { const m = this.facePlane(p, d.face, kept); if (sign) m.renderOrder = signOrder(d.image); into.add(m); return true; }
     const mat = new THREE.MeshStandardNodeMaterial({ roughness: look(p.material).roughness, metalness: 0, transparent: true, alphaTest: 0.02 });
     if (key) { mat.userData.shared = true; this.decalMats.set(key, mat); }
     // a decal lies on its part, never in front of the sky: normal blending keeps its light (B20)
@@ -593,6 +601,7 @@ export class World {
     // and may stand in front of the sky, whose finished pixels a transparent surface leaves on top of it: drawn as a
     // cut-out (its pixels are solid or clear, as the game's are), it is opaque and the sky goes from under it
     if (p.transparency >= 1 && d.lit === false && d.transparency === 0) { mat.transparent = false; mat.alphaTest = 0.5; }
+    if (sign) { mat.depthTest = false; mat.depthWrite = false; }
     mat.color.setRGB(d.color[0] / 255, d.color[1] / 255, d.color[2] / 255, SRGB);
     // a picture that the light of the scene does not shade (a particle of the game is as bright in a shadow as in the
     // sun): its colour goes out as its own light, nothing is taken from the lamps
@@ -600,6 +609,7 @@ export class World {
     mat.opacity = 1 - d.transparency;
     mat.polygonOffset = true; mat.polygonOffsetFactor = -1; mat.polygonOffsetUnits = -1;
     const plane = this.facePlane(p, d.face, mat);
+    if (sign) plane.renderOrder = signOrder(d.image);
     if (d.kind === 'texture' && d.studsPerTile) {
       const [w, h] = plane.userData.size as [number, number];
       const tex = t.clone();
@@ -709,7 +719,7 @@ export class World {
       if (!v) { if (a.visible) gaps.add(`character ${a.character}`); continue; }
       seen.add(`${a.id}|${a.character}|${a.outfit}`);
       await v.setFace(a.face, a.eyes ?? 0);
-      v.update(a);
+      v.update(a, s.t);
       const al = this.actorLight.get(`${a.id}|${a.character}|${a.outfit}`);
       if (al && a.visible) lit.push({ group: v.group, light: al, scale: a.scale, actor: true });
       if (a.visible) for (const g of v.missing) gaps.add(g);

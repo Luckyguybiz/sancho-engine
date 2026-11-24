@@ -99,7 +99,7 @@ export type JointOffsets = Partial<Record<'neck' | 'rshoulder' | 'lshoulder' | '
 
 /** A body action of a phrase: from t (seconds into the shot) for dur seconds, with the starts of the phrase's words inside
  *  it as its beats (each word is a push of the shout, a breath of the snore). */
-export interface BodyAction { do: string; t: number; dur: number; beats: number[]; to?: string; rel?: number }
+export interface BodyAction { do: string; t: number; dur: number; beats: number[]; to?: string; rel?: number; lying?: boolean }
 
 export const ACTIONS = ['shout', 'snore', 'knocked', 'whisper'] as const;
 
@@ -175,10 +175,11 @@ export function actionOffsets(u: number, actions: readonly BodyAction[]): JointO
       add('torso', [12 * env, rel * 0.3 * env, 0]);
       add(rel >= 0 ? 'lshoulder' : 'rshoulder', [124 * env, 0, 40 * env]);
     } else if (a.do === 'snore') {
-      // the chest heaves and the head goes back on the snore, then down over the exhale
+      // the chest heaves and the head goes back on the snore, then down over the exhale; who lies on its back (the
+      // owner, 24.11: a sleeper's head went into the pillow) lifts the chin to the chest instead, the body stays down
       const b = snoreBreath(u, a) * env;
-      add('torso', [-7.5 * b, 0, 0]);
-      add('neck', [-15 * b, 0, 0]);
+      if (a.lying) add('neck', [10 * b, 0, 0]);
+      else { add('torso', [-7.5 * b, 0, 0]); add('neck', [-15 * b, 0, 0]); }
       add('rshoulder', [6 * b, 0, 0]);
       add('lshoulder', [6 * b, 0, 0]);
     } else if (a.do === 'shout') {
@@ -196,13 +197,13 @@ export function actionOffsets(u: number, actions: readonly BodyAction[]): JointO
 /** The body actions of an actor in a shot: `do` on its word for `ddur` seconds (to the end of the shot by default; `dur`
  *  stays the time of the pose change, as for every action), the word starts inside it as beats (the action's own start
  *  always one). `wordTimes` are word starts in seconds into the shot. */
-export function bodyActions(acts: readonly { t?: number; do?: unknown; ddur?: unknown; to?: unknown }[] | undefined, shotDur: number, wordTimes: readonly number[]): BodyAction[] {
+export function bodyActions(acts: readonly { t?: number; do?: unknown; ddur?: unknown; to?: unknown; lying?: unknown }[] | undefined, shotDur: number, wordTimes: readonly number[]): BodyAction[] {
   return (acts ?? []).filter((a) => typeof a.do === 'string').map((a) => {
     const t = a.t ?? 0, dur = typeof a.ddur === 'number' && a.ddur > 0 ? a.ddur : Math.max(0, shotDur - t);
     // one burst a word, but never closer than 0.4 s: words faster than that get one burst for two
     const beats: number[] = [t];
     for (const w of wordTimes) if (w > t + 0.05 && w < t + dur && w - beats[beats.length - 1] >= BEAT_GAP - 1e-9) beats.push(w);
-    return { do: a.do as string, t, dur, beats, ...(typeof a.to === 'string' ? { to: a.to } : {}) };
+    return { do: a.do as string, t, dur, beats, ...(typeof a.to === 'string' ? { to: a.to } : {}), ...(a.lying === true ? { lying: true } : {}) };
   });
 }
 
@@ -256,7 +257,9 @@ export function snoreZs(u: number, a: BodyAction, head: Vec3, right: Vec3, up: V
       const e = (u - t0 - i * Z_STEP) / Z_LIFE;
       if (e < 0 || e >= 1) continue;
       const z = hh * (0.8 + 0.25 * i) * (0.32 + 0.25 * e);
-      const p = add(add(head, scale(up, hh * (0.55 + 0.5 * i + 0.9 * e))), scale(right, hh * (0.4 + 0.45 * i + 0.25 * e)));
+      // (a head of a sleeper by a wall: the letters stand a head in front of it, towards the lens, not in the wall)
+      // (up over the head, hardly to the side: beside a wall the letters went over it, the owner 24.11)
+      const p = add(add(add(head, scale(up, hh * (0.7 + 0.55 * i + 0.9 * e))), scale(right, hh * (0.12 + 0.15 * i + 0.1 * e))), scale(back, hh * 1.1));
       const tr = e < 0.6 ? 0 : (e - 0.6) / 0.4, th = 0.24 * z, o = 0.07 * z;
       const behind = scale(back, -th * 0.5);
       const strokes: [Vec3, Vec3, number][] = [[add(p, scale(up, z / 2)), right, z], [add(p, scale(up, -z / 2)), right, z], [p, add(right, up), z * Math.SQRT2]];

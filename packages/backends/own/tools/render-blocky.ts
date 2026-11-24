@@ -6,7 +6,7 @@
 //
 //   node packages/backends/own/tools/render-blocky.ts PLAN.json OUT.mp4 --lib BLOCKY_LIB [--final | --master] [--picture FILM.mp4]
 //        [--fps 60] [--workers N] [--shots 2-4] [--sheet OUT.jpg [--sheet-step 2]] [--no-audio]
-//        [--stills DIR [--at 1.5,12@0.4] [--tune '{"sun":2}']] [--timing] [--check [--feet]] [--sizes]
+//        [--stills DIR [--at 1.5,12@0.4] [--tune '{"sun":2}']] [--timing] [--check [--feet]] [--sizes] [--frame [--fix]]
 //
 // --master is the film's one lossy generation: libx264 by a constant quality (CRF 18, slow) with the words laid over the
 // frames in the same run, the sound in AAC at 320 kbit/s. --fps draws the same plan at another rate: every moment of a
@@ -56,6 +56,7 @@ import { startServer } from '@sancho/render/node/server';
 import { renderVideo, segmentsDir, type ShotRange } from '../src/video.ts';
 import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@sancho/assets/blocky-solid';
 import { ThingSolid, boxCover, faceBox, faceSeen, fistBox, frameFilled, handTouches, headAngle, heldIssues, palmShift, screenBox, type ScreenBox } from '../src/plan-checks.ts';
+import { armsOutOfTorso } from '../src/arms.ts';
 import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, lineCaptions, longestRun, lowerHalf, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
 import { norm, standardTable, type Measured } from '../src/standard.ts';
 import { motionMisses, motionOf } from '../src/motion-metric.ts';
@@ -531,7 +532,8 @@ function sparked(s: SceneState, time: number): SceneState {
   const ps = sparksAt(time, s.camera.cf);
   return ps.length ? { ...s, fx: [...s.fx, { id: `game${s.shot}`, kind: 'sparks', cf: at([0, 0, 0]), age: time, seed: 0, params: {}, instances: particleParts(ps, s.camera.cf) }] } : s;
 }
-const state = (time: number): SceneState => sparked(lit(worn(held(gazed(alive(evaluate(ctx, time), time), time), time), time), time), time);
+// (the arms are taken out of the torso before a hand takes its thing: the thing goes with the hand)
+const state = (time: number): SceneState => sparked(lit(worn(held(armsOutOfTorso(gazed(alive(evaluate(ctx, time), time), time), (id) => rigMetricsOf(ctx.rigs, plan.cast, id).half), time), time), time), time);
 const accept = (plan.accept ?? []).map((x) => x.gap);
 /** a gap the plan knows of and explains: by its name everywhere, or as `<name>@<shot>` in one shot */
 /** the step of the script a shot belongs to (the plan of a stager carries where each step starts) */
@@ -1231,6 +1233,120 @@ if (a.includes('--sizes')) {
   console.log([...SIZES.map(([, n]) => n), 'без героев'].filter((n) => count.has(n)).map((n) => `${n}: ${count.get(n)!.length} (${count.get(n)!.join(', ')})`).join('\n'));
   const near = (count.get('крупный')?.length ?? 0) + (count.get('по грудь')?.length ?? 0);
   console.log(`крупных и по грудь ${near} из ${plan.shots.length}; герои мельче пятой части кадра дольше ${HOLD} с: ${long.length ? long.join('; ') : 'нет'}`);
+  process.exit(0);
+}
+
+// ---------------------------------------------------------------- framing
+// The owner's notes to the first video (24.11): «объекты не в центре, выглядит не очень», «они почти не в кадре»,
+// «другая поза и без изменения камеры другая» (a jump cut), «в конце кадра лишнее время, где просто стоят». --frame
+// tells, shot by shot, where the heroes of the shot stand in the frame (the middle of their heads, 0 the middle of the
+// frame, -1 and 1 its edges), who is cut by the frame's side or top and how long, the time at the end of the shot where
+// nothing happens, and two shots in a row with nearly the same lens. --fix writes the plan back with the lens turned to
+// the heroes (its height kept), the angle of view opened so they fit, and the empty tails cut (the lines and sounds
+// after a cut tail move up with it). A hero near the lens behind the others (a shoulder in the foreground) is not one
+// the shot frames; a close shot may cut a body at its sides.
+if (a.includes('--frame')) {
+  const aspect = W / H, fix = a.includes('--fix');
+  const OFF = 0.14, EDGE = 0.95, TAIL = 0.45, KEEP = 0.3, MIN_DUR = 1.0, CLOSE = 0.475, FOV_MAX = 70;
+  const toNdc = (s: SceneState) => {
+    const cam = inv(s.camera.cf), k = 1 / Math.tan(rad(s.camera.fovY) / 2);
+    return { k, at: (p: Vec3): [number, number, number] | undefined => { const q = point(cam, p); return q[2] < -0.05 ? [((q[0] / -q[2]) * k) / aspect, (q[1] / -q[2]) * k, -q[2]] : undefined; } };
+  };
+  const halfOf = (id: string) => rigMetricsOf(ctx.rigs, plan.cast, id).half;
+  type Seen = { id: string; head: Vec3; hx: number; depth: number; lo: number; hi: number; top: number; close: boolean; cut: boolean };
+  const med = (xs: number[]) => [...xs].sort((p, q) => p - q)[Math.floor(xs.length / 2)];
+  const trims: { end: number; by: number }[] = [];
+  let turned = 0, opened = 0;
+  console.log('план  длит.  центр героев по x   режет край (кто, с)            пустой хвост   правка');
+  for (const [i, sh] of plan.shots.entries()) {
+    const f0 = Math.round(starts[i] * fps), f1 = Math.max(f0 + 1, Math.round((starts[i] + sh.dur) * fps));
+    const samples: Seen[][] = [];
+    let lastEvent = f0, prevRaw: SceneState | null = null;
+    for (let f = f0; f < f1; f++) {
+      const time = f / fps, raw = evaluate(ctx, time);
+      // the last moment something happens: a body moves, a face changes, a line is spoken, a spark flies
+      let happens = (plan.lines ?? []).some((l) => time >= l.t - 1e-6 && time < l.t + lineDur(l)) || sparksAt(time).length > 0;
+      if (prevRaw) for (const x of raw.actors) {
+        const b = prevRaw.actors.find((o) => o.id === x.id), h = x.visible && x.parts ? halfOf(x.id) : undefined;
+        if (b && h && (bodyMotion(b, x, h) > MOVES || b.face !== x.face)) happens = true;
+      }
+      if (happens) lastEvent = f;
+      prevRaw = raw;
+      if ((f - f0) % 2) continue;
+      const s = state(time), n = toNdc(s), seen: Seen[] = [];
+      for (const x of s.actors) {
+        const half = x.visible && x.parts ? halfOf(x.id) : undefined;
+        if (!half || !x.parts?.Head || !half.Head) continue;
+        const head = position(x.parts.Head), h = n.at(head);
+        if (!h || Math.abs(h[0]) > 1 || Math.abs(h[1]) > 1) continue;
+        let lo = Infinity, hi = -Infinity, top = -Infinity, behind = false;
+        for (const [pn, c] of Object.entries(x.parts)) {
+          const hh = half[pn as R6Part];
+          if (!hh || !c) continue;
+          for (let m = 0; m < 8; m++) {
+            const q = n.at(point(c, [(m & 1 ? 1 : -1) * hh[0] * x.scale, (m & 2 ? 1 : -1) * hh[1] * x.scale, (m & 4 ? 1 : -1) * hh[2] * x.scale]));
+            if (!q) { behind = true; continue; }
+            lo = Math.min(lo, q[0]); hi = Math.max(hi, q[0]); top = Math.max(top, q[1]);
+          }
+        }
+        const close = (half.Head[1] * x.scale * n.k) / h[2] >= CLOSE;
+        seen.push({ id: x.id, head, hx: h[0], depth: h[2], lo, hi, top, close, cut: !close && (behind || lo < -1 || hi > 1 || top > 1) });
+      }
+      samples.push(seen);
+    }
+    // the heroes the shot frames: in sight a third of the time at least; the hero the lens is on and those about as far
+    // from the lens as it (a near shoulder in front and a figure far behind are not framed); no hero named, the far ones
+    const ids = [...new Set(samples.flat().map((x) => x.id))];
+    const often = ids.filter((id) => samples.filter((sm) => sm.some((x) => x.id === id)).length >= samples.length / 3);
+    const depth = new Map(often.map((id) => [id, med(samples.flat().filter((x) => x.id === id).map((x) => x.depth))]));
+    const on = (sh.cam as { on?: string }).on, far = Math.max(0, ...depth.values());
+    const group = on && depth.has(on) ? often.filter((id) => depth.get(id)! >= 0.6 * depth.get(on)! && depth.get(id)! <= 1.6 * depth.get(on)!) : often.filter((id) => depth.get(id)! >= 0.45 * far);
+    const inGroup = samples.map((sm) => sm.filter((x) => group.includes(x.id))).filter((sm) => sm.length);
+    const cx = inGroup.length ? inGroup.reduce((t, sm) => t + sm.reduce((u, x) => u + x.hx, 0) / sm.length, 0) / inGroup.length : 0;
+    const cutBy = group.map((id) => [id, (samples.filter((sm) => sm.some((x) => x.id === id && x.cut)).length * 2) / fps] as const).filter(([, t]) => t >= 0.2);
+    const idle = (f1 - 1 - lastEvent) / fps;
+    const notes: string[] = [];
+    const cam = sh.cam as CamSpec & { eye?: Vec3; look?: Vec3; fov?: number };
+    const flat = !sh.at || sh.at.every((v) => v === 0);
+    if (fix && flat && cam.eye && cam.look && group.length) {
+      // turn the lens about the upright to the middle of the heroes' heads (its height and its distance kept)
+      if (Math.abs(cx) > OFF) {
+        const heads = inGroup.flat(), P: Vec3 = [heads.reduce((t, x) => t + x.head[0], 0) / heads.length, 0, heads.reduce((t, x) => t + x.head[2], 0) / heads.length];
+        const v: Vec3 = [cam.look[0] - cam.eye[0], cam.look[1] - cam.eye[1], cam.look[2] - cam.eye[2]], L = Math.hypot(v[0], v[2]);
+        const d = [P[0] - cam.eye[0], P[2] - cam.eye[2]], dl = Math.hypot(d[0], d[1]);
+        if (dl > 0.5 && L > 0.1) { cam.look = [r3(cam.eye[0] + (d[0] / dl) * L), cam.look[1], r3(cam.eye[2] + (d[1] / dl) * L)]; turned++; notes.push(`камера на героев (было ${cx.toFixed(2)})`); }
+      }
+      // open the angle so the heroes fit (a close shot may cut a body at its sides)
+      const wide = inGroup.flat().filter((x) => !x.close), shift = Math.abs(cx) > OFF ? cx : 0;
+      const ext = wide.length ? Math.max(...wide.map((x) => Math.max(Math.abs(x.lo - shift), Math.abs(x.hi - shift), x.top))) : 0;
+      if (ext > EDGE && cam.fov) {
+        const fov = Math.min(FOV_MAX, (2 * Math.atan(Math.tan(rad(cam.fov) / 2) * (ext / 0.9)) * 180) / Math.PI);
+        if (fov > cam.fov + 0.5) { notes.push(`угол ${cam.fov} -> ${fov.toFixed(1)}`); cam.fov = Math.round(fov * 10) / 10; opened++; }
+      }
+      // the empty tail goes (the shot keeps a beat after its last action)
+      if (idle > TAIL && sh.dur - (idle - KEEP) >= MIN_DUR) {
+        const by = Math.round((idle - KEEP) * fps) / fps;
+        trims.push({ end: starts[i] + sh.dur, by }); sh.dur = r3(sh.dur - by); notes.push(`хвост -${by.toFixed(2)} с`);
+      }
+    }
+    // a jump cut: the lens of the shot before nearly the same (place, way, angle)
+    const before = i > 0 ? (plan.shots[i - 1].cam as typeof cam) : undefined;
+    if (before?.eye && before.look && cam.eye && cam.look) {
+      const u = [before.look[0] - before.eye[0], before.look[1] - before.eye[1], before.look[2] - before.eye[2]], w = [cam.look[0] - cam.eye[0], cam.look[1] - cam.eye[1], cam.look[2] - cam.eye[2]];
+      const ang = (Math.acos(Math.max(-1, Math.min(1, (u[0] * w[0] + u[1] * w[1] + u[2] * w[2]) / (Math.hypot(...u) * Math.hypot(...w))))) * 180) / Math.PI;
+      if (Math.hypot(before.eye[0] - cam.eye[0], before.eye[1] - cam.eye[1], before.eye[2] - cam.eye[2]) < 2 && ang < 15 && Math.abs((before.fov ?? 45) - (cam.fov ?? 45)) < 8) notes.push(`СКАЧОК: камера почти как в плане ${i}`);
+    }
+    const where = group.length ? `${cx >= 0 ? ' ' : ''}${cx.toFixed(2)} (${group.join(', ')})` : 'героев нет';
+    console.log(`${String(i + 1).padStart(4)}  ${sh.dur.toFixed(1).padStart(5)}  ${where.padEnd(20)}${(cutBy.map(([id, t]) => `${id} ${t.toFixed(1)}`).join(', ') || '-').padEnd(31)}${idle > TAIL ? `${idle.toFixed(1)} с`.padEnd(15) : '-'.padEnd(15)}${notes.join('; ')}`);
+  }
+  if (fix) {
+    // the lines and the sounds after a cut tail come earlier by what was cut before them
+    const moved = (t: number) => { let d = 0; for (const c of trims) if (t >= c.end - 1e-6) d += c.by; else if (t > c.end - c.by) d += t - (c.end - c.by); return r3(t - d); };
+    for (const l of plan.lines ?? []) l.t = moved(l.t);
+    for (const c of plan.audio?.cues ?? []) c.t = moved(c.t);
+    if (turned || opened || trims.length) fs.writeFileSync(path.resolve(planFile), JSON.stringify(plan, null, 1));
+    console.log(`поправлено: камер повёрнуто ${turned}, угол открыт ${opened}, хвостов обрезано ${trims.length} (${trims.reduce((t, c) => t + c.by, 0).toFixed(1)} с)${turned || opened || trims.length ? `; план записан: ${planFile}` : ''}`);
+  }
   process.exit(0);
 }
 

@@ -73,7 +73,9 @@ class Skin {
  *  on, in skin pixels (x to the actor's right, y up, z to its back), and its own picture, unwrapped as boxRect lays it. */
 /** `scale`: the box drawn this many times its size about its own middle (a clip a pixel and a third wide from a picture
  *  of whole pixels) */
-export interface ExtraBox { name: string; attach: R6Part; size: [number, number, number]; offset: [number, number, number]; image: Bitmap; scale?: number }
+/** `rot`: the box turned about its own centre, degrees about x, y, z in that order (a wedge of a chest: a box turned 45
+ *  degrees about x, half of it in the torso, shows a triangle from the side) */
+export interface ExtraBox { name: string; attach: R6Part; size: [number, number, number]; offset: [number, number, number]; image: Bitmap; scale?: number; rot?: [number, number, number] }
 
 class Box {
   readonly b: Bitmap; readonly size: [number, number, number]; private readonly seed: number;
@@ -329,8 +331,9 @@ export interface FaceLook {
    *  a crying eye) */
   eyesOf?: Partial<Record<FaceName, FlatEyes | [FlatEyes, FlatEyes]>>;
   /** flat look: a tear is a drop of one skin pixel under the outer column of each eye (the reference's Mikey), not a
-   *  stream down to the chin */
-  tearDrop?: boolean;
+   *  stream down to the chin; 'right' or 'left': one drop only, under the eye on that side of the picture (the owner,
+   *  24.11: «2 слезы, оставь только правую сбоку, такие дубли не делай») */
+  tearDrop?: boolean | 'right' | 'left';
   /** flat look: the glints of shining eyes (sparkle). 'outer' (the default, the reference's girl): a glint of half a skin
    *  pixel towards the iris's outer top, one of a quarter towards its inner bottom. 'inner' (the reference's Mikey): the
    *  iris a row taller, a glint two by three of the 32 at its inner top, a single one at its outer bottom, of a pale blue */
@@ -701,24 +704,109 @@ function drawFangs(g: Canvas, m: Mouth, k?: FaceLook): void {
 
 // ---------------------------------------------------------------- emotes over a head
 
-/** The signs the reference cartoons show over a head in a white bubble with a dark rim (a strawberry, a number, a
- *  heart): 16x16 pictures, the sign in its middle 8x8. The game has none of them; they are painted here. */
-export const EMOTE_ICONS: Record<string, { rows: string[]; palette: Record<string, Color> }> = {
-  like: { rows: ['....bb..', '...bbb..', '...bb...', 'bb.bbbbb', 'bb.bbbbB', 'bb.bbbbb', 'bb.bbbbB', 'bb..bbb.'], palette: { b: [40, 110, 220], B: [20, 70, 170] } },
-  heart: { rows: ['.rr..rr.', 'rhrrrrrr', 'rrrrrrrr', 'rrrrrrrr', '.rrrrrr.', '..rrrr..', '...rr...', '........'], palette: { r: [230, 30, 50], h: [255, 200, 210] } },
-  question: { rows: ['..dddd..', '.dd..dd.', '.....dd.', '....dd..', '...dd...', '...dd...', '........', '...dd...'], palette: { d: [40, 40, 48] } },
-  exclaim: { rows: ['...rr...', '...rr...', '...rr...', '...rr...', '...rr...', '........', '...rr...', '...rr...'], palette: { r: [225, 30, 40] } },
-  idea: { rows: ['..yyyy..', '.yyhyyy.', '.yyyyyy.', '.yyyyyy.', '..yyyy..', '...gg...', '..gggg..', '...gg...'], palette: { y: [255, 214, 50], h: [255, 250, 200], g: [140, 140, 150] } },
+/** The signs over a head (the owner, 24.11: «иконки сделай более красивыми популярными»): the popular emoji look,
+ *  smooth, in a white speech bubble with a dark rim. Each is drawn in shapes on a picture of EMOTE_SIZE, four samples a
+ *  pixel each way (its edges smooth): `draw(fill)` paints the sign in the bubble's middle (24, 22 the centre of a
+ *  sign about 30 across). The game has none of them; they are painted here. */
+export const EMOTE_SIZE = 64;
+type Shape = (x: number, y: number) => boolean;
+type Fill = (shape: Shape, c: Color) => void;
+const disc = (cx: number, cy: number, r: number): Shape => (x, y) => (x - cx) ** 2 + (y - cy) ** 2 <= r * r;
+const oval = (cx: number, cy: number, rx: number, ry: number): Shape => (x, y) => ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1;
+const box = (x0: number, y0: number, w: number, h: number, r = 0): Shape => (x, y) => {
+  if (x < x0 || y < y0 || x > x0 + w || y > y0 + h) return false;
+  const dx = Math.max(x0 + r - x, 0, x - (x0 + w - r)), dy = Math.max(y0 + r - y, 0, y - (y0 + h - r));
+  return dx * dx + dy * dy <= r * r;
 };
-const BUBBLE = ['..oooooooooooo..', '.owwwwwwwwwwwwo.', 'owwwwwwwwwwwwwwo', 'owwwwwwwwwwwwwwo', 'owwwwwwwwwwwwwwo', 'owwwwwwwwwwwwwwo', 'owwwwwwwwwwwwwwo', 'owwwwwwwwwwwwwwo',
-  'owwwwwwwwwwwwwwo', 'owwwwwwwwwwwwwwo', 'owwwwwwwwwwwwwwo', '.owwwwwwwwwwwwo.', '..ooowwoooooooo.', '....owo.........', '...oo...........', '................'];
-/** The picture of an emote: the bubble with its sign inside (rows 2-9, columns 4-11). */
+const poly = (pts: number[][]): Shape => (x, y) => {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i], [xj, yj] = pts[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+};
+/** a thick line from a to b with round ends */
+const stroke = (ax: number, ay: number, bx: number, by: number, r: number): Shape => (x, y) => {
+  const vx = bx - ax, vy = by - ay, t = Math.max(0, Math.min(1, ((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy)));
+  return (x - ax - t * vx) ** 2 + (y - ay - t * vy) ** 2 <= r * r;
+};
+/** a thick arc round (cx, cy) from angle a0 to a1 (degrees, 0 to the right, growing clockwise as y goes down) */
+const arc = (cx: number, cy: number, r: number, w: number, a0: number, a1: number): Shape => (x, y) => {
+  const d = Math.hypot(x - cx, y - cy);
+  if (Math.abs(d - r) > w / 2) return false;
+  let a = (Math.atan2(y - cy, x - cx) * 180) / Math.PI;
+  while (a < a0) a += 360;
+  return a <= a1;
+};
+const either = (...xs: Shape[]): Shape => (x, y) => xs.some((f) => f(x, y));
+
+const RIM: Color = [30, 30, 36], PAPER: Color = [255, 255, 255];
+export const EMOTE_ICONS: Record<string, { draw: (fill: Fill) => void }> = {
+  // a white thumb up on a blue disc (the like of the video sites)
+  like: { draw: (f) => {
+    f(disc(32, 24, 17), [32, 104, 228]); f(disc(32, 24, 17.5), [32, 104, 228]);
+    f(box(21, 21, 5, 13, 1.2), PAPER);
+    f(either(box(27, 21, 13, 13, 3), poly([[27, 22], [30, 12], [33, 11], [35, 13], [33.5, 21]])), PAPER);
+    for (const y of [25, 28.5, 32]) f(box(36, y - 0.6, 4.5, 1.2), [200, 215, 245]);
+  } },
+  // a red heart with a shine
+  heart: { draw: (f) => {
+    const heart = either(disc(25, 19, 8.5), disc(39, 19, 8.5), poly([[16.8, 21], [47.2, 21], [32, 38]]));
+    f(heart, [222, 32, 62]);
+    f(either(disc(25, 18, 5.5), disc(39, 18, 5.5), poly([[20, 20], [44, 20], [32, 32]])), [242, 58, 86]);
+    f(oval(23, 15.5, 3, 2.2), [255, 214, 222]);
+  } },
+  // a red question mark with a shine
+  question: { draw: (f) => {
+    const q = either(arc(32, 17, 7.5, 5.5, 180, 405), stroke(37.3, 22.3, 32, 27, 2.75), stroke(32, 27, 32, 30, 2.75), disc(32, 36.5, 3.4));
+    f(q, [226, 36, 46]);
+    f(arc(32, 17, 7.5, 1.4, 205, 250), [255, 190, 190]);
+  } },
+  // a red exclamation mark with a shine
+  exclaim: { draw: (f) => {
+    f(either(poly([[27.5, 8], [36.5, 8], [34.5, 29], [29.5, 29]]), disc(32, 8.8, 4.5), disc(32, 36, 3.6)), [226, 36, 46]);
+    f(stroke(30.2, 10, 30.8, 22, 0.9), [255, 190, 190]);
+  } },
+  // a glowing light bulb with rays and a grey screw cap
+  idea: { draw: (f) => {
+    for (const a of [-160, -125, -90, -55, -20]) {
+      const r = (a * Math.PI) / 180;
+      f(stroke(32 + Math.cos(r) * 13.5, 22 + Math.sin(r) * 13.5, 32 + Math.cos(r) * 16.5, 22 + Math.sin(r) * 16.5, 1.3), [255, 176, 32]);
+    }
+    f(either(disc(32, 22, 10), poly([[25.5, 26.5], [38.5, 26.5], [36.5, 33], [27.5, 33]])), [255, 206, 40]);
+    f(disc(32, 23, 6.5), [255, 226, 96]);
+    f(oval(28.5, 18.5, 2.3, 3.2), [255, 252, 220]);
+    f(box(27.5, 33, 9, 2.6, 1), [150, 152, 162]); f(box(28, 35.6, 8, 2.4, 1), [118, 120, 132]); f(box(29.5, 38, 5, 2.2, 1), [150, 152, 162]);
+  } },
+};
+/** The picture of an emote: the bubble (an oval with a tail at its lower left) with its sign inside. */
 export function paintEmote(icon: string): Bitmap {
   const e = EMOTE_ICONS[icon];
   if (!e) throw new Error(`значок «${icon}»: такого нет (есть: ${Object.keys(EMOTE_ICONS).join(', ')})`);
-  const g = bitmap(16, 16);
-  BUBBLE.forEach((row, j) => [...row].forEach((ch, i) => { if (ch === 'o') put(g, i, j, [30, 30, 36]); else if (ch === 'w') put(g, i, j, [255, 255, 255]); }));
-  e.rows.forEach((row, j) => [...row].forEach((ch, i) => { const c = e.palette[ch]; if (c) put(g, 4 + i, 2 + j, c); }));
+  const N = EMOTE_SIZE, S = 4, acc = new Float32Array(N * N * 4);
+  const fill: Fill = (shape, c) => {
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      let hit = 0;
+      for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) if (shape(x + (i + 0.5) / S, y + (j + 0.5) / S)) hit++;
+      if (!hit) continue;
+      const a = hit / (S * S), o = (y * N + x) * 4;
+      // over what is there: a full cover takes the colour, a part of one mixes into it
+      for (let k = 0; k < 3; k++) acc[o + k] = acc[o + k] * (1 - a) + c[k] * a;
+      acc[o + 3] = acc[o + 3] + (1 - acc[o + 3]) * a;
+    }
+  };
+  // the bubble: a dark rim round a white oval, a tail to the speaker below at its left
+  fill(either(oval(32, 24, 30, 23), poly([[14, 38], [26, 44], [9, 58]])), RIM);
+  fill(either(oval(32, 24, 27, 20), poly([[16.5, 39], [24.5, 43], [12.5, 53.5]])), PAPER);
+  e.draw(fill);
+  const g = bitmap(N, N);
+  for (let i = 0; i < N * N; i++) {
+    const a = acc[i * 4 + 3];
+    if (a <= 0) continue;
+    // straight colour (the coverage mixed the colours over the white or the rim already)
+    g.data.set([Math.round(acc[i * 4] / Math.max(a, 1e-6) * (a >= 0.999 ? 1 : 1)), Math.round(acc[i * 4 + 1] / Math.max(a, 1e-6)), Math.round(acc[i * 4 + 2] / Math.max(a, 1e-6)), Math.round(a * 255)].map((v) => Math.max(0, Math.min(255, v))), i * 4);
+  }
   return g;
 }
 
@@ -750,7 +838,7 @@ export function paintSticker(name: FaceName, k: FaceLook): Bitmap | null {
 export function paintFace(name: FaceName, k: FaceLook, mouth: 0 | 1 | 2 = 0, blink = false): Bitmap {
   const f = FACE_SPECS[name], g = new Canvas();
   if (k.cover) g.rect(0, k.cover.top, FACE_SIZE, FACE_SIZE - k.cover.top, k.cover.tone);
-  if (k.clear) { const q = FACE_SIZE / 8; for (const [x, y, w, h] of k.clear) g.rect(Math.round(x * q), Math.round(y * q), Math.round(w * q), Math.round(h * q), k.cover?.tone ?? SKIN_FALLBACK); }
+  if (k.clear) skinPatch(g, k, k.clear);
   const own = k.style === 'flat' ? k.eyesOf?.[name] : undefined;
   const eyes: Eyes[] = own ? (Array.isArray(own) ? own : [own, own]) : Array.isArray(f.eyes) ? f.eyes : [f.eyes, f.eyes];
   if (f.blush && k.blush) {
@@ -774,7 +862,8 @@ export function paintFace(name: FaceName, k: FaceLook, mouth: 0 | 1 | 2 = 0, bli
   if (f.tears && flat && k.tearDrop) {
     // a drop of one skin pixel under the outer column of each eye (the reference's Mikey, 2:02-2:08)
     const q = FACE_SIZE / 8;
-    for (const side of [0, 1] as const) { const b = eyeBox(k, side); g.rect(side === 0 ? b.x : b.x + b.w - q, b.y + b.h, q, q, k.tear ?? FLAT_TEAR); }
+    const sides = k.tearDrop === 'right' ? [1] as const : k.tearDrop === 'left' ? [0] as const : [0, 1] as const;
+    for (const side of sides) { const b = eyeBox(k, side); g.rect(side === 0 ? b.x : b.x + b.w - q, b.y + b.h, q, q, k.tear ?? FLAT_TEAR); }
   } else if (f.tears && flat) {
     // a stream from under the outer half of each eye down to the chin, a skin pixel wide (wider on the second face),
     // dark at its edges and light in its middle, a glint in it that has run a step lower on the second face
@@ -796,12 +885,19 @@ export function paintFace(name: FaceName, k: FaceLook, mouth: 0 | 1 | 2 = 0, bli
   const m = mouth === 0 ? (k.mouthOf?.[name] ?? f.mouth) : (k.talkMouths ?? f.talk)[mouth - 1], rest = k.restMouth ?? 'drawn';
   // a face that does not speak may keep the skin's own mouth, or have none while its mouth is shut
   if (!(mouth === 0 && (rest === 'skin' || (rest === 'none' && SHUT_MOUTHS.has(m))))) {
-    if (k.mouthClear) { const q = FACE_SIZE / 8; for (const [x, y, w, h] of k.mouthClear) g.rect(Math.round(x * q), Math.round(y * q), Math.round(w * q), Math.round(h * q), k.cover?.tone ?? SKIN_FALLBACK); }
+    if (k.mouthClear) skinPatch(g, k, k.mouthClear);
     if (mouth > 0 && k.talkMouth === 'skin' && k.under && k.mouthClear?.length) skinMouth(g, k, mouth === 1 ? 0.5 : 1.5);
     else drawMouth(g, m, k);
     if (k.fangs) drawFangs(g, m, k);
   }
   if (k.hair) for (let i = 0; i < FACE_SIZE * FACE_SIZE; i++) if (k.hair.data[i * 4 + 3] > 127) put(g.b, i % FACE_SIZE, Math.floor(i / FACE_SIZE), [k.hair.data[i * 4], k.hair.data[i * 4 + 1], k.hair.data[i * 4 + 2]]);
+  // the flat look of a skin from a file: the face is opaque, what the drawn face leaves clear is the skin's own face
+  // (24.11: a picture clear there let the skin's own eye or mouth peek out in a thin line at the edge of a drawn one,
+  // the lens sees the face plane and the head's front a hair apart)
+  if (k.style === 'flat' && k.under) {
+    const u = k.under;
+    for (let i = 0; i < FACE_SIZE * FACE_SIZE; i++) if (g.b.data[i * 4 + 3] === 0 && u.data[i * 4 + 3] > 127) put(g.b, i % FACE_SIZE, Math.floor(i / FACE_SIZE), [u.data[i * 4], u.data[i * 4 + 1], u.data[i * 4 + 2]]);
+  }
   return g.b;
 }
 
@@ -839,6 +935,25 @@ function skinMouth(g: Canvas, k: FaceLook, scale: number): void {
   for (let ty = 0; ty < nh; ty++) {
     const sy = y0 + Math.min(h - 1, Math.floor((ty * h) / nh));
     for (let x = x0; x < x1; x++) { const o = (sy * u.width + x) * 4; put(g.b, x, y0 + ty, [u.data[o], u.data[o + 1], u.data[o + 2]]); }
+  }
+}
+
+/** Rectangles [x, y, w, h] (pixels of the skin) of the skin's own face painted over with the skin round them, where
+ *  a drawn eye or mouth takes the place of the skin's own: each pixel takes the skin's colour of its column just
+ *  below the rectangles (above them at the chin), so a face shaded from its middle to its edges stays shaded (one tone
+ *  over a turtle's face was a patch the owner saw, 24.11). Without the skin's face: its tone. */
+function skinPatch(g: Canvas, k: FaceLook, rects: readonly (readonly number[])[]): void {
+  const q = FACE_SIZE / 8, tone = k.cover?.tone ?? SKIN_FALLBACK, u = k.under;
+  const boxes = rects.map(([x, y, w, h]) => [Math.round(x * q), Math.round(y * q), Math.round(w * q), Math.round(h * q)]);
+  const inside = (x: number, y: number) => boxes.some(([bx, by, bw, bh]) => x >= bx && x < bx + bw && y >= by && y < by + bh);
+  for (const [bx, by, bw, bh] of boxes) for (let y = by; y < by + bh; y++) for (let x = bx; x < bx + bw; x++) {
+    if (!u) { put(g.b, x, y, tone); continue; }
+    let from = -1;
+    const ok = (yy: number) => !inside(x, yy) && u.data[(yy * FACE_SIZE + x) * 4 + 3] > 127;
+    for (let yy = y + 1; yy < FACE_SIZE && from < 0; yy++) if (ok(yy)) from = yy;
+    for (let yy = y - 1; yy >= 0 && from < 0; yy--) if (ok(yy)) from = yy;
+    const o = (from * FACE_SIZE + x) * 4;
+    put(g.b, x, y, from < 0 ? tone : [u.data[o], u.data[o + 1], u.data[o + 2]]);
   }
 }
 

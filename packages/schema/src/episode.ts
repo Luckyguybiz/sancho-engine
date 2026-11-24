@@ -35,6 +35,8 @@ export interface ActSpec {
   /** a body action of the phrase on this word (shout ...) for ddur seconds, to the end of the shot by default; the word
    *  starts inside it are its beats (ADR 0008) */
   do?: string; ddur?: number;
+  /** a snore of who lies on its back: the chest and the chin rise on the breath instead of going back (into the pillow) */
+  lying?: boolean;
   /** the partner of a whisper (an actor of the shot) */
   to?: string;
   /** the eyes from this word on: closed or open (ADR 0008, eyes); a short blink on a word is `do: 'blink'` */

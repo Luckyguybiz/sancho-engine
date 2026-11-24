@@ -23,7 +23,7 @@ import { entityMaterial, type LightUniform } from './game-light.ts';
 
 /** A box a body wears on a part: its size and the place of its centre from the part's centre in skin pixels (x to the
  *  actor's right, y up, z to its back), and its own picture. */
-export interface PlayerExtra { name: string; attach: R6Part; size: number[]; offset: number[]; image: string; scale?: number }
+export interface PlayerExtra { name: string; attach: R6Part; size: number[]; offset: number[]; image: string; scale?: number; rot?: number[] }
 /** A character asset drawn as the blocky player: it names its skin, and the body the skin is drawn for when its arms
  *  are the slim ones (three pixels wide; without `model` the arms are four wide). */
 export type PlayerAsset = CharacterAsset & {
@@ -118,6 +118,8 @@ export class PlayerView {
       // the box stands at its place on the part: the part's own matrix then carries it
       const g = geometry(extraBox(e.size));
       if (e.scale && e.scale !== 1) g.scale(e.scale, e.scale, e.scale);
+      // turned about its own centre before it is put in its place (x, then y, then z)
+      if (e.rot) { const d = Math.PI / 180; g.rotateX(e.rot[0] * d); g.rotateY(e.rot[1] * d); g.rotateZ(e.rot[2] * d); }
       g.translate(e.offset[0] * SKIN_PX, e.offset[1] * SKIN_PX, e.offset[2] * SKIN_PX);
       this.extras.push({ mesh: add(g, m, `${this.asset.id}.${e.name}`), attach: e.attach });
     }
@@ -127,8 +129,10 @@ export class PlayerView {
     this.faceMesh.castShadow = false;
     this.faceMesh.visible = false;
     this.stickerMat = make(0.5);
+    // a sign is drawn over its own head, never into it (a sweat drop at the head's edge cut by the hood)
+    this.stickerMat.depthTest = false; this.stickerMat.depthWrite = false;
     this.stickerMesh = add(geometry(stickerPlane()), this.stickerMat, `${this.asset.id}.sticker`);
-    this.stickerMesh.castShadow = false; this.stickerMesh.receiveShadow = false;
+    this.stickerMesh.castShadow = false; this.stickerMesh.renderOrder = 20; this.stickerMesh.receiveShadow = false;
     this.stickerMesh.visible = false;
   }
 
@@ -160,7 +164,8 @@ export class PlayerView {
     }
   }
 
-  update(s: ActorState & { parts?: Partial<Record<R6Part, CFrame>>; bend?: Partial<Record<Arm, number>> }): void {
+  /** `time`: the film's seconds (a sign on the head pulses with them) */
+  update(s: ActorState & { parts?: Partial<Record<R6Part, CFrame>>; bend?: Partial<Record<Arm, number>> }, time = 0): void {
     this.group.visible = s.visible;
     const fk = partCFrames(s.root, s.joints, s.scale, this.asset.motors);
     const cfs = s.parts ? ({ ...fk, ...s.parts } as Record<R6Part, CFrame>) : fk;
@@ -178,7 +183,10 @@ export class PlayerView {
     }
     this.faceMesh.matrix.fromArray(toMatrix(cfs.Head, k, k, k));
     this.faceMesh.matrixWorldNeedsUpdate = true;
-    this.stickerMesh.matrix.fromArray(toMatrix(cfs.Head, k, k, k));
+    // a sign on the head is alive, as the reference's are (the owner, 24.11: «такие эмоции все должна быть анимация
+    // всегда везде»): it beats a little larger and smaller three times a second and bobs, never still
+    const beat = 1 + 0.1 * Math.sin(time * Math.PI * 2 * 3), bob = 0.12 * SKIN_PX * Math.sin(time * Math.PI * 2 * 1.5);
+    this.stickerMesh.matrix.fromArray(toMatrix(cfs.Head, k, k, k)).multiply(new THREE.Matrix4().makeTranslation(0, bob, 0)).multiply(new THREE.Matrix4().makeScale(beat, beat, 1));
     this.stickerMesh.matrixWorldNeedsUpdate = true;
     for (const e of this.extras) { e.mesh.matrix.fromArray(toMatrix(cfs[e.attach], k, k, k)); e.mesh.matrixWorldNeedsUpdate = true; }
   }

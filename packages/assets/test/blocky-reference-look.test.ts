@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PLAYER_PX, PLAYER_SIZE, SKIN_PX, SKIN_SIZE, playerMotors, playerPivot, playerPx, playerRest, playerRigMetrics, playerSize, shellMesh, skinBox, skinModel, skinRect, skinShellCells } from '../src/blocky-player.ts';
-import { EMOTE_ICONS, FACE_SIZE, STICKER_SIZE, faceArtProblems, faceKeys, heroFaces, legacySkin, paintEmote, paintFace, paintSticker, type Bitmap, type BlockyFaceLook } from '../src/blocky-skins.ts';
+import { EMOTE_ICONS, EMOTE_SIZE, FACE_SIZE, STICKER_SIZE, faceArtProblems, faceKeys, heroFaces, legacySkin, paintEmote, paintFace, paintSticker, skinFront, type Bitmap, type BlockyFaceLook } from '../src/blocky-skins.ts';
 import { BLOCKY_DAY, BLOCKY_PLAIN, writeBlockyLibrary } from '../src/blocky-library.ts';
 import { decodePng, encodePng } from '../src/png.ts';
 
@@ -134,10 +134,15 @@ test('the flat faces: a white box with a square iris over a bar of the lid, a sm
   assert.deepEqual([...colours].sort(), [IRIS, LID, WHITE].map((c) => c.join(',')).sort(), 'в глазу только белок, радужка и веко');
   // the right eye is its mirror: the iris towards the nose
   assert.deepEqual(at(calm, 20, 16).slice(0, 3), IRIS); assert.deepEqual(at(calm, 27, 16).slice(0, 3), WHITE);
-  // nothing else of the face is drawn: the skin shows (no cover, no brows, no mouth at rest)
+  // nothing else of the face is drawn: the skin's own face is there (no cover, no brows, no mouth at rest), the picture
+  // opaque all over so nothing of the skin under it peeks out at the edge of a drawn eye (24.11)
+  const own = skinFront(sk);
   let drawn = 0;
-  for (let i = 0; i < FACE_SIZE * FACE_SIZE; i++) if (calm.data[i * 4 + 3] > 0) drawn++;
-  assert.equal(drawn, 2 * 64);
+  for (let i = 0; i < FACE_SIZE * FACE_SIZE; i++) {
+    assert.equal(calm.data[i * 4 + 3], 255, 'лицо непрозрачное');
+    if ([0, 1, 2].some((c) => calm.data[i * 4 + c] !== own.data[i * 4 + c])) drawn++;
+  }
+  assert.ok(drawn <= 2 * 64, `нарисованы только глаза: ${drawn}`);
   // shut: the bar of the lid alone on the skin's tone
   const shut = faces['calm.blink']!;
   assert.deepEqual(eye(shut, 3, 0), SKIN); assert.deepEqual(eye(shut, 3, 5), LID); assert.deepEqual(eye(shut, 3, 7), SKIN);
@@ -152,11 +157,12 @@ test('the flat faces: a white box with a square iris over a bar of the lid, a sm
   // tears: a stream from under the outer half of an eye to the chin, dark at its edges and light in its middle, wider
   // on the second face, the eyes open over them
   assert.deepEqual(eye(faces.cry!, 0, 8), [0, 150, 255]); assert.deepEqual(eye(faces.cry!, 3, 15), [0, 150, 255]); assert.deepEqual(eye(faces.cry!, 2, 14), [110, 196, 255]);
-  assert.equal(at(faces.cry!, 4 + 4, 16 + 12)[3], 0); assert.deepEqual(eye(faces.cry2!, 5, 12), [0, 150, 255]);
+  assert.deepEqual(at(faces.cry!, 4 + 4, 16 + 12), at(skinFront(sk), 4 + 4, 16 + 12)); assert.deepEqual(eye(faces.cry2!, 5, 12), [0, 150, 255]);
   assert.deepEqual(eye(faces.cry!, 0, 0), WHITE);
   // a mouth (under the eyes' lids, rows 24 down): none at rest, one in speech; the three mouths of every emotion still
   // differ (the rule «face art»)
-  const mouthPixels = (b: Bitmap) => { let n = 0; for (let y = 24; y < 32; y++) for (let x = 6; x < 26; x++) if (b.data[(y * FACE_SIZE + x) * 4 + 3] > 0) n++; return n; };
+  // (a mouth's pixel: one that is not the skin's own face there)
+  const bare = skinFront(sk), mouthPixels = (b: Bitmap) => { let n = 0; for (let y = 24; y < 32; y++) for (let x = 6; x < 26; x++) { const o = (y * FACE_SIZE + x) * 4; if ([0, 1, 2].some((c) => b.data[o + c] !== bare.data[o + c])) n++; } return n; };
   assert.equal(mouthPixels(calm), 0); assert.ok(mouthPixels(faces['calm.m1']!) > 8 && mouthPixels(faces['calm.m2']!) > mouthPixels(faces['calm.m1']!));
   assert.deepEqual(faceArtProblems(faces, sk), []);
 });
@@ -170,7 +176,8 @@ test('the looks of a flat face: a small pupil, a full white, the skin\'s own mou
   for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) if (eye(turtle.calm!, x, y).join() === IRIS.join()) pupil++;
   assert.equal(pupil, 4);
   // the skin's mouth stays under a face at rest in every emotion; speech clears it and draws its own
-  for (const n of ['calm', 'joy', 'shout', 'cry']) assert.equal(at(turtle[n]!, 10, 22)[3], 0, n);
+  const own = skinFront(sk);
+  for (const n of ['calm', 'joy', 'shout', 'cry']) assert.deepEqual(at(turtle[n]!, 10, 22), at(own, 10, 22), n);
   assert.deepEqual(at(turtle['calm.m1']!, 8, 20).slice(0, 3), SKIN);
   // the girl of the reference: a wider eye, its iris in the lower inner corner, the white above it and on its outer side
   const girl = heroFaces({ ...FLAT, eyes: { x: [0.75, 4.75], y: 5, w: 2.5 }, irisBox: [1.375, 1.5], irisLow: true, lower: 0 }, { skin: sk, top: FACE_SIZE }).calm!;
@@ -246,14 +253,17 @@ test('the signs of the reference: a sticker over the hair for fright and anger, 
   assert.ok(vein.data[(4 * STICKER_SIZE + 7) * 4] > 200, 'красная');
   // no sticker for a calm face, nor for the first films' look
   assert.equal(paintSticker('calm', FLAT), null); assert.equal(paintSticker('fear', LOOK), null);
-  // every emote: a white bubble with a dark rim, its sign in the middle; an unknown one is an error
+  // every emote: smooth, in a white bubble with a dark rim (a tail at its lower left), its coloured sign in the middle;
+  // an unknown one is an error
   for (const icon of Object.keys(EMOTE_ICONS)) {
-    const e = paintEmote(icon);
-    assert.deepEqual([e.width, e.height], [16, 16]);
-    assert.deepEqual([...e.data.subarray((2 * 16 + 2) * 4, (2 * 16 + 2) * 4 + 4)], [255, 255, 255, 255], icon);
-    assert.deepEqual([...e.data.subarray((0 * 16 + 5) * 4, (0 * 16 + 5) * 4 + 4)], [30, 30, 36, 255], icon);
-    let sign = 0; for (let y = 2; y < 10; y++) for (let x = 4; x < 12; x++) { const o = (y * 16 + x) * 4; if (!(e.data[o] === 255 && e.data[o + 1] === 255 && e.data[o + 2] === 255)) sign++; }
-    assert.ok(sign >= 8, `${icon}: знак ${sign} пикселей`);
+    const e = paintEmote(icon), px = (x: number, y: number) => [...e.data.subarray((y * EMOTE_SIZE + x) * 4, (y * EMOTE_SIZE + x) * 4 + 4)];
+    assert.deepEqual([e.width, e.height], [EMOTE_SIZE, EMOTE_SIZE]);
+    assert.deepEqual(px(32, 2), [30, 30, 36, 255], `${icon}: обвод сверху`); assert.deepEqual(px(10, 24), [255, 255, 255, 255], `${icon}: бумага слева`);
+    assert.equal(px(60, 60)[3], 0, `${icon}: угол прозрачный`);
+    let sign = 0, soft = 0;
+    for (let y = 6; y < 42; y++) for (let x = 14; x < 50; x++) { const c = px(x, y); if (!(c[0] === 255 && c[1] === 255 && c[2] === 255) && !(c[0] === 30 && c[1] === 30 && c[2] === 36)) sign++; }
+    for (let i = 0; i < EMOTE_SIZE * EMOTE_SIZE; i++) if (e.data[i * 4 + 3] > 0 && e.data[i * 4 + 3] < 255) soft++;
+    assert.ok(sign >= 150, `${icon}: знак ${sign} пикселей`); assert.ok(soft > 20, `${icon}: края гладкие`);
   }
   assert.throws(() => paintEmote('wink'), /такого нет/);
 });
@@ -273,7 +283,8 @@ test('a hero\'s own emotions (the reference\'s Mikey): the skin\'s dot eyes when
   const faces = heroFaces(look, { skin: s, top: 32 });
   const a = (f: string, x: number, y: number) => at(faces[f], x, y);
   // calm: nothing drawn over the skin's dots (the eye's box stays clear)
-  for (const [x, y] of [[1, 17], [29, 17], [4, 13]]) assert.equal(a('calm', x, y)[3], 0, `спокойный: точка скина (${x},${y})`);
+  const own = skinFront(s);
+  for (const [x, y] of [[1, 17], [29, 17], [4, 13]]) assert.deepEqual(a('calm', x, y), at(own, x, y), `спокойный: точка скина (${x},${y})`);
   // a blink of the calm face: a dark green bar in the lower half of the dot's row
   assert.deepEqual(a('calm.blink', 2, 18).slice(0, 3), [0, 88, 0]); assert.notDeepEqual(a('calm.blink', 2, 16).slice(0, 3), [0, 88, 0]);
   // fear and anger: white boxes of two skin pixels at the edges, a pupil of half a pixel off the inner edge, no brow
@@ -284,7 +295,7 @@ test('a hero\'s own emotions (the reference\'s Mikey): the skin\'s dot eyes when
   // cry: the dot pressed to its lower half, a drop of one skin pixel under it; cry2: the white eyes over the drop
   assert.deepEqual(a('cry', 1, 19).slice(0, 3), DOT); assert.notDeepEqual(a('cry', 1, 16).slice(0, 3), DOT);
   for (const f of ['cry', 'cry2']) for (const x of [1, 30]) assert.deepEqual(a(f, x, 21).slice(0, 3), [0, 150, 255], `${f}: капля под глазом`);
-  assert.equal(a('cry', 6, 22)[3], 0, 'не ручей: рядом с каплей чисто');
+  assert.deepEqual(a('cry', 6, 22), at(own, 6, 22), 'не ручей: рядом с каплей лицо скина');
   // joy: shining eyes, the iris from the inner edge, the large pale glint at its inner top, the small one at its outer bottom
   assert.deepEqual(a('joy', 7, 15).slice(0, 3), DOT); assert.deepEqual(a('joy', 5, 15).slice(0, 3), [224, 228, 240]); assert.deepEqual(a('joy', 3, 18).slice(0, 3), [224, 228, 240]);
   assert.deepEqual(a('joy', 0, 15).slice(0, 3), WHITE, 'белое снаружи от зрачка');

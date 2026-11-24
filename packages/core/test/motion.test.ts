@@ -147,6 +147,8 @@ test('a snore: the chest heaves in a 0.9 s cycle, a Z leaves on every exhale, ri
   assert.ok(Math.abs(snoreBreath(0.1 + 1.6 * SNORE_PERIOD, a) - 1) < 1e-9, 'цикл повторяется');
   assert.deepEqual(actionOffsets(0.05, [a]), {}, 'до храпа ничего');
   assert.ok(actionOffsets(0.1 + 0.6 * SNORE_PERIOD, [a]).neck![0] < -5, 'голова назад на вдохе');
+  const lying = actionOffsets(0.1 + 0.6 * SNORE_PERIOD, [{ ...a, lying: true }]);
+  assert.ok(lying.neck![0] > 5 && !lying.torso, 'лёжа на спине: подбородок вверх, тело не откидывается (не в подушку)');
   assert.deepEqual(snoreZTimes(a).map((x) => +x.toFixed(2)), [0.64, 1.54]);
   const right: [number, number, number] = [1, 0, 0], up: [number, number, number] = [0, 1, 0], back: [number, number, number] = [0, 0, 1];
   assert.equal(snoreZs(0.6, a, [0, 5, 0], right, up, back, 1.2).length, 0, 'до первого выдоха нет Z');
@@ -162,7 +164,8 @@ test('a snore: the chest heaves in a 0.9 s cycle, a Z leaves on every exhale, ri
   assert.equal(white(z2)[0].transparency, 0, 'большую часть жизни плотная');
   assert.ok(white(z3)[0].transparency > 0, 'к концу гаснет');
   for (const p of z1) assert.deepEqual([p.cf[5], p.cf[8], p.cf[11]], back, 'штрих повёрнут к камере');
-  assert.ok(z1.every((p) => p.cf[0] > 0.3), 'сбоку от головы, не на лице');
+  // over the head and a little to the side (since 24.11: beside a wall the letters went over it), never on the face
+  assert.ok(z1.every((p) => p.cf[0] > 0.05 && p.cf[1] > 5 + 0.5 * 1.2), 'над макушкой, чуть вбок, не на лице');
 });
 
 test('a snoring actor: Zs over its head in the frame, none without the snore', () => {

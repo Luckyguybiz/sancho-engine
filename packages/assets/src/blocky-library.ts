@@ -208,11 +208,12 @@ export const BLOCKY_NIGHT_HALL: Sky & { lamps: number } = {
 };
 /** A night of the reference cartoons made from skins (Takuto, 7:23-7:56 and 10:30): the sky near black, the trees dark,
  *  but the heroes and the ground near them lit almost as by day by a white moon, their colours whole. Measured: the mean
- *  brightness of a frame 40 to 80 of 255 (blocky-dark gave 31, its blue light took the colours). */
+ *  brightness of a frame 40 to 80 of 255 (blocky-dark gave 31, its blue light took the colours). Brighter since 24.11
+ *  (the owner: «освещения не хватает»): the heroes' faces read in every shot of the night. */
 export const BLOCKY_MOON: Sky = {
-  preset: 'blocky-moon', sunDirection: [-0.45, 0.75, 0.45], brightness: 1.5, ambient: [150, 154, 172], outdoorAmbient: [112, 118, 146], exposure: 0,
+  preset: 'blocky-moon', sunDirection: [-0.45, 0.75, 0.45], brightness: 1.85, ambient: [168, 174, 208], outdoorAmbient: [126, 134, 178], exposure: 0,
   envDiffuse: 0, envSpecular: 0, shadowSoftness: 0.3, clockTime: 22,
-  colorCorrection: [{ brightness: 0, contrast: 0.08, saturation: 0.05, tint: [236, 238, 255] }],
+  colorCorrection: [{ brightness: 0, contrast: 0.08, saturation: -0.02, tint: [222, 228, 255] }],
   atmosphere: { density: 0.35, offset: 0, color: [10, 12, 24], decay: [10, 12, 24], glare: 0, haze: 0 },
   skyGradient: [[-10, 16, 18, 34], [0, 14, 16, 32], [20, 8, 10, 22], [90, 4, 5, 12]],
   sunDisc: { radius: 1.4, edge: 0.5, color: [236, 240, 255] },
@@ -401,7 +402,7 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
     write(`images/${libraryKey(skinId)}.png`, png(skin));
     const faceIds: Record<string, string> = {};
     for (const [n, b] of Object.entries(faces)) { faceIds[n] = `blocky/face-${h.id}-${n}`; write(`images/${libraryKey(faceIds[n])}.png`, png(b)); }
-    const extraRecords = extras.map((e) => { const image = `blocky/extra-${h.id}-${e.name}`; write(`images/${libraryKey(image)}.png`, png(e.image)); return { name: e.name, attach: e.attach, size: e.size, offset: e.offset, image, ...(e.scale !== undefined && e.scale !== 1 ? { scale: e.scale } : {}) }; });
+    const extraRecords = extras.map((e) => { const image = `blocky/extra-${h.id}-${e.name}`; write(`images/${libraryKey(image)}.png`, png(e.image)); return { name: e.name, attach: e.attach, size: e.size, offset: e.offset, image, ...(e.scale !== undefined && e.scale !== 1 ? { scale: e.scale } : {}), ...(e.rot ? { rot: e.rot } : {}) }; });
     const tone = [skin.data[(11 * 64 + 12) * 4], skin.data[(11 * 64 + 12) * 4 + 1], skin.data[(11 * 64 + 12) * 4 + 2]] as [number, number, number];
     const asset: CharacterAsset & { skin: { image: string; layout: 'player-64'; model?: BodyModel; hat?: { thick: number; cells: number[] } }; extras: typeof extraRecords; bodySizes: Record<R6Part, readonly number[]>; motors: ReturnType<typeof playerMotors> } = {
       id: h.id, name: h.name, rig: 'R6',
@@ -544,7 +545,7 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
 
 /** A box of a skin file's hero (`boxes` of <hero>.json): as ExtraBox, its picture a file of the skins folder unwrapped
  *  as boxRect lays it (2 depth + 2 width wide, depth + height tall). */
-export interface SkinBoxSpec { name: string; attach: R6Part; size: [number, number, number]; offset: [number, number, number]; image: string; scale?: number }
+export interface SkinBoxSpec { name: string; attach: R6Part; size: [number, number, number]; offset: [number, number, number]; image: string; scale?: number; rot?: [number, number, number] }
 /** What <hero>.json beside a skin file says. `hero` makes a hero of a skin the engine does not paint (a new hero of a
  *  series: its name; the role is the file's name); `boxes` gives it boxes beside its six (buns of hair, a cape). */
 export interface SkinConfig {
@@ -591,7 +592,8 @@ function fileBoxes(dir: string, id: string, specs: SkinBoxSpec[]): ExtraBox[] {
     const data = new Uint8Array(img.width * img.height * 4);
     for (let i = 0; i < img.width * img.height; i++) { for (let k = 0; k < 3; k++) data[i * 4 + k] = img.data[i * img.channels + k]; data[i * 4 + 3] = img.channels === 4 ? img.data[i * 4 + 3] : 255; }
     if (b.scale !== undefined && !(b.scale > 0 && b.scale <= 4)) throw new Error(`скин ${id}: коробка ${b.name}, scale ${b.scale}: от 0 до 4`);
-    return { name: b.name, attach: b.attach, size: b.size, offset: b.offset, image: { width: img.width, height: img.height, data }, ...(b.scale !== undefined ? { scale: b.scale } : {}) };
+    if (b.rot !== undefined && !(Array.isArray(b.rot) && b.rot.length === 3 && b.rot.every((a) => Number.isFinite(a) && Math.abs(a) <= 180))) throw new Error(`скин ${id}: коробка ${b.name}, rot ${JSON.stringify(b.rot)}: три угла в градусах, от -180 до 180`);
+    return { name: b.name, attach: b.attach, size: b.size, offset: b.offset, image: { width: img.width, height: img.height, data }, ...(b.scale !== undefined ? { scale: b.scale } : {}), ...(b.rot && b.rot.some((a) => a !== 0) ? { rot: b.rot } : {}) };
   });
 }
 
@@ -650,6 +652,14 @@ export const BLOCKY_POSES = {
   hands_hips: { rshoulder: [10, 46, -30], lshoulder: [10, 46, -30], torso: [-4, 0, 0], use: 'руки в боки' },
   dig: { rshoulder: [70, 0, 10], lshoulder: [50, 0, 10], torso: [22, 0, 0], neck: [10, 0, 0], use: 'копает: наклон вперёд, руки вниз' },
   sneak: { rshoulder: [30, 0, 0], lshoulder: [-20, 0, 0], torso: [20, 0, 0], neck: [-12, 0, 0], rhip: [20, 0, 0], lhip: [-14, 0, 0], use: 'крадётся, пригнувшись' },
+  // the owner, 24.11: «крадётся красиво, как вампир»: bent forward, the hands up before her as claws, the chin up
+  vamp_creep: { rshoulder: [76, 26, 0], lshoulder: [76, 26, 0], relbow: 38, lelbow: 38, torso: [16, 0, 0], neck: [-18, 0, 0], use: 'крадётся как вампир: пригнулась, руки-когти перед собой, подбородок вверх' },
+  // the owner, 24.11: «с ноги надо, чтобы открыла, как в фильмах»: the leg drawn back, then the kick straight ahead (the
+  // standing leg and the body stay upright: the sole on the ground does not slide)
+  kick_wind: { rhip: [-34, 0, 0], rknee: 70, lhip: [0, 0, 0], torso: [0, 0, 0], rshoulder: [24, 34, 0], lshoulder: [24, 34, 0], neck: [-6, 0, 0], use: 'замах ногой перед ударом: нога назад, корпус вперёд' },
+  kick_front: { rhip: [96, 0, 0], lhip: [0, 0, 0], torso: [0, 0, 0], rshoulder: [34, 52, 0], lshoulder: [34, 52, 0], neck: [-4, 0, 0], use: 'удар ногой вперёд: вышибает дверь, руки в стороны' },
+  // the owner, 24.11: «лежит не до конца»: flat on the back, the arms along the body, the head straight
+  sleep_back: { torso: [-90, 0, 0], rshoulder: [0, 4, 0], lshoulder: [0, 4, 0], neck: [0, 0, 0], drop: 1.5, use: 'спит на спине ровно, руки вдоль тела' },
   hug_tight: { rshoulder: [86, 0, 52], lshoulder: [86, 0, 52], torso: [6, 0, 0], neck: [6, 0, 10], use: 'обнимает (двое лицом друг к другу в 1,4 стада), голова к плечу' },
   // a pit three blocks deep: the shot stands on its bottom (the place's ground y), who is above stands 7.5 studs up
   pit_sag: { rshoulder: [10, 62, 0], lshoulder: [10, 62, 0], neck: [32, 0, 0], drop: PIT_SAG, use: 'ковёр под ним просел: руки в стороны, смотрит вниз' },

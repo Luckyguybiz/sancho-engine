@@ -1,0 +1,72 @@
+// Arms that do not pass through the body (the owner, 24.11: «руки сквозь тело проходит фикси везде»). A pose of the
+// library and the life of the pauses turn an arm at the shoulder freely; on a body of blocks an arm turned in, or a
+// forearm bent across the chest, sinks into the torso. Every frame each arm whose box (or the box of its bent forearm)
+// is deeper in the torso than a brush is turned at its shoulder, out to the side or forward, by the least angle that
+// brings it out: steps of 3 degrees up to 60. Pure: the state in, a state out.
+import { mul, inv, point, fromAxisAngle, rad } from '@sancho/core';
+import type { CFrame, R6Part, SceneState, Vec3 } from '@sancho/schema';
+import { bodyBoxes } from './plan-checks.ts';
+
+type Half = Partial<Record<R6Part, Vec3>>;
+type Actor = SceneState['actors'][number] & { parts?: Partial<Record<R6Part, CFrame>>; bend?: Partial<Record<R6Part, number>> };
+const ARMS: readonly R6Part[] = ['Right Arm', 'Left Arm'];
+/** how deep an arm may sit in the torso before it is turned out (a sleeve against the side is no pass through it) */
+export const ARM_BRUSH = 0.06;
+const STEP = 3, MOST = 60;
+
+/** how deep the arm `part` of an actor sits in its torso, studs (0: not in it) */
+export function armDepth(a: Actor, half: Half, part: R6Part): number {
+  const torso = a.parts?.Torso, ht = half.Torso;
+  if (!torso || !ht) return 0;
+  const k = a.scale ?? 1, hx = ht[0] * k, hy = ht[1] * k, hz = ht[2] * k, toLocal = inv(torso);
+  let worst = 0;
+  for (const { part: pn, box } of bodyBoxes(a as never, half)) {
+    if (pn !== part) continue;
+    const [bx, by, bz] = box.half;
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+      const q = point(toLocal, point(box.cf, [sx * bx, sy * by, sz * bz]));
+      const d = Math.min(hx - Math.abs(q[0]), hy - Math.abs(q[1]), hz - Math.abs(q[2]));
+      if (d > worst) worst = d;
+    }
+  }
+  return worst;
+}
+
+/** the arm turned by `deg` about the axis `axis` (world) through its shoulder */
+function turnArm(arm: CFrame, shoulder: Vec3, axis: Vec3, deg: number): CFrame {
+  const r = fromAxisAngle(axis, rad(deg));
+  const moved = mul(r, [arm[0] - shoulder[0], arm[1] - shoulder[1], arm[2] - shoulder[2], arm[3], arm[4], arm[5], arm[6], arm[7], arm[8], arm[9], arm[10], arm[11]]);
+  return [moved[0] + shoulder[0], moved[1] + shoulder[1], moved[2] + shoulder[2], ...moved.slice(3)] as unknown as CFrame;
+}
+
+export function armsOutOfTorso(s: SceneState, halfOf: (id: string) => Half | undefined): SceneState {
+  let changed = false;
+  const actors = s.actors.map((a0) => {
+    const a = a0 as Actor, half = a.visible && a.parts?.Torso ? halfOf(a.id) : undefined;
+    if (!half) return a0;
+    let parts = a.parts!;
+    for (const part of ARMS) {
+      const arm = parts[part], ha = half[part];
+      if (!arm || !ha || armDepth({ ...a, parts }, half, part) <= ARM_BRUSH) continue;
+      const k = a.scale ?? 1, torso = parts.Torso!;
+      // the shoulder: on the arm's own axis, as far below its top as the arm is half wide (the game's pivot)
+      const up: Vec3 = [arm[4], arm[7], arm[10]], down = (ha[1] - ha[0]) * k;
+      const shoulder: Vec3 = [arm[0] + up[0] * down, arm[1] + up[1] * down, arm[2] + up[2] * down];
+      const fwdAxis: Vec3 = [torso[5], torso[8], torso[11]], sideAxis: Vec3 = [torso[3], torso[6], torso[9]];
+      const toLocal = inv(torso), out = Math.sign(point(toLocal, [arm[0], arm[1], arm[2]])[0]) || 1;
+      let best: CFrame | null = null;
+      for (let deg = STEP; deg <= MOST && !best; deg += STEP) {
+        // out to the side (its middle goes away from the torso's), then forward (its middle goes to the torso's front)
+        for (const [axis, sign] of [[fwdAxis, 1], [fwdAxis, -1], [sideAxis, 1], [sideAxis, -1]] as [Vec3, number][]) {
+          const c = turnArm(arm, shoulder, axis, sign * deg), m = point(toLocal, [c[0], c[1], c[2]]), m0 = point(toLocal, [arm[0], arm[1], arm[2]]);
+          const outward = axis === fwdAxis ? Math.abs(m[0]) > Math.abs(m0[0]) && Math.sign(m[0]) === out : m[2] < m0[2];
+          if (!outward) continue;
+          if (armDepth({ ...a, parts: { ...parts, [part]: c } }, half, part) <= ARM_BRUSH) { best = c; break; }
+        }
+      }
+      if (best) { parts = { ...parts, [part]: best }; changed = true; }
+    }
+    return parts === a.parts ? a0 : ({ ...a, parts } as never);
+  });
+  return changed ? { ...s, actors } : s;
+}

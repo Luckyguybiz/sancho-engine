@@ -49,7 +49,9 @@ const rgb = (x: unknown, d: RGB): RGB => (Array.isArray(x) && x.length === 3 ? (
 /** what a recipe makes of one of its particles: thrown from `from` with a speed (studs a second), pulled by a weight
  *  (studs a second squared, down more than zero), stopped by the ground at `floor` (it bounces with a share of its
  *  speed), alive for `life` seconds, `size` studs wide, with pictures played through its life */
-interface Seed { born: number; from: Vec3; v: Vec3; weight: number; floor?: number; bounce?: number; life: number; size: number; grow?: number; images: readonly string[]; pick?: number; color: RGB; fade?: number; pop?: boolean }
+interface Seed { born: number; from: Vec3; v: Vec3; weight: number; floor?: number; bounce?: number; life: number; size: number; grow?: number; images: readonly string[]; pick?: number; color: RGB; fade?: number; pop?: boolean;
+  /** alive (an emote): it springs out past its size and settles, then breathes and bobs for as long as it hangs */
+  wobble?: boolean }
 
 /** A particle of a seed at a moment, or nothing when it is not born yet or its life is over. Its flight is stepped at
  *  the game's own 20 ticks a second with the game's drag, so a crumb lands and bounces as a crumb of the game does. */
@@ -67,7 +69,13 @@ function particleOf(s: Seed, u: number): Particle | null {
   const x = age / s.life;
   const image = s.pick !== undefined ? s.images[s.pick % s.images.length] : s.images[Math.min(s.images.length - 1, Math.floor(x * s.images.length))];
   // the game lets a heart and a star grow out of nothing in the first moments of their life
-  const size = s.size * (1 + (s.grow ?? 0) * x) * (s.pop ? Math.min(1, age / 0.12 + 0.2) : 1);
+  let size = s.size * (1 + (s.grow ?? 0) * x) * (s.pop ? Math.min(1, age / 0.12 + 0.2) : 1);
+  if (s.wobble) {
+    // out of nothing in a tenth of a second, past its size and back like a spring, then a breath and a bob
+    const spring = age < 0.1 ? 0.2 + 8 * age : 1 + 0.25 * Math.exp(-(age - 0.1) * 8) * Math.cos((age - 0.1) * 20);
+    size = s.size * spring * (1 + 0.05 * Math.sin(age * Math.PI * 4));
+    p = [p[0], p[1] + 0.08 * s.size * Math.sin(age * Math.PI * 3.2), p[2]];
+  }
   const alpha = s.fade ? Math.min(1, (1 - x) / s.fade) : 1;
   return { at: p, size, image, color: s.color, alpha };
 }
@@ -199,7 +207,7 @@ export function particles(fx: readonly FxSpec[], u: number, sc: Scene): Particle
         break;
       }
       case 'sparkles': { const p = place(t, 'top'); if (p) rise(seeds, key, p, t, num(e.count, 6), [img('particle', 'glint')], { color, size: 0.75 * k, r: num(e.r, 1.2), up: 1.0, life: 0.9, ...(typeof e.on === 'string' ? { side: sc.right, k } : {}) }); break; }
-      case 'angry': { const p = place(t, 'top'); if (p) rise(seeds, key, p, t, num(e.count, 3), [img('particle', 'angry')], { size: 1.15 * k, r: 0.5, up: 0.9, life: 1.1, side: sc.right, k }); break; }
+      case 'angry': { const p = place(t, 'top'); if (p) rise(seeds, key, p, t, num(e.count, 2), [img('particle', 'angry')], { size: 0.75 * k, r: 0.5, up: 0.9, life: 1.1, side: sc.right, k }); break; }
       case 'note': { const p = place(t, 'top'); if (p) for (const i of born(t, Math.max(dur, 0.3), num(e.rate, 3), 1, u)) rise(seeds, key * 977 + i, p, t + i / num(e.rate, 3), 1, [img('particle', 'note')], { size: 0.85 * k, r: 0.9, up: 1.5, life: 0.9, side: sc.right, k, color: color ?? ([[255, 90, 90], [90, 220, 110], [110, 150, 255], [255, 220, 80]] as RGB[])[i % 4] }); break; }
       case 'sweat': { const p = place(t, 'top'); if (p) drops(seeds, key, add(p, sc.right ? [sc.right[0] * 0.9 * k, -0.3 * k, sc.right[2] * 0.9 * k] : [0, 0, 0]), t, num(e.count, 5), { color: color ?? [120, 190, 255], speed: 1.9, up: 2.6, size: 0.42 * k, floor: bodyAt(t)?.chest[1] }); break; }
       case 'tears': { const rate = num(e.rate, 6); for (const i of born(t, Math.max(dur, 0.3), rate, 0.8, u)) { const at = t + i / rate, p = place(at, 'eyes'); if (p) drops(seeds, key * 977 + i, add(p, sc.right ? [sc.right[0] * (i % 2 ? 0.55 : -0.55) * k, 0, sc.right[2] * (i % 2 ? 0.55 : -0.55) * k] : [0, 0, 0]), at, 1, { color: color ?? [90, 165, 255], speed: 1.4, up: 1.2, size: 0.4 * k, floor: bodyAt(at)?.feet[1] }); } break; }
@@ -234,7 +242,7 @@ export function particles(fx: readonly FxSpec[], u: number, sc: Scene): Particle
         // over it, about the head's size; it pops in, hangs with a small rise for its time and fades in its last fifth
         const icon = typeof e.icon === 'string' && (EMOTES as readonly string[]).includes(e.icon) ? e.icon : 'like', life = Math.max(0.4, num(e.dur, 1.4));
         const p = place(t, 'head');
-        if (p) seeds.push({ born: t, from: add(p, sc.right ? [sc.right[0] * 1.35 * k, 0.3 * k, sc.right[2] * 1.35 * k] : [0, 1.3 * k, 0]), v: [0, 0.12 * k, 0], weight: 0, life, size: num(e.size, 1) * 1.25 * k, images: [img('emote', icon)], color: WHITE, fade: 0.2, pop: true });
+        if (p) seeds.push({ born: t, from: add(p, sc.right ? [sc.right[0] * 1.35 * k, 0.3 * k, sc.right[2] * 1.35 * k] : [0, 1.3 * k, 0]), v: [0, 0.12 * k, 0], weight: 0, life, size: num(e.size, 1) * 1.25 * k, images: [img('emote', icon)], color: WHITE, fade: 0.2, wobble: true });
         break;
       }
       case 'flash': { const p = place(t, 'chest'); if (p) still(seeds, p, t, [img('particle', 'flash')], 0.22, num(e.size, 4), color ?? [255, 250, 225], 1); break; }
