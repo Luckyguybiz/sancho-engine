@@ -890,6 +890,11 @@ export class World {
     // the lens looks along its -Z (the third column of its rotation, turned over)
     const dir = new THREE.Vector3(-c[5], -c[8], -c[11]).normalize();
     let best = Infinity, focus = 40;
+    // the point the lens aims at (the hero of the shot, set by its rig) holds the focus: the nearest head to the middle
+    // changed from frame to frame when two heroes crossed it, and the sharpness jumped between them (the owner: «мыло
+    // уходит куда-то резко»)
+    const aim = s.camera.target ? new THREE.Vector3(s.camera.target[0], s.camera.target[1], s.camera.target[2]).sub(eye).dot(dir) : -1;
+    if (aim > 0.5) best = -1, focus = aim;
     for (const a of s.actors) {
       if (!a.visible) continue;
       const head = new THREE.Vector3(a.root[0], a.root[1] + 1.9 * a.scale, a.root[2]).sub(eye);
