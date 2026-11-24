@@ -979,6 +979,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const NEST = norm('establishing'), zoneList = readLib<{ id: string; bounds: { min: number[]; max: number[] } }[]>('zones/index.json');
   const placeOf = (si: number) => { const sh = plan.shots[si], a0 = sh.at; return (sh.place as string | undefined) ?? zoneList.find((z) => a0[0] >= z.bounds.min[0] && a0[0] <= z.bounds.max[0] && a0[2] >= z.bounds.min[2] && a0[2] <= z.bounds.max[2])?.id ?? `${a0[0]},${a0[2]}`; };
   const seenPlaces = new Set<string>(), establishMiss: string[] = [];
+  // a range of a plan (--shots) has the places of the shots before it shown already: its first shot is not a first one
+  for (let si = 0; si < (inRange[0] ?? 0); si++) seenPlaces.add(placeOf(si));
   for (const si of inRange) {
     const place = placeOf(si);
     if (seenPlaces.has(place)) continue;
