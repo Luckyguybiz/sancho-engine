@@ -57,7 +57,7 @@ import { renderVideo, segmentsDir, type ShotRange } from '../src/video.ts';
 import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@sancho/assets/blocky-solid';
 import { ThingSolid, boxCover, faceBox, faceSeen, fistBox, frameFilled, handTouches, headAngle, heldIssues, palmShift, screenBox, type ScreenBox } from '../src/plan-checks.ts';
 import { armsOutOfTorso } from '../src/arms.ts';
-import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, lineCaptions, longestRun, lowerHalf, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
+import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, lineCaptions, longestRun, lowerHalf, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
 import { norm, standardTable, type Measured } from '../src/standard.ts';
 import { motionMisses, motionOf } from '../src/motion-metric.ts';
 import { loudnessSteps, readWavMono } from '../src/wav.ts';
@@ -554,7 +554,7 @@ const pageAccept = [...new Set(accept.map((x) => x.replace(/@(\d+|step \S+)$/, '
  *  hero in the frame may stand with nothing to do, seconds */
 /** how loud a finished video is, LUFS (the standard) */
 const LUFS = norm('loudness').lufs;
-const WALL_ALLOW = norm('wall').depth, SLIDE_ALLOW = norm('slide').studs, SLIDE_SHARE = norm('slide').share, PAUSE_S = norm('pause').seconds, IDLE_S = norm('idle').seconds, BLOCKED_S = norm('blocked').seconds, BLOCKED_SHARE = norm('blocked').share, NHAND = norm('hand'), NHEAD = norm('headroom'), NFORE = norm('fore'), NSTR = norm('stride'), NAIR = norm('air');
+const WALL_ALLOW = norm('wall').depth, SLIDE_ALLOW = norm('slide').studs, SLIDE_SHARE = norm('slide').share, PAUSE_S = norm('pause').seconds, IDLE_S = norm('idle').seconds, BLOCKED_S = norm('blocked').seconds, BLOCKED_SHARE = norm('blocked').share, NHAND = norm('hand'), NHEAD = norm('headroom'), NFORE = norm('fore'), NVEIL = norm('veil'), NSTR = norm('stride'), NAIR = norm('air');
 /** the least way of a body part and of the lens between two frames that is a motion, studs; how high over the ground
  *  a sole still stands on it */
 const MOVES = 0.02, LENS_MOVES = 0.008, GROUNDED = 0.08;
@@ -608,7 +608,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
   // the frames where a hand or a thing covers the hero's face (and what does), and where its head is out of the frame
   let masked: boolean[] = [], maskedBy = '', maskedMost = 0, cropped: boolean[] = [];
   // the frames where a body or a block in front of the hero fills a third of the frame (decision 63)
-  let fore: boolean[] = [], foreBy = '', foreMost = 0, foreLast: { share: number; by: string } | null = null;
+  let fore: boolean[] = [], foreBy = '', foreMost = 0, foreLast: { share: number; by: string } | null = null, veiled: boolean[] = [];
   const norms2: string[] = [];
   // who went through a cut and how fast before it: the pace is asked again a moment later (a step that starts anew)
   const strides: { id: string; shot: number; before: number; at0: Vec3; frame: number; after?: number }[] = [];
@@ -628,6 +628,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
     const mk = longestRun(masked), cr = longestRun(cropped);
     if (hero && mk && mk.frames > NHAND.seconds * fps + 1e-6 && !accepted(`hand ${hero}`, si + 1)) norms2.push(`hand ${hero}: план ${si + 1}, лицо героя плана ${(mk.frames / fps).toFixed(2)} с закрыто до ${Math.round(maskedMost * 100)}% (${maskedBy}; с ${at(mk.from)} с плана), норма до ${Math.round(NHAND.share * 100)}%`);
     if (hero && cr && cr.frames > NHEAD.seconds * fps + 1e-6 && !accepted(`headroom ${hero}`, si + 1)) norms2.push(`headroom ${hero}: план ${si + 1}, глаза героя плана ${(cr.frames / fps).toFixed(2)} с за верхом кадра (с ${at(cr.from)} с плана): прыжок или поза выносят голову`);
+    const vr = longestRun(veiled);
+    if (hero && vr && vr.frames > NVEIL.seconds * fps + 1e-6 && !accepted(`veil ${hero}`, si + 1)) norms2.push(`veil ${hero}: план ${si + 1}, голова героя плана ${(vr.frames / fps).toFixed(2)} с за блоком (с ${at(vr.from)} с плана): объектив за столбом, стеной или деревом`);
     const fr = longestRun(fore);
     if (hero && fr && fr.frames > NFORE.seconds * fps + 1e-6 && !accepted(`fore ${hero}`, si + 1)) norms2.push(`fore ${hero}: план ${si + 1}, передний план ${(fr.frames / fps).toFixed(2)} с закрывает до ${Math.round(foreMost * 100)}% кадра (${foreBy}; с ${at(fr.from)} с плана): объектив за чужой спиной или за блоком`);
     for (const [id, x] of slid) {
@@ -635,7 +637,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
       if (x.slid > SLIDE_ALLOW && x.slid > SLIDE_SHARE * x.way && !accepted(`slide ${id}`, si + 1)) lines.push(`slide ${id}: план ${si + 1}, ступни проехали по земле ${x.slid.toFixed(2)} стада на ногу при пути тела ${x.way.toFixed(2)}`);
     }
     for (const [, x] of flags53) { const r = longestRun(x.flags.map(Boolean)); if (r && r.frames > x.min * fps + 1e-6) norms53.push(x.text(r.frames / fps, r.from / fps)); }
-    quiet = []; idle = new Map(); slid = new Map(); hidden = []; hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); fore = []; foreBy = ''; foreMost = 0; foreLast = null;
+    quiet = []; idle = new Map(); slid = new Map(); hidden = []; hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); fore = []; foreBy = ''; foreMost = 0; foreLast = null; veiled = [];
   };
   // the standard (decision 38): how fast every body in sight goes, frame by frame of its shot; how large the hero is;
   // whether a face changes; how far a body walks
@@ -794,6 +796,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
       // something near in front of the hero fills the frame (every third frame measured, the frames between take it)
       if ((i - f0) % 3 === 0 || foreLast === null) foreLast = foreground(s, halfOf, shot.cam.on, W / H, (from, to) => (solids ? solids.segment(from, to, STOPS_SIGHT) : null), { share: NFORE.way });
       fore.push(!!foreLast && foreLast.share > NFORE.share);
+      veiled.push(headVeiled(s, shot.cam.on, W / H, (from, to) => (solids ? solids.segment(from, to, STOPS_SIGHT | STOPS_BODY) : null)));
       if (foreLast && foreLast.share > foreMost) { foreMost = foreLast.share; foreBy = foreLast.by; }
     }
     // a step across a cut: who walked before the cut and stands where it stood is asked how fast it goes on

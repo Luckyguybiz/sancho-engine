@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { CFrame, R6Part, SceneState, Vec3 } from '@sancho/schema';
 import { STOPS_BODY, STOPS_SIGHT, Solids } from '@sancho/assets/blocky-solid';
-import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, forearmBoxes, foreground, headOverTop, lensIssues, lensMotion, longestRun, sightOf, soles } from '../src/plan-checks.ts';
+import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, forearmBoxes, foreground, headOverTop, headVeiled, lensIssues, lensMotion, longestRun, sightOf, soles } from '../src/plan-checks.ts';
 
 const at = (x: number, y: number, z: number): CFrame => [x, y, z, 1, 0, 0, 0, 1, 0, 0, 0, 1];
 const HALF: Partial<Record<R6Part, Vec3>> = { Head: [0.6, 0.6, 0.6], Torso: [0.6, 0.9, 0.3], 'Right Arm': [0.3, 0.9, 0.3], 'Left Arm': [0.3, 0.9, 0.3], 'Right Leg': [0.3, 0.9, 0.3], 'Left Leg': [0.3, 0.9, 0.3] };
@@ -183,4 +183,11 @@ test('the foreground: a back or a block near the lens fills the frame before the
   const floor = foreground(scene(down, [body('A', 0, 0)]), half, 'A', 16 / 9, hit);
   assert.ok(floor && floor.share === 0, `пол: ${JSON.stringify(floor)}`);
   assert.equal(foreground(scene(south, [body('B', 0, 5)]), half, 'A', 16 / 9, hit), null, 'героя нет');
+});
+
+test('the head of the hero behind a block: a wall between the lens and the head; a free way, a head out of the frame', () => {
+  const hit = (from: Vec3, to: Vec3) => world.segment(from, to, STOPS_SIGHT);
+  assert.equal(headVeiled(scene(at(0, 4.2, 10), [body('A', 0, 0)]), 'A', 16 / 9, hit), false, 'свободно');
+  assert.equal(headVeiled(scene(at(0, 4.2, 2), [body('A', 0, -12)]), 'A', 16 / 9, hit), true, 'стена между объективом и головой');
+  assert.equal(headVeiled(scene(at(0, 4.2, 2), [body('A', 40, -12)]), 'A', 16 / 9, hit), false, 'голова вне кадра');
 });
