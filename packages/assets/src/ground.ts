@@ -39,7 +39,9 @@ export function standsOnNothing(boxes: readonly GroundBox[], actors: readonly Bo
   for (const a of actors) {
     if (!a.visible) continue;
     const [x, y, z] = feet(a);
-    const up = 0.6 * a.scale, down = Math.max(3, 3 * a.scale);
+    // (a body grown down to a speck, before it pops out of a puff, keeps a hair of room: its feet a hair under the
+    // top of the ground are on it)
+    const up = Math.max(0.15, 0.6 * a.scale), down = Math.max(3, 3 * a.scale);
     if (boxes.some((b) => x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1 && b.top <= y + up && b.top >= y - down)) continue;
     // on another actor (a granny in a backpack, a child on a shoulder): inside its reach, above its feet
     // (a part of the other body under the feet: a hand, a shoulder, a backpack on the back)

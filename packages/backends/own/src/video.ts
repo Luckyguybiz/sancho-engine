@@ -191,7 +191,8 @@ export async function renderVideo(job: VideoJob): Promise<VideoResult> {
           await enc.finish();
         } catch (e) {
           enc.kill();
-          fs.rmSync(tmp, { force: true });
+          // (the encoder may still hold the file a moment after it is killed: the shot's own error is what is told)
+          try { fs.rmSync(tmp, { force: true }); } catch { /* left for the next run to overwrite */ }
           throw e;
         }
         fs.renameSync(tmp, p.file);

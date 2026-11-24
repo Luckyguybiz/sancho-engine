@@ -18,6 +18,8 @@ test('ground: a floor, a table top and a jump carry an actor; nothing under it i
   assert.deepEqual(standsOnNothing(boxes, [actor('floor', 5, 0, 5), actor('jump', 8, 2.5, 0), actor('table', 30, 3.25, 0)]), []);
   assert.deepEqual(standsOnNothing(boxes, [actor('sky', 100, 0, 0), actor('glass', 60, 0.5, 0)]), ['sky', 'glass'], 'невидимая деталь землёй не считается');
   assert.deepEqual(standsOnNothing(boxes, [{ ...(actor('hidden', 100, 0, 0) as object), visible: false } as never]), []);
+  // a body grown down to a speck (before a puff) with its feet a hair under the floor's top still stands on it
+  assert.deepEqual(standsOnNothing(boxes, [actor('speck', 5, -0.1, 5, 0.05)]), []);
   // a rotated plank: its world box is what counts
   const turned = groundBoxes([{ cf: [0, 0, 0, 0, -1, 0, 1, 0, 0, 0, 0, 1], size: [1, 20, 1], transparency: 0 } as never]);
   assert.ok(turned[0].x1 - turned[0].x0 > 19 && turned[0].top < 1);
