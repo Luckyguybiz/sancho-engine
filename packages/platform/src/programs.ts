@@ -184,7 +184,9 @@ export function ffmpegVersion(): string {
 export function gpuSwitches(sys: Os = currentOs(), o: { developer?: boolean } = {}): [string, string?][] {
   const s: [string, string?][] = [['enable-unsafe-webgpu'], ['ignore-gpu-blocklist'], ['enable-gpu-rasterization']];
   if (sys === 'mac') s.push(['use-angle', 'metal']);
-  else if (sys === 'win') s.push(['use-angle', 'd3d11'], ['use-webgpu-power-preference', 'default-high-performance']);
+  // the discrete GPU for WebGL too, whatever card drives the desktop (a PC whose monitor hangs on the integrated one, the
+  // render still goes to the fast card without a per-program preference in the registry)
+  else if (sys === 'win') s.push(['use-angle', 'd3d11'], ['use-webgpu-power-preference', 'default-high-performance'], ['force_high_performance_gpu']);
   else s.push(['enable-features', 'Vulkan'], ['use-angle', 'vulkan']);
   if (o.developer) s.push(['enable-webgpu-developer-features']);
   return s;

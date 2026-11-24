@@ -87,6 +87,7 @@ test('GPU switches: Metal on the Mac, Direct3D on Windows, one list for Chrome a
   assert.ok(!webgpuFlags('win').includes('--use-angle=metal'));
   assert.ok(webgpuFlags('win').includes('--use-angle=d3d11'));
   assert.ok(webgpuFlags('win').includes('--use-webgpu-power-preference=default-high-performance'));
+  assert.ok(webgpuFlags('win').includes('--force_high_performance_gpu'), 'на Windows рендер всегда на дискретной карте');
   for (const sys of ['mac', 'win', 'linux'] as const) {
     assert.ok(webgpuFlags(sys).includes('--enable-unsafe-webgpu'));
     assert.deepEqual(webgpuFlags(sys), gpuSwitches(sys).map(([k, v]) => (v === undefined ? `--${k}` : `--${k}=${v}`)));
