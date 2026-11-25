@@ -932,6 +932,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
   // the standard (decision 38): how fast every body in sight goes, frame by frame of its shot; how large the hero is;
   // whether a face changes; how far a body walks
   const strideBy = new Map<string, Map<number, (StrideSample | null)[]>>();
+  /** the frames of an actor in a shot where it listens or looks on (the rules idle, still and frozen do not ask it to move) */
+  const calmBy = new Map<string, Map<number, boolean[]>>();
   const speeds = new Map<string, Map<number, (number | null)[]>>(), heads = new Map<number, number[]>(), faceTurns = new Set<number>(), walked = new Set<number>(), shotFrames = new Map<number, number>(), thingFrames = new Map<number, number>();
   const baseFace = (f: string) => f.replace(/\.(m[12]|blink)/g, '');
   let prevShot = -1, prevRaw: SceneState | null = null, prev: SceneState | null = null;
@@ -1274,15 +1276,29 @@ function planCheck(f0: number, f1: number): PlanCheck {
     const thing = !!prevRaw && raw.props.some((p, k) => { const o = prevRaw!.props[k]; return !o || o.id !== p.id || o.visible !== p.visible || p.cf.some((v, j) => Math.abs(v - o.cf[j]) > 1e-3); });
     if (thing) thingFrames.set(si, (thingFrames.get(si) ?? 0) + 1);
     let happens = cut || speaks.length > 0 || !prevRaw || lensMotion(prevRaw, raw) > LENS_MOVES || sparksAt(time).length > 0 || thing;
+    // who acts at this frame and is seen doing it (asked before the bodies are judged: a body that listens or looks
+    // on is calm because of what another does)
+    const actsNow = new Map<string, { acts: boolean; seen: boolean }>();
     for (const a of raw.actors) {
       const half = a.visible && a.parts ? halfOf(a.id) : undefined;
       if (!half) continue;
       const before = prevRaw?.actors.find((o) => o.id === a.id);
-      const acts = !before || !before.visible || bodyMotion(before, a, half) > MOVES || before.face !== a.face || speaks.some((l) => l.who === a.id);
-      const seen = !solids || sightOf(solids, raw, a, W / H) === 'seen';
+      actsNow.set(a.id, { acts: !before || !before.visible || bodyMotion(before, a, half) > MOVES || before.face !== a.face || speaks.some((l) => l.who === a.id), seen: !solids || sightOf(solids, raw, a, W / H) === 'seen' });
+    }
+    for (const a of raw.actors) {
+      const half = a.visible && a.parts ? halfOf(a.id) : undefined;
+      if (!half) continue;
+      const before = prevRaw?.actors.find((o) => o.id === a.id);
+      const { acts, seen } = actsNow.get(a.id)!;
       if (acts && seen) happens = true;
+      // A body that listens or looks on is at rest, and the life of the pauses is enough for it (it breathes, blinks
+      // and turns its head to who speaks): while another speaks, another body acts in sight or a thing of the place
+      // moves, it is not asked to move (the owner's notes #150, #151, #169 of 25 Nov 2026: «дрожат колени», «просто
+      // дёргаются»: the stagings filled this rest with hops and flips of two poses to pass idle, still and frozen)
+      const calm = !!life && shot.actors[a.id]?.life !== false && !acts && (speaks.some((l) => l.who !== a.id) || thing || [...actsNow].some(([id, x]) => id !== a.id && x.acts && x.seen));
+      { const by = calmBy.get(a.id) ?? new Map<number, boolean[]>(), list = by.get(si) ?? []; list[shotFrames.get(si) ?? 0] = calm; by.set(si, list); calmBy.set(a.id, by); }
       const flags = idle.get(a.id) ?? [];
-      flags[quiet.length] = seen && !acts;
+      flags[quiet.length] = seen && !acts && !calm;
       idle.set(a.id, flags);
       // the energy of the pose: how fast the fastest part of the body goes, studs a second, by what the plan itself
       // makes the body do (a gesture, a step, a turn, a jump). The life of the pauses (breathing, a blink, a sway) is
@@ -1388,8 +1404,10 @@ function planCheck(f0: number, f1: number): PlanCheck {
     for (const [si, v] of by) {
       // a body held still on purpose (hidden in a barrel, a freeze of the frame): the plan names it, it is not counted
       if (accepted(`frozen ${id}`, si + 1)) continue;
-      const flags = v.map((x) => x !== null && x < NS.energy);
-      seenN += v.filter((x) => x !== null).length; stillN += flags.filter(Boolean).length;
+      // (the frames where the body listens or looks on are not its time to act: neither still nor seen)
+      const calm = calmBy.get(id)?.get(si) ?? [];
+      const flags = v.map((x, k) => x !== null && x < NS.energy && !calm[k]);
+      seenN += v.filter((x, k) => x !== null && !calm[k]).length; stillN += flags.filter(Boolean).length;
       let from = -1;
       for (let k = 0; k <= flags.length; k++) {
         if (k < flags.length && flags[k]) { if (from < 0) from = k; continue; }

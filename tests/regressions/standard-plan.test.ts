@@ -96,6 +96,18 @@ test('the standard on a plan: talking heads miss the speech, the shots and the b
     assert.match(b.out, /\| у действия из карты есть эффект игры \|[^|]*\| {2}\| 0 действий без эффекта \| да \|/);
     assert.match(b.out, /\| музыке дан воздух \|/);
 
+    // ---- a listener (the owner's notes #150, #151, #169 of 25 Nov 2026): A talks and hops, B stands in the same shot
+    // and listens. B is at rest: the life of the pauses is enough, it is not idle, still or frozen
+    const calm = new Stage({ id: 'calm', cast: CAST, speakers: SPEAKERS });
+    calm.scene([0, 0, 0, 0], { A: { place: [-2, 0, 90], pose: 'hands_hips' }, B: { place: [2, 0, -90], pose: 'hands_hips' } });
+    calm.beat({ lens: 'wide', on: 'A', dur: 3, say: { who: 'A', text: 'Listen to me now, I will tell you the whole story!', t: 0.1 }, acts: { A: hops(7) } });
+    const calmPlan = calm.plan({}, faceArt) as LivePlan;
+    for (const l of calmPlan.lines) l.dur = 2.8;
+    const cc = checkPlan(tmp, lib, 'calm', calmPlan);
+    assert.doesNotMatch(cc.out, /^ {2}(idle|frozen|still) B/m, cc.out);
+    // (the same B with nobody talking and nothing happening is idle: the plan of talking heads above, shot 3)
+    assert.match(a.out, /^ {2}idle B: план 3/m);
+
     // ---- the same plan with what a staging by hand forgets: no effects of the game, a hand over the face, a jump that
     // takes the eyes out of the frame, a last line that runs to the end
     const bare = JSON.parse(JSON.stringify(plan)) as LivePlan & { shots: { dur: number }[] };
