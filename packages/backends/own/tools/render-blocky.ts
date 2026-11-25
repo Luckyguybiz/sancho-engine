@@ -55,7 +55,7 @@ import { countFrames } from '@sancho/render/node/encode';
 import { startServer } from '@sancho/render/node/server';
 import { renderVideo, segmentsDir, type ShotRange } from '../src/video.ts';
 import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@sancho/assets/blocky-solid';
-import { ThingSolid, armPitch, blinks, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
+import { ThingSolid, armPitch, blinks, jerkRuns, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
 import { gameHead, gameHold, itemArm } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
 import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, lineCaptions, longestRun, lowerHalf, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
@@ -755,6 +755,10 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const NTOOL = norm('tool'), NBACK = norm('back'), NLOST = norm('lost'), NPOSE = norm('pose') as { arm: number; side: number; elbow: number; seconds: number }, NCAM = norm('camera');
   // the hero out of the frame, each kind of thing seen frame by frame (a blink), the lens's jumps (`lost`, `camera`)
   let away: boolean[] = [], kindSeen = new Map<string, boolean[]>();
+  const NJERK = norm('jerk');
+  // per shot and actor: the point before the face in the torso's frame, the height and the facing of the body, and the
+  // frames where a jerk is asked for (`jerk`)
+  let jerkTracks = new Map<string, { k: number; head: (Vec3 | null)[]; height: (Vec3 | null)[]; yaw: (number | null)[]; root: (Vec3 | null)[]; snapOk: boolean[] }>();
   // the face of the hero turned away from the lens with its head in the frame (null: not in the frame), the frames of
   // each line of a speaker in the frame, and which hero shots are shot from behind (the rule `back`)
   let backs: (boolean | null)[] = [], speakerBacks = new Map<string, (boolean | null)[]>();
@@ -828,13 +832,33 @@ function planCheck(f0: number, f1: number): PlanCheck {
       if (who === hero || who === cb?.over || framedOf(who) || !counted.length) continue;
       if (nb / counted.length > NBACK.share && nb > NBACK.line * fps && !accepted(`back ${who}`, si + 1)) norms2.push(`back ${who}: план ${si + 1}, говорит «${(plan.lines ?? [])[Number(li)]?.text ?? ''}» в кадре и ${(nb / fps).toFixed(2)} с лица не видно`);
     }
+    // a head that shakes or snaps, a body that trembles or jumps (`jerk`)
+    for (const [id, tr] of jerkTracks) {
+      if (accepted(`jerk ${id}`, si + 1)) continue;
+      const k = tr.k, base = { ratio: NJERK.ratio, eps: NJERK.eps * k, flips: NJERK.flips, window: Math.round(NJERK.window * fps) };
+      const hj = jerkRuns(tr.head, { ...base, snap: NJERK.snap * k, swing: NJERK.swing * k, least: NJERK.seconds * fps });
+      const rj = jerkRuns(tr.height, { ...base, snap: Infinity, swing: NJERK.rootSwing * k, least: NJERK.rootSeconds * fps }, 1);
+      const mj = jerkRuns(tr.root, { ...base, snap: NJERK.move * k, swing: Infinity, least: Infinity });
+      const ys = tr.yaw.map((y) => (y === null ? null : ([Math.cos((y * Math.PI) / 180), 0, Math.sin((y * Math.PI) / 180)] as Vec3)));
+      const yj = jerkRuns(ys, { ...base, snap: 2 * Math.sin((NJERK.yaw * Math.PI) / 360), swing: Infinity, least: Infinity });
+      const t = hj.tremors[0], r = rj.tremors[0];
+      if (t) norms2.push(`jerk ${id}: план ${si + 1}, голова дрожит с ${at(t.from)} по ${at(t.from + t.frames)} с (${t.flips} разворотов за ${NJERK.window} с)`);
+      if (r) norms2.push(`jerk ${id}: план ${si + 1}, тело дрожит вверх и вниз с ${at(r.from)} по ${at(r.from + r.frames)} с (${r.flips} разворотов за ${NJERK.window} с)`);
+      const snap = (list: number[], what: string) => { const x = list.filter((j) => !tr.snapOk[j]); if (x.length) norms2.push(`jerk ${id}: план ${si + 1}, рывок ${what} за кадр на ${x.slice(0, 4).map((j) => at(j)).join(', ')} с${x.length > 4 ? ` (всего ${x.length})` : ''}`); };
+      snap(hj.snaps, 'головы'); snap(mj.snaps, 'тела'); snap(yj.snaps, 'разворота тела');
+    }
+    // (the plan itself: lifts one after another, a body made to tremble)
+    for (const [id, x] of Object.entries(plan.shots[si]?.actors ?? {})) {
+      const lifts = ((x.act ?? []) as { t?: number; lift?: number }[]).filter((a) => a.lift).map((a) => a.t ?? 0).sort((p, q) => p - q);
+      for (let i = 0; i + NJERK.lifts - 1 < lifts.length; i++) if (lifts[i + NJERK.lifts - 1] - lifts[i] < 1 && !accepted(`jerk ${id}`, si + 1)) { norms2.push(`jerk ${id}: план ${si + 1}, ${NJERK.lifts} подъёма lift за 1 с с ${lifts[i].toFixed(2)} с плана: тело дрожит`); break; }
+    }
     // the hero out of the frame, a thing that blinks (`lost`)
     const aw = longestRun(away), awn = away.filter(Boolean).length;
     if (hero && sh && cb?.back !== true && away.length && ((aw && aw.frames > NLOST.seconds * fps) || awn > NLOST.share * away.length) && !accepted(`lost ${hero}`, si + 1)) lines.push(`lost ${hero}: план ${si + 1}, герой плана вне кадра ${(awn / fps).toFixed(2)} с из ${(away.length / fps).toFixed(2)} (с ${at(aw?.from ?? 0)} с плана)`);
     for (const [kind, seen] of kindSeen) for (const b of blinks(seen, 2, Math.round(NLOST.blink * fps))) if (!accepted(`lost ${kind}`, si + 1)) lines.push(`lost ${kind}: план ${si + 1}, пропадает на ${(b.frames / fps).toFixed(2)} с и возвращается (с ${at(b.from)} с плана)`);
     // (a miss of decision 53 the plan accepts by its name before the bar: `gaze MIKC`, `gaze MIKC@12`)
     for (const [key, x] of flags53) { if (accepted(key.split('|')[0], si + 1)) continue; const r = longestRun(x.flags.map(Boolean)); if (r && r.frames > x.min * fps + 1e-6) norms53.push(x.text(r.frames / fps, r.from / fps)); }
-    quiet = []; idle = new Map(); slid = new Map(); hidden = []; backs = []; speakerBacks = new Map(); away = []; kindSeen = new Map(); hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); fore = []; foreBy = ''; foreMost = 0; foreLast = null; veiled = [];
+    quiet = []; idle = new Map(); slid = new Map(); hidden = []; backs = []; speakerBacks = new Map(); away = []; kindSeen = new Map(); jerkTracks = new Map(); hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); fore = []; foreBy = ''; foreMost = 0; foreLast = null; veiled = [];
   };
   // the standard (decision 38): how fast every body in sight goes, frame by frame of its shot; how large the hero is;
   // whether a face changes; how far a body walks
@@ -1020,6 +1044,23 @@ function planCheck(f0: number, f1: number): PlanCheck {
       // always seen; the chain blinks, not a frame of it)
       const stem = (k: string) => k.split('_')[0], chains = new Set([...kinds53].map(stem));
       for (const chain of chains) { const seen = kindSeen.get(chain) ?? []; seen[k53] = s.props.some((q) => q.visible && q.asset.startsWith('wh:') && stem(q.asset.slice(3)) === chain); kindSeen.set(chain, seen); }
+      // the points a jerk is measured at, frame by frame of the shot (`jerk`): the head and the body of the state drawn
+      for (const a of s.actors) {
+        const spec = shot.actors[a.id], T = a.parts?.Torso, Hd = a.parts?.Head;
+        let tr = jerkTracks.get(a.id);
+        if (!spec || !a.visible || !T || !Hd) { if (tr) { tr.head[k53] = tr.height[k53] = tr.root[k53] = null; tr.yaw[k53] = null; } continue; }
+        if (!tr) { tr = { k: a.scale, head: [], height: [], yaw: [], root: [], snapOk: [] }; jerkTracks.set(a.id, tr); }
+        const u = time - starts[si], k = a.scale, hp = position(Hd), lv = lookVector(Hd), tip: Vec3 = [hp[0] + lv[0] * k, hp[1] + lv[1] * k, hp[2] + lv[2] * k];
+        // (the speaker's head nods with the loudness of its own line; a walk and a run move the body by their steps)
+        const speaking = (plan.lines ?? []).some((l) => l.who === a.id && time >= l.t - 0.05 && time < l.t + lineDur(l) + 0.3);
+        const still = stillness(spec, u, shot.dur) > 0.5 && !((spec.act ?? []) as { cycle?: string; t?: number; cdur?: number }[]).some((x) => x.cycle === 'run' && u >= (x.t ?? 0) && u < (x.t ?? 0) + (x.cdur ?? 99));
+        tr.head[k53] = speaking ? null : point(inv(T), tip);
+        tr.height[k53] = still ? position(T) : null;
+        tr.root[k53] = position(T);
+        tr.yaw[k53] = (Math.atan2(-T[5], -T[11]) * 180) / Math.PI;
+        // (a snap or a pop of the plan is a jerk it asks for; so is the first frame of a knock and of a grow)
+        tr.snapOk[k53] = ((spec.act ?? []) as (ActSpec & { ease?: string; dur?: number; do?: string; grow?: unknown })[]).some((x) => ((x.ease === 'snap' || x.ease === 'pop') && u >= (x.t ?? 0) - 1 / fps && u <= (x.t ?? 0) + 0.4 * (x.dur ?? 0.22) + 1 / fps) || ((x.do === 'knocked' || x.grow !== undefined) && Math.abs(u - (x.t ?? 0)) < 2 / fps)) || k53 < 2;
+      }
       // a body in a T-pose (`pose`)
       for (const a of s.actors) {
         const spec = shot.actors[a.id];
@@ -1405,7 +1446,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
       { id: 'back', value: `${kinds2('back')} замечаний; со спины ${heroBacks.filter(Boolean).length} из ${heroBacks.length} планов героя`, ok: kinds2('back') === 0 },
       { id: 'tool', value: `${kinds2('tool')} случаев`, ok: kinds2('tool') === 0 },
       { id: 'lost', value: `${count('lost')} случаев`, ok: count('lost') === 0 }, { id: 'pose', value: `${kinds2('pose')} случаев`, ok: kinds2('pose') === 0 },
-      { id: 'camera', value: `${kinds2('camera')} случаев`, ok: kinds2('camera') === 0 },
+      { id: 'camera', value: `${kinds2('camera')} случаев`, ok: kinds2('camera') === 0 }, { id: 'jerk', value: `${kinds2('jerk')} случаев`, ok: kinds2('jerk') === 0 },
       { id: 'minecraft hold', value: `${kinds2('minecraft hold')} замечаний${holdTurns.size ? `; повороты сверх игры: ${[...holdTurns].join(', ')}` : ''}`, ok: kinds2('minecraft hold') === 0 },
       { id: 'establishing', value: `${establishMiss.length} мест из ${seenPlaces.size}`, ok: establishMiss.length === 0 },
       { id: 'gaze', value: `${kinds2('gaze')} случаев`, ok: kinds2('gaze') === 0 },

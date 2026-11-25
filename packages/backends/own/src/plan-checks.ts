@@ -513,6 +513,38 @@ export function blinks(seen: readonly boolean[], least: number, most: number): {
   }
   return out;
 }
+/** The jerks of one point of a body over the frames of a shot (the rule `jerk`; the motion gate's own measure of a
+ *  lens, motion.ts, on a head or a body): a snap, a one-frame move over `snap` and `ratio` times both moves beside it;
+ *  a tremor, `flips` reversals of the move within `window` frames, each after a swing of at least `swing` and with
+ *  moves over `eps` on both sides, held longer than `least` frames. A null frame (out of sight, exempt) breaks a track.
+ *  `axis`: measure along one axis only (1: the height of a body). */
+export function jerkRuns(track: readonly (Vec3 | null)[], n: { snap: number; ratio: number; eps: number; swing: number; flips: number; window: number; least: number }, axis?: number): { snaps: number[]; tremors: { from: number; frames: number; flips: number }[] } {
+  const P = track.map((p) => (p && axis !== undefined ? ([0, p[axis], 0] as Vec3) : p));
+  const v = P.map((p, j) => (p && j > 0 && P[j - 1] ? ([p[0] - P[j - 1]![0], p[1] - P[j - 1]![1], p[2] - P[j - 1]![2]] as Vec3) : null));
+  const L = (x: Vec3 | null | undefined) => (x ? Math.hypot(x[0], x[1], x[2]) : 0);
+  const snaps: number[] = [];
+  for (let j = 1; j < v.length; j++) if (v[j] && L(v[j]) > n.snap && L(v[j]) > n.ratio * Math.max(L(v[j - 1]), L(v[j + 1]), n.eps)) snaps.push(j);
+  const tremors: { from: number; frames: number; flips: number }[] = [];
+  let flips: number[] = [], last: Vec3 | null = null, run: { from: number; to: number; flips: number } | null = null;
+  const end = () => { if (run && run.to - run.from > n.least) tremors.push({ from: run.from, frames: run.to - run.from, flips: run.flips }); run = null; };
+  for (let j = 1; j < v.length; j++) {
+    const a = v[j], b = v[j - 1];
+    if (!a || !b) { flips = []; last = null; end(); continue; }
+    if (L(a) > n.eps && L(b) > n.eps && a[0] * b[0] + a[1] * b[1] + a[2] * b[2] < 0) {
+      const p = P[j - 1]!, swung = !last || Math.hypot(p[0] - last[0], p[1] - last[1], p[2] - last[2]) >= n.swing;
+      if (swung) {
+        last = p; flips.push(j);
+        while (flips.length && flips[0] < j - n.window) flips.shift();
+        if (flips.length >= n.flips) {
+          const r = run as { from: number; to: number; flips: number } | null;
+          if (r && r.to >= j - n.window) { r.to = j; r.flips = Math.max(r.flips, flips.length); } else { end(); run = { from: flips[0], to: j, flips: flips.length }; }
+        }
+      }
+    }
+  }
+  end();
+  return { snaps, tremors };
+}
 /** How far forward an arm is raised off the torso's down, degrees (in the torso's plane of up and front): 0 hanging, 90
  *  straight forward, negative back. */
 export function armPitch(a: Posed, side: 'Right' | 'Left'): number | null {

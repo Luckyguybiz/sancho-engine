@@ -125,3 +125,21 @@ test('pose, camera, lost: a T-pose, a lens that jumps, a thing that blinks', () 
   assert.deepEqual(blinks([T, T, f, f, T, f, T, f, f, f, f, f, f, f, T], 2, 5), [{ from: 2, frames: 2 }]);
   assert.deepEqual(blinks([f, f, T, T, f, f], 2, 5), [], 'вход и уход не мигание');
 });
+
+import { jerkRuns } from '../src/plan-checks.ts';
+test('jerk: a 4 Hz lift train is a tremor, a 1.1 Hz sway and a smooth turn are not, a one-frame jump is a snap', () => {
+  const fps = 30, n = { snap: 0.25, ratio: 3, eps: 0.006, swing: 0.03, flips: 3, window: 15, least: 0.4 * fps };
+  const track = (f: (t: number) => number, frames = 60) => Array.from({ length: frames }, (_, i) => [0, f(i / fps), 0] as Vec3);
+  // a body jolted up and down 0.08 four times a second (x08@16, #136: a train of short lifts)
+  const lifts = jerkRuns(track((t) => 0.08 * (1 - Math.abs(((t * 8) % 2) - 1))), n, 1);
+  assert.ok(lifts.tremors.length === 1 && lifts.tremors[0].frames > 0.4 * fps, JSON.stringify(lifts.tremors));
+  assert.deepEqual(jerkRuns(track((t) => 0.2 * Math.sin(2 * Math.PI * 1.1 * t)), n, 1).tremors, [], 'качание на воде');
+  assert.deepEqual(jerkRuns(track((t) => 0.02 * Math.sin(2 * Math.PI * 0.3 * t)), n, 1).tremors, [], 'дыхание');
+  // a head that turns smoothly, then one that jumps 30 degrees in a frame (a point 1 stud ahead moves 0.5)
+  const turn = (f: (i: number) => number) => Array.from({ length: 30 }, (_, i) => [Math.sin(f(i)), 0, -Math.cos(f(i))] as Vec3);
+  assert.deepEqual(jerkRuns(turn((i) => (i / 29) * 1.2), { ...n, swing: 0.07 }).snaps, []);
+  assert.deepEqual(jerkRuns(turn((i) => (i < 15 ? 0 : 0.52)), { ...n, swing: 0.07 }).snaps, [15]);
+  // a gap (out of sight) breaks the track
+  const gap = track((t) => 0.08 * (1 - Math.abs(((t * 8) % 2) - 1))).map((p, i) => (i % 5 === 0 ? null : p));
+  assert.deepEqual(jerkRuns(gap, n, 1).tremors, []);
+});
