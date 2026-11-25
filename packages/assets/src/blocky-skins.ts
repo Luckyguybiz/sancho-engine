@@ -354,6 +354,9 @@ export interface FaceLook {
   /** the row of the 32 every mouth of this hero starts at, instead of its own (the reference's girls: their eyes take
    *  rows 5 and 6 of the skin, the mouth sits right under them in row 7, 28 of the 32; what passes the chin is cut) */
   mouthTop?: number;
+  /** the line round every drawn mouth (its edge pixels), the mouth's own colour inside it: the smooth mouth of the
+   *  reference's JJ (a black line, white teeth, red inside, a pink tongue) */
+  mouthLine?: Color;
 }
 /** the eyes a look may give an emotion (FaceLook.eyesOf) */
 export type FlatEyes = 'open' | 'wide' | 'happy' | 'closed' | 'half' | 'squint' | 'angry' | 'heart' | 'cross' | 'glow' | 'sparkle' | 'skin' | 'skinLow';
@@ -689,7 +692,11 @@ function drawMouth(g: Canvas, kind: Mouth, k: FaceLook): void {
   const m = MOUTH_ART[kind], grow = m.wide && k.round ? 2 : 0; // the turtle's mouth is wider
   const rows = grow ? m.rows.map((r) => r.slice(0, r.length / 2) + r[r.length / 2].repeat(2 * grow) + r.slice(r.length / 2)) : m.rows;
   const top = k.mouthTop ?? m.top;
-  rows.forEach((r, j) => { if (top + j < FACE_SIZE) g.art(16 - Math.floor(r.length / 2), top + j, [r], { M: k.mouth, T: k.tongue, W: TOOTH }); });
+  // a mouth with a line (the owner of 24.11, #9: «гладкий рот: чёрный контур, белые зубы, красный внутри, розовый
+  // язык»): a pixel of the mouth's colour at the shape's edge takes the line, the inside keeps the mouth's red
+  const at = (j: number, i: number) => (rows[j]?.[i] ?? '.') !== '.';
+  const lined = k.mouthLine ? rows.map((r, j) => [...r].map((ch, i) => (ch === 'M' && (!at(j - 1, i) || !at(j + 1, i) || !at(j, i - 1) || !at(j, i + 1)) ? 'L' : ch)).join('')) : rows;
+  lined.forEach((r, j) => { if (top + j < FACE_SIZE) g.art(16 - Math.floor(r.length / 2), top + j, [r], { M: k.mouth, T: k.tongue, W: TOOTH, L: k.mouthLine ?? k.mouth }); });
 }
 
 /** the row of the upper lip of each mouth (MOUTH_ART) */
