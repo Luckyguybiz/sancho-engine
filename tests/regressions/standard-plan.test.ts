@@ -73,12 +73,15 @@ test('the standard on a plan: talking heads miss the speech, the shots and the b
     assert.match(a.out, /\| крупных и по грудь планов \| не больше 35% планов \| {2}\| 67% \(2 из 3\) \| НЕТ \|/);
 
     // ---- the same heroes talk while they run and jump: every shot has a voice from its first moment and a body in motion
+    // (on the face the hero turns from side to side as it jumps: the hops alone, small on a face, used to pass as a
+    // gesture there by their knees, which bent for a frame and stood straight in the next; with the legs of a hop as
+    // they stood the hops are 0.9 studs a second, under the norm of a gesture)
     const hops = (n: number, step = 0.4) => Array.from({ length: n }, (_, i) => ({ t: Math.round(i * step * 100) / 100, lift: 0.6, dur: step, ease: 'linear' }));
     const live = new Stage({ id: 'live', cast: CAST, speakers: SPEAKERS });
     live.scene([0, 0, 0, 0], { A: { place: [-8, -2, -90], pose: 'hands_hips' }, B: { place: [8, 3, 90], pose: 'hands_hips' } });
     live.beat({ lens: 'wide', on: 'A', cast: [], dur: 2.6, say: { who: 'A', text: 'Run with me now, we have no time to lose!', t: 0.1 }, acts: { A: [{ t: 0, walk: [[8, -2]], gait: 'run', dur: 2.6 }] } })
       .beat({ lens: 'full', on: 'B', cast: [], dur: 2.6, say: { who: 'B', text: 'I am jumping as high as I can, look at me!', t: 0.1 }, acts: { B: hops(7) } })
-      .beat({ lens: 'close', on: 'A', cast: [], dur: 2.6, say: { who: 'A', text: 'Stop jumping and help me dig this hole!', t: 0.1 }, acts: { A: hops(7) } })
+      .beat({ lens: 'close', on: 'A', cast: [], dur: 2.6, say: { who: 'A', text: 'Stop jumping and help me dig this hole!', t: 0.1 }, acts: { A: [...hops(7), { t: 0.2, turn: 30, dur: 0.3 }, { t: 0.9, turn: -60, dur: 0.4 }, { t: 1.6, turn: 60, dur: 0.4 }] } })
       .beat({ lens: 'wide', on: 'B', cast: [], dur: 2.6, say: { who: 'B', text: 'Fine, fine, I am coming right now, wait!', t: 0.1 }, acts: { B: [{ t: 0, walk: [[-8, 3]], gait: 'run', dur: 2.6 }] } })
       // the end of an act: a shot of action without a word (the music is given air)
       .beat({ lens: 'wide', on: 'A', cast: [], dur: 1.6, acts: { A: [{ t: 0, walk: [[-8, -2]], gait: 'run', dur: 1.6 }] }, snd: [[0.1, '/sounds/step.ogg', -8]] });
