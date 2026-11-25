@@ -502,6 +502,17 @@ export function lensStep(was: SceneState['camera'], now: SceneState['camera'], s
   const e = position(now.cf), d = subject ? Math.max(0.5, Math.hypot(subject[0] - e[0], subject[1] - e[1], subject[2] - e[2])) : 10;
   return { deg, move: Math.hypot(e[0] - was.cf[0], e[1] - was.cf[1], e[2] - was.cf[2]) / d, fov: Math.abs(now.fovY / was.fovY - 1) };
 }
+/** The frames of a shot where its lens jumps (the rule `camera`): the step of the frame, in shares of the norm, is over
+ *  1 and `ratio` times the steps beside it. A lens that follows a runner or sweeps fast over many frames moves, it
+ *  does not jump (the film of episode 1: 105 lines, most of them moves of 4 to 37 frames). */
+export function lensJumps(steps: readonly (number | undefined)[], ratio: number): number[] {
+  const out: number[] = [];
+  for (let j = 0; j < steps.length; j++) {
+    const m = steps[j];
+    if (m !== undefined && m > 1 && m > ratio * Math.max(steps[j - 1] ?? 0, steps[j + 1] ?? 0, 0.05)) out.push(j);
+  }
+  return out;
+}
 /** Runs where a thing vanishes for a moment and comes back in one shot (the rule `lost`, a blink): frames seen, then
  *  `least` to `most` frames not, then seen again. */
 export function blinks(seen: readonly boolean[], least: number, most: number): { from: number; frames: number }[] {

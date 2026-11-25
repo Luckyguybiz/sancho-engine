@@ -55,7 +55,7 @@ import { countFrames } from '@sancho/render/node/encode';
 import { startServer } from '@sancho/render/node/server';
 import { renderVideo, segmentsDir, type ShotRange } from '../src/video.ts';
 import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@sancho/assets/blocky-solid';
-import { ThingSolid, armPitch, blinks, boxTopUnder, flightIssues, jerkRuns, obbOverlap, postureOf, restPoints, supportGap, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
+import { ThingSolid, armPitch, blinks, boxTopUnder, flightIssues, jerkRuns, lensJumps, obbOverlap, postureOf, restPoints, supportGap, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
 import { gameHead, gameHold, itemArm } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
 import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, lineCaptions, longestRun, lowerHalf, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
@@ -813,6 +813,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
   /** the turns over the game's own a plan or a library gives its items (listed by --check) */
   const holdTurns = new Set<string>();
   let flags53 = new Map<string, { flags: boolean[]; min: number; text: (len: number, from: number) => string }>();
+  /** the step of the lens at every frame of the shot, in shares of the norm (the rule `camera`) */
+  let camSteps: (number | undefined)[] = [];
   const flag53 = (key: string, k: number, on: boolean, min: number, text: (len: number, from: number) => string) => {
     let x = flags53.get(key);
     if (!x) { if (!on) return; x = { flags: [], min, text }; flags53.set(key, x); }
@@ -919,8 +921,13 @@ function planCheck(f0: number, f1: number): PlanCheck {
     if (hero && sh && cb?.back !== true && away.length && ((aw && aw.frames > NLOST.seconds * fps) || awn > NLOST.share * away.length) && !accepted(`lost ${hero}`, si + 1)) lines.push(`lost ${hero}: план ${si + 1}, герой плана вне кадра ${(awn / fps).toFixed(2)} с из ${(away.length / fps).toFixed(2)} (с ${at(aw?.from ?? 0)} с плана)`);
     for (const [kind, seen] of kindSeen) for (const b of blinks(seen, 2, Math.round(NLOST.blink * fps))) if (!accepted(`lost ${kind}`, si + 1)) lines.push(`lost ${kind}: план ${si + 1}, пропадает на ${(b.frames / fps).toFixed(2)} с и возвращается (с ${at(b.from)} с плана)`);
     // (a miss of decision 53 the plan accepts by its name before the bar: `gaze MIKC`, `gaze MIKC@12`)
+    // the lens jumps between two frames of the shot (a step over the norm and well over the steps beside it)
+    {
+      const jumps = lensJumps(camSteps, NCAM.ratio), on = plan.shots[si]?.cam.on;
+      if (jumps.length && !accepted(`camera ${typeof on === 'string' ? on : ''}`.trim(), si + 1)) norms53.push(`camera: план ${si + 1}, объектив дёрнулся на ${jumps.slice(0, 4).map((k) => (k / fps).toFixed(2)).join(', ')} с плана${jumps.length > 4 ? ` (всего ${jumps.length})` : ''}: за кадр больше нормы (поворот ${NCAM.deg}°, сдвиг ${NCAM.move} расстояния, угол ${Math.round(NCAM.fov * 100)}%) и втрое больше соседних кадров`);
+    }
     for (const [key, x] of flags53) { if (accepted(key.split('|')[0], si + 1)) continue; const r = longestRun(x.flags.map(Boolean)); if (r && r.frames > x.min * fps + 1e-6) norms53.push(x.text(r.frames / fps, r.from / fps)); }
-    quiet = []; idle = new Map(); slid = new Map(); hidden = []; backs = []; speakerBacks = new Map(); away = []; kindSeen = new Map(); jerkTracks = new Map(); floats = new Map(); flightWas = new Map(); flightJumps = new Map(); hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); fore = []; foreBy = ''; foreMost = 0; foreLast = null; veiled = [];
+    quiet = []; idle = new Map(); slid = new Map(); hidden = []; backs = []; speakerBacks = new Map(); away = []; kindSeen = new Map(); jerkTracks = new Map(); floats = new Map(); flightWas = new Map(); flightJumps = new Map(); hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); camSteps = []; fore = []; foreBy = ''; foreMost = 0; foreLast = null; veiled = [];
   };
   // the standard (decision 38): how fast every body in sight goes, frame by frame of its shot; how large the hero is;
   // whether a face changes; how far a body walks
@@ -1189,8 +1196,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
       const camSpec = shot.cam as { punch?: number; whip_deg?: number; shake?: number };
       if (prev && !camSpec.punch && !camSpec.whip_deg && !camSpec.shake) {
         const hh = heroId ? s.actors.find((x) => x.id === heroId)?.parts?.Head : undefined, st = lensStep(prev.camera, s.camera, hh ? position(hh) : null);
-        const jump = st.deg > NCAM.deg || st.move > NCAM.move || st.fov > NCAM.fov;
-        if (!accepted(`camera ${heroId ?? ''}`.trim(), si + 1)) flag53(`camera|jump`, k53, jump, 0, (len, from) => `camera: план ${si + 1}, объектив дёрнулся (с ${from.toFixed(2)} с плана, ${Math.round(len * fps)} кадр.; поворот до ${NCAM.deg}°, сдвиг до ${NCAM.move} расстояния, угол до ${Math.round(NCAM.fov * 100)}% за кадр)`);
+        camSteps[k53] = Math.max(st.deg / NCAM.deg, st.move / NCAM.move, st.fov / NCAM.fov);
       }
       // a pose that needs a thing in the hand has it there (the rule `tool`: dig a shovel, eat something)
       for (const a of s.actors) {

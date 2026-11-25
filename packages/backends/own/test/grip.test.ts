@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { GAME_DISPLAY, angles, at, chain, gameHold, inv, mul, rad } from '@sancho/core';
 import type { CFrame, R6Part, SceneState, Vec3 } from '@sancho/schema';
 import { itemMesh } from '@sancho/assets/blocky-item';
-import { ThingSolid, armPitch, gripIssues, longAxis, type GripThing } from '../src/plan-checks.ts';
+import { ThingSolid, armPitch, gripIssues, lensJumps, longAxis, type GripThing } from '../src/plan-checks.ts';
 import { armsOutOfTorso } from '../src/arms.ts';
 
 const PX = 5 / 32;
@@ -179,4 +179,14 @@ test('flight: a thrown thing flies a parabola (linear ease with an arc); a smoot
   // a heap that grows out of the sand on its spot is a dig, not a throw (x05, shot 5)
   assert.deepEqual(flightIssues([{ kind: 'heap', at: [4, -1.8, 2], to: [4, 0, 2], ease: 'out' }], n), [], 'куча растёт на месте');
   assert.equal(flightIssues([{ kind: 'heap', at: [4, -1.8, 2], to: [6, 0, 2], ease: 'out' }], n).length, 1, 'вверх и в сторону: бросок');
+});
+
+test('camera: a jump is a step over the norm and well over the steps beside it; a fast move of many frames is not', () => {
+  // (steps in shares of the norm) a lens that follows a runner: every frame over the norm
+  assert.deepEqual(lensJumps([undefined, 1.3, 1.4, 1.3, 1.5, 1.4, 1.2], 3), []);
+  // one frame that jumps in a quiet shot, and one at the start of a move
+  assert.deepEqual(lensJumps([undefined, 0.1, 0.1, 2.4, 0.1, 0.1], 3), [3]);
+  assert.deepEqual(lensJumps([undefined, 3.2, 0.2, 0.2], 3), [1]);
+  // a small step is never a jump
+  assert.deepEqual(lensJumps([undefined, 0, 0.9, 0], 3), []);
 });
