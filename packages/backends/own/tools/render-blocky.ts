@@ -12,6 +12,12 @@
 // frames in the same run, the sound in AAC at 320 kbit/s. --fps draws the same plan at another rate: every moment of a
 // plan is told in seconds, so the film is the same and only has more frames.
 //
+// --cache-plan [--keys] [--dump-states DIR] tells what a video of the plan would draw and what it takes from the segment
+// cache, without drawing anything: the shots to draw, their frames, the phases' seconds (the studio's queue estimates
+// a render by it). A shot's states count its seconds from the start of the shot, so an edit before it keeps its key.
+// --no-sound-cache mixes the sound anew even when a sound made of the same takes, cues and music is in .cache/sound.
+// The report's `phases` tells where the seconds of a run went (loading, check, picture, sound, sheet, motion).
+//
 // --check finds what the frames would lack without drawing them (an actor over nothing, a face or a prop the library
 // does not have, two captions on the screen at once); a video does the same check first and does not start on a gap.
 // --sizes tells how large the heroes are in every shot without drawing it: the share of the frame's height the tallest
@@ -51,9 +57,10 @@ import { runProgram, tryProgram } from '@sancho/platform';
 import '@sancho/render/node/chrome';
 import { renderHost } from '@sancho/render/node/host';
 import { HeadlessRenderer } from '@sancho/render/node/headless';
-import { countFrames } from '@sancho/render/node/encode';
 import { startServer } from '@sancho/render/node/server';
-import { renderVideo, segmentsDir, type ShotRange } from '../src/video.ts';
+import { framesOf as countFrames, renderVideo, segmentPlan, segmentsDir, type ShotRange } from '../src/video.ts';
+import { ffmpegVersion } from '@sancho/render/node/encode';
+import { fileURLToPath } from 'node:url';
 import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@sancho/assets/blocky-solid';
 import { ThingSolid, armPitch, blinks, boxTopUnder, flightIssues, jerkRuns, lensJumps, obbOverlap, postureOf, restPoints, supportGap, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
 import { gameHead, gameHold, itemArm } from '@sancho/core';
@@ -109,6 +116,11 @@ interface BlockyPlan {
   lighting?: 'cinema' | 'game';
 }
 
+/** where the seconds of a run go (the report's `phases`): loading and the plan, the check, the picture (keys of the
+ *  cache, drawing, joining), the sound, the sheet, the measure of motion; from the start of the process */
+const phases: Record<string, number> = {};
+let phaseAt = 0;
+const lap = (name: string) => { const now = performance.now(); phases[name] = Number(((now - phaseAt) / 1000).toFixed(1)); phaseAt = now; };
 const a = process.argv.slice(2);
 const opt = (n: string, d?: string) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : d; };
 const [planFile, out] = a;
@@ -390,16 +402,18 @@ function alive(s: SceneState, time: number): SceneState {
     if (line && line.who === a.id && life.look) {
       const take = takeOf(line), lu = time - line.t, k20 = lu / 0.05;
       const loud = take ? (take.loud[Math.floor(k20)] ?? 0) * (1 - (k20 % 1)) + (take.loud[Math.floor(k20) + 1] ?? 0) * (k20 % 1) : 0.5 + 0.5 * Math.sin(lu * 9);
-      const on = smooth(lu / 0.18) * (1 - smooth((lu - lineDur(line) + 0.1) / 0.3)) * calm, own = phase(`${a.id}/${line.t}`, 7);
+      const on = smooth(lu / 0.18) * (1 - smooth((lu - lineDur(line) + 0.1) / 0.3)) * calm, own = phase(`${a.id}/${(line.t - starts[si]).toFixed(3)}`, 7);
       turn(['Head'], pivotOf('Head'), local(chain(angles(0, rad(7 * Math.sin(own) * on), 0), angles(rad((2.5 - 7 * loud) * on), 0, 0), angles(0, 0, rad(6 * Math.cos(own * 1.7) * on)))));
     }
-    // breathing: the head nods a little, free arms swing a little (as the game's own arms at rest)
+    // breathing: the head nods a little, free arms swing a little (as the game's own arms at rest). The waves run by the
+    // shot's own seconds (u), as the turn of a line is seeded by its moment in the shot: a shot edited before this one
+    // moves nothing in it, so its segment stays in the cache (the beach redrew every later shot of a part for it)
     const b = life.breath * calm, ph = phase(a.id, 1);
     if (b) {
-      turn(['Head'], pivotOf('Head'), local(angles(rad(1.3 * b * Math.sin(time * 1.85 + ph)), 0, 0)));
+      turn(['Head'], pivotOf('Head'), local(angles(rad(1.3 * b * Math.sin(u * 1.85 + ph)), 0, 0)));
       if (!holds) {
         for (const [arm, out] of [['Right Arm', 1], ['Left Arm', -1]] as const) {
-          turn([arm], pivotOf(arm), local(angles(rad(2.2 * b * Math.sin(time * 1.85 + ph + 0.7)), 0, rad(out * 1.2 * b * (1 + Math.sin(time * 1.4 + ph))))));
+          turn([arm], pivotOf(arm), local(angles(rad(2.2 * b * Math.sin(u * 1.85 + ph + 0.7)), 0, rad(out * 1.2 * b * (1 + Math.sin(u * 1.4 + ph))))));
         }
       }
     }
@@ -407,7 +421,7 @@ function alive(s: SceneState, time: number): SceneState {
     const w = life.sway * calm;
     if (w) {
       const foot: Vec3 = [T[0], T[1] - rig.torso_rel[1] * k, T[2]];
-      carried.set(a.id, turn(['Head', 'Torso', 'Right Arm', 'Left Arm', 'Right Leg', 'Left Leg'], foot, local(angles(rad(0.6 * w * Math.sin(time * 1.5 + phase(a.id, 2))), 0, rad(0.9 * w * Math.sin(time * 1.18 + phase(a.id, 3)))))));
+      carried.set(a.id, turn(['Head', 'Torso', 'Right Arm', 'Left Arm', 'Right Leg', 'Left Leg'], foot, local(angles(rad(0.6 * w * Math.sin(u * 1.5 + phase(a.id, 2))), 0, rad(0.9 * w * Math.sin(u * 1.18 + phase(a.id, 3)))))));
     }
     return { ...a, parts, root: parts.Torso };
   });
@@ -695,9 +709,11 @@ function sparksAt(time: number, lens?: CFrame): Particle[] {
   const sat = plan.shots[si].at, origin = mul(at([sat[0], sat[1] ?? 0, sat[2]]), angles(0, rad(sat[3] ?? 0), 0)), end = starts[si] + plan.shots[si].dur - 1e-4;
   return particles(fx, time - starts[si], { bodies: (w) => bodiesAt(Math.min(end, starts[si] + Math.round(w * 30) / 30)), world: (q) => point(origin, [q[0], q[1], q[2]]), seed: si + 1, ...(lens ? { right: [lens[3], lens[6], lens[9]] as Vec3 } : {}) });
 }
+/** the game's particles laid into the state (their age counts from the start of the shot: the page draws them from their
+ *  instances and does not read it, and a film's clock in the state would change the shot's key with every edit before it) */
 function sparked(s: SceneState, time: number): SceneState {
   const ps = sparksAt(time, s.camera.cf);
-  return ps.length ? { ...s, fx: [...s.fx, { id: `game${s.shot}`, kind: 'sparks', cf: at([0, 0, 0]), age: time, seed: 0, params: {}, instances: particleParts(ps, s.camera.cf) }] } : s;
+  return ps.length ? { ...s, fx: [...s.fx, { id: `game${s.shot}`, kind: 'sparks', cf: at([0, 0, 0]), age: Math.round((time - starts[shotIndexAt(resolved.shots, time)]) * 1e6) / 1e6, seed: 0, params: {}, instances: particleParts(ps, s.camera.cf) }] } : s;
 }
 /** the things the hands of each actor hold at a moment: their ids in a state and the hand (what an arm turned out of the
  *  torso carries with it, arms.ts) */
@@ -1932,19 +1948,69 @@ if (stillsDir) {
 }
 
 // ---------------------------------------------------------------- video
+/** the first frame of a moment's shot: the first frame not before it, as shotIndexAt gives a frame its shot */
+const firstFrame = (t0: number) => { let i = Math.max(0, Math.ceil(t0 * fps - 1e-6)); while (i / fps < t0) i++; while (i > 0 && (i - 1) / fps >= t0) i--; return i; };
+/** the state of a frame of the video with its moment and its frame counted from the start of its shot (the page pulses
+ *  a sign on a head by the moment; no other pixel reads the film's clock): a shot keeps its picture and its segment's
+ *  key when a shot before it is made longer or shorter (the beach redrew every later shot of a part for it) */
+// A frame is computed a ten-millionth of a second after its mark (within its own shot): what begins exactly on a frame
+// (a mouth's step every 0.1 s falls on every third frame) is seen from that frame, whatever the last bits of the
+// seconds of the shot counted from another start of it say (a mouth one frame late changed the key of a shot moved by
+// an edit before it)
+const NUDGE = 1e-7;
+const videoState = (frame: number): SceneState => {
+  const mark = frame / fps, si = shotIndexAt(resolved.shots, mark), t0 = resolved.shots[si].t0;
+  const time = shotIndexAt(resolved.shots, mark + NUDGE) === si ? mark + NUDGE : mark, s = state(time);
+  return { ...s, t: Math.round((mark - t0) * 1e6) / 1e6, frame: frame - firstFrame(t0) };
+};
 let from = 0, to = Math.round(total * fps);
 const range = opt('--shots');
 if (range) {
   const [s0, s1] = range.split('-').map(Number);
   const pick = resolved.shots.filter((_, i) => i + 1 >= s0 && i + 1 <= (s1 ?? s0));
   if (!pick.length) throw new Error(`планов ${range} нет: в плане ${resolved.shots.length}`);
-  from = Math.round(pick[0].t0 * fps); to = Math.round(pick[pick.length - 1].t1 * fps);
+  // the frames of a range are the frames the whole video gives its shots (a frame belongs to the last shot begun by
+  // its moment, shotIndexAt): a shot that begins between two frames kept a frame more or less in a piece than in the
+  // whole film, so its segment had another key and the film drew every shot at the seam of two pieces again
+  const lastIndex = resolved.shots.indexOf(pick[pick.length - 1]);
+  from = firstFrame(pick[0].t0);
+  to = lastIndex + 1 < resolved.shots.length ? firstFrame(resolved.shots[lastIndex + 1].t0) : Math.round(total * fps);
 }
 const shots: ShotRange[] = [];
 for (let i = from; i < to; i++) {
   const id = String(shotIndexAt(resolved.shots, i / fps) + 1);
   const last = shots[shots.length - 1];
   if (last && last.id === id) last.end = i + 1 - from; else shots.push({ id, start: i - from, end: i + 1 - from });
+}
+lap('загрузка');
+if (a.includes('--cache-plan')) {
+  // what a run of this plan would draw and what it would take from the cache, without drawing anything: the segments'
+  // keys as the video makes them (the states of every shot, the library, the renderer, the size, the encoder, the words)
+  const t0c = from / fps, t1c = to / fps, wantQuality = a.includes('--master') || a.includes('--final') ? 'final' : 'draft';
+  const wordsOver: { file: string; from: number; to: number }[] = [];
+  const tmpWords = fs.mkdtempSync(path.join(path.dirname(path.resolve(out)), '.blocky-plan-'));
+  try {
+    for (const [i, c] of captions.filter((c) => c.t1 > t0c && c.t0 < t1c).sort(backFirst).entries()) {
+      const file = path.join(tmpWords, `caption-${i + 1}.png`);
+      fs.writeFileSync(file, encodePng(wordsImage(W, H, gameUi(), wordsOf(c)), 3));
+      const f0 = Math.max(0, Math.ceil((c.t0 - t0c) * fps - 1e-6)), f1 = Math.min(to - from, Math.ceil((c.t1 - t0c) * fps - 1e-6));
+      if (f1 > f0) wordsOver.push({ file, from: f0, to: f1 });
+    }
+    const laid = await segmentPlan({
+      library, frames: to - from, fps, state: (i) => videoState(i + from), shots, out: path.resolve(out), cacheDir: segmentsDir(), quality: wantQuality, width: W, height: H, fonts: {}, accept: pageAccept, tune: planTune,
+      ...(a.includes('--master') ? { x264: { crf: 18, preset: 'slow' } } : {}), overlays: wordsOver,
+    });
+    lap('ключи');
+    if (opt('--dump-states')) { const d = path.resolve(opt('--dump-states')!); fs.mkdirSync(d, { recursive: true }); for (const p of laid) fs.writeFileSync(path.join(d, `shot-${p.shot.id}.jsonl`), [...p.states()].map((x) => JSON.stringify(x)).join('\n') + '\n'); }
+    const todo = laid.filter((p) => !p.cached);
+    console.log(JSON.stringify({
+      id: plan.id, plan: planHash, size: `${W}x${H}`, fps, quality: wantQuality, frames: to - from, shots: laid.length,
+      cached: laid.length - todo.length, todo: todo.length, todoFrames: todo.reduce((s, p) => s + p.count, 0),
+      todoShots: todo.map((p) => Number(p.shot.id)), phases,
+      ...(a.includes('--keys') ? { keys: laid.map((p) => `${p.shot.id}:${p.count}:${p.key}`) } : {}),
+    }, null, 1));
+  } finally { fs.rmSync(tmpWords, { recursive: true, force: true }); }
+  process.exit(0);
 }
 const checked = planCheck(from, to), early = checked.gaps;
 if (early.length) { console.error(`план ${plan.id}: рендер не начат, пропуски (${early.length}):\n  ${early.join('\n  ')}`); process.exit(1); }
@@ -1955,9 +2021,12 @@ if (checked.norms.length) {
   if (finalRun) { console.error(`план ${plan.id}: чистовой рендер не начат, стандарт не выполнен (${checked.norms.length}):\n  ${checked.norms.join('\n  ')}\n  обход только записью в accept плана с причиной`); process.exit(1); }
   console.error(`план ${plan.id}: стандарт не выполнен (${checked.norms.length} промахов, список: --check), рисуется черновик; чистовой рендер на таком плане не начнётся`);
 }
+lap('проверка');
 const outAbs = path.resolve(out), t0s = from / fps, t1s = to / fps;
 const shown = captions.filter((c) => c.t1 > t0s && c.t0 < t1s).sort(backFirst);
 const audio = a.includes('--no-audio') ? undefined : plan.audio;
+/** where the sound of this run came from: mixed anew, the sound cache, or none */
+let soundFrom = 'нет';
 const work = fs.mkdtempSync(path.join(path.dirname(outAbs), '.blocky-'));
 process.on('exit', () => fs.rmSync(work, { recursive: true, force: true }));
 const clean = path.join(work, 'picture.mp4');
@@ -1982,14 +2051,30 @@ if (picture && (!fs.existsSync(picture) || picture === outAbs)) throw new Error(
 const res = picture
   ? { frames: to - from, codec: 'copy', workers: 0, seconds: 0, msPerFrame: 0, shots: shots.map(() => ({ cached: true })) }
   : await renderVideo({
-    library, frames: to - from, fps, state: (i) => state((i + from) / fps), shots, out: clean, cacheDir: segmentsDir(), quality, width: W, height: H, fonts: {}, accept: pageAccept, tune: planTune,
+    library, frames: to - from, fps, state: (i) => videoState(i + from), shots, out: clean, cacheDir: segmentsDir(), quality, width: W, height: H, fonts: {}, accept: pageAccept, tune: planTune,
     ...(master ? { x264: { crf: 18, preset: 'slow' } } : {}), overlays,
     workers: opt('--workers') ? Number(opt('--workers')) : undefined,
     onProgress: (p) => { if (p.done - last >= 30 || p.done === p.total) { last = p.done; process.stderr.write(`\r${p.done}/${p.total} кадров`); } },
   });
 if (!picture) process.stderr.write('\n');
+lap('картинка');
 
 let loudness: { before: number; after: number; peak: number; gain: number; ceiling: number; music?: number } | null = null;
+// the sound of a roll is kept by what makes it (.cache/sound): the moments and gains of every take, cue, footfall and
+// piece of music, the bytes of their files, the master's target and ceiling, the code that mixes it and ffmpeg. A
+// picture edited without a change to its sound (a lens, a pose, a prop) takes the finished sound again instead of mixing
+// and mastering it anew (a film of 680 takes spent minutes on its sound every run). --stems and --no-sound-cache mix anew
+const fileHashes = new Map<string, string>();
+const fileHash = (f: string) => { let h = fileHashes.get(f); if (h === undefined) { h = fs.existsSync(f) ? createHash('sha256').update(fs.readFileSync(f)).digest('hex').slice(0, 16) : 'нет'; fileHashes.set(f, h); } return h; };
+function soundKey(au: NonNullable<BlockyPlan['audio']>, voiced: Line[], stepCues: Cue[], master: boolean): { file: string; info: string } {
+  const music = au.music ? (Array.isArray(au.music) ? au.music : [au.music]).map((m) => ({ ...m, bytes: m.file ? fileHash(m.file) : null })) : null;
+  const cues = [...(au.cues ?? []), ...stepCues].filter((x) => x.t >= t0s - 1e-6 && x.t < t1s).map((c) => ({ ...c, bytes: fileHash(c.file) }));
+  const lines = voiced.map((l) => ({ t: l.t, voice: l.voice, gain: l.gain, stop: l.stop, bytes: fileHash(l.voice!) }));
+  const h = createHash('sha256').update(JSON.stringify({ v: 1, t0: t0s.toFixed(4), t1: t1s.toFixed(4), master, lufs: LUFS, peak: norm('peak').max, level: au.level, duck: au.duck, fadeOut: au.fadeOut, music, cues, lines, ffmpeg: ffmpegVersion() }));
+  h.update(fs.readFileSync(fileURLToPath(import.meta.url)));
+  const key = h.digest('hex').slice(0, 20), dir = path.join(path.dirname(segmentsDir()), 'sound');
+  return { file: path.join(dir, `${key}.m4a`), info: path.join(dir, `${key}.json`) };
+}
 // the colour the frames are made in is named in the stream itself and in the container (BT.709 primaries, transfer and
 // matrix, video range), without touching the picture: a player that finds no name guesses
 const COLOUR = ['-bsf:v', 'h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709'];
@@ -2002,7 +2087,14 @@ try {
   // goes down by the excess and the master is made again
   const voiced = audio ? (plan.lines ?? []).filter((l) => l.voice && l.t >= t0s - 1e-6 && l.t < t1s) : [];
   const stepCues = audio?.steps ? footfalls(from, to, audio.steps) : [];
-  if (audio && (audio.music || audio.cues?.length || voiced.length || stepCues.length)) {
+  const sounded = !!audio && !!(audio.music || audio.cues?.length || voiced.length || stepCues.length);
+  const kept = sounded && !opt('--stems') && !a.includes('--no-sound-cache') ? soundKey(audio!, voiced, stepCues, master) : null;
+  const hit = kept && fs.existsSync(kept.file) && fs.existsSync(kept.info) ? JSON.parse(fs.readFileSync(kept.info, 'utf8')) as NonNullable<typeof loudness> : null;
+  if (hit && kept) {
+    runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', titled, '-i', kept.file, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', ...COLOUR, '-c:a', 'copy', '-movflags', '+faststart', outAbs]);
+    loudness = hit;
+    soundFrom = 'кэш';
+  } else if (audio && sounded) {
     const len = t1s - t0s, inputs: string[] = [], chain: string[] = [], mix: string[] = [];
     const stereo = 'aresample=48000,aformat=channel_layouts=stereo';
     let n = 0;
@@ -2146,9 +2238,19 @@ try {
       runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-stream_loop', '-1', '-i', audio.music.file, '-af', `atrim=${t0s.toFixed(3)}:${t1s.toFixed(3)},volume=${audio.music.gain ?? -14}dB`, '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s24le', stem]);
       loudness.music = measure(stem).i + gain;
     } else if (audio.music && audio.level !== undefined) loudness.music = audio.level + gain;
+    if (kept) {
+      // the finished sound, its stream as it is, and then its measures (the measures last: a kept measure means a whole file)
+      fs.mkdirSync(path.dirname(kept.file), { recursive: true });
+      const tmp = kept.file.replace(/\.m4a$/, `.${process.pid}.tmp.m4a`);
+      runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', outAbs, '-map', '0:a', '-c:a', 'copy', tmp]);
+      fs.renameSync(tmp, kept.file);
+      fs.writeFileSync(`${kept.info}.${process.pid}.tmp`, JSON.stringify(loudness) + '\n'); fs.renameSync(`${kept.info}.${process.pid}.tmp`, kept.info);
+    }
+    soundFrom = 'сведён';
   } else fs.copyFileSync(titled, outAbs);
   if (countFrames(outAbs) !== to - from) throw new Error(`в готовом ролике ${countFrames(outAbs)} кадров вместо ${to - from}`);
 } finally { fs.rmSync(work, { recursive: true, force: true }); }
+lap('звук');
 
 const sheet = opt('--sheet');
 if (sheet) {
@@ -2157,16 +2259,19 @@ if (sheet) {
   const n = Math.max(1, Math.floor((to - from) / every)), cols = Math.min(step > 1 ? 10 : 8, n);
   runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', outAbs, '-an', '-vf', `select='not(mod(n-${Math.floor(every / 2)},${every}))',scale=${step > 1 ? 384 : 480}:-2,tile=${cols}x${Math.ceil(n / cols)}:padding=4:margin=4:color=white`, '-frames:v', '1', '-q:v', '3', path.resolve(sheet)]);
 }
+if (sheet) lap('лист');
 const drawn = res.shots.filter((s) => !s.cached);
 // how much moves in the finished picture, by the measure the reference cartoons were taken with, and what of the
 // goals it misses
 const motion = motionOf(outAbs), motionMiss = accepted('motion', 0) ? [] : motionMisses(motion);
+lap('движение');
 console.log(JSON.stringify({
   id: plan.id, plan: planHash, out: outAbs, size: `${W}x${H}`, fps, frames: res.frames, seconds: Number((t1s - t0s).toFixed(2)), shots: shots.length, codec: res.codec, quality, workers: res.workers,
   wallSeconds: Number(res.seconds.toFixed(1)), msPerDrawnFrame: Number(res.msPerFrame.toFixed(1)), framesPerSecond: res.msPerFrame ? Number((1000 / res.msPerFrame).toFixed(1)) : null,
   cached: res.shots.filter((s) => s.cached).length, drawn: drawn.length, lines: shown.length,
   ...(loudness ? { lufs: Number(loudness.after.toFixed(1)), lufsBeforeGain: Number(loudness.before.toFixed(1)), masterGain: Number(loudness.gain.toFixed(1)), truePeak: Number(loudness.peak.toFixed(1)), ceiling: Number(loudness.ceiling.toFixed(1)), ...(loudness.music !== undefined ? { musicLufs: Number(loudness.music.toFixed(1)) } : {}) } : { audio: 'нет' }),
   ...(sheet ? { sheet: path.resolve(sheet) } : {}),
+  phases, sound: soundFrom,
   motion: { cutsPerMin: motion.cutsPerMin, shotMedian: motion.shotLen.median, shotP90: motion.shotLen.p90, diffP50: motion.diff.p50, stillRuns: motion.stillRuns, longestStill: motion.longestStill[0] ?? null, misses: motionMiss },
 }, null, 1));
 // a final video that misses the standard's measure of motion is told so and the run fails: the file stays for a look,

@@ -16,7 +16,7 @@ import { renderHost } from '@sancho/render/node/host';
 import { Encoder, codecArgs, concat, countFrames, ffmpegVersion, type Overlay, type Quality, type X264 } from '@sancho/render/node/encode';
 import { budget, waitForBudget } from '@sancho/render/node/resources';
 import { pageModules } from '@sancho/render/node/server';
-import { heavySlot, webgpuFlags } from '@sancho/platform';
+import { heavySlot, tryProgram, webgpuFlags } from '@sancho/platform';
 import { REPO_ROOT } from '@sancho/assets/library-dir';
 
 export interface ShotRange { id: string; start: number; end: number } // frames [start, end)
@@ -126,16 +126,35 @@ function untilStopped<T>(p: Promise<T>, signal: AbortSignal | undefined, late: (
   });
 }
 
+/** The frames of a video's first stream. An mp4 names them in its index (`nb_frames`, read without decoding): a cached
+ *  segment is checked in milliseconds instead of being decoded whole again (a film of 690 segments spent minutes on
+ *  it before a frame was drawn); a container without that count is decoded and counted (countFrames). Kept here, not
+ *  in encode.ts, which is part of every segment's key. */
+export function framesOf(file: string): number {
+  const r = tryProgram('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=nb_frames', '-of', 'csv=p=0', file]);
+  const head = r.stdout.trim();
+  if (r.status === 0 && /^\d+$/.test(head) && Number(head) > 0) return Number(head);
+  return countFrames(file);
+}
+
+/** numbers of a state in a key to five places: a shot computed at another place of the film (its seconds counted from
+ *  another start) differs from itself in the last bits of its floats, and that is not a picture of its own */
+const keyNumber = (_k: string, v: unknown) => (typeof v === 'number' ? Math.round(v * 1e5) / 1e5 : v);
+
 export function shotKey(states: Iterable<SceneState>, base: string, extra: string): string {
-  const h = createHash('sha256').update(base).update(extra);
-  for (const s of states) h.update(JSON.stringify(s));
+  const h = createHash('sha256').update(base).update(extra).update('|key 2');
+  for (const s of states) h.update(JSON.stringify(s, keyNumber));
   return h.digest('hex').slice(0, 20);
 }
 
-export async function renderVideo(job: VideoJob): Promise<VideoResult> {
-  const t0 = performance.now();
+/** One shot of a video laid out against the segment cache: its key (the file it is kept in) and whether that file is
+ *  already there whole. */
+export interface SegmentPlanItem { shot: ShotRange; states: () => Generator<SceneState>; count: number; file: string; key: string; cached: boolean; words: Overlay[] }
+
+/** The shots of a job laid out against the segment cache without drawing anything: the same keys renderVideo draws
+ *  and finds by (render-blocky --cache-plan tells from it what a run would draw and how long it would take). */
+export async function segmentPlan(job: VideoJob): Promise<SegmentPlanItem[]> {
   const width = job.width ?? 1080, height = job.height ?? 1920, quality = job.quality ?? 'draft';
-  fs.mkdirSync(job.cacheDir, { recursive: true });
   const mode = job.mode ?? 'final';
   const encoder = codecArgs({ quality, hardware: true, x264: job.x264 }).join(' ');
   const overlayHash = new Map<string, string>();
@@ -146,7 +165,7 @@ export async function renderVideo(job: VideoJob): Promise<VideoResult> {
   const base = rendererKey(job.library, { browser: await renderHost().version(), ffmpeg: ffmpegVersion(), encoder });
   const covered = job.shots.reduce((s, x) => s + (x.end - x.start), 0);
   if (covered !== job.frames || job.shots.some((s, i) => i && s.start !== job.shots[i - 1].end)) throw new Error('планы не покрывают ролик подряд');
-  const plan = job.shots.map((s) => {
+  return job.shots.map((s) => {
     // the states of a shot are made twice, for its key and for its frames, and never kept: a long film at a high rate
     // is tens of thousands of them
     const count = s.end - s.start;
@@ -156,9 +175,18 @@ export async function renderVideo(job: VideoJob): Promise<VideoResult> {
     const key = shotKey(states(), base, `${width}x${height}|${job.fps}|${quality}|${mode}|${(job.hide ?? []).join(',')}|${JSON.stringify(fonts)}${more}`);
     const file = path.join(job.cacheDir, `${key}.mp4`);
     let cached = false;
-    if (fs.existsSync(file)) { try { cached = countFrames(file) === count; } catch { cached = false; } }
-    return { shot: s, states, count, file, cached, words };
+    if (fs.existsSync(file)) { try { cached = framesOf(file) === count; } catch { cached = false; } }
+    return { shot: s, states, count, file, key, cached, words };
   });
+}
+
+export async function renderVideo(job: VideoJob): Promise<VideoResult> {
+  const t0 = performance.now();
+  const width = job.width ?? 1080, height = job.height ?? 1920, quality = job.quality ?? 'draft';
+  fs.mkdirSync(job.cacheDir, { recursive: true });
+  const mode = job.mode ?? 'final';
+  const fonts = job.fonts ?? DEFAULT_FONTS;
+  const plan = await segmentPlan(job);
   const todo = plan.filter((p) => !p.cached);
   const room = { want: job.workers, dir: path.dirname(path.resolve(job.out)), freeGB: job.freeGB };
   let b = budget(room);
@@ -219,7 +247,7 @@ export async function renderVideo(job: VideoJob): Promise<VideoResult> {
   const segments = plan.map((p) => p.file);
   fs.mkdirSync(path.dirname(path.resolve(job.out)), { recursive: true });
   concat(segments, job.out, path.join(job.cacheDir, `concat-${process.pid}.txt`));
-  const frames = countFrames(job.out);
+  const frames = framesOf(job.out);
   if (frames !== job.frames) throw new Error(`в ролике ${frames} кадров вместо ${job.frames}`);
   const seconds = (performance.now() - t0) / 1000;
   const rendered = done.filter((d) => !d.cached).reduce((s, d) => s + d.frames, 0);
