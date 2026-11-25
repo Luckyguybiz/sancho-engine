@@ -61,6 +61,7 @@ import { armsOutOfTorso } from '../src/arms.ts';
 import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, lineCaptions, longestRun, lowerHalf, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
 import { isAdvisory, norm, standardTable, type Measured } from '../src/standard.ts';
 import { heldStrides, strideSample, type StrideNorm, type StrideSample } from '../src/stride-held.ts';
+import { poseFlips, worksOnSomething, type FidgetNorm } from '../src/fidget.ts';
 import { motionMisses, motionOf } from '../src/motion-metric.ts';
 import { loudnessSteps, readWavMono } from '../src/wav.ts';
 import { mouthSteps, mouthWindows, type Mouth } from '../src/mouth.ts';
@@ -1367,6 +1368,20 @@ function planCheck(f0: number, f1: number): PlanCheck {
   }
   frozen.sort((p, q) => q.len - p.len);
   for (const f of frozen) norms.push(`frozen ${f.id}: план ${f.shot}, ${f.len.toFixed(2)} с подряд неподвижен (с ${f.from.toFixed(2)} с плана), норма до ${NF.max}`);
+  // a fidget: a body that only flips between two poses on its spot while nothing changes around it (the staging's way
+  // past the norms idle, still and frozen; the owner, 25 Nov 2026: «если персонаж что-то делает, он должен это делать»)
+  const NFID = norm('fidget') as unknown as FidgetNorm;
+  for (const si of inRange) {
+    const sh = plan.shots[si];
+    for (const [id, spec] of Object.entries(sh.actors)) {
+      if (accepted(`fidget ${id}`, si + 1)) continue;
+      for (const f of poseFlips(spec.act ?? [], sh.dur, NFID)) {
+        const holdsTool = (spec.props ?? []).length > 0 || ((spec as { holds?: unknown[] }).holds ?? []).length > 0;
+        if (worksOnSomething(id, spec.place ?? [0, 0], f, (sh.fx ?? []) as never, ((sh as { props?: unknown[] }).props ?? []) as never, NFID.reach, holdsTool)) continue;
+        norms.push(`fidget ${id}: план ${si + 1}, с ${f.from.toFixed(2)} по ${f.to.toFixed(2)} с только перебирает позы ${f.a} и ${f.b} (${f.flips} смен подряд), рядом ничего не меняется: герой должен делать дело (рука к предмету, предмет меняется, эффект и звук игры), а не дёргаться`);
+      }
+    }
+  }
   // a stride held: a body that stands in the pose of a step or a run and goes nowhere (a shot grown past its walk)
   const NSH = norm('midstride') as unknown as StrideNorm;
   for (const [id, by] of strideBy) for (const [si, v] of by) {
