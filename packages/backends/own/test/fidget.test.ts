@@ -18,6 +18,8 @@ test('a fidget: the same two poses back and forth on the spot', () => {
   assert.deepEqual(poseFlips([{ t: 0, pose: 'stand_smile' }, { t: 0.4, pose: 'point_side' }, { t: 0.9, pose: 'stand_smile' }] as never, 3, N), []);
   // three poses in turn are a sequence of an action
   assert.deepEqual(poseFlips([{ t: 0, pose: 'scoop' }, { t: 0.5, pose: 'carry' }, { t: 1, pose: 'pat' }, { t: 1.5, pose: 'scoop' }, { t: 2, pose: 'carry' }, { t: 2.5, pose: 'pat' }] as never, 3, N), []);
+  // a hand that goes to a thing meanwhile is the work itself (the act reach, ADR 0015)
+  assert.deepEqual(poseFlips([...flip('dig', 'look_down', 0, 2.7), { t: 0.6, reach: [1, 0.5, -1], dur: 1 }] as never, 2.63, N), []);
   // slow changes (a pose held for a second and more) are poses, not a flicker
   assert.deepEqual(poseFlips(flip('a', 'b', 0, 6, 1.2) as never, 6, N), []);
   // who walks meanwhile swings by the way: its steps are the action
