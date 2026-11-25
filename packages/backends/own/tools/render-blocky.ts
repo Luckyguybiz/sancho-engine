@@ -1955,8 +1955,9 @@ if (stillsDir) {
 }
 
 // ---------------------------------------------------------------- video
-/** the first frame of a moment's shot: the first frame not before it, as shotIndexAt gives a frame its shot */
-const firstFrame = (t0: number) => { let i = Math.max(0, Math.ceil(t0 * fps - 1e-6)); while (i / fps < t0) i++; while (i > 0 && (i - 1) / fps >= t0) i--; return i; };
+/** the first frame of a shot: the first frame shotIndexAt gives to it (the core decides, with whatever rounding of the
+ *  shot's start it allows: 7c6c971 lets a start rounded up by 0.06 ms own the frame before it) */
+const firstFrameOf = (si: number) => { let i = Math.max(0, Math.floor(resolved.shots[si].t0 * fps) - 2); while (i > 0 && shotIndexAt(resolved.shots, (i - 1) / fps) >= si) i--; while (shotIndexAt(resolved.shots, i / fps) < si) i++; return i; };
 /** the state of a frame of the video with its moment and its frame counted from the start of its shot (the page pulses
  *  a sign on a head by the moment; no other pixel reads the film's clock): a shot keeps its picture and its segment's
  *  key when a shot before it is made longer or shorter (the beach redrew every later shot of a part for it) */
@@ -1968,7 +1969,7 @@ const NUDGE = 1e-7;
 const videoState = (frame: number): SceneState => {
   const mark = frame / fps, si = shotIndexAt(resolved.shots, mark), t0 = resolved.shots[si].t0;
   const time = shotIndexAt(resolved.shots, mark + NUDGE) === si ? mark + NUDGE : mark, s = state(time);
-  return { ...s, t: Math.round((mark - t0) * 1e6) / 1e6, frame: frame - firstFrame(t0) };
+  return { ...s, t: Math.round((mark - t0) * 1e6) / 1e6, frame: frame - firstFrameOf(si) };
 };
 let from = 0, to = Math.round(total * fps);
 const range = opt('--shots');
@@ -1980,14 +1981,29 @@ if (range) {
   // its moment, shotIndexAt): a shot that begins between two frames kept a frame more or less in a piece than in the
   // whole film, so its segment had another key and the film drew every shot at the seam of two pieces again
   const lastIndex = resolved.shots.indexOf(pick[pick.length - 1]);
-  from = firstFrame(pick[0].t0);
-  to = lastIndex + 1 < resolved.shots.length ? firstFrame(resolved.shots[lastIndex + 1].t0) : Math.round(total * fps);
+  from = firstFrameOf(resolved.shots.indexOf(pick[0]));
+  to = lastIndex + 1 < resolved.shots.length ? firstFrameOf(lastIndex + 1) : Math.round(total * fps);
 }
 const shots: ShotRange[] = [];
 for (let i = from; i < to; i++) {
   const id = String(shotIndexAt(resolved.shots, i / fps) + 1);
   const last = shots[shots.length - 1];
   if (last && last.id === id) last.end = i + 1 - from; else shots.push({ id, start: i - from, end: i + 1 - from });
+}
+// the sound of a roll is kept by what makes it (.cache/sound): the moments and gains of every take, cue, footfall and
+// piece of music, the bytes of their files, the master's target and ceiling, the code that mixes it and ffmpeg. A
+// picture edited without a change to its sound (a lens, a pose, a prop) takes the finished sound again instead of mixing
+// and mastering it anew (a film of 680 takes spent minutes on its sound every run). --stems and --no-sound-cache mix anew
+const fileHashes = new Map<string, string>();
+const fileHash = (f: string) => { let h = fileHashes.get(f); if (h === undefined) { h = fs.existsSync(f) ? createHash('sha256').update(fs.readFileSync(f)).digest('hex').slice(0, 16) : 'нет'; fileHashes.set(f, h); } return h; };
+function soundKey(au: NonNullable<BlockyPlan['audio']>, voiced: Line[], stepCues: Cue[], master: boolean, t0s: number, t1s: number): { file: string; info: string } {
+  const music = au.music ? (Array.isArray(au.music) ? au.music : [au.music]).map((m) => ({ ...m, bytes: m.file ? fileHash(m.file) : null })) : null;
+  const cues = [...(au.cues ?? []), ...stepCues].filter((x) => x.t >= t0s - 1e-6 && x.t < t1s).map((c) => ({ ...c, bytes: fileHash(c.file) }));
+  const lines = voiced.map((l) => ({ t: l.t, voice: l.voice, gain: l.gain, stop: l.stop, bytes: fileHash(l.voice!) }));
+  const h = createHash('sha256').update(JSON.stringify({ v: 1, t0: t0s.toFixed(4), t1: t1s.toFixed(4), master, lufs: LUFS, peak: norm('peak').max, level: au.level, duck: au.duck, fadeOut: au.fadeOut, music, cues, lines, ffmpeg: ffmpegVersion() }));
+  h.update(fs.readFileSync(fileURLToPath(import.meta.url)));
+  const key = h.digest('hex').slice(0, 20), dir = path.join(path.dirname(segmentsDir()), 'sound');
+  return { file: path.join(dir, `${key}.m4a`), info: path.join(dir, `${key}.json`) };
 }
 lap('загрузка');
 if (a.includes('--cache-plan')) {
@@ -2010,10 +2026,16 @@ if (a.includes('--cache-plan')) {
     lap('ключи');
     if (opt('--dump-states')) { const d = path.resolve(opt('--dump-states')!); fs.mkdirSync(d, { recursive: true }); for (const p of laid) fs.writeFileSync(path.join(d, `shot-${p.shot.id}.jsonl`), [...p.states()].map((x) => JSON.stringify(x)).join('\n') + '\n'); }
     const todo = laid.filter((p) => !p.cached);
+    // the sound the run would mix or take from .cache/sound: its key (a piece made of the same segments and the same
+    // sound is the same video, render-film.py skips it)
+    const auC = a.includes('--no-audio') ? undefined : plan.audio;
+    const voicedC = auC ? (plan.lines ?? []).filter((l) => l.voice && l.t >= t0c - 1e-6 && l.t < t1c) : [];
+    const stepC = auC?.steps ? footfalls(from, to, auC.steps) : [];
+    const soundC = auC && (auC.music || auC.cues?.length || voicedC.length || stepC.length) ? path.basename(soundKey(auC, voicedC, stepC, a.includes('--master'), t0c, t1c).file, '.m4a') : null;
     console.log(JSON.stringify({
       id: plan.id, plan: planHash, size: `${W}x${H}`, fps, quality: wantQuality, frames: to - from, shots: laid.length,
       cached: laid.length - todo.length, todo: todo.length, todoFrames: todo.reduce((s, p) => s + p.count, 0),
-      todoShots: todo.map((p) => Number(p.shot.id)), phases,
+      todoShots: todo.map((p) => Number(p.shot.id)), sound: soundC, from, to, phases,
       ...(a.includes('--keys') ? { keys: laid.map((p) => `${p.shot.id}:${p.count}:${p.key}`) } : {}),
     }, null, 1));
   } finally { fs.rmSync(tmpWords, { recursive: true, force: true }); }
@@ -2067,21 +2089,6 @@ if (!picture) process.stderr.write('\n');
 lap('картинка');
 
 let loudness: { before: number; after: number; peak: number; gain: number; ceiling: number; music?: number } | null = null;
-// the sound of a roll is kept by what makes it (.cache/sound): the moments and gains of every take, cue, footfall and
-// piece of music, the bytes of their files, the master's target and ceiling, the code that mixes it and ffmpeg. A
-// picture edited without a change to its sound (a lens, a pose, a prop) takes the finished sound again instead of mixing
-// and mastering it anew (a film of 680 takes spent minutes on its sound every run). --stems and --no-sound-cache mix anew
-const fileHashes = new Map<string, string>();
-const fileHash = (f: string) => { let h = fileHashes.get(f); if (h === undefined) { h = fs.existsSync(f) ? createHash('sha256').update(fs.readFileSync(f)).digest('hex').slice(0, 16) : 'нет'; fileHashes.set(f, h); } return h; };
-function soundKey(au: NonNullable<BlockyPlan['audio']>, voiced: Line[], stepCues: Cue[], master: boolean): { file: string; info: string } {
-  const music = au.music ? (Array.isArray(au.music) ? au.music : [au.music]).map((m) => ({ ...m, bytes: m.file ? fileHash(m.file) : null })) : null;
-  const cues = [...(au.cues ?? []), ...stepCues].filter((x) => x.t >= t0s - 1e-6 && x.t < t1s).map((c) => ({ ...c, bytes: fileHash(c.file) }));
-  const lines = voiced.map((l) => ({ t: l.t, voice: l.voice, gain: l.gain, stop: l.stop, bytes: fileHash(l.voice!) }));
-  const h = createHash('sha256').update(JSON.stringify({ v: 1, t0: t0s.toFixed(4), t1: t1s.toFixed(4), master, lufs: LUFS, peak: norm('peak').max, level: au.level, duck: au.duck, fadeOut: au.fadeOut, music, cues, lines, ffmpeg: ffmpegVersion() }));
-  h.update(fs.readFileSync(fileURLToPath(import.meta.url)));
-  const key = h.digest('hex').slice(0, 20), dir = path.join(path.dirname(segmentsDir()), 'sound');
-  return { file: path.join(dir, `${key}.m4a`), info: path.join(dir, `${key}.json`) };
-}
 // the colour the frames are made in is named in the stream itself and in the container (BT.709 primaries, transfer and
 // matrix, video range), without touching the picture: a player that finds no name guesses
 const COLOUR = ['-bsf:v', 'h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709'];
@@ -2095,7 +2102,7 @@ try {
   const voiced = audio ? (plan.lines ?? []).filter((l) => l.voice && l.t >= t0s - 1e-6 && l.t < t1s) : [];
   const stepCues = audio?.steps ? footfalls(from, to, audio.steps) : [];
   const sounded = !!audio && !!(audio.music || audio.cues?.length || voiced.length || stepCues.length);
-  const kept = sounded && !opt('--stems') && !a.includes('--no-sound-cache') ? soundKey(audio!, voiced, stepCues, master) : null;
+  const kept = sounded && !opt('--stems') && !a.includes('--no-sound-cache') ? soundKey(audio!, voiced, stepCues, master, t0s, t1s) : null;
   const hit = kept && fs.existsSync(kept.file) && fs.existsSync(kept.info) ? JSON.parse(fs.readFileSync(kept.info, 'utf8')) as NonNullable<typeof loudness> : null;
   if (hit && kept) {
     runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', titled, '-i', kept.file, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', ...COLOUR, '-c:a', 'copy', '-movflags', '+faststart', outAbs]);
