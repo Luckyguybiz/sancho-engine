@@ -67,6 +67,7 @@ import { DIG_EVERY, DIG_GRIP, digAt, gameHead, gameHold, gripTurn, isTool, itemA
 import { armsOutOfTorso } from '../src/arms.ts';
 import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, lineCaptions, longestRun, lowerHalf, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
 import { isAdvisory, norm, standardTable, type Measured } from '../src/standard.ts';
+import { sheetLines, type FilmSheet } from '../src/sheet.ts';
 import { heldStrides, strideSample, type StrideNorm, type StrideSample } from '../src/stride-held.ts';
 import { poseFlips, worksOnSomething, type FidgetNorm } from '../src/fidget.ts';
 import { motionMisses, motionOf } from '../src/motion-metric.ts';
@@ -777,6 +778,24 @@ const MOVES = 0.02, LENS_MOVES = 0.008, GROUNDED = 0.08;
 /** `gaps`: what the frames lack or break (no render starts on them); `norms`: what the standard of a cartoon misses (no
  *  final render starts on them); `measured`: the rules of the standard as this plan shows them, for a report */
 interface PlanCheck { gaps: string[]; norms: string[]; warns: string[]; measured: Measured[]; feet: { shot: number; actor: string; slid: number; way: number }[]; turns: string[] }
+/** The film's sheet of heroes and props (sheet.ts): the file assets.json in a folder above the plan (the folder of the
+ *  film: series/<film>/assets.json over series/<film>/scenes/<part>/plan.json or series/<film>/render/film.json). A plan
+ *  with no sheet above it is not asked: its film has not come to this rule yet. */
+function sheetGaps(): string[] {
+  let dir = path.dirname(path.resolve(planFile));
+  for (let i = 0; i < 4; i++) {
+    const f = path.join(dir, 'assets.json');
+    if (fs.existsSync(f)) {
+      let sheet: FilmSheet;
+      try { sheet = JSON.parse(fs.readFileSync(f, 'utf8')) as FilmSheet; } catch { return [`asset: лист фильма ${f} не читается`]; }
+      return sheetLines(plan as never, sheet).filter((l) => !accepted(l.split(':')[0], Number(/план (\d+)/.exec(l)?.[1] ?? 0)));
+    }
+    const up = path.dirname(dir);
+    if (up === dir) break;
+    dir = up;
+  }
+  return [];
+}
 function planCheck(f0: number, f1: number): PlanCheck {
   const index = readLib<{ chunk: string }[]>('zones/index.json');
   const zones = index.map((z) => readLib<{ parts: PartRecord[] }>(`zones/${z.chunk}.json`));
@@ -1414,7 +1433,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const gaps = [
     ...(solids ? [] : ['solid: у библиотеки нет твёрдых коробок мира (zones/<зона>.solid.json): пересоберите её, без них проход сквозь блоки, объектив и ступни не проверяются']),
     ...kept.map(([gap, list]) => `${gap}: ${list.map((x) => `план ${x.shot} с ${(x.from - starts[x.shot - 1]).toFixed(2)} по ${(x.to - starts[x.shot - 1]).toFixed(2)} с${x.note ? ` (${x.note})` : ''}`).join('; ')}`),
-    ...over, ...lines, ...strangeSounds(),
+    ...over, ...lines, ...strangeSounds(), ...sheetGaps(),
   ];
   // ---------------------------------------------------------------- the standard of a cartoon
   const norms: string[] = [], measured: Measured[] = [];
@@ -1681,6 +1700,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
       { id: 'held prop', value: `${kinds2('held prop')} случаев`, ok: kinds2('held prop') === 0 },
       { id: 'grip', value: `${count('grip')} героев`, ok: count('grip') === 0 },
       { id: 'back', value: `${kinds2('back')} замечаний; со спины ${heroBacks.filter(Boolean).length} из ${heroBacks.length} планов героя`, ok: kinds2('back') === 0 },
+      { id: 'asset', value: `${count('asset') - count('asset draft')} вне листа`, ok: count('asset') - count('asset draft') === 0 }, { id: 'asset draft', value: `${count('asset draft')} вне листа`, ok: count('asset draft') === 0 },
       { id: 'tool', value: `${kinds2('tool')} случаев`, ok: kinds2('tool') === 0 }, { id: 'dig', value: `${kinds2('dig')} случаев`, ok: kinds2('dig') === 0 },
       { id: 'lost', value: `${count('lost')} случаев`, ok: count('lost') === 0 }, { id: 'pose', value: `${kinds2('pose')} случаев`, ok: kinds2('pose') === 0 },
       { id: 'camera', value: `${kinds2('camera')} случаев`, ok: kinds2('camera') === 0 }, { id: 'jerk', value: `${kinds2('jerk')} случаев`, ok: kinds2('jerk') === 0 },
