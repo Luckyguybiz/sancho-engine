@@ -7,7 +7,8 @@
 // player is the arm's length over 12 (a pixel of the skin, SKIN_PX at scale 1), and a pixel of an item's mesh is the
 // same at the item's scale 1 (the library builds item meshes 16 px to a block).
 import type { CFrame } from '@sancho/schema';
-import { angles, at, chain, mul, rad } from './cframe.ts';
+import type { Vec3 } from '@sancho/schema';
+import { angles, at, chain, inv, mul, point, rad } from './cframe.ts';
 
 /** the parent model an item's picture hangs from: a tool held by its handle, a rod, a mace, a flat thing, a block */
 export type ItemKind = 'handheld' | 'handheld_rod' | 'handheld_mace' | 'generated' | 'block';
@@ -56,6 +57,33 @@ export function gameHold(foreArm: CFrame, side: 'Right' | 'Left', d: ItemDisplay
   if (o.turn && o.turn.some((v) => v !== 0)) c = mul(c, angles(rad(o.turn[0] ?? 0), rad(o.turn[1] ?? 0), rad(o.turn[2] ?? 0)));
   return { cf: c, scale: x.s * k * (o.size ?? 1) };
 }
+
+// ---------------------------------------------------------------- a tool at work (the act `dig`, reach.ts)
+/** the far end of a tool's picture from its middle, pixels of the picture: the game draws a tool from the lower left
+ *  corner (the end of the handle) to the upper right one (the blade of a shovel, the head of a pickaxe), a pixel and a
+ *  half short of the corner */
+export const TOOL_TIP = 6.5;
+/** How far a hand that digs turns its tool from the game's hold, degrees: in the game's hold a tool points forward
+ *  out of the fist, across the arm, and its blade never comes near the ground; a hand that digs holds it blade down,
+ *  nearly along the arm (the owner, 25 Nov 2026: «если они копают, очевидно лопаты должны в песок вставляться»). */
+export const DIG_GRIP = 60;
+/** The hold of the game turned by `grip` degrees in the picture's own plane about the point of the handle that is in
+ *  the fist (the fist: the middle of the arm, a pixel above its end): the handle stays in the hand, the blade goes
+ *  down. `foreArm` and `armSizeY` as in gameHold. */
+export function gripTurn(hold: CFrame, foreArm: CFrame, armSizeY: number, grip: number): CFrame {
+  if (!grip) return hold;
+  const f = point(inv(hold), point(foreArm, [0, -5 * (armSizeY / 12), 0])), g = (f[0] + f[1]) / 2;
+  return chain(hold, at([g, g, 0]), angles(0, 0, rad(grip)), at([-g, -g, 0]));
+}
+/** the end of the tool (the blade's tip) of a hold: a point of the scene. `scale` is the hold's, `armSizeY` the arm's
+ *  length, `k` the actor's scale. */
+export function toolTip(hold: CFrame, scale: number, armSizeY: number, k: number): Vec3 {
+  const d = TOOL_TIP * (armSizeY / 12 / (k || 1)) * scale;
+  return point(hold, [d, d, 0]);
+}
+/** is it a tool with a handle and a working end (a shovel, a pickaxe, a rod, a mace)? Only such a thing is turned
+ *  blade down by a dig; a flat thing or a block stays as the game holds it. */
+export const isTool = (d: ItemDisplay): boolean => d.kind === 'handheld' || d.kind === 'handheld_rod' || d.kind === 'handheld_mace';
 
 /** Where an item worn on the head stands (CustomHeadLayer): the head's frame at its centre scaled by 0.625, and in it
  *  the item's head transform (a flat thing stands 4 px over the top and 4 px back, its picture to the front); a block

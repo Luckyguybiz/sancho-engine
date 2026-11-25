@@ -29,7 +29,7 @@ export function poseFlips(acts: readonly ActSpec[], dur: number, n: Pick<FidgetN
     const from = keys[start].t, to = Math.min(dur, keys[end].t + n.step);
     if (travels.some((w) => w.t0 < to - 1e-6 && w.t1 > from + 1e-6)) return;
     // a hand that goes to a thing meanwhile (the act `reach`, ADR 0015) is the work itself
-    if (all.some((x) => Array.isArray((x as { reach?: unknown }).reach) && (x.t ?? 0) < to - 1e-6 && (x.t ?? 0) + (x.dur ?? 1) > from + 1e-6)) return;
+    if (all.some((x) => (Array.isArray((x as { reach?: unknown }).reach) || Array.isArray((x as { dig?: unknown }).dig)) && (x.t ?? 0) < to - 1e-6 && (x.t ?? 0) + (x.dur ?? 1) > from + 1e-6)) return;
     out.push({ from, to, a: keys[start].pose, b: keys[start + 1].pose, flips });
   };
   for (let i = 1; i <= keys.length; i++) {

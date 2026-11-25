@@ -45,6 +45,10 @@ export interface ActSpec {
    *  torso leans and the arm turns to it, `hand` names the arm (Right by default), `dur` is the whole way there and
    *  back (1 s), `hold` how long the hand stays on the point (0.2 s) */
   reach?: readonly [number, number, number] | number[]; hand?: 'Right' | 'Left'; hold?: number;
+  /** a tool that digs (ADR 0016): the point [x, y, z] on the ground, in the studs of the scene, the blade goes into;
+   *  the torso bows to it, the arm takes the tool round a stroke (down into the ground, a push, up and out to the side
+   *  of its hand, back), `dur` is the whole dig, `every` one stroke (0.9 s), `hand` the arm (Right by default) */
+  dig?: readonly [number, number, number] | number[]; every?: number;
   dur?: number; ease?: 'out' | 'snap' | 'smooth' | 'linear' | string;
   [k: string]: unknown;
 }

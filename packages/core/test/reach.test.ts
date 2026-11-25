@@ -3,9 +3,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Vec3 } from '@sancho/schema';
-import { armAlong, armDirection, reachTo, reachWeight, type ReachBody } from '../src/reach.ts';
+import { armAlong, armDirection, DIG, digAt, digMoments, digPath, reachTo, reachWeight, toolReach, toolTo, type ReachBody } from '../src/reach.ts';
 import type { CFrame, Episode } from '@sancho/schema';
-import { evaluate, point, resolveEpisode, type EvalContext, type RigMetrics, type Rules } from '../src/index.ts';
+import { evaluate, GAME_DISPLAY, point, resolveEpisode, toolTip, type EvalContext, type RigMetrics, type Rules, type WarehouseProp } from '../src/index.ts';
 
 const near = (a: number, b: number, eps = 1e-6) => Math.abs(a - b) <= eps;
 // the blocky player in studs (a pixel is 5/32): the shoulder 6 px out and 4 px over the torso's middle, the arm 10 px
@@ -104,4 +104,90 @@ test('through the engine: the hand goes to the point of a reach, stays on it and
   const down = actor(ctxOf([{ t: 0.5, reach: low, dur: 1, hold: 0.2 }]), 1.0);
   assert.ok(down.parts.Torso[2] < -0.2, `корпус наклонён вперёд: ${down.parts.Torso[2].toFixed(2)}`);
   assert.ok(far(hand(down, 'Right'), low) < 0.3, `кисть у точки: ${far(hand(down, 'Right'), low).toFixed(2)}`);
+});
+
+// ---------------------------------------------------------------- a dig
+// the blocky player of the series (lib/rigs.json): the torso's middle 2.8125 studs over its place, the shoulder's pivot
+// 0.625 over it, an arm 1.875 long
+const blocky: RigMetrics = {
+  torso_size: [1.25, 1.875, 0.625], head_size: [1.25, 1.25, 1.25], arm_size: [0.625, 1.875, 0.625], torso_rel: at([0, 2.8125, 0]),
+  rest: { Head: at([0, 1.5625, 0]), 'Right Arm': at([0.9375, 0, 0]), 'Left Arm': at([-0.9375, 0, 0]), 'Right Leg': at([0.3125, -1.875, 0]), 'Left Leg': at([-0.3125, -1.875, 0]) },
+  pivots: { Head: [0, 0.9375, 0], 'Right Arm': [0.9375, 0.625, 0], 'Left Arm': [-0.9375, 0.625, 0], 'Right Leg': [0.3125, -0.9375, 0], 'Left Leg': [-0.3125, -0.9375, 0] },
+  half: { Head: [0.625, 0.625, 0.625], Torso: [0.625, 0.9375, 0.3125], 'Left Arm': [0.3125, 0.9375, 0.3125], 'Right Arm': [0.3125, 0.9375, 0.3125], 'Left Leg': [0.3125, 0.9375, 0.3125], 'Right Leg': [0.3125, 0.9375, 0.3125] },
+} as unknown as RigMetrics;
+const SPADE: WarehouseProp = { scale: 1, box_center: [0, 0, 0], box_size: [2.5, 2.5, 0.16], grip: null, hold: true, display: GAME_DISPLAY.handheld };
+function digCtx(act: unknown[], hand: 'Right' | 'Left' = 'Right', spade = true): EvalContext {
+  const episode: Episode = {
+    schema: 'sancho-episode/1', id: 't/dig', fps: 30, start: 0, end: 6, lead: 0, hide: [], audio: {}, rules: false, hookCheck: false,
+    words: [{ i: 0, word: 'go', start: 0, end: 0.2 }], cast: { A: { role: 'b', outfit: 1 }, B: { role: 'b', outfit: 1 } },
+    shots: [{ w: 0, at: [0, 0, 0, 0], actors: { A: { place: [0, 0, 0], act, props: spade ? [{ kind: 'spade', hand }] : [] }, B: { place: [20, 0, 0] } }, cam: { on: 'B', eye: [20, 4, 12], look: [20, 3, 0], fov: 40 } }] as Episode['shots'],
+  };
+  return { episode, resolved: resolveEpisode(episode, RULES), poses: { rest: {} }, rigs: { b__1: blocky }, whProps: { spade: SPADE }, frame: { top: 0, head_target: 0.2, hero_target: 0.3 }, steps: true };
+}
+/** the end of the blade of the spade in A's hand: a point of the scene */
+const blade = (ctx: EvalContext, t: number): Vec3 => {
+  const p = evaluate(ctx, t).props.find((x) => x.id.startsWith('A'))!;
+  return toolTip(p.cf, p.scale ?? 1, 1.875, 1);
+};
+
+test('the way of a stroke: raised, into the ground, a push, up and out to the side of the hand, back; whole and smooth', () => {
+  const same = (a: Vec3, b: readonly number[]) => assert.ok(far(a, b as Vec3) < 1e-9, `${a} / ${b}`);
+  same(digPath(0), [0, DIG.raise, -DIG.back]);
+  same(digPath(DIG.plunge), [0, -DIG.depth, 0]);
+  same(digPath(DIG.scoop), [0, -DIG.depth, DIG.push]);
+  same(digPath(DIG.toss), [DIG.side, DIG.lift, 0]);
+  same(digPath(1), digPath(0));
+  let worst = 0;
+  for (let i = 0; i < 100; i++) { const a = digPath(i / 100), b = digPath((i + 1) / 100); worst = Math.max(worst, far(a, b)); }
+  assert.ok(worst < 0.16, `шаг пути ${worst.toFixed(3)}`);
+  // three strokes of 0.9 s from 1 s: on from the first moment, off a third of a second after the last stroke
+  assert.equal(digAt(0.9, 1, 2.7, 0.9).w, 0);
+  assert.deepEqual([digAt(1.45, 1, 2.7, 0.9).stroke, digAt(2.0, 1, 2.7, 0.9).stroke, digAt(3.6, 1, 2.7, 0.9).stroke], [0, 1, 2]);
+  assert.equal(digAt(1.5, 1, 2.7, 0.9).w, 1);
+  assert.equal(digAt(4.1, 1, 2.7, 0.9).w, 0);
+  assert.deepEqual(digMoments(1, 2.7, 0.9).plunge.map((x) => Math.round(x * 100) / 100), [1.27, 2.17, 3.07]);
+});
+
+test('the arm puts the end of its tool on a point: straight when the point is at the tool\'s reach, bent when nearer', () => {
+  // a tool whose end is 3 studs down the arm from its middle and half a stud before it, the elbow 0.625 under the pivot
+  const tool = { tip: [3, 0.5] as const, elbow: 0.625 }, body: ReachBody = { shoulder: [0.9375, 0.625, 0], arm: 0, hips: [0, -0.9375, 0] };
+  const reach = toolReach(tool);
+  assert.ok(near(reach, Math.hypot(3.625, 0.5), 1e-9));
+  // straight down from the shoulder at the tool's reach: the arm back by the angle the tool stands before it
+  const down = toolTo([0.9375, 0.625 - reach, 0], 'Right', body, 0, tool);
+  assert.ok(near(down.elbow, 0) && near(down.short, 0, 1e-9) && near(down.shoulder[0], -(Math.atan2(0.5, 3.625) * 180) / Math.PI, 1e-6) && near(down.shoulder[2], 0, 1e-6), JSON.stringify(down));
+  // nearer: the elbow bends and the end is still on the point
+  const close = toolTo([0.9375, 0.625 - 3.0, -1.0], 'Right', body, 0, tool);
+  assert.ok(close.elbow > 20 && close.short < 1e-4, JSON.stringify(close));
+  // out of reach: the arm straight, the miss told
+  const out = toolTo([0.9375, -6, -3], 'Right', body, 0, tool);
+  assert.ok(near(out.elbow, 0) && out.short > 1, JSON.stringify(out));
+});
+
+test('through the engine: the blade of a spade goes into the ground at the point of a dig on every stroke', () => {
+  // a point on the ground a stud and a half before the right shoulder
+  const spot: Vec3 = [0.9, 0, -1.7];
+  const ctx = digCtx([{ t: 0.5, dig: spot, dur: 2.7, every: 0.9 }]);
+  // before the dig the spade is held as the game holds it: across the arm, far over the ground
+  assert.ok(blade(ctx, 0.3)[1] > 1.5, `до действия лезвие над землёй: ${blade(ctx, 0.3)[1].toFixed(2)}`);
+  const m = digMoments(0.5, 2.7, 0.9);
+  for (const t of m.plunge) {
+    const b = blade(ctx, t);
+    assert.ok(b[1] < -0.2 && b[1] > -0.4, `лезвие в земле на 0,2-0,4 стада в ${t.toFixed(2)} с: ${b[1].toFixed(2)}`);
+    assert.ok(Math.hypot(b[0] - spot[0], b[2] - spot[2]) < 0.1, `лезвие в точке: ${b.map((v) => v.toFixed(2))}`);
+  }
+  // the throw: the blade over the ground, out to the side of its hand
+  for (const t of m.toss) { const b = blade(ctx, t); assert.ok(b[1] > 0.8 && b[0] > spot[0] + 0.5, `бросок в сторону руки: ${b.map((v) => v.toFixed(2))}`); }
+  // the torso bows to its work and comes up after it
+  const bow = actor(ctx, m.plunge[1]), after = actor(ctx, 0.5 + 2.7 + 0.6);
+  assert.ok(bow.parts.Torso[2] < -0.3, `корпус наклонён: ${bow.parts.Torso[2].toFixed(2)}`);
+  assert.ok(Math.abs(after.parts.Torso[2]) < 1e-6 && blade(ctx, 0.5 + 2.7 + 0.6)[1] > 1.5, 'после действия стоит прямо, лопата как в игре');
+  // the blade moves a little every frame: no jump in or out of the dig, or between the strokes
+  let worst = 0;
+  for (let f = 9; f < 120; f++) worst = Math.max(worst, far(blade(ctx, (f + 1) / 30), blade(ctx, f / 30)));
+  assert.ok(worst < 0.75, `шаг лезвия за кадр ${worst.toFixed(2)}`);
+  // the left hand digs on its own side
+  const left: Vec3 = [-0.9, 0, -1.7], lctx = digCtx([{ t: 0.5, dig: left, hand: 'Left', dur: 0.9 }], 'Left');
+  const lb = blade(lctx, 0.5 + DIG.plunge * 0.9);
+  assert.ok(lb[1] < -0.2 && Math.hypot(lb[0] - left[0], lb[2] - left[2]) < 0.1, `левая: ${lb.map((v) => v.toFixed(2))}`);
 });

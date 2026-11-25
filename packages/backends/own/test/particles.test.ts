@@ -92,3 +92,20 @@ test('the map of actions: a run, a drag, a landing, a bite, a dig and a strong f
   assert.deepEqual(missingEffects({ ...shot, fx: [{ type: 'eat', on: 'B', t: 0.3 }, { type: 'land', on: 'B', t: 1.5, key: 'land' }] }), []);
   assert.deepEqual(missingEffects({ ...shot, continued: true }).map((f) => f.key), ['land']);
 });
+
+test('the act dig: sand flies where the blade goes in, with the sound of sand dug in the game, and off the blade to the side of the hand', () => {
+  // two strokes of 0.9 s from 0.2 s; the body looks along +X (its right is +Z)
+  const r = autoEffects({ D: { place: [0, 0, -90], act: [{ t: 0.2, dig: [2, 0, 0.5], dur: 1.8, every: 0.9 }] } }, 3, { ground: 'sand' });
+  assert.deepEqual(r.fx.map((f) => `${f.key}:${f.type}@${f.t}`), ['dig:crumbs@0.47', 'dig toss:crumbs@0.85', 'dig:crumbs@1.37', 'dig toss:crumbs@1.75']);
+  assert.deepEqual(r.fx[0].at, [2, 0, 0.5]);
+  // the throw: from the height of the throw, out to the right of the body, falling to the ground of the point
+  const toss = r.fx[1] as unknown as { at: number[]; dir: number[]; fall: number };
+  assert.ok(toss.at[2] > 1.4 && toss.at[1] > 1 && toss.dir[2] > 2 && Math.abs(toss.dir[0]) < 0.01 && toss.fall === toss.at[1], JSON.stringify(toss));
+  assert.deepEqual(r.snd.map((x) => `${x[1]}@${x[0]}`), ['dig/sand1@0.47', 'dig/sand2@1.37']);
+  // the left hand throws to the left; a staging that has the effects lacks nothing
+  const left = autoEffects({ D: { place: [0, 0, -90], act: [{ t: 0.2, dig: [2, 0, -0.5], dur: 0.9, hand: 'Left' }] } }, 3).fx[1] as unknown as { dir: number[] };
+  assert.ok(left.dir[2] < -2, JSON.stringify(left));
+  const shot = { dur: 3, actors: { D: { place: [0, 0, -90], act: [{ t: 0.2, dig: [2, 0, 0.5], dur: 1.8, every: 0.9 }] } } };
+  assert.equal(missingEffects(shot, { ground: 'sand' }).length, 4);
+  assert.deepEqual(missingEffects({ ...shot, fx: r.fx }, { ground: 'sand' }), []);
+});

@@ -3,11 +3,12 @@
 // (it starts a run, runs, is dragged, lands, eats, digs, changes its face to anger, fear, tears, love) names the
 // effect of the game that goes with it and the game's sound. The stage adds them by itself; the check of a plan
 // reads the same map and misses an action left without its effect. Pure: the actions of a shot in, effects out.
+import { DIG, DIG_EVERY, digMoments } from '@sancho/core';
 import type { FxSpec } from './particles.ts';
 
 type Act = Record<string, unknown> & { t?: number };
 /** what the map knows of an actor of a shot: its actions, how it stands at the start, what it holds */
-export interface Acting { act?: Act[]; pose?: string; face?: string; props?: Record<string, unknown>[] }
+export interface Acting { act?: Act[]; pose?: string; face?: string; props?: Record<string, unknown>[]; place?: readonly number[] }
 /** an effect the map asks for: `key` is the action it answers, `on` whose it is */
 export type AutoFx = FxSpec & { key: string; on: string; auto: true };
 /** a sound of the game for an effect: when, its name in the game (`random/eat1`), how loud, whose action it is, the action */
@@ -62,6 +63,18 @@ export function autoEffects(actors: Record<string, Acting>, dur: number, o: { gr
           fx.push({ type: 'drag', on, t: r2(t), dur: r2(d), tex, key: 'drag', auto: true });
           for (let k = 0; t + k * 0.32 < Math.min(dur, t + d); k++) if (t + k * 0.32 >= 0) snd.push([r2(t + k * 0.32), `dig/gravel${(k % 4) + 1}`, -13, on, 'drag']);
         }
+      }
+      if (Array.isArray(x.dig) && (x.dig as unknown[]).length >= 3) {
+        // a dig (the act `dig`): the ground flies where the blade goes in, with the game's sound of sand dug, and off
+        // the blade where it is thrown, out to the side of the hand
+        const pt = x.dig as number[], every = Math.max(0.4, num(x.every, DIG_EVERY)), m = digMoments(t, num(x.dur, every), every);
+        const yaw = (num(a.place?.[2], 0) * Math.PI) / 180, sx = x.hand === 'Left' ? -1 : 1, rx = Math.cos(yaw) * sx, rz = -Math.sin(yaw) * sx;
+        m.plunge.forEach((at, i) => {
+          if (!inShot(at)) return;
+          fx.push({ type: 'crumbs', on, t: r2(at), at: [pt[0], pt[1], pt[2]], tex, count: 5, speed: 1.6, up: 3, key: 'dig', auto: true });
+          snd.push([r2(at), `dig/sand${(i % 4) + 1}`, -10, on, 'dig']);
+        });
+        for (const at of m.toss) if (inShot(at)) fx.push({ type: 'crumbs', on, t: r2(at), at: [r2(pt[0] + rx * DIG.side), r2(pt[1] + DIG.lift), r2(pt[2] + rz * DIG.side)], dir: [r2(rx * 2.6), 0, r2(rz * 2.6)], fall: DIG.lift, tex, count: 6, speed: 0.8, up: 1.4, key: 'dig toss', auto: true });
       }
       if (typeof x.lift === 'number' && x.lift >= LAND_FROM) {
         // a landing: the higher the jump, the more ground it raises; from a high one the game's sound of a fall

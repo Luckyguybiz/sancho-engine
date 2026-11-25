@@ -63,7 +63,7 @@ import { ffmpegVersion } from '@sancho/render/node/encode';
 import { fileURLToPath } from 'node:url';
 import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@sancho/assets/blocky-solid';
 import { ThingSolid, armPitch, blinks, boxTopUnder, flightIssues, jerkRuns, lensJumps, obbOverlap, postureOf, restPoints, supportGap, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
-import { gameHead, gameHold, itemArm } from '@sancho/core';
+import { DIG_EVERY, DIG_GRIP, digAt, gameHead, gameHold, gripTurn, isTool, itemArm, toolTip } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
 import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, lineCaptions, longestRun, lowerHalf, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
 import { isAdvisory, norm, standardTable, type Measured } from '../src/standard.ts';
@@ -810,6 +810,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
     const deep = Math.max(was?.[2] ? Number(was[2]) : 0, ...g.filter((x) => x.how === 'body' || x.how === 'head').map((x) => x.value));
     return `${[...whats].join('; ')}${deep > 0 ? `, до ${deep.toFixed(2)} стада` : ''}`;
   };
+  const NDIG = norm('dig') as { above: number; seconds: number };
+  /** the digs of the shot: how near the ground the end of the blade came in each stroke (the rule `dig`) */
+  let digLows = new Map<string, { id: string; t: number; every: number; low: number[] }>();
   const NTOOL = norm('tool'), NBACK = norm('back'), NLOST = norm('lost'), NPOSE = norm('pose') as { arm: number; side: number; elbow: number; seconds: number }, NCAM = norm('camera');
   // the hero out of the frame, each kind of thing seen frame by frame (a blink), the lens's jumps (`lost`, `camera`)
   let away: boolean[] = [], kindSeen = new Map<string, boolean[]>();
@@ -949,6 +952,12 @@ function planCheck(f0: number, f1: number): PlanCheck {
       const jumps = lensJumps(camSteps, NCAM.ratio), on = plan.shots[si]?.cam.on;
       if (jumps.length && !accepted(`camera ${typeof on === 'string' ? on : ''}`.trim(), si + 1)) norms53.push(`camera: план ${si + 1}, объектив дёрнулся на ${jumps.slice(0, 4).map((k) => (k / fps).toFixed(2)).join(', ')} с плана${jumps.length > 4 ? ` (всего ${jumps.length})` : ''}: за кадр больше нормы (поворот ${NCAM.deg}°, сдвиг ${NCAM.move} расстояния, угол ${Math.round(NCAM.fov * 100)}%) и втрое больше соседних кадров`);
     }
+    // a dig whose blade did not come to the ground in a stroke
+    for (const d of digLows.values()) {
+      const high = d.low.map((v, i) => ({ v, i })).filter((x) => x.v !== undefined && x.v > NDIG.above);
+      if (high.length && !accepted(`dig ${d.id}`, si + 1)) norms53.push(`dig ${d.id}: план ${si + 1}, копает с ${d.t.toFixed(2)} с: в ${high.length} из ${d.low.filter((v) => v !== undefined).length} гребков лезвие не дошло до земли (гребок ${high[0].i + 1}: осталось ${high[0].v.toFixed(2)} стада): точка dig дальше, чем достаёт лопата, поставь её ближе или подойди`);
+    }
+    digLows = new Map();
     for (const [key, x] of flags53) { if (accepted(key.split('|')[0], si + 1)) continue; const r = longestRun(x.flags.map(Boolean)); if (r && r.frames > x.min * fps + 1e-6) norms53.push(x.text(r.frames / fps, r.from / fps)); }
     quiet = []; idle = new Map(); slid = new Map(); hidden = []; backs = []; speakerBacks = new Map(); away = []; kindSeen = new Map(); jerkTracks = new Map(); floats = new Map(); flightWas = new Map(); flightJumps = new Map(); hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); camSteps = []; fore = []; foreBy = ''; foreMost = 0; foreLast = null; veiled = [];
   };
@@ -1156,15 +1165,30 @@ function planCheck(f0: number, f1: number): PlanCheck {
           // (a cake on both forearms: its grip is off the middle of the arm, the other arm and its long way are its own)
           const carry = !!W.grip && Math.abs(W.grip[0]) > 1e-6;
           // (measured every second frame, the frame between takes it: a miss lasts 0.15 s at least)
-          const gkey = `${a.id}${pi + 1}${pr.kind}`, grip = sampled || !gripLast.has(gkey) ? gripIssues(a as never, half, side, { kind: pr.kind, box: th.box, solid: solidOf(th.model), at: th.at, k: th.k, axis: axisOf(th.model) }, s.actors as never, halfOf, NGRIP, { back: poseDef.back === true || poseMark(pose.name).back === true, carry }) : gripLast.get(gkey)!;
+          const works = ((spec.act ?? []) as ActSpec[]).some((x) => { const every = Math.max(0.4, (x.every as number) ?? DIG_EVERY); return Array.isArray(x.dig) && (x.hand === 'Left' ? 'Left' : 'Right') === side && digAt(u, x.t ?? 0, (x.dur as number) ?? every, every).w > 0; });
+          const gkey = `${a.id}${pi + 1}${pr.kind}`, grip = sampled || !gripLast.has(gkey) ? gripIssues(a as never, half, side, { kind: pr.kind, box: th.box, solid: solidOf(th.model), at: th.at, k: th.k, axis: axisOf(th.model) }, s.actors as never, halfOf, NGRIP, { back: poseDef.back === true || poseMark(pose.name).back === true, carry, works }) : gripLast.get(gkey)!;
           gripLast.set(gkey, grip);
           if (grip.length) note(`grip ${a.id}`, time, gripNote(grip));
           if (!W.display) continue;
           // an item of the game: where the game's hand holds it, the game's size, the arm raised as the game raises it
           const miss: string[] = [], c = a.parts?.[arm], ha = half[arm], turn = (pr.turn as number[] | undefined) ?? W.turn;
+          // a tool that digs (the act `dig`): it is held blade down for as long as it digs, and the end of its blade
+          // is measured against the ground of its point, stroke by stroke (the rule `dig`)
+          let digs = 0;
+          if (isTool(W.display) && ha) for (const [ai, x] of ((spec.act ?? []) as ActSpec[]).entries()) {
+            const pt = x.dig as number[] | undefined;
+            if (!Array.isArray(pt) || pt.length < 3 || (x.hand === 'Left' ? 'Left' : 'Right') !== side) continue;
+            const every = Math.max(0.4, (x.every as number) ?? DIG_EVERY), d = digAt(u, x.t ?? 0, (x.dur as number) ?? every, every);
+            if (d.w <= 0) continue;
+            digs = Math.max(digs, d.w);
+            const key = `${a.id}|${ai}`, rec = digLows.get(key) ?? { id: a.id, t: x.t ?? 0, every, low: [] };
+            rec.low[d.stroke] = Math.min(rec.low[d.stroke] ?? Infinity, toolTip(q.cf, q.scale ?? 1, 2 * ha[1] * k, k)[1] - ((shot.at?.[1] ?? 0) + pt[1]));
+            digLows.set(key, rec);
+          }
           if (turn?.some((v) => v !== 0)) holdTurns.add(`${pr.kind} [${turn.join(', ')}]`);
           if (c && ha) {
-            const want = gameHold(lowerHalf(c, arm, (a as { bend?: Partial<Record<R6Part, number>> }).bend?.[arm] ?? 0), side, W.display, 2 * ha[1] * k, k, { turn });
+            const fore = lowerHalf(c, arm, (a as { bend?: Partial<Record<R6Part, number>> }).bend?.[arm] ?? 0), want = gameHold(fore, side, W.display, 2 * ha[1] * k, k, { turn });
+            if (digs) want.cf = gripTurn(want.cf, fore, 2 * ha[1] * k, DIG_GRIP * digs);
             const p = position(q.cf), w = position(want.cf), dp = Math.hypot(p[0] - w[0], p[1] - w[1], p[2] - w[2]);
             if (dp > NMC.at * k) miss.push(`стоит в ${dp.toFixed(2)} стада от кисти игры`);
             const tr = q.cf[3] * want.cf[3] + q.cf[4] * want.cf[4] + q.cf[5] * want.cf[5] + q.cf[6] * want.cf[6] + q.cf[7] * want.cf[7] + q.cf[8] * want.cf[8] + q.cf[9] * want.cf[9] + q.cf[10] * want.cf[10] + q.cf[11] * want.cf[11];
@@ -1176,7 +1200,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
           if (pr.scale !== undefined) miss.push(`scale ${pr.scale} плана у предмета игры не действует (размер игры; иначе size)`);
           // the arm: tested where the plan holds a free arm still (no step, cycle or blending pose, the item fully in hand)
           const sh = (poseDef[side === 'Left' ? 'lshoulder' : 'rshoulder'] as number[] | undefined) ?? [0, 0, 0], elbow = (poseDef[side === 'Left' ? 'lelbow' : 'relbow'] as number | undefined) ?? 0;
-          const quiet = pr.pose !== false && !pose.blending && stillness(spec, u, shot.dur) >= 0.999 && Math.abs(sh[0]) + Math.abs(sh[1]) + Math.abs(sh[2]) + elbow <= 10
+          const quiet = !digs && pr.pose !== false && !pose.blending && stillness(spec, u, shot.dur) >= 0.999 && Math.abs(sh[0]) + Math.abs(sh[1]) + Math.abs(sh[2]) + elbow <= 10
             && (pr.t0 === undefined || u >= pr.t0 + 0.25) && (pr.t1 === undefined || u <= pr.t1 - 0.25)
             && !((spec.act ?? []) as (ActSpec & { cycle?: unknown; do?: unknown; cdur?: number })[]).some((x) => (x.cycle || x.do) && u >= (x.t ?? 0) - 0.3 && u < (x.t ?? 0) + (x.cdur ?? 99));
           const got = quiet ? armPitch(a as never, side) : null, wantArm = itemArm(sh[0] ?? 0);
@@ -1230,6 +1254,13 @@ function planCheck(f0: number, f1: number): PlanCheck {
         // (a dig is often two poses in turn, dig and a push: a pose that needs a tool holds the need for a second after it)
         const u = time - starts[si], recent = [planPoseAt(spec, u).name, ...((spec.act ?? []) as ActSpec[]).filter((x) => typeof x.pose === 'string' && (x.t ?? 0) <= u + 1e-9 && (x.t ?? 0) > u - 1).map((x) => x.pose as string)];
         const pose = recent.find((n) => poseMark(n).tool), need = pose ? poseMark(pose).tool : undefined;
+        // a pose of a dig with the shovel in the hand and no act `dig` in the shot: the blade is in the air (the rule
+        // `dig`; a dig staged as two poses in turn is one dig, the need holds for a second after its pose)
+        {
+          const digPose = recent.find((n) => poseMark(n).tool === 'shovel');
+          const shovel = (spec.props ?? []).some((p) => (p.t0 === undefined || u >= p.t0) && (p.t1 === undefined || u < p.t1) && (/shovel|spade/.test(p.kind) || /shovel/.test(String((ctx.whProps?.[p.kind] as { item?: string } | undefined)?.item ?? ''))));
+          if (!accepted(`dig ${a.id}`, si + 1)) flag53(`dig ${a.id}`, k53, !!digPose && shovel && !((spec.act ?? []) as ActSpec[]).some((x) => Array.isArray(x.dig)), NDIG.seconds, (len, from) => `dig ${a.id}: план ${si + 1}, поза ${digPose ?? 'dig'} ${len.toFixed(2)} с без действия dig (с ${from.toFixed(2)} с плана): лопата в воздухе, в землю не входит (поставь {'t': …, 'dig': [x, y, z], 'dur': …})`);
+        }
         if (!pose || !need) { flag53(`tool ${a.id}`, k53, false, NTOOL.seconds, () => ''); continue; }
         const inHand = (spec.props ?? []).filter((p) => (p.t0 === undefined || u >= p.t0) && (p.t1 === undefined || u < p.t1));
         const isShovel = (kind: string) => /shovel|spade/.test(kind) || /shovel/.test(String((ctx.whProps?.[kind] as { item?: string } | undefined)?.item ?? ''));
@@ -1645,7 +1676,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
       { id: 'held prop', value: `${kinds2('held prop')} случаев`, ok: kinds2('held prop') === 0 },
       { id: 'grip', value: `${count('grip')} героев`, ok: count('grip') === 0 },
       { id: 'back', value: `${kinds2('back')} замечаний; со спины ${heroBacks.filter(Boolean).length} из ${heroBacks.length} планов героя`, ok: kinds2('back') === 0 },
-      { id: 'tool', value: `${kinds2('tool')} случаев`, ok: kinds2('tool') === 0 },
+      { id: 'tool', value: `${kinds2('tool')} случаев`, ok: kinds2('tool') === 0 }, { id: 'dig', value: `${kinds2('dig')} случаев`, ok: kinds2('dig') === 0 },
       { id: 'lost', value: `${count('lost')} случаев`, ok: count('lost') === 0 }, { id: 'pose', value: `${kinds2('pose')} случаев`, ok: kinds2('pose') === 0 },
       { id: 'camera', value: `${kinds2('camera')} случаев`, ok: kinds2('camera') === 0 }, { id: 'jerk', value: `${kinds2('jerk')} случаев`, ok: kinds2('jerk') === 0 },
       { id: 'float', value: `${count('float')} случаев`, ok: count('float') === 0 }, { id: 'flight', value: `${kinds2('flight')} случаев`, ok: kinds2('flight') === 0 },

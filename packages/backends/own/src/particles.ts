@@ -43,6 +43,7 @@ export function rnd(...keys: number[]): number {
   return ((h ^ (h >>> 15)) >>> 0) / 4294967296;
 }
 const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const num = (x: unknown, d: number) => (typeof x === 'number' ? x : d);
 const rgb = (x: unknown, d: RGB): RGB => (Array.isArray(x) && x.length === 3 ? (x as unknown as RGB) : d);
 
@@ -161,7 +162,8 @@ export function particles(fx: readonly FxSpec[], u: number, sc: Scene): Particle
     switch (e.type) {
       case 'dust': { const p = place(t, 'feet'); if (p) { crumbs(seeds, key, p, t, tex, num(e.count, 6), { speed: 2.6, up: 5 }); cloud(seeds, key, p, t, 4, { color: color ?? DUST, size: 1.1, speed: 1.8, life: 0.6 }); } break; }
       case 'poof': { const p = place(t, 'chest'); if (p) cloud(seeds, key, p, t, num(e.count, 10), { color, size: 1.3 * k, speed: 3, rise: 1.6, life: 0.8 }); break; }
-      case 'crumbs': { const p = place(t, 'feet'); if (p) crumbs(seeds, key, p, t, tex, num(e.count, 8), { speed: num(e.speed, 3), up: num(e.up, 6), floor: typeof e.floor === 'number' ? e.floor : undefined }); break; }
+      // (`dir`: thrown that way besides, studs a second in the axes of the shot; `fall`: they fall that far under where they are born)
+      case 'crumbs': { const p = place(t, 'feet'); if (p) crumbs(seeds, key, p, t, tex, num(e.count, 8), { speed: num(e.speed, 3), up: num(e.up, 6), floor: typeof e.floor === 'number' ? e.floor : typeof e.fall === 'number' ? p[1] - e.fall : undefined, dir: Array.isArray(e.dir) && Array.isArray(e.at) ? sub(sc.world([e.at[0] + e.dir[0], e.at[1] + e.dir[1], e.at[2] + e.dir[2]]), p) : undefined }); break; }
       case 'land': {
         const p = place(t, 'feet'), power = Math.min(3, Math.max(0.5, num(e.power, 1)));
         if (p) { crumbs(seeds, key, p, t, tex, Math.round(4 * power), { speed: 2.5 + power, up: 3.5 + power }); cloud(seeds, key, p, t, Math.round(3 * power), { color: color ?? DUST, size: 0.8 + 0.2 * power, speed: 2 + power, rise: 0.6, life: 0.55 }); }

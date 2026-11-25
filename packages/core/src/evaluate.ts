@@ -3,11 +3,11 @@
 // props, the camera rig with auto framing for the Shorts safe zone, moves, soft cut on the key word, hits, and the
 // part effects (cash, flash, dust, fire, poof, sparkles). Pure: everything it needs comes in as arguments.
 import type { CFrame, Vec3, RGB, Episode, Resolved, ResolvedShot, SceneState, ActorState, PropState, LabelState, FxState, LightState, PartRecord, R6Joint, R6Part } from '@sancho/schema';
-import { add, sub, scale, dot, cross, len, unit, UP, cf, at, mul, chain, inv, point, position, rotation, angles, rad, deg, lookAt, fromAxisAngle, vector } from './cframe.ts';
+import { IDENTITY, add, sub, scale, dot, cross, len, unit, UP, cf, at, mul, chain, inv, point, position, rotation, angles, rad, deg, lookAt, fromAxisAngle, vector } from './cframe.ts';
 import { actionOffsets, angleTo, beatPulse, bodyActions, cameraGrowth, ease, eyesAt, gaitOffsets, growKeys, growthAt, knockedAt, snoreZs, walkAt, walkKeys } from './motion.ts';
 import { DEFAULT_STEP_LOOK, REFERENCE_STEP_LOOK, legTo, soleUp, standing, stepsAt, turnOnSpot, type Legs, type Side, type StepLook, type StepState } from './steps.ts';
-import { gameHold, itemArm, type ItemDisplay } from './hold.ts';
-import { reachTo, reachWeight } from './reach.ts';
+import { DIG_GRIP, gameHold, gripTurn, isTool, itemArm, toolTip, type ItemDisplay } from './hold.ts';
+import { DIG_EVERY, digAt, digLean, digPath, digUp, reachTo, reachWeight, toolTo, type ToolEnd } from './reach.ts';
 
 // ---------------------------------------------------------------- inputs
 
@@ -75,6 +75,12 @@ function reachOn(a: { reach?: unknown; hold?: unknown; dur?: unknown; t?: number
   if (!Array.isArray(a.reach) || a.reach.length < 3) return 0;
   const hold = Math.max(0, (a.hold as number) ?? 0.2), whole = Math.max((a.dur as number) ?? 1, hold + 0.2);
   return reachWeight(u, a.t ?? 0, (whole - hold) / 2, hold);
+}
+/** the dig of an act at the moment `u` of its shot (reach.ts, digAt): how much of it is on, the stroke, the phase */
+function digOn(a: { dig?: unknown; dur?: unknown; every?: unknown; t?: number }, u: number): { w: number; stroke: number; p: number } {
+  if (!Array.isArray(a.dig) || a.dig.length < 3) return { w: 0, stroke: 0, p: 0 };
+  const every = Math.max(0.4, (a.every as number) ?? DIG_EVERY);
+  return digAt(u, a.t ?? 0, (a.dur as number) ?? every, every);
 }
 /** a pose of a gait: a body on its way (run_happy, run_scared, walk_step), by its name or by its own mark `gait` */
 const isGaitPose = (name: unknown, pose: Pose): boolean => (pose as { gait?: boolean }).gait === true || (typeof name === 'string' && /^(run|walk|jog|sprint)(_|$)/.test(name));
@@ -556,6 +562,8 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     return (rigs[name] = scaleRig(rigMetricsOf(ctx.rigs, ep.cast, name), (c.scale ?? 1) * cameraGrowth(u, g.g0, g.keys, s.cam.grow === 'follow')));
   };
   const grown: Record<string, number> = {}, camBodies: Record<string, Body> = {};
+  /** the hand of an actor whose tool digs now, and how far it is turned blade down, degrees */
+  const digGrip: Record<string, { side: Side; grip: number }> = {};
   /** how far each actor's elbows are bent at this moment, degrees (absent: straight arms) */
   const bends: Record<string, { Right: number; Left: number }> = {};
   /** how far each actor's knees are bent at this moment (planted steps), degrees */
@@ -743,7 +751,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     const neckAdd = (spec as { neck?: number[] }).neck;
     if (neckAdd) { const q = mix(pose, pose, 0); for (let i = 0; i < 3; i++) q.neck[i] += neckAdd[i] ?? 0; pose = q; }
     // (how much of a reach of the hero of the shot is on: evaluate() turns it to the lens less by that much)
-    if (sink && name === s.cam.on) sink.reach = acts.reduce((m, a) => Math.max(m, reachOn(a, u)), 0);
+    if (sink && name === s.cam.on) sink.reach = acts.reduce((m, a) => Math.max(m, reachOn(a, u), digOn(a, u).w), 0);
     if (cheat && name === s.cam.on) {
       // the cheat to the lens: the neck turns up to 50 degrees more, the torso takes the rest. In full stride of the
       // planted steps a body looks where it goes: the cheat comes back as it stops
@@ -803,6 +811,48 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       for (let i = 0; i < 3; i++) q[joint][i] += (r.shoulder[i] - q[joint][i]) * w;
       // (a pose that leans further than the reach needs keeps its lean)
       q.torso[0] += (Math.max(r.lean, q.torso[0]) - q.torso[0]) * w;
+      pose = { ...pose, ...q };
+      const b = bends[name] ?? { Right: 0, Left: 0 };
+      b[side] += (r.elbow - b[side]) * w;
+      bends[name] = b;
+    }
+    // A tool that digs (the act `dig`, reach.ts; the owner, 25 Nov 2026: «если они копают, очевидно лопаты должны в
+    // песок вставляться»): `dig` is the point [x, y, z] on the ground, `dur` the whole dig, `every` one stroke. The
+    // torso bows as far as the blade needs to go into the ground there, the arm takes the end of its tool round the
+    // stroke; the tool is held blade down for as long as it digs (the props below turn it by `digGrip`).
+    for (const a of acts) {
+      const pt = a.dig as number[] | undefined;
+      if (!Array.isArray(pt) || pt.length < 3) continue;
+      const d = digOn(a, u), w = noReach && name === s.cam.on ? 0 : d.w;
+      if (w <= 0) continue;
+      const side: Side = a.hand === 'Left' ? 'Left' : 'Right', limb = `${side} Arm` as R6Part, joint = side === 'Right' ? 'rshoulder' : 'lshoulder';
+      const k = grown[name] ?? 1;
+      const piv: Vec3 = rig.pivots?.[limb] ?? [(side === 'Right' ? 1.5 : -1.5) * rig.k, 0.5 * rig.k, 0];
+      // the tool in that hand: its end in the frame of the half of the arm that carries it. A bare hand digs with
+      // the end of its arm.
+      const elbowAt = piv[1] - (rig.rest[limb]?.[1] ?? 0);
+      let tool: ToolEnd = { tip: [rig.armSizeY / 2, 0], elbow: elbowAt };
+      const pr = (spec.props ?? []).find((x) => (x.hand === 'Left' ? 'Left' : 'Right') === side && (x.t0 === undefined || u >= x.t0) && (x.t1 === undefined || u < x.t1) && !!ctx.whProps?.[x.kind]?.display && isTool(ctx.whProps[x.kind].display!));
+      if (pr) {
+        const W = ctx.whProps![pr.kind];
+        const h = gameHold(IDENTITY, side, W.display!, rig.armSizeY, k, { turn: (pr.turn as number[] | undefined) ?? W.turn, size: ((pr.size as number | undefined) ?? 1) * (W.size ?? 1) });
+        const end = toolTip(gripTurn(h.cf, IDENTITY, rig.armSizeY, DIG_GRIP), h.scale, rig.armSizeY, k);
+        tool = { tip: [-end[1], -end[2]], elbow: elbowAt };
+        digGrip[name] = { side, grip: DIG_GRIP * w };
+      }
+      // the torso upright, with the twist the pose gives it: the frame the dig is told in
+      const tp = (pose.torso as Joint3) ?? [0, 0, 0];
+      const upright = applyPose(rig, { ...pose, torso: [0, tp[1] ?? 0, 0] }, placeCF).torso;
+      const g = point(origin, [pt[0], 0, pt[2]]);
+      const local = point(inv(upright), [g[0], (sat[1] ?? 0) + pt[1], g[2]]);
+      const frame = { shoulder: piv, arm: 0, hips: [0, -rig.k, 0] as Vec3 };
+      // the bow: as far as the blade's deepest point needs, a little less while the blade is up
+      const lean = tp[0] + (digLean(local, side, frame, tool, k) - 8 * digUp(d.p) - tp[0]) * w;
+      const v = digPath(d.p, k), sx = side === 'Right' ? 1 : -1;
+      const r = toolTo([local[0] + sx * v[0], local[1] + v[1], local[2] - v[2]], side, frame, lean, tool);
+      const q = mix(pose, pose, 0);
+      for (let i = 0; i < 3; i++) q[joint][i] += (r.shoulder[i] - q[joint][i]) * w;
+      q.torso[0] = lean;
       pose = { ...pose, ...q };
       const b = bends[name] ?? { Right: 0, Left: 0 };
       b[side] += (r.elbow - b[side]) * w;
@@ -914,8 +964,10 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
         // an item of the game (ADR 0014): where the game's hand holds it, at the game's size for the actor's scale. A
         // plan's `scale` of an item is not used (the game's size is the size); `size` scales it, `turn` turns it
         const side = pr.hand === 'Left' ? 'Left' : 'Right', k = grown[name] ?? ep.cast[name].scale ?? 1;
-        const h = gameHold(foreArm(name, side), side, W.display, bodies[name].armSizeY, k, { turn: (pr.turn as number[] | undefined) ?? W.turn, size: ((pr.size as number | undefined) ?? 1) * (W.size ?? 1) });
-        props.push({ id: `${name}${i + 1}${pr.kind}`, asset: `wh:${pr.kind}`, cf: h.cf, scale: h.scale, visible: true });
+        const fa = foreArm(name, side), h = gameHold(fa, side, W.display, bodies[name].armSizeY, k, { turn: (pr.turn as number[] | undefined) ?? W.turn, size: ((pr.size as number | undefined) ?? 1) * (W.size ?? 1) });
+        // (a tool that digs is held blade down for as long as it digs)
+        const dg = digGrip[name], held = dg && dg.side === side && isTool(W.display) ? gripTurn(h.cf, fa, bodies[name].armSizeY, dg.grip) : h.cf;
+        props.push({ id: `${name}${i + 1}${pr.kind}`, asset: `wh:${pr.kind}`, cf: held, scale: h.scale, visible: true });
         return;
       }
       if (W) {

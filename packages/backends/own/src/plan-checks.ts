@@ -427,7 +427,7 @@ export interface GripThing { kind: string; box: Obb; solid: ThingSolid; at: CFra
  *  near the fist (`reach`); (e) its long way along the forearm (|cos| over `along`) and longer than half the forearm.
  *  `o.back`: a pose that puts the hand behind the back on purpose (c); `o.carry`: a thing carried on both forearms (a
  *  cake: the other arm and the long way are its own). */
-export function gripIssues(a: Posed, half: Half, side: 'Right' | 'Left', th: GripThing, others: readonly Posed[], halfOf: (id: string) => Half | undefined, n: { depth: number; back: number; reach: number; along: number }, o: { back?: boolean; carry?: boolean } = {}): GripIssue[] {
+export function gripIssues(a: Posed, half: Half, side: 'Right' | 'Left', th: GripThing, others: readonly Posed[], halfOf: (id: string) => Half | undefined, n: { depth: number; back: number; reach: number; along: number }, o: { back?: boolean; carry?: boolean; works?: boolean } = {}): GripIssue[] {
   const out: GripIssue[] = [], k = a.scale, arm = `${side} Arm` as R6Part, fist = fistBox(a, half, side);
   const c = position(th.box.cf), r = Math.hypot(...th.box.half);
   const near = (b: Obb) => { const p = position(b.cf); return Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]) < r + Math.hypot(...b.half); };
@@ -474,7 +474,8 @@ export function gripIssues(a: Posed, half: Half, side: 'Right' | 'Left', th: Gri
     const p0 = point(th.at, [th.axis[0][0] * th.k, th.axis[0][1] * th.k, th.axis[0][2] * th.k]), p1 = point(th.at, [th.axis[1][0] * th.k, th.axis[1][1] * th.k, th.axis[1][2] * th.k]);
     const v: Vec3 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]], len = Math.hypot(...v), low = lowerHalf(ac, arm, a.bend?.[arm] ?? 0);
     const cos = len > 1e-6 ? Math.abs((v[0] * low[4] + v[1] * low[7] + v[2] * low[10]) / len) : 0;
-    if (cos > n.along && len > ha[1] * k) out.push({ what: `${th.kind} вдоль руки`, value: cos, how: 'along' });
+    // (a tool at work, the act `dig`, is held blade down along the arm: that is its work, not a miss)
+    if (!o.works && cos > n.along && len > ha[1] * k) out.push({ what: `${th.kind} вдоль руки`, value: cos, how: 'along' });
   }
   return out;
 }
