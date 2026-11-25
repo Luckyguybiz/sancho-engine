@@ -163,3 +163,11 @@ test('float: a body standing, lifted, lying on a bed and sitting on a slab, meas
   assert.ok(Math.abs(boxTopUnder([0, 6, 0], { cf: at([0, 4.2, 0]), half: [0.6, 0.6, 0.6] })! - 4.8) < 1e-9);
   assert.equal(boxTopUnder([5, 6, 0], { cf: at([0, 4.2, 0]), half: [0.6, 0.6, 0.6] }), null);
 });
+
+import { flightIssues } from '../src/plan-checks.ts';
+test('flight: a thrown thing flies a parabola (linear ease with an arc); a smooth ease stops it in the air', () => {
+  const n = { air: 0.3, hand: 0.5, join: 0.3 };
+  assert.deepEqual(flightIssues([{ kind: 'vball', at: [0, 3, 0], to: [6, 3, 0], arc: 2, ease: 'linear' }], n), []);
+  assert.deepEqual(flightIssues([{ kind: 'vball', at: [0, 3, 0], to: [6, 3, 0], arc: 2, ease: 'smooth' }], n), ['vball: полёт с ease smooth не дуга броска, висит в воздухе']);
+  assert.deepEqual(flightIssues([{ kind: 'crab', at: [0, 0, 0], to: [2, 0, 0], ease: 'smooth' }], n), [], 'ползёт по земле');
+});

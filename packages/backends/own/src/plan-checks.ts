@@ -596,6 +596,27 @@ export function boxTopUnder(p: Vec3, box: Obb, up = 0.6, down = 4): number | nul
   const t = segmentBox([p[0], p[1] + up, p[2]], [p[0], p[1] - down, p[2]], box);
   return t === null ? null : p[1] + up - t * (up + down);
 }
+/** The flights of the things of a shot that cannot be a throw (the rule `flight`): a way with an arc or a rise over
+ *  `air` studs whose ease is not linear (it stops in the air: a hanging ball), and a way that starts or ends in the
+ *  air away from any hand, without a way of the same kind joining it (`fists`: where the hands are at a moment of the
+ *  shot; `ground`: the height of what carries a point, null over nothing). */
+export function flightIssues(props: readonly { kind: string; at: number[]; to?: number[]; tm?: number; dur?: number; arc?: number; ease?: string }[], n: { air: number; hand: number; join: number }, fists?: (u: number) => Vec3[], ground?: (p: Vec3) => number | null, place?: (p: number[]) => Vec3): string[] {
+  const out: string[] = [];
+  for (const p of props) {
+    if (!p.to) continue;
+    const rise = Math.abs((p.to[1] ?? 0) - (p.at[1] ?? 0)), flies = (p.arc ?? 0) !== 0 || rise > n.air;
+    if (flies && (p.ease ?? 'linear') !== 'linear') out.push(`${p.kind}: полёт с ease ${p.ease} не дуга броска, висит в воздухе`);
+    if (!flies || !fists || !ground || !place) continue;
+    for (const [end, u, pt] of [['начинается', p.tm ?? 0, p.at], ['кончается', (p.tm ?? 0) + (p.dur ?? 0.4), p.to]] as const) {
+      const w = place(pt), g = ground(w);
+      if (g !== null && w[1] - g <= n.air) continue;
+      const joined = props.some((q) => q !== p && q.kind === p.kind && q.to && Math.hypot(...[0, 1, 2].map((i) => ((end === 'начинается' ? q.to! : q.at)[i] ?? 0) - (pt[i] ?? 0))) < n.join);
+      const hand = fists(u).some((f) => Math.hypot(f[0] - w[0], f[1] - w[1], f[2] - w[2]) < n.hand);
+      if (!joined && !hand) out.push(`${p.kind}: полёт ${end} в воздухе, не из руки и не в руке (${u.toFixed(2)} с плана)`);
+    }
+  }
+  return out;
+}
 /** How far forward an arm is raised off the torso's down, degrees (in the torso's plane of up and front): 0 hanging, 90
  *  straight forward, negative back. */
 export function armPitch(a: Posed, side: 'Right' | 'Left'): number | null {
