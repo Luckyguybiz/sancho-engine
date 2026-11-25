@@ -5,7 +5,7 @@
 // frame).
 //
 //   node packages/backends/own/tools/render-blocky.ts PLAN.json OUT.mp4 --lib BLOCKY_LIB [--final | --master] [--picture FILM.mp4]
-//        [--fps 60] [--workers N] [--shots 2-4] [--sheet OUT.jpg [--sheet-step 2]] [--no-audio]
+//        [--fps 60] [--size 854x480] [--workers N] [--shots 2-4] [--sheet OUT.jpg [--sheet-step 2]] [--no-audio]
 //        [--stills DIR [--at 1.5,12@0.4] [--tune '{"sun":2}']] [--timing] [--check [--feet]] [--sizes] [--frame [--fix]]
 //
 // --master is the film's one lossy generation: libx264 by a constant quality (CRF 18, slow) with the words laid over the
@@ -135,6 +135,13 @@ for (const [i, sh] of plan.shots.entries()) if (sh.beam !== undefined) { const e
 /** the look constants of the plan's frames: its way of lighting, then what --tune asks */
 const planTune0 = { ...(plan.lighting ? { lighting: plan.lighting } : {}), ...(opt('--tune') ? JSON.parse(opt('--tune')!) as Record<string, unknown> : {}) };
 const planTune = Object.keys(planTune0).length ? planTune0 : undefined;
+// --size WxH draws the plan in another frame (a draft to approve the animation by is drawn small: the plan, its timing and
+// its lenses are the same, the picture is scaled); the words of the frame are laid out for that frame
+if (opt('--size')) {
+  const m = /^(\d+)x(\d+)$/.exec(opt('--size')!);
+  if (!m || Number(m[1]) < 160 || Number(m[2]) < 90 || Number(m[1]) % 2 || Number(m[2]) % 2) throw new Error(`--size ${opt('--size')}: ширина x высота, чётные, от 160x90`);
+  plan.width = Number(m[1]); plan.height = Number(m[2]);
+}
 if (opt('--fps')) { plan.fps = Number(opt('--fps')); if (!(plan.fps >= 12 && plan.fps <= 120)) throw new Error(`--fps ${opt('--fps')}: частота кадров от 12 до 120`); }
 /** which plan was drawn: a plan edited while its render waits in the queue is told from the one the render read */
 const planHash = createHash('sha256').update(planText).digest('hex').slice(0, 12);
