@@ -10,7 +10,7 @@ import path from 'node:path';
 import type { SceneState } from '@sancho/schema';
 import { countFrames } from '@sancho/render/node/encode';
 import { hasProgram, runProgram } from '@sancho/platform';
-import { framesOf, shotKey } from '../../packages/backends/own/src/video.ts';
+import { framesOf, segmentFrames, shotKey } from '../../packages/backends/own/src/video.ts';
 
 const ffmpeg = hasProgram('ffmpeg') && hasProgram('ffprobe');
 const stateAt = (x: number) => ({ t: 0, frame: 0, actors: [{ id: 'a', root: [x, 1, 2] }] }) as unknown as SceneState;
@@ -31,5 +31,10 @@ test('the frames of a segment are read from its index and agree with a decoded c
     runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=64x36:rate=30', '-frames:v', '37', '-pix_fmt', 'yuv420p', file]);
     assert.equal(framesOf(file), 37);
     assert.equal(framesOf(file), countFrames(file));
+    // a segment's count is kept beside it after the first look and read from there
+    assert.equal(segmentFrames(file), 37);
+    assert.equal(fs.readFileSync(file.replace(/[.]mp4$/, '.frames'), 'utf8'), '37');
+    fs.writeFileSync(file.replace(/[.]mp4$/, '.frames'), '36');
+    assert.equal(segmentFrames(file), 36, 'the count beside a segment is trusted while it is not older than the segment');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

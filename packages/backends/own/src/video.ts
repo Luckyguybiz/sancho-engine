@@ -141,6 +141,16 @@ export function framesOf(file: string): number {
  *  another start) differs from itself in the last bits of its floats, and that is not a picture of its own */
 const keyNumber = (_k: string, v: unknown) => (typeof v === 'number' ? Math.round(v * 1e5) / 1e5 : v);
 
+/** The frames of a cached segment: its count beside it (<key>.frames, written as the segment takes its name), else read
+ *  from the file once and written beside it. A film of 690 segments asked ffprobe 690 times on every run (~65 ms each) */
+export function segmentFrames(file: string): number {
+  const side = file.replace(/\.mp4$/, '.frames');
+  try { if (fs.statSync(side).mtimeMs >= fs.statSync(file).mtimeMs) { const n = Number(fs.readFileSync(side, 'utf8')); if (n > 0) return n; } } catch { /* no count beside it yet */ }
+  const n = framesOf(file);
+  try { fs.writeFileSync(side, String(n)); } catch { /* read again next time */ }
+  return n;
+}
+
 export function shotKey(states: Iterable<SceneState>, base: string, extra: string): string {
   const h = createHash('sha256').update(base).update(extra).update('|key 2');
   for (const s of states) h.update(JSON.stringify(s, keyNumber));
@@ -175,7 +185,7 @@ export async function segmentPlan(job: VideoJob): Promise<SegmentPlanItem[]> {
     const key = shotKey(states(), base, `${width}x${height}|${job.fps}|${quality}|${mode}|${(job.hide ?? []).join(',')}|${JSON.stringify(fonts)}${more}`);
     const file = path.join(job.cacheDir, `${key}.mp4`);
     let cached = false;
-    if (fs.existsSync(file)) { try { cached = framesOf(file) === count; } catch { cached = false; } }
+    if (fs.existsSync(file)) { try { cached = segmentFrames(file) === count; } catch { cached = false; } }
     return { shot: s, states, count, file, key, cached, words };
   });
 }
@@ -224,6 +234,7 @@ export async function renderVideo(job: VideoJob): Promise<VideoResult> {
           throw e;
         }
         fs.renameSync(tmp, p.file);
+        try { fs.writeFileSync(p.file.replace(/\.mp4$/, '.frames'), String(p.count)); } catch { /* the count is read from the file next time */ }
         done.push({ id: p.shot.id, frames: p.count, cached: false, seconds: (performance.now() - ts) / 1000, file: p.file });
       }
     } finally {
