@@ -518,7 +518,7 @@ export function blinks(seen: readonly boolean[], least: number, most: number): {
  *  a tremor, `flips` reversals of the move within `window` frames, each after a swing of at least `swing` and with
  *  moves over `eps` on both sides, held longer than `least` frames. A null frame (out of sight, exempt) breaks a track.
  *  `axis`: measure along one axis only (1: the height of a body). */
-export function jerkRuns(track: readonly (Vec3 | null)[], n: { snap: number; ratio: number; eps: number; swing: number; flips: number; window: number; least: number }, axis?: number): { snaps: number[]; tremors: { from: number; frames: number; flips: number }[] } {
+export function jerkRuns(track: readonly (Vec3 | null)[], n: { snap: number; ratio: number; eps: number; swing: number; flips: number; window: number; least: number; most?: number }, axis?: number): { snaps: number[]; tremors: { from: number; frames: number; flips: number }[] } {
   const P = track.map((p) => (p && axis !== undefined ? ([0, p[axis], 0] as Vec3) : p));
   const v = P.map((p, j) => (p && j > 0 && P[j - 1] ? ([p[0] - P[j - 1]![0], p[1] - P[j - 1]![1], p[2] - P[j - 1]![2]] as Vec3) : null));
   const L = (x: Vec3 | null | undefined) => (x ? Math.hypot(x[0], x[1], x[2]) : 0);
@@ -531,7 +531,9 @@ export function jerkRuns(track: readonly (Vec3 | null)[], n: { snap: number; rat
     const a = v[j], b = v[j - 1];
     if (!a || !b) { flips = []; last = null; end(); continue; }
     if (L(a) > n.eps && L(b) > n.eps && a[0] * b[0] + a[1] * b[1] + a[2] * b[2] < 0) {
-      const p = P[j - 1]!, swung = !last || Math.hypot(p[0] - last[0], p[1] - last[1], p[2] - last[2]) >= n.swing;
+      const p = P[j - 1]!, way = last ? Math.hypot(p[0] - last[0], p[1] - last[1], p[2] - last[2]) : 0, swung = !last || way >= n.swing;
+      // (a swing over `most` is a move on purpose, a hop or a jump, not a tremor: the count starts anew)
+      if (last && n.most !== undefined && way >= n.most) { flips = []; last = p; end(); continue; }
       if (swung) {
         last = p; flips.push(j);
         while (flips.length && flips[0] < j - n.window) flips.shift();
@@ -605,7 +607,9 @@ export function flightIssues(props: readonly { kind: string; at: number[]; to?: 
   for (const p of props) {
     if (!p.to) continue;
     const rise = Math.abs((p.to[1] ?? 0) - (p.at[1] ?? 0)), flies = (p.arc ?? 0) !== 0 || rise > n.air;
-    if (flies && (p.ease ?? 'linear') !== 'linear') out.push(`${p.kind}: полёт с ease ${p.ease} не дуга броска, висит в воздухе`);
+    // (a thing that only rises or sinks on its spot, a heap that grows out of the sand, is not thrown)
+    const across = Math.hypot((p.to[0] ?? 0) - (p.at[0] ?? 0), (p.to[2] ?? 0) - (p.at[2] ?? 0));
+    if (flies && (p.ease ?? 'linear') !== 'linear' && ((p.arc ?? 0) !== 0 || across > n.air)) out.push(`${p.kind}: полёт с ease ${p.ease} не дуга броска, висит в воздухе`);
     if (!flies || !fists || !ground || !place) continue;
     for (const [end, u, pt] of [['начинается', p.tm ?? 0, p.at], ['кончается', (p.tm ?? 0) + (p.dur ?? 0.4), p.to]] as const) {
       const w = place(pt), g = ground(w);

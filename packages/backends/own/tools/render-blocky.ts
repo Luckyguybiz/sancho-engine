@@ -710,6 +710,8 @@ const state = (time: number): SceneState => sparked(lit(worn(held(armsOutOfTorso
 /** what a pose of the plan says of a thing in the hand: the library's pose file, else the engine's own poses (a library
  *  built before the marks); the engine's hold poses need a thing too */
 const TOOL_POSES: Record<string, string> = { hold_item_forward: 'any', hold_out_r: 'any' };
+/** the things that fly by themselves (a bat with a letter, a bee, a gull): one that hangs in the air is not a float */
+const FLYERS = /^(bat|bee|parrot|phantom|ghast|allay|vex|gull|seagull|bird|butterfly|firefly|cloud|balloon)/;
 const poseMark = (name: string): { tool?: string; back?: boolean; wide?: boolean } => {
   const own = (BLOCKY_POSES as unknown as Record<string, { tool?: string; back?: boolean; wide?: boolean } | string>)[name], lib = poses[name] as { tool?: string; back?: boolean; wide?: boolean } | undefined;
   const o = typeof own === 'object' ? own : undefined;
@@ -897,7 +899,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
       if (accepted(`jerk ${id}`, si + 1)) continue;
       const k = tr.k, base = { ratio: NJERK.ratio, eps: NJERK.eps * k, flips: NJERK.flips, window: Math.round(NJERK.window * fps) };
       const hj = jerkRuns(tr.head, { ...base, snap: NJERK.snap * k, swing: NJERK.swing * k, least: NJERK.seconds * fps });
-      const rj = jerkRuns(tr.height, { ...base, snap: Infinity, swing: NJERK.rootSwing * k, least: NJERK.rootSeconds * fps }, 1);
+      const rj = jerkRuns(tr.height, { ...base, snap: Infinity, swing: NJERK.rootSwing * k, least: NJERK.rootSeconds * fps, most: NJERK.hop * k }, 1);
       const mj = jerkRuns(tr.root, { ...base, snap: NJERK.move * k, swing: Infinity, least: Infinity });
       const ys = tr.yaw.map((y) => (y === null ? null : ([Math.cos((y * Math.PI) / 180), 0, Math.sin((y * Math.PI) / 180)] as Vec3)));
       const yj = jerkRuns(ys, { ...base, snap: 2 * Math.sin((NJERK.yaw * Math.PI) / 360), swing: Infinity, least: Infinity });
@@ -909,7 +911,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
     }
     // (the plan itself: lifts one after another, a body made to tremble)
     for (const [id, x] of Object.entries(plan.shots[si]?.actors ?? {})) {
-      const lifts = ((x.act ?? []) as { t?: number; lift?: number }[]).filter((a) => a.lift).map((a) => a.t ?? 0).sort((p, q) => p - q);
+      const lifts = ((x.act ?? []) as { t?: number; lift?: number }[]).filter((a) => a.lift && (a.t ?? 0) >= -1e-6 && (a.t ?? 0) < plan.shots[si].dur).map((a) => a.t ?? 0).sort((p, q) => p - q);
       for (let i = 0; i + NJERK.lifts - 1 < lifts.length; i++) if (lifts[i + NJERK.lifts - 1] - lifts[i] < 1 && !accepted(`jerk ${id}`, si + 1)) { norms2.push(`jerk ${id}: план ${si + 1}, ${NJERK.lifts} подъёма lift за 1 с с ${lifts[i].toFixed(2)} с плана: тело дрожит`); break; }
     }
     // the hero out of the frame, a thing that blinks (`lost`)
@@ -1022,7 +1024,11 @@ function planCheck(f0: number, f1: number): PlanCheck {
           const flies = acts.some((x) => ((x.lift ?? 0) >= NFLOAT.lift && u >= (x.t ?? 0) && u <= (x.t ?? 0) + (x.dur ?? 0.22) + 0.1) || (x.do === 'knocked' && u >= (x.t ?? 0) && u <= (x.t ?? 0) + 0.75) || (x.grow !== undefined && Math.abs(u - (x.t ?? 0)) < 0.5))
             || ((poses[planPoseAt(spec, u).name] as { drop?: number } | undefined)?.drop ?? 0) < 0;
           if (flies) { floatFlag(a.id, k53, false, 0, '', false); continue; }
-          const runs = acts.some((x) => (x.cycle === 'run' && u >= (x.t ?? 0) && u < (x.t ?? 0) + (x.cdur ?? 99)) || (x.walk !== undefined && x.run === true));
+          // (a run: the cycle, or a walk with the gait run, as the core marks one; a small hop of the plan leaves the ground too)
+          const runs = acts.some((x) => (x.cycle === 'run' && u >= (x.t ?? 0) && u < (x.t ?? 0) + (x.cdur ?? 99)) || (x.walk !== undefined && (x.run === true || (x as { gait?: string }).gait === 'run') && u >= (x.t ?? 0) - 0.05 && u <= (x.t ?? 0) + (x.dur ?? 99) + 0.1)
+            || ((x.lift ?? 0) > 0 && u >= (x.t ?? 0) && u <= (x.t ?? 0) + (x.dur ?? 0.22) + 0.1));
+          // (a body on its way from one pose to another, lying down or getting up, swings its legs through the air)
+          if (planPoseAt(spec, u).blending) { floatFlag(a.id, k53, false, 0, '', false); continue; }
           const posture = postureOf(a as never), own = new Set([a.id]);
           // (measured every second frame, the frame between takes it: a float lasts 0.2 s at least)
           if (!sampled && floatLast.has(a.id)) { const x = floatLast.get(a.id)!; floatFlag(a.id, k53, x.on, x.gap, x.over, false); continue; }
@@ -1040,8 +1046,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
         const heldOrWorn = (q: { id: string }) => !/^set\d/.test(q.id);
         for (const th of things) {
           const was = cut ? undefined : thingsWasFloat.get(th.id), moves = !was || th.cf.some((v, j) => Math.abs(v - was[j]) > 1e-3);
-          if (heldOrWorn(th) || moves || (ctx.whProps?.[th.t.kind] as { flies?: boolean } | undefined)?.flies) { floatFlag(th.t.kind, k53, false, 0, '', true); continue; }
-          const g: Obb = { cf: th.t.box.cf, half: [th.t.box.half[0] + 0.1, th.t.box.half[1] + 0.1, th.t.box.half[2] + 0.1] };
+          if (heldOrWorn(th) || moves || (ctx.whProps?.[th.t.kind] as { flies?: boolean } | undefined)?.flies || FLYERS.test(th.t.kind)) { floatFlag(th.t.kind, k53, false, 0, '', true); continue; }
+          // (the room of 0.1 and a hair: a thing the stage put 0.1 over its table touches it)
+          const g: Obb = { cf: th.t.box.cf, half: [th.t.box.half[0] + 0.11, th.t.box.half[1] + 0.11, th.t.box.half[2] + 0.11] };
           if (!sampled && floatLast.has(th.id)) { floatFlag(th.t.kind, k53, floatLast.get(th.id)!.on, 0, '', true); continue; }
           const gc = position(g.cf), gr = Math.hypot(...g.half), near = (b: Obb) => { const c = position(b.cf); return Math.hypot(c[0] - gc[0], c[1] - gc[1], c[2] - gc[2]) < gr + Math.hypot(...b.half); };
           const touches = solids.depth(g, STOPS_BODY) > 0 || bodyBoxesAll.some((b) => near(b.box) && obbOverlap(g, b.box)) || things.some((o) => o.id !== th.id && near(o.t.box) && solidOf(o.t.model).depth(g, o.t.at, o.t.k) > 0);

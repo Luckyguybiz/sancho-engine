@@ -135,6 +135,12 @@ test('jerk: a 4 Hz lift train is a tremor, a 1.1 Hz sway and a smooth turn are n
   assert.ok(lifts.tremors.length === 1 && lifts.tremors[0].frames > 0.4 * fps, JSON.stringify(lifts.tremors));
   assert.deepEqual(jerkRuns(track((t) => 0.2 * Math.sin(2 * Math.PI * 1.1 * t)), n, 1).tremors, [], 'качание на воде');
   assert.deepEqual(jerkRuns(track((t) => 0.02 * Math.sin(2 * Math.PI * 0.3 * t)), n, 1).tremors, [], 'дыхание');
+  // hops of 0.6 every 0.4 s are jumps on purpose, not a tremor (the live plan of standard-plan.test.ts); without the
+  // limit of a hop the same track reads as one
+  const hops = track((t) => 0.6 * (1 - Math.abs(((t / 0.2) % 2) - 1)));
+  assert.equal(jerkRuns(hops, n, 1).tremors.length, 1);
+  assert.deepEqual(jerkRuns(hops, { ...n, most: 0.25 }, 1).tremors, [], 'прыжки');
+  assert.equal(jerkRuns(track((t) => 0.08 * (1 - Math.abs(((t * 8) % 2) - 1))), { ...n, most: 0.25 }, 1).tremors.length, 1, 'дрожь остаётся дрожью');
   // a head that turns smoothly, then one that jumps 30 degrees in a frame (a point 1 stud ahead moves 0.5)
   const turn = (f: (i: number) => number) => Array.from({ length: 30 }, (_, i) => [Math.sin(f(i)), 0, -Math.cos(f(i))] as Vec3);
   assert.deepEqual(jerkRuns(turn((i) => (i / 29) * 1.2), { ...n, swing: 0.07 }).snaps, []);
@@ -170,4 +176,7 @@ test('flight: a thrown thing flies a parabola (linear ease with an arc); a smoot
   assert.deepEqual(flightIssues([{ kind: 'vball', at: [0, 3, 0], to: [6, 3, 0], arc: 2, ease: 'linear' }], n), []);
   assert.deepEqual(flightIssues([{ kind: 'vball', at: [0, 3, 0], to: [6, 3, 0], arc: 2, ease: 'smooth' }], n), ['vball: полёт с ease smooth не дуга броска, висит в воздухе']);
   assert.deepEqual(flightIssues([{ kind: 'crab', at: [0, 0, 0], to: [2, 0, 0], ease: 'smooth' }], n), [], 'ползёт по земле');
+  // a heap that grows out of the sand on its spot is a dig, not a throw (x05, shot 5)
+  assert.deepEqual(flightIssues([{ kind: 'heap', at: [4, -1.8, 2], to: [4, 0, 2], ease: 'out' }], n), [], 'куча растёт на месте');
+  assert.equal(flightIssues([{ kind: 'heap', at: [4, -1.8, 2], to: [6, 0, 2], ease: 'out' }], n).length, 1, 'вверх и в сторону: бросок');
 });
