@@ -59,7 +59,7 @@ import { ThingSolid, armPitch, blinks, boxTopUnder, flightIssues, jerkRuns, obbO
 import { gameHead, gameHold, itemArm } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
 import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, lineCaptions, longestRun, lowerHalf, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
-import { norm, standardTable, type Measured } from '../src/standard.ts';
+import { isAdvisory, norm, standardTable, type Measured } from '../src/standard.ts';
 import { motionMisses, motionOf } from '../src/motion-metric.ts';
 import { loudnessSteps, readWavMono } from '../src/wav.ts';
 import { mouthSteps, mouthWindows, type Mouth } from '../src/mouth.ts';
@@ -718,7 +718,7 @@ const WALL_ALLOW = norm('wall').depth, SLIDE_ALLOW = norm('slide').studs, SLIDE_
 const MOVES = 0.02, LENS_MOVES = 0.008, GROUNDED = 0.08;
 /** `gaps`: what the frames lack or break (no render starts on them); `norms`: what the standard of a cartoon misses (no
  *  final render starts on them); `measured`: the rules of the standard as this plan shows them, for a report */
-interface PlanCheck { gaps: string[]; norms: string[]; measured: Measured[]; feet: { shot: number; actor: string; slid: number; way: number }[]; turns: string[] }
+interface PlanCheck { gaps: string[]; norms: string[]; warns: string[]; measured: Measured[]; feet: { shot: number; actor: string; slid: number; way: number }[]; turns: string[] }
 function planCheck(f0: number, f1: number): PlanCheck {
   const index = readLib<{ chunk: string }[]>('zones/index.json');
   const zones = index.map((z) => readLib<{ parts: PartRecord[] }>(`zones/${z.chunk}.json`));
@@ -1452,10 +1452,24 @@ function planCheck(f0: number, f1: number): PlanCheck {
   if (whole) {
     const sp = speechStats(said, total), NW = norm('wpm'), NM = norm('wpm minute'), NSP = norm('speech'), NSI = norm('silence'), n = plan.shots.length;
     if (sp.wpm < NW.min && !accepted('wpm', 0)) norms.push(`wpm: ${sp.wpm.toFixed(0)} слов в минуту (${sp.words} слов за ${total.toFixed(1)} с), норма от ${NW.min}`);
-    for (const [m, w] of sp.minutes.entries()) if (w < NM.min && !accepted(`wpm minute ${m + 1}`, 0)) norms.push(`wpm minute ${m + 1}: в минуте ${m + 1} слов ${w}, норма от ${NM.min}`);
+    for (const [m, w] of sp.minutes.entries()) if (w < NM.min && !accepted(`wpm minute ${m + 1}`, 0)) norms.push(w === 0 ? `wpm minute ${m + 1}: в минуте ${m + 1} нет речи, норма: речь в каждой минуте` : `wpm minute ${m + 1}: в минуте ${m + 1} слов ${w}, норма от ${NM.min}`);
     if (sp.share < NSP.min && !accepted('speech', 0)) norms.push(`speech: речь занимает ${pct(sp.share)} времени, норма от ${pct(NSP.min)}`);
-    const quietRuns = sp.silences.filter((x) => x.len > NSI.max + 1e-6 && !accepted('silence', shotAt(x.from) + 1));
-    for (const x of quietRuns) norms.push(`silence: план ${shotAt(x.from) + 1}, ${x.len.toFixed(1)} с без голоса (с ${x.from.toFixed(1)} с ролика), норма до ${NSI.max}`);
+    // a stretch without a voice may run longer when it is held by an action, not by silence (the owner, 25 Nov 2026:
+    // a third less speech, more action): a body in action through it as the norm `action` counts it, or the sound
+    // of an event in it (a step, a blow, water, a thing)
+    const heldByAction = (t0: number, t1: number): boolean => {
+      if ((plan.audio?.cues ?? []).some((c) => c.t >= t0 - 1e-6 && c.t < t1)) return true;
+      let seen = 0, busy = 0;
+      for (const si of inRange) {
+        const s0 = starts[si], s1 = s0 + plan.shots[si].dur;
+        if (s1 <= t0 || s0 >= t1) continue;
+        const k0 = Math.max(0, Math.floor((t0 - s0) * fps)), k1 = Math.min(shotFrames.get(si) ?? 0, Math.ceil((t1 - s0) * fps));
+        for (let k = k0; k < k1; k++) { seen++; for (const by of energy.values()) { const v = by.get(si)?.[k]; if (v !== null && v !== undefined && v >= NA.energy) { busy++; break; } } }
+      }
+      return seen > 0 && busy / seen >= NA.share;
+    };
+    const quietRuns = sp.silences.filter((x) => x.len > NSI.max + 1e-6 && !(x.len <= NSI.action + 1e-6 && heldByAction(x.from, x.from + x.len)) && !accepted('silence', shotAt(x.from) + 1));
+    for (const x of quietRuns) norms.push(`silence: план ${shotAt(x.from) + 1}, ${x.len.toFixed(1)} с без голоса (с ${x.from.toFixed(1)} с ролика), норма до ${NSI.max}${x.len <= NSI.action + 1e-6 ? ` (до ${NSI.action} с действием тела или звуком события: здесь их нет)` : ` (с действием до ${NSI.action})`}`);
     const closeN = inRange.filter((si) => closeShot.get(si)).length, faceShare = closeN / n, actShare = acting.length / n;
     // (which shots are the faces is told with the miss: the author sees which ones to open)
     if (faceShare > NFACE.max && !accepted('faces', 0)) norms.push(`faces: крупных и по грудь ${closeN} из ${n} (${pct(faceShare)}), норма до ${pct(NFACE.max)}: планы ${inRange.filter((si) => closeShot.get(si)).map((si) => si + 1).join(', ')}`);
@@ -1504,7 +1518,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
       { id: 'wpm', value: sp.wpm.toFixed(0), ok: sp.wpm >= NW.min },
       { id: 'wpm minute', value: sp.minutes.length ? `от ${Math.min(...sp.minutes)} до ${Math.max(...sp.minutes)}` : 'нет полной минуты', ok: sp.minutes.length ? Math.min(...sp.minutes) >= NM.min : null },
       { id: 'speech', value: pct(sp.share), ok: sp.share >= NSP.min },
-      { id: 'silence', value: `${sp.silences.filter((x) => x.len > NSI.max).length} пауз дольше нормы, самая долгая ${(sp.silences[0]?.len ?? 0).toFixed(1)} с`, ok: (sp.silences[0]?.len ?? 0) <= NSI.max },
+      { id: 'silence', value: `${sp.silences.filter((x) => x.len > NSI.max).length} пауз дольше нормы, самая долгая ${(sp.silences[0]?.len ?? 0).toFixed(1)} с`, ok: quietRuns.length === 0 },
       { id: 'late', value: `${late.length} реплик из ${said.length}`, ok: late.length === 0 },
       { id: 'pace', value: paced.length ? `${slow.length} дублей из ${paced.length} медленнее и не перезаказаны, медиана ${med(paced.map((l) => lettersOf(l.text) / takeOf(l)!.seconds)).toFixed(1)}` : 'дублей нет', ok: null },
       { id: 'empty', value: `${empty.length} планов из ${n}`, ok: empty.length === 0 },
@@ -1532,13 +1546,15 @@ function planCheck(f0: number, f1: number): PlanCheck {
     );
   }
   if (headDump) fs.writeFileSync(process.env.SANCHO_HEAD_DUMP!, headDump.join(String.fromCharCode(10)));
-  return { gaps, norms, measured, feet, turns: [...holdTurns] };
+  // the rules on trial (standard.ts, advisory): their lines are warnings, they stop neither a draft nor a final render
+  const warns = [...gaps.filter(isAdvisory), ...norms.filter(isAdvisory)];
+  return { gaps: gaps.filter((g) => !isAdvisory(g)), norms: norms.filter((g) => !isAdvisory(g)), warns, measured, feet, turns: [...holdTurns] };
 }
 const planGaps = (f0: number, f1: number): string[] => planCheck(f0, f1).gaps;
 /** the frames are the whole plan (the rules of a whole video are held to it, not to a piece) */
 const whole = (f0: number, f1: number) => f0 === 0 && f1 >= Math.round(total * fps);
 if (a.includes('--check')) {
-  const { gaps, norms, measured, feet, turns } = planCheck(0, Math.round(total * fps));
+  const { gaps, norms, warns, measured, feet, turns } = planCheck(0, Math.round(total * fps));
   const slide = feet.reduce<PlanCheck['feet'][number] | null>((w, x) => (!w || x.slid > w.slid ? x : w), null);
   const kinds = new Map<string, number>();
   for (const g of gaps) { const k = g.split(/[ :]/)[0]; kinds.set(k, (kinds.get(k) ?? 0) + 1); }
@@ -1553,6 +1569,12 @@ if (a.includes('--check')) {
   // (an item of the game turned in the hand beyond the game's own hold: named, so the author sees the override)
   if (turns.length) console.log(`minecraft hold: повороты сверх руки игры: ${turns.join(', ')}`);
   console.log(norms.length ? `стандарт: промахи (${norms.length}: ${[...kindsN].map(([k, n]) => `${k} ${n}`).join(', ')}):\n  ${norms.join('\n  ')}` : 'стандарт: выполнен');
+  // the rules on trial: told, they stop nothing (look at each on the frame; a true one is to be mended, a false one told to the engineer)
+  if (warns.length) {
+    const kindsW = new Map<string, number>();
+    for (const g of warns) { const k = g.split(/[ :]/)[0]; kindsW.set(k, (kindsW.get(k) ?? 0) + 1); }
+    console.log(`стандарт: предупреждения (${warns.length}: ${[...kindsW].map(([k, n]) => `${k} ${n}`).join(', ')}; правила на пробе, не останавливают ни черновик, ни финал):\n  ${warns.join('\n  ')}`);
+  }
   if (a.includes('--table') || opt('--measures')) {
     const video = opt('--video'), rows = [...measured];
     if (video) {
