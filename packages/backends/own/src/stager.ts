@@ -94,12 +94,10 @@ export interface Ambient { kind?: string; count?: number; scale?: number; height
 interface LensRecipe { rig?: string; dist: number; aim?: number; az: number; move: Move; amount: number; dur: number }
 /** distance is in shares of the rig's own; the default motion is what keeps the frame alive */
 const LENSES: Record<Exclude<Lens, 'point'>, LensRecipe> = {
-  // the head a little over half of the frame's height, as a close shot of the references has it (Takuto: 45-60%; the
-  // owner of 26 Nov 2026: «делать как в рефах надо»; measured on the film's shots 101-112: dist 1.3 gives a head of 37%
-  // of the frame, 1.2 of 40%, 1.0 of 48%, 0.85 of 57%); a little wider (the head about 44%); a third (at the waist);
-  // the body whole. Until 26 Nov the two stood at 1.2 and 1.3 and the film had one close shot of 735
-  face: { rig: 'face', dist: 0.9, aim: -0.45, az: 8, move: 'push', amount: 0.1, dur: 1.4 },
-  close: { rig: 'face', dist: 1.1, aim: -0.45, az: 14, move: 'push', amount: 0.12, dur: 1.6 },
+  // the head under two fifths of the frame's height with the shoulders (the rule `tight`, the owner of 25 Nov 2026); a
+  // little wider (cut at the chest); a third (at the waist); the body whole
+  face: { rig: 'face', dist: 1.2, aim: -0.45, az: 8, move: 'push', amount: 0.1, dur: 1.4 },
+  close: { rig: 'face', dist: 1.3, aim: -0.45, az: 14, move: 'push', amount: 0.12, dur: 1.6 },
   medium: { rig: 'close', dist: 0.9, az: 20, move: 'orbit', amount: 16, dur: 1.9 },
   full: { rig: 'medium', dist: 1.0, az: 24, move: 'push', amount: 0.16, dur: 2.0 },
   wide: { rig: 'wide', dist: 0.78, az: 28, move: 'push', amount: 0.2, dur: 2.2 },
