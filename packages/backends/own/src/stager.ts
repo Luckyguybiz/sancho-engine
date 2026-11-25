@@ -510,6 +510,7 @@ export class Stage {
     const named = b.cut ? (Array.isArray(b.cut) ? b.cut : [b.cut]) : null, limit = this.o.split ?? (this.o.rules ? norm('split').max : 0);
     const n = named ? named.length + 1 : limit > 0 && spoken.length && dur > limit + 1e-6 ? Math.ceil(dur / limit - 1e-6) : 1;
     // the moments a cut reads well: a breath before a word, best before the first word of a next line
+    const speechEnd = Math.max(0, ...spoken.map((l) => l.end));
     const words = spoken.flatMap((l, i) => l.words.map((w, j) => ({ t: l.t0 + w.t0 - 0.05, line: i > 0 && j === 0 }))).filter((w) => w.t > least && w.t < dur - least);
     const out: (Cut & { at: number })[] = [];
     let last = 0;
@@ -517,7 +518,8 @@ export class Stage {
       const c = named?.[i - 1] ?? {}, target = c.at ?? (dur * i) / n;
       let at = c.at !== undefined ? grid(c.at) : NaN;
       if (c.at === undefined) {
-        const fits = (t: number) => t - last >= least - 1e-6 && dur - t >= least - 1e-6 && !cutBreaks(shot, t);
+        // (a piece after the cut keeps 0.4 s of a line: a second angle on the breath after the last word is an empty shot)
+        const fits = (t: number) => t - last >= least - 1e-6 && dur - t >= least - 1e-6 && !cutBreaks(shot, t) && speechEnd - t >= 0.4;
         const near = words.map((w) => ({ t: grid(w.t), far: Math.abs(w.t - target) - (w.line ? 0.3 : 0) })).filter((w) => fits(w.t) && Math.abs(w.t - target) <= (dur / n) * 0.45).sort((p, q) => p.far - q.far)[0];
         at = near ? near.t : fits(grid(target)) ? grid(target) : NaN;
       }
