@@ -872,29 +872,48 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       const fwd = vector(chain(cf(0, 0, 0), angles(0, rad(yaw), 0)), [0, 0, -1]);
       // a foot that stands is a rectangle on a leg with no ankle: under hips that are before or behind it, it stands
       // on its edge and its middle is that much over the ground (the roll from the heel to the toe)
+      // A hop of a body that stands (a small lift of a gesture, a jump on the spot): the whole body is up by the same
+      // height, feet and all, so its legs are as they stood, on a floor raised by the hop. (The feet of a hop used to
+      // be feet in the air, each held to its height by a few corrections of its lowest edge: under a torso that leans
+      // or turns a little these did not settle, and a knee bent by 4, 13 or more degrees for one frame and stood
+      // straight in the next: the owner's note #150 «у всех во всём видео дрожат колени», the manager's #174 and
+      // #177 «артефакты на коленях»; 11 thousand such frames in the first film.)
+      const hop = !stepNow.active && !stepNow.feet.Right.planted && !stepNow.feet.Left.planted && stepNow.feet.Right.up > 0 && Math.abs(stepNow.feet.Right.up - stepNow.feet.Left.up) < 1e-9;
+      const stands = (side: Side) => stepNow!.feet[side].planted || hop;
       const sole = (side: Side, hip: Vec3): Vec3 => {
         const f = stepNow!.feet[side], w = point(origin, [f.x, 0, f.z]);
-        return [w[0], floor + f.up + (f.planted ? soleUp(Math.hypot(w[0] - hip[0], w[2] - hip[2]), legs) : 0), w[2]];
+        return [w[0], floor + f.up + (stands(side) ? soleUp(Math.hypot(w[0] - hip[0], w[2] - hip[2]), legs) : 0), w[2]];
       };
       // the hips over the feet that stand. A leg behind the hips stands on the edge of its toe and cannot give at the
       // knee (the toe would go into the ground): in a walk the hips are exactly as high as that leg is long. A leg in
       // front may give: the hips are no higher than it can reach. In a run the standing leg gives by the gait's own dip.
-      let rear = -Infinity, front = Infinity;
+      let rear = -Infinity, front = Infinity, least = Infinity, most = -Infinity;
       for (const side of ['Right', 'Left'] as const) {
-        if (!stepNow.feet[side].planted) continue;
+        if (!stands(side)) continue;
         const h = point(body.torso, hipPoint(rig, side)), s = sole(side, h);
         const high = s[1] + Math.sqrt(Math.max(0, legs.len ** 2 - (s[0] - h[0]) ** 2 - (s[2] - h[2]) ** 2)) - h[1];
         if (!stepNow.run && (s[0] - h[0]) * fwd[0] + (s[2] - h[2]) * fwd[2] <= 0.02 * legs.len) rear = Math.max(rear, high); else front = Math.min(front, high);
+        least = Math.min(least, high); most = Math.max(most, high);
       }
-      const move = rear > -Infinity ? rear : Math.min(0, front);
+      let move = rear > -Infinity ? rear : Math.min(0, front);
+      // A body that stands (no step in hand; a hop too) under a torso that leans or turns a little: its hips are as
+      // high as both legs stand straight, and the foot of the leg that is a hair short hangs that hair over the
+      // ground. Only when one leg is short by more than a twentieth of its length does the other give at the knee,
+      // more and more. (Which leg set the height used to be told by which foot was behind its hip: as the torso
+      // turned through the middle the answer changed in one frame, and a knee went from straight to 23 degrees in
+      // that frame; a leg 1% too long for its place is a knee bent 16 degrees.)
+      if (!stepNow.active && most > -Infinity) {
+        const gap = most - least, give = clamp((gap - 0.05 * legs.len) / (0.15 * legs.len), 0, 1);
+        move = most - gap * give * give * (3 - 2 * give);
+      }
       if (Math.abs(move) > 1e-6) body = applyPose(rig, pose, mul(cf(0, move, 0), placeCF));
       const bent = { Right: 0, Left: 0 };
       for (const side of ['Right', 'Left'] as const) {
         const h = point(body.torso, hipPoint(rig, side)), to = [...sole(side, h)] as [number, number, number], wanted = floor + stepNow.feet[side].clear;
         let leg = legTo(h, to, fwd, legs.len);
-        // a foot in the air: its lowest edge, not its middle, keeps the height of the swing (a few corrections, each a
-        // smooth function of the moment: no jump as the foot leaves the ground)
-        for (let pass = 0; pass < 4 && !stepNow.feet[side].planted; pass++) {
+        // a foot in the air (a step's swing; not a hop, whose feet are as they stood): its lowest edge, not its
+        // middle, keeps the height of the swing (a few corrections)
+        for (let pass = 0; pass < 4 && !stands(side); pass++) {
           const low = mul(leg.cf, angles(-rad(leg.bend), 0, 0)), edge = point(low, [0, -legs.len / 2, 0])[1] - Math.abs(low[6]) * legs.halfX - Math.abs(low[8]) * legs.halfZ;
           if (edge >= wanted) break;
           to[1] += wanted - edge;

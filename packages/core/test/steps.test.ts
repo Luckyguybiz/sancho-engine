@@ -105,7 +105,7 @@ const r6: RigMetrics = {
   rest: { Head: at([0, 1.5, 0]), 'Right Arm': at([1.5, 0, 0]), 'Left Arm': at([-1.5, 0, 0]), 'Right Leg': at([0.5, -2, 0]), 'Left Leg': at([-0.5, -2, 0]) },
 };
 const RULES = { hook: { seconds: 0, min_orbit: 0, physical_poses: [] }, crowd: { min_actors: 99 } } as unknown as Rules;
-const POSES: PoseLibrary = { rest: {}, run_happy: { rhip: [45, 0, 0], lhip: [-35, 0, 0], rshoulder: [-40, 10, 0], lshoulder: [50, 10, 0], torso: [12, 0, 0] }, chair: { rhip: [90, 0, 0], lhip: [90, 0, 0], rknee: 90, lknee: 80 }, chair_turned: { rhip: [90, 0, 0], lhip: [90, 0, 0], rknee: 90, lknee: 80, torso: [10, 40, 0] } };
+const POSES: PoseLibrary = { rest: {}, lean_turn: { torso: [14, 18, 0] }, lean_other: { torso: [6, -22, 4] }, lean_far: { torso: [0, 0, 24] }, run_happy: { rhip: [45, 0, 0], lhip: [-35, 0, 0], rshoulder: [-40, 10, 0], lshoulder: [50, 10, 0], torso: [12, 0, 0] }, chair: { rhip: [90, 0, 0], lhip: [90, 0, 0], rknee: 90, lknee: 80 }, chair_turned: { rhip: [90, 0, 0], lhip: [90, 0, 0], rknee: 90, lknee: 80, torso: [10, 40, 0] } };
 function ctxOf(act: unknown[], steps: boolean, pose?: string): EvalContext {
   const episode: Episode = {
     schema: 'sancho-episode/1', id: 't/steps', fps: 30, start: 0, end: 4, lead: 0, hide: [], audio: {}, rules: false, hookCheck: false,
@@ -212,4 +212,42 @@ test('a pose of a gait stands while the body does not go: before its way and aft
   // a body with the pose of a run and no way in its shot is left as the plan has it (the rule midstride tells it)
   const held = stance(actor(ctxOf([], true, 'run_happy'), 1));
   assert.ok(held.feet > 1.8 && held.arm > 20, `без пути поза как в плане: ступни ${held.feet.toFixed(2)}, рука ${held.arm.toFixed(0)}`);
+});
+
+test('a hop of a body that stands: the legs go up as they stood, no knee bends for a frame under a torso that leans and turns', () => {
+  // (the owner's note #150 «у всех во всём видео дрожат колени», the manager's #174 and #177: the feet of a hop were
+  // feet in the air, each held to its height by corrections that did not settle; a knee bent by 4 or 13 degrees for
+  // one frame and stood straight in the next)
+  const ctx = ctxOf([{ t: 0.2, pose: 'lean_other', dur: 0.42, ease: 'smooth' }, { t: 0.3, lift: 0.2, dur: 0.28, ease: 'linear' }, { t: 0.9, lift: 0.07, dur: 0.3 }], true, 'lean_turn');
+  let worst = 0, pop = 0, up = 0, prev = [0, 0], apart = Infinity, wide = 0;
+  for (let f = 0; f <= 45; f++) {
+    const a = actor(ctx, f / 30), now = [a.bend?.['Right Leg'] ?? 0, a.bend?.['Left Leg'] ?? 0];
+    worst = Math.max(worst, ...now);
+    pop = Math.max(pop, Math.abs(now[0] - prev[0]), Math.abs(now[1] - prev[1]));
+    prev = now;
+    up = Math.max(up, a.parts.Torso[1] - 3);
+    // the feet stay as far apart as they stood
+    const r = soleOf(a, 'Right').at, l = soleOf(a, 'Left').at, d = Math.hypot(r[0] - l[0], r[2] - l[2]);
+    apart = Math.min(apart, d); wide = Math.max(wide, d);
+  }
+  assert.ok(up > 0.15, `тело подпрыгнуло на ${up.toFixed(2)}`);
+  assert.ok(worst < 3 && pop < 2, `колено в подскоке: до ${worst.toFixed(1)}°, скачок за кадр до ${pop.toFixed(1)}°`);
+  assert.ok(wide - apart < 0.05, `ступни в подскоке разошлись на ${(wide - apart).toFixed(3)}`);
+});
+
+test('a torso that leans and turns over feet that stand: the knees stay straight for a small lean and give smoothly for a large one', () => {
+  const knees = (ctx: EvalContext) => {
+    let worst = 0, pop = 0, prev = [0, 0];
+    for (let f = 0; f <= 40; f++) {
+      const a = actor(ctx, f / 30), now = [a.bend?.['Right Leg'] ?? 0, a.bend?.['Left Leg'] ?? 0];
+      worst = Math.max(worst, ...now); pop = Math.max(pop, Math.abs(now[0] - prev[0]), Math.abs(now[1] - prev[1])); prev = now;
+    }
+    return { worst, pop };
+  };
+  // the torso turns through the middle and rolls 4 degrees: nothing bends (a knee used to go to 23 degrees in a frame)
+  const small = knees(ctxOf([{ t: 0.2, pose: 'lean_other', dur: 0.42, ease: 'smooth' }], true, 'lean_turn'));
+  assert.ok(small.worst < 3 && small.pop < 2, `малый наклон: колено до ${small.worst.toFixed(1)}°, скачок ${small.pop.toFixed(1)}°`);
+  // it rolls far to a side: the leg on that side gives at the knee, a little more every frame
+  const far = knees(ctxOf([{ t: 0.2, pose: 'lean_far', dur: 0.6, ease: 'smooth' }], true, 'rest'));
+  assert.ok(far.worst > 20 && far.pop < 16, `большой наклон: колено до ${far.worst.toFixed(1)}°, скачок ${far.pop.toFixed(1)}°`);
 });
