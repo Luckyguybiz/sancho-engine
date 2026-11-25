@@ -73,7 +73,7 @@ test('the store of a series: an episode from the template, its measures in the r
     assert.equal(loadEpisodes(dir)[0].status, 'акт 1 готов');
     const t = seriesTable(dir);
     assert.match(t, /\| Мерка \| Норма \| Референс \| episode-02 · act-1 \|/);
-    assert.match(t, /\| слов в минуту по ролику \| от 70 \| 64 \| 96 \|/);
+    assert.match(t, /\| слов в минуту по ролику \| от 55 \| 54-64 \| 96 \|/);
     assert.match(remarksTable(dir), /«не хватает движений» \| актёр в кадре неподвижен; актёр в кадре неподвижен подряд \|/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

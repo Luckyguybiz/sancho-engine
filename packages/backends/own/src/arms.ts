@@ -15,17 +15,29 @@ const ARMS: readonly R6Part[] = ['Right Arm', 'Left Arm'];
 export const ARM_BRUSH = 0.06;
 const STEP = 3, MOST = 60;
 
-/** how deep the arm `part` of an actor sits in its torso, studs (0: not in it) */
+/** how deep the arm `part` of an actor sits in its torso, studs (0: not in it). The arm is asked along its length
+ *  (its corners at five heights), without its shoulder: the cube at its top about the pivot is the joint. An arm
+ *  raised to the side turns about its shoulder, and its upper inner corner goes into the torso by up to 0.4 of its
+ *  half width (0.13 studs at 45 degrees), as in the game. Counted as a pass through the body, that corner turned
+ *  every arm raised to the side out to a T-pose (`hands_hips` from 47 degrees to 87: the coordinator's review of
+ *  25 Nov 2026, 50 shots of the film of episode 1). What sinks is the arm below the shoulder and the bent forearm. */
 export function armDepth(a: Actor, half: Half, part: R6Part): number {
-  const torso = a.parts?.Torso, ht = half.Torso;
+  const torso = a.parts?.Torso, ht = half.Torso, arm = a.parts?.[part], ha = half[part];
   if (!torso || !ht) return 0;
   const k = a.scale ?? 1, hx = ht[0] * k, hy = ht[1] * k, hz = ht[2] * k, toLocal = inv(torso);
-  let worst = 0;
+  // the shoulder: the pivot on the arm's own axis, as far below its top as the arm is half wide
+  const up: Vec3 | null = arm ? [arm[4], arm[7], arm[10]] : null, w = (ha?.[0] ?? 0) * k, down = ((ha?.[1] ?? 0) - (ha?.[0] ?? 0)) * k;
+  const pivot: Vec3 | null = arm && up ? [arm[0] + up[0] * down, arm[1] + up[1] * down, arm[2] + up[2] * down] : null;
+  let worst = 0, first = true;
   for (const { part: pn, box } of bodyBoxes(a as never, half)) {
     if (pn !== part) continue;
-    const [bx, by, bz] = box.half;
-    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
-      const q = point(toLocal, point(box.cf, [sx * bx, sy * by, sz * bz]));
+    const [bx, by, bz] = box.half, upper = first;
+    first = false;
+    for (const sx of [-1, 1]) for (const sy of [-1, -0.5, 0, 0.5, 1]) for (const sz of [-1, 1]) {
+      const p = point(box.cf, [sx * bx, sy * by, sz * bz]);
+      // (the first box of an arm is the whole arm or, of a bent one, its upper half: the joint is in it)
+      if (upper && pivot && up && (p[0] - pivot[0]) * up[0] + (p[1] - pivot[1]) * up[1] + (p[2] - pivot[2]) * up[2] > -w + 1e-9) continue;
+      const q = point(toLocal, p);
       const d = Math.min(hx - Math.abs(q[0]), hy - Math.abs(q[1]), hz - Math.abs(q[2]));
       if (d > worst) worst = d;
     }
