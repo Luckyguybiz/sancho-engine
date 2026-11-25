@@ -57,7 +57,8 @@ export interface ActSpec {
 }
 export type Vec2Like = readonly [number, number] | number[];
 
-export interface PropSpec { kind: string; hand?: 'Right' | 'Left'; w0?: number; w1?: number; t0?: number; t1?: number; [k: string]: unknown }
+/** `hand: 'Both'`: a thing carried in two hands (a ball, a box) sits between the palms, upright as the body stands */
+export interface PropSpec { kind: string; hand?: 'Right' | 'Left' | 'Both'; w0?: number; w1?: number; t0?: number; t1?: number; [k: string]: unknown }
 
 export interface ActorInShot {
   place?: number[];       // [x, z, yaw, dy] inside the location

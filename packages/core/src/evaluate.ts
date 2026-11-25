@@ -1027,6 +1027,17 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
         props.push({ id: `${name}${i + 1}${pr.kind}`, asset: `wh:${pr.kind}`, cf: held, scale: h.scale, visible: true });
         return;
       }
+      if (W && pr.hand === 'Both') {
+        // a thing carried in two hands (the beach, the owner, 26 Nov 2026: «мяч не в руках у персонажа а в нём, дай
+        // ему мяч именно в кисти рук»): its middle halfway between the two palms, upright as the body stands. One
+        // hand held it by its own grip, so a ball as wide as the body sat in the body. The pose brings the hands
+        // together (carry_box, hold_item_forward); the thing follows them wherever they go
+        const k = (grown[name] ?? ep.cast[name].scale ?? 1) * ((pr.scale as number) ?? 1);
+        const [r] = handPoint(name, 'Right'), [l] = handPoint(name, 'Left');
+        const pcf = chain(at([(r[0] + l[0]) / 2, (r[1] + l[1]) / 2, (r[2] + l[2]) / 2]), rotation(bodies[name].parts.Torso));
+        props.push({ id: `${name}${i + 1}${pr.kind}`, asset: `wh:${pr.kind}`, cf: pcf, scale: k, visible: true });
+        return;
+      }
       if (W) {
         // WH.prop: scaled with the actor, its pivot past the fingertips along the arm and a little in front of the palm
         const arm = foreArm(name, (pr.hand as string) ?? 'Right');
