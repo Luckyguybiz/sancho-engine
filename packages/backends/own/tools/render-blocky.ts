@@ -557,6 +557,10 @@ function talked(s: SceneState, time: number): SceneState {
  *  близкие бывают»; piece 2, shot 108: Mikey's face the whole frame): where its head is taller than `TIGHT.head` of
  *  the frame, the lens takes a wider angle until it is not (the shoulders come into the frame), up to `TIGHT.fov` degrees. */
 const TIGHT = norm('tight');
+/** the angle the plan asked for at the moments where the lens took a wider one: the size of a shot (a face, a chest)
+ *  is the one the plan staged, so the rules of faces (faces, face pair, hang) count a shot by it and not by the
+ *  widened picture (with a head held at 40% no shot ever reached their 47.5% and the three rules fell silent) */
+const stagedFov = new Map<number, number>();
 function framed(s: SceneState, time: number): SceneState {
   const si = shotIndexAt(resolved.shots, time), on = resolved.shots[si]?.cam?.on;
   const a = on ? s.actors.find((x) => x.id === on && x.visible) : undefined, H0 = a?.parts?.Head, hh = a ? rigMetricsOf(ctx.rigs, plan.cast, a.id).half?.Head : undefined;
@@ -573,6 +577,7 @@ function framed(s: SceneState, time: number): SceneState {
     if (fovY > TIGHT.fov) { cam = { ...cam, fovY: Math.max(cam.fovY, TIGHT.fov) }; break; }
     cam = { ...cam, fovY };
   }
+  if (cam !== s.camera) stagedFov.set(time, s.camera.fovY);
   return cam === s.camera ? s : { ...s, camera: cam };
 }
 /** A thing a hand holds lies in the palm, as a hand of the game holds one (decision 53; the owner's words of 22 Nov
@@ -1251,7 +1256,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
       if (seen && before?.visible && baseFace(before.face) !== baseFace(a.face)) faceTurns.add(si);
       if (seen && before?.parts?.Torso && a.parts?.Torso && Math.hypot(a.parts.Torso[0] - before.parts.Torso[0], a.parts.Torso[2] - before.parts.Torso[2]) * fps > 2) walked.add(si);
     }
-    { const share = heroShare(s); if (share) { const h = heads.get(si) ?? []; h.push(share.head); heads.set(si, h); } }
+    // (the head as the plan staged it: where the lens widened itself for the rule tight, the share before that)
+    { const share = heroShare(s), fov0 = stagedFov.get(time); if (share) { const h = heads.get(si) ?? []; h.push(fov0 === undefined ? share.head : share.head * Math.tan(rad(s.camera.fovY) / 2) / Math.tan(rad(fov0) / 2)); heads.set(si, h); } }
     shotFrames.set(si, (shotFrames.get(si) ?? 0) + 1);
     quiet.push(!happens);
     // the feet: a sole that stands on the ground in two frames in a row has not moved over it
