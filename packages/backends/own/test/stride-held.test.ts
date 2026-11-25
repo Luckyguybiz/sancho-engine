@@ -19,6 +19,8 @@ test('the reach of a step: feet apart along the facing in lengths of the leg; a 
   assert.ok(Math.abs(strideSample(body(1.4), half)!.apart - 0.7) < 1e-9, 'ступни врозь на 1,4 стада при ноге в 2 стада');
   // feet apart to the sides (a wide stance) are not a step
   assert.equal(strideSample(body(0, { legs: [at(1.2, 1, 0), at(-1.2, 1, 0)] }), half)!.apart, 0);
+  // a kick held: one foot far before the body, the other under it (no foot behind): not a step
+  assert.equal(strideSample(body(0, { legs: [at(0.5, 1, -1.6), at(-0.5, 1, 0)] }), half)!.apart, 0);
   // the torso on its back: its up looks along the ground
   assert.equal(strideSample(body(1.4, { torso: [0, 0.5, 0, 1, 0, 0, 0, 0, 1, 0, -1, 0] }), half), null);
   // who sits: both thighs lie forward

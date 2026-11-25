@@ -10,6 +10,8 @@ import { soles } from './plan-checks.ts';
 type Half = Partial<Record<R6Part, Vec3>>;
 type Posed = ActorState & { parts?: Partial<Record<R6Part, CFrame>>; bend?: Partial<Record<R6Part, number>> };
 
+/** how far before and behind the body the feet of a stride are at least, lengths of its leg */
+const STRIDE_BEHIND = 0.1;
 /** one moment of a body: how far apart its feet are along its facing (lengths of its leg) and where it stands */
 export interface StrideSample { apart: number; at: [number, number] }
 
@@ -31,6 +33,10 @@ export function strideSample(a: Posed, half: Half): StrideSample | null {
   if (fl < 1e-6) return null;
   const dx = s[0].at[0] - s[1].at[0], dz = s[0].at[2] - s[1].at[2];
   const len = 2 * leg[1] * a.scale;
+  // a stride has one foot before the body and one behind it. A kick held (kick_front: one leg up before the body, the
+  // other under it) has its feet as far apart and is no step: the film of episode 1, shots 247 and 248
+  const ahead = s.map((x) => ((x.at[0] - T[0]) * fx + (x.at[2] - T[2]) * fz) / fl / Math.max(len, 1e-6));
+  if (Math.min(...ahead) > -STRIDE_BEHIND || Math.max(...ahead) < STRIDE_BEHIND) return { apart: 0, at: [T[0], T[2]] };
   return { apart: Math.abs((dx * fx + dz * fz) / fl) / Math.max(len, 1e-6), at: [T[0], T[2]] };
 }
 
