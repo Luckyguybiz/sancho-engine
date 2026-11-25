@@ -1597,6 +1597,19 @@ try {
     const len = t1s - t0s, inputs: string[] = [], chain: string[] = [], mix: string[] = [];
     const stereo = 'aresample=48000,aformat=channel_layouts=stereo';
     let n = 0;
+    // --stems DIR: the tracks of the roll before the mix, for a montage that cuts the picture and lays the sound anew
+    // (the editor, 25 Nov 2026): <roll>.voices.wav, <roll>.cues.wav (the cues with the footfalls the engine counts
+    // itself), <roll>.music.wav (the pieces of music before they give way under a voice), each 48 kHz stereo float and
+    // exactly the roll's length, and <roll>.stems.json with the master's gain and ceiling
+    const stemsDir = opt('--stems') ? path.resolve(opt('--stems')!) : null, stemName = path.basename(outAbs, path.extname(outAbs));
+    const stemFiles: { voices: string | null; cues: string | null; music: string | null } = { voices: null, cues: null, music: null };
+    const keepStem = (kind: 'voices' | 'cues' | 'music', file: string | null) => {
+      if (!stemsDir || !file) return;
+      fs.mkdirSync(stemsDir, { recursive: true });
+      const to = path.join(stemsDir, `${stemName}.${kind}.wav`), tmp = `${to}.${process.pid}.tmp`;
+      fs.copyFileSync(file, tmp); fs.renameSync(tmp, to);
+      stemFiles[kind] = to;
+    };
     // the music: one track under everything, or the pieces of a schedule, each from its second to the next one's,
     // crossed over a third of a second (a change of track stands on a cut)
     const pieces: string[] = [];
@@ -1621,6 +1634,12 @@ try {
         chain.push(`[${n}:a]${stereo},atrim=${start.toFixed(3)}:${(start + dur).toFixed(3)},asetpts=PTS-STARTPTS,volume=${gain.toFixed(2)}dB,afade=t=in:d=${fi},afade=t=out:st=${Math.max(0, dur - fo).toFixed(3)}:d=${fo},adelay=${ms}|${ms}[mp${n}]`);
         pieces.push(`[mp${n}]`); n++;
       }
+    }
+    if (stemsDir && pieces.length) {
+      // the music alone, as it goes into the mix before the voices press it down
+      const musicStem = path.join(work, 'music-stem.wav');
+      runProgram('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...inputs, '-filter_complex', `${chain.join(';')};${pieces.join('')}amix=inputs=${pieces.length}:normalize=0:duration=longest,atrim=0:${len.toFixed(3)},apad=whole_dur=${len.toFixed(3)}[a]`, '-map', '[a]', '-ar', '48000', '-ac', '2', '-c:a', 'pcm_f32le', musicStem]);
+      keepStem('music', musicStem);
     }
     // a film has hundreds of takes and sounds: named all at once they do not fit one command of the system (Windows
     // takes 32 thousand characters), so they are mixed in batches into stems of the roll's length (float samples: a sum
@@ -1648,6 +1667,7 @@ try {
       const broken = l.stop !== undefined ? `atrim=0:${l.stop.toFixed(3)},afade=t=out:st=${Math.max(0, l.stop - 0.05).toFixed(3)}:d=0.05,` : '';
       return { file: l.voice!, filter: () => `${broken}${stereo},volume=${l.gain ?? 0}dB,adelay=${ms}|${ms}` };
     }));
+    keepStem('voices', voiceStem);
     if (voiceStem) { inputs.push('-i', voiceStem); chain.push(`[${n}:a]${stereo}[v${n}]`); voices.push(`[v${n}]`); n++; }
     if (pieces.length) {
       chain.push(pieces.length > 1 ? `${pieces.join('')}amix=inputs=${pieces.length}:normalize=0:duration=longest[mraw]` : `${pieces[0]}anull[mraw]`);
@@ -1666,6 +1686,7 @@ try {
       const cut = c.from !== undefined || c.dur !== undefined ? `atrim=${(c.from ?? 0).toFixed(3)}${c.dur !== undefined ? `:${((c.from ?? 0) + c.dur).toFixed(3)}` : ''},asetpts=PTS-STARTPTS,${c.dur !== undefined ? `afade=t=out:st=${Math.max(0, c.dur - 0.08).toFixed(3)}:d=0.08,` : ''}` : '';
       return { file: c.file, filter: () => `${stereo},${cut}volume=${c.gain ?? 0}dB,adelay=${ms}|${ms}` };
     }));
+    keepStem('cues', cueStem);
     if (cueStem) { inputs.push('-i', cueStem); chain.push(`[${n}:a]${stereo}[c${n}]`); mix.push(`[c${n}]`); n++; }
     const raw = path.join(work, 'mix.wav');
     chain.push(`${mix.join('')}amix=inputs=${mix.length}:normalize=0:duration=longest,atrim=0:${len.toFixed(3)},apad=whole_dur=${len.toFixed(3)}[a]`);
@@ -1697,6 +1718,19 @@ try {
     }
     if (Number.isFinite(after.tp) && after.tp > TP_MAX) throw new Error(`истинный пик готового ролика ${after.tp.toFixed(1)} дБ, выше ${TP_MAX} дБ и после четырёх попыток`);
     loudness = { before: before.i, after: after.i, peak: after.tp, gain, ceiling };
+    if (stemsDir) {
+      const rel = (f: string | null) => (f ? path.basename(f) : null);
+      const info = {
+        id: plan.id, plan: planHash, roll: path.basename(outAbs), t0: Number(t0s.toFixed(3)), t1: Number(t1s.toFixed(3)), seconds: Number(len.toFixed(3)), fps, rate: 48000, channels: 2, format: 'pcm_f32le',
+        voices: rel(stemFiles.voices), cues: rel(stemFiles.cues), music: rel(stemFiles.music),
+        lines: voiced.length, sounds: (audio.cues ?? []).filter((x) => x.t >= t0s - 1e-6 && x.t < t1s).length, footfalls: stepCues.filter((x) => x.t >= t0s - 1e-6 && x.t < t1s).length, musicPieces: pieces.length,
+        duck: audio.duck ?? 8,
+        master: { gain: Number(gain.toFixed(2)), ceiling: Number(ceiling.toFixed(2)), lufsBeforeGain: Number(before.i.toFixed(2)), lufs: Number(after.i.toFixed(2)), truePeak: Number(after.tp.toFixed(2)), target: LUFS },
+      };
+      const to = path.join(stemsDir, `${stemName}.stems.json`), tmp = `${to}.${process.pid}.tmp`;
+      fs.mkdirSync(stemsDir, { recursive: true });
+      fs.writeFileSync(tmp, JSON.stringify(info, null, 1) + '\n'); fs.renameSync(tmp, to);
+    }
     if (audio.music && !Array.isArray(audio.music)) {
       // how loud the music alone sits in the finished mix (the stem's own loudness plus the master gain)
       const stem = path.join(work, 'music.wav');
