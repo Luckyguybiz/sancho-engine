@@ -6,6 +6,7 @@ import type { CFrame, Vec3, RGB, Episode, Resolved, ResolvedShot, SceneState, Ac
 import { add, sub, scale, dot, cross, len, unit, UP, cf, at, mul, chain, inv, point, position, rotation, angles, rad, deg, lookAt, fromAxisAngle, vector } from './cframe.ts';
 import { actionOffsets, angleTo, beatPulse, bodyActions, cameraGrowth, ease, eyesAt, gaitOffsets, growKeys, growthAt, knockedAt, snoreZs, walkAt, walkKeys } from './motion.ts';
 import { DEFAULT_STEP_LOOK, REFERENCE_STEP_LOOK, legTo, soleUp, standing, stepsAt, turnOnSpot, type Legs, type Side, type StepLook, type StepState } from './steps.ts';
+import { gameHold, itemArm, type ItemDisplay } from './hold.ts';
 
 // ---------------------------------------------------------------- inputs
 
@@ -49,7 +50,8 @@ export interface EvalContext {
   stepLook?: 'reference' | StepLook;
 }
 
-export interface WarehouseProp { scale: number; box_center: Vec3; box_size: Vec3; grip: Vec3 | null; hold: boolean }
+/** `display`: an item of the game (ADR 0014): held and worn as the game holds and wears it (hold.ts), not by the grip */
+export interface WarehouseProp { scale: number; box_center: Vec3; box_size: Vec3; grip: Vec3 | null; hold: boolean; display?: ItemDisplay; turn?: number[]; size?: number }
 
 // ---------------------------------------------------------------- helpers (ShotRig)
 
@@ -544,6 +546,18 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
         if (lua(a.tip)) tip = (a.tip as number) * w;
       }
     }
+    // an arm that holds an item of the game takes the game's pose for it (ArmPose.ITEM, ADR 0014): how much, by the
+    // pose of the plan before its cycles and steps (an arm the pose raises, carries or points with is left alone, the
+    // same measure as the free arm of a walk), over a fifth of a second as the item comes into the hand and goes
+    const itemW = { Right: 0, Left: 0 };
+    for (const pr of spec.props ?? []) {
+      if (!ctx.whProps?.[pr.kind]?.display || pr.pose === false) continue;
+      const sm = (x: number) => { const v = clamp(x, 0, 1); return v * v * (3 - 2 * v); };
+      const on = (pr.t0 === undefined ? 1 : sm((u - pr.t0) / 0.2)) * (pr.t1 === undefined ? 1 : sm((pr.t1 - u) / 0.2));
+      const left = pr.hand === 'Left', sh = ((left ? pose.lshoulder : pose.rshoulder) as Joint3 | undefined) ?? [0, 0, 0], elbow = ((left ? pose.lelbow : pose.relbow) as number) || 0;
+      const free = 1 - clamp((Math.abs(sh[0]) + Math.abs(sh[1]) + Math.abs(sh[2]) + elbow - 10) / 25, 0, 1);
+      itemW[left ? 'Left' : 'Right'] = Math.max(itemW[left ? 'Left' : 'Right'], on * free);
+    }
     for (const a of acts) {
       const at_ = a.t ?? 0;
       if (a.cycle && u >= at_ && u < at_ + ((a.cdur as number) ?? 99)) {
@@ -597,6 +611,12 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       const g = gaitOffsets(w.dist, w.pace, wkey.gait, rig.k);
       lift += g.lift;
       if (Object.keys(g.joints).length) { const q = mix(pose, pose, 0); for (const [j, v] of Object.entries(g.joints)) for (let i = 0; i < 3; i++) q[j as keyof FullPose][i] += v![i]; pose = q; }
+    }
+    // the item pose over the plan's pose, its cycles and its steps: the swing of the arm is halved, 18 degrees forward
+    if (itemW.Right > 0 || itemW.Left > 0) {
+      const q = mix(pose, pose, 0);
+      q.rshoulder[0] = itemArm(q.rshoulder[0], itemW.Right); q.lshoulder[0] = itemArm(q.lshoulder[0], itemW.Left);
+      pose = { ...pose, ...q };
     }
     const doing = bodyActions(acts, dur, shotWords);
     for (const a of doing) {
@@ -765,6 +785,14 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       const P = PROP[pr.kind];
       const W = P ? undefined : ctx.whProps?.[pr.kind];
       if (!show || (!P && !W)) return;
+      if (W?.display) {
+        // an item of the game (ADR 0014): where the game's hand holds it, at the game's size for the actor's scale. A
+        // plan's `scale` of an item is not used (the game's size is the size); `size` scales it, `turn` turns it
+        const side = pr.hand === 'Left' ? 'Left' : 'Right', k = grown[name] ?? ep.cast[name].scale ?? 1;
+        const h = gameHold(foreArm(name, side), side, W.display, bodies[name].armSizeY, k, { turn: (pr.turn as number[] | undefined) ?? W.turn, size: ((pr.size as number | undefined) ?? 1) * (W.size ?? 1) });
+        props.push({ id: `${name}${i + 1}${pr.kind}`, asset: `wh:${pr.kind}`, cf: h.cf, scale: h.scale, visible: true });
+        return;
+      }
       if (W) {
         // WH.prop: scaled with the actor, its pivot past the fingertips along the arm and a little in front of the palm
         const arm = foreArm(name, (pr.hand as string) ?? 'Right');

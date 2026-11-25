@@ -395,6 +395,92 @@ export function palmShift(a: Posed, half: Half, side: 'Right' | 'Left', box: Obb
   return [target[0] - now[0], target[1] - now[1], target[2] - now[2]];
 }
 
+/** The two points of a thing's model that are farthest apart (the middles of its faces, its own space): the long way of
+ *  a shovel is its diagonal from the handle to the blade, not a side of the box round it. */
+export function longAxis(plates: readonly (readonly [Vec3, Vec3, boolean?])[]): [Vec3, Vec3] | null {
+  const mid = plates.map(([lo, hi]) => [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2] as Vec3);
+  let best: [Vec3, Vec3] | null = null, d2 = -1;
+  for (let i = 0; i < mid.length; i++) for (let j = i + 1; j < mid.length; j++) {
+    const p = mid[i], q = mid[j], d = (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2;
+    if (d > d2) { d2 = d; best = [p, q]; }
+  }
+  return best;
+}
+/** A thing in a hand as the rule `grip` asks it: its model box in the world, its solid, the frame and scale of its
+ *  model, and the ends of its long way in the model's space (longAxis). */
+/** a miss of the grip: in words, how much (studs, or the cosine along the arm), which test */
+export interface GripIssue { what: string; value: number; how: 'body' | 'head' | 'back' | 'hand' | 'along' }
+export interface GripThing { kind: string; box: Obb; solid: ThingSolid; at: CFrame; k: number; axis: [Vec3, Vec3] | null }
+/** What is wrong with how a hand holds a thing (the rule `grip`; the owner's notes of 25 Nov 2026 #133-#135, #137:
+ *  «лопаты не в руках, они в спинах у людей», «у персонажа в голове предмет»). A hand of the game holds a thing 4 px
+ *  in front of the arm, across it, and the thing touches no other part of the body. Each miss with how much:
+ *  (a) the thing in the holder's own head, torso, legs or other arm deeper than `depth` of its scale; (b) in another
+ *  hero's head; (c) its far end behind the back plane of the torso and over the shoulders' level; (d) no face of it
+ *  near the fist (`reach`); (e) its long way along the forearm (|cos| over `along`) and longer than half the forearm.
+ *  `o.back`: a pose that puts the hand behind the back on purpose (c); `o.carry`: a thing carried on both forearms (a
+ *  cake: the other arm and the long way are its own). */
+export function gripIssues(a: Posed, half: Half, side: 'Right' | 'Left', th: GripThing, others: readonly Posed[], halfOf: (id: string) => Half | undefined, n: { depth: number; back: number; reach: number; along: number }, o: { back?: boolean; carry?: boolean } = {}): GripIssue[] {
+  const out: GripIssue[] = [], k = a.scale, arm = `${side} Arm` as R6Part, fist = fistBox(a, half, side);
+  const c = position(th.box.cf), r = Math.hypot(...th.box.half);
+  const near = (b: Obb) => { const p = position(b.cf); return Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]) < r + Math.hypot(...b.half); };
+  // (a) the holder's own body
+  let deep = 0, where = '';
+  for (const { part, box } of bodyBoxes(a, half)) {
+    if (part === arm || (o.carry && ARMS.includes(part as R6Part)) || !near(box)) continue;
+    const d = th.solid.depth(box, th.at, th.k);
+    if (d > deep) { deep = d; where = part; }
+  }
+  if (deep > n.depth * k) out.push({ what: `${th.kind} в ${PART_RU[where] ?? where}`, value: deep, how: 'body' });
+  // (b) another hero's head
+  for (const b of others) {
+    const hb = b.id !== a.id && b.visible ? b.parts?.Head : undefined, h = hb ? halfOf(b.id)?.Head : undefined;
+    if (!hb || !h) continue;
+    const box: Obb = { cf: hb, half: [h[0] * b.scale, h[1] * b.scale, h[2] * b.scale] };
+    if (!near(box)) continue;
+    const d = th.solid.depth(box, th.at, th.k);
+    if (d > n.depth * k) out.push({ what: `${th.kind} в голове ${b.id}`, value: d, how: 'head' });
+  }
+  // (c) behind the back: the corner of the thing farthest from the fist, in the torso's frame (z to the back)
+  const T = a.parts?.Torso, ht = half.Torso;
+  if (!o.back && T && ht && fist) {
+    const f = position(fist.cf), toT = inv(T);
+    let far: Vec3 | null = null, fd = -1;
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+      const p = point(th.box.cf, [sx * th.box.half[0], sy * th.box.half[1], sz * th.box.half[2]]), d = Math.hypot(p[0] - f[0], p[1] - f[1], p[2] - f[2]);
+      if (d > fd) { fd = d; far = p; }
+    }
+    const q = point(toT, far!), behind = q[2] - ht[2] * k;
+    if (behind > n.back * k && q[1] > (ht[1] - n.back) * k) out.push({ what: `${th.kind} за спиной`, value: behind, how: 'back' });
+  }
+  // (d) not in the hand: no face of the thing near the fist
+  if (fist) {
+    const g = n.reach * k, grown: Obb = { cf: fist.cf, half: [fist.half[0] + g, fist.half[1] + g, fist.half[2] + g] };
+    if (th.solid.depth(grown, th.at, th.k) <= 0) {
+      const p = position(fist.cf);
+      out.push({ what: `${th.kind} не в руке`, value: Math.max(0, Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]) - r), how: 'hand' });
+    }
+  }
+  // (e) along the forearm
+  const ac = a.parts?.[arm], ha = half[arm];
+  if (!o.carry && th.axis && ac && ha) {
+    const p0 = point(th.at, [th.axis[0][0] * th.k, th.axis[0][1] * th.k, th.axis[0][2] * th.k]), p1 = point(th.at, [th.axis[1][0] * th.k, th.axis[1][1] * th.k, th.axis[1][2] * th.k]);
+    const v: Vec3 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]], len = Math.hypot(...v), low = lowerHalf(ac, arm, a.bend?.[arm] ?? 0);
+    const cos = len > 1e-6 ? Math.abs((v[0] * low[4] + v[1] * low[7] + v[2] * low[10]) / len) : 0;
+    if (cos > n.along && len > ha[1] * k) out.push({ what: `${th.kind} вдоль руки`, value: cos, how: 'along' });
+  }
+  return out;
+}
+const PART_RU: Record<string, string> = { Head: 'голове', Torso: 'теле', 'Right Arm': 'правой руке', 'Left Arm': 'левой руке', 'Right Leg': 'правой ноге', 'Left Leg': 'левой ноге' };
+/** How far forward an arm is raised off the torso's down, degrees (in the torso's plane of up and front): 0 hanging, 90
+ *  straight forward, negative back. */
+export function armPitch(a: Posed, side: 'Right' | 'Left'): number | null {
+  const T = a.parts?.Torso, c = a.parts?.[`${side} Arm` as R6Part];
+  if (!T || !c) return null;
+  // the arm's down in the torso's own axes: y up, z back
+  const dn: Vec3 = [-c[4], -c[7], -c[10]], y = dn[0] * T[4] + dn[1] * T[7] + dn[2] * T[10], z = dn[0] * T[5] + dn[1] * T[8] + dn[2] * T[11];
+  return (Math.atan2(-z, -y) * 180) / Math.PI;
+}
+
 /** How far a head turns away from a point: the angle between where the face looks and the way to the point, degrees
  *  (in the plane of the ground when `flat`). */
 export function headAngle(a: Posed, to: Vec3, flat = false): number | null {

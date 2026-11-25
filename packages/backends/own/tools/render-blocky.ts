@@ -55,14 +55,15 @@ import { countFrames } from '@sancho/render/node/encode';
 import { startServer } from '@sancho/render/node/server';
 import { renderVideo, segmentsDir, type ShotRange } from '../src/video.ts';
 import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@sancho/assets/blocky-solid';
-import { ThingSolid, boxCover, faceBox, faceSeen, fistBox, frameFilled, handTouches, headAngle, heldIssues, palmShift, screenBox, type ScreenBox } from '../src/plan-checks.ts';
+import { ThingSolid, armPitch, boxCover, faceBox, faceSeen, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
+import { gameHead, gameHold, itemArm } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
 import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, lineCaptions, longestRun, lowerHalf, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
 import { norm, standardTable, type Measured } from '../src/standard.ts';
 import { motionMisses, motionOf } from '../src/motion-metric.ts';
 import { loudnessSteps, readWavMono } from '../src/wav.ts';
 import { mouthSteps, mouthWindows, type Mouth } from '../src/mouth.ts';
-import { faceArtMisses, mobMisses } from '../src/library-checks.ts';
+import { faceArtMisses, legacyHeldItems, mobMisses } from '../src/library-checks.ts';
 
 /** a line of words on the picture: at the bottom (speech, a title), or a badge at the top with the icon of the sun
  *  (`sun`: how high it stands, 1 noon, 0 the horizon): a deadline that stays while the story goes on under it */
@@ -171,11 +172,13 @@ const backFirst = (p: Caption, q: Caption): number => (p.back ? 0 : 1) - (q.back
  *  canopy or handle is, not across the whole box round them; decision 51). `mesh` is the frame of the model in the
  *  thing, `plates` its faces in the model's own space (the solid of the thing: decision 53) */
 interface PropModel { cf: CFrame; half: Vec3; faces: { cf: CFrame; half: Vec3 }[]; mesh: CFrame; plates: [Vec3, Vec3, boolean][]; solid?: ThingSolid }
-let atlasOnce: ReturnType<typeof decodePng> | null | undefined;
-/** is the middle of a face of a model clear (glass): the alpha of its texture there, in the atlas of the library */
+const texturesOnce = new Map<string, ReturnType<typeof decodePng> | null>();
+/** is the middle of a face of a model clear (glass): the alpha of its texture there (the atlas of the library, or the
+ *  picture of an item of the game) */
 function clearAt(texture: string | undefined, u: number, v: number): boolean {
-  if (atlasOnce === undefined) { const f = texture ? path.join(library, 'images', `${libraryKey(texture)}.png`) : ''; atlasOnce = f && fs.existsSync(f) ? decodePng(fs.readFileSync(f)) : null; }
-  const a = atlasOnce;
+  const key = texture ?? '';
+  if (!texturesOnce.has(key)) { const f = texture ? path.join(library, 'images', `${libraryKey(texture)}.png`) : ''; texturesOnce.set(key, f && fs.existsSync(f) ? decodePng(fs.readFileSync(f)) : null); }
+  const a = texturesOnce.get(key);
   if (!a || a.channels !== 4) return false;
   const x = Math.min(a.width - 1, Math.max(0, Math.floor(u * a.width))), y = Math.min(a.height - 1, Math.max(0, Math.floor(v * a.height)));
   return a.data[(y * a.width + x) * 4 + 3] < 128;
@@ -216,6 +219,9 @@ function thingOf(q: SceneState['props'][number]): { kind: string; model: PropMod
   return { kind, model, box: { cf: mul(q.cf, [c[0] * k, c[1] * k, c[2] * k, ...c.slice(3)] as unknown as CFrame), half: [model.half[0] * k, model.half[1] * k, model.half[2] * k] }, at: mul(q.cf, [model.mesh[0] * k, model.mesh[1] * k, model.mesh[2] * k, ...model.mesh.slice(3)] as unknown as CFrame), k };
 }
 const solidOf = (m: PropModel): ThingSolid => (m.solid ??= new ThingSolid(m.plates));
+/** the long way of a thing's model (from the handle to the blade of a shovel), once a model */
+const axes = new Map<PropModel, [Vec3, Vec3] | null>();
+const axisOf = (m: PropModel): [Vec3, Vec3] | null => { if (!axes.has(m)) axes.set(m, longAxis(m.plates)); return axes.get(m)!; };
 let gameImagesOnce: Set<string> | undefined;
 /** the pictures of the library that are the game's own (the manifest names their source): the keys of their files */
 function gameImages(): Set<string> {
@@ -577,7 +583,8 @@ function held(s: SceneState, time: number): SceneState {
     const spec = shot.actors[a.id], half = a.visible && a.parts ? rigMetricsOf(ctx.rigs, plan.cast, a.id).half : undefined;
     if (!spec?.props?.length || !half) continue;
     for (const [i, pr] of spec.props.entries()) {
-      if (!ctx.whProps?.[pr.kind] || (pr.t0 !== undefined && u < pr.t0) || (pr.t1 !== undefined && u >= pr.t1)) continue;
+      // (an item of the game stands where the game's hand holds it, its handle in the fist on purpose: ADR 0014)
+      if (!ctx.whProps?.[pr.kind] || ctx.whProps[pr.kind].display || (pr.t0 !== undefined && u < pr.t0) || (pr.t1 !== undefined && u >= pr.t1)) continue;
       const id = `${a.id}${i + 1}${pr.kind}`, k = (props ?? s.props).findIndex((q) => q.id === id), q = k >= 0 ? (props ?? s.props)[k] : undefined, thing = q ? thingOf(q) : null;
       const shift = thing ? palmShift(a, half, pr.hand === 'Left' ? 'Left' : 'Right', thing.box) : null;
       if (!q || !shift) continue;
@@ -596,8 +603,9 @@ const lit = (s: SceneState, time: number): SceneState => {
 };
 /** What the actors of a shot wear (a bow tie, a veil, a rope round the chest): props of the library on a part of the
  *  body, where the part is at this moment. `at` is the place of the prop's foot in the part's frame (studs: x to the
- *  actor's right, y up, z to its back), `turn` its turn there in degrees (x, y, z). */
-interface Worn { kind: string; part: R6Part; at: Vec3; scale?: number; turn?: Vec3; t0?: number; t1?: number }
+ *  actor's right, y up, z to its back), `turn` its turn there in degrees (x, y, z). An item of the game on the head
+ *  without `at` is worn where the game wears it (ADR 0014: a flat thing over the top of the head, a block round it). */
+interface Worn { kind: string; part: R6Part; at?: Vec3; scale?: number; turn?: Vec3; t0?: number; t1?: number }
 function worn(s: SceneState, time: number): SceneState {
   const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], u = time - starts[si], extra: SceneState['props'] = [];
   for (const a of s.actors) {
@@ -606,7 +614,14 @@ function worn(s: SceneState, time: number): SceneState {
     for (const [i, w] of wear.entries()) {
       const part = a.parts[w.part];
       if (!part || (w.t0 !== undefined && u < w.t0) || (w.t1 !== undefined && u >= w.t1)) continue;
-      const k = a.scale, t = w.turn ?? [0, 0, 0];
+      const k = a.scale, t = w.turn ?? [0, 0, 0], display = ctx.whProps?.[w.kind]?.display;
+      if (!w.at) {
+        const hh = w.part === 'Head' && display ? rigMetricsOf(ctx.rigs, plan.cast, a.id).half?.Head : undefined;
+        if (!hh || !display) throw new Error(`план ${si + 1}, ${a.id}: ${w.kind} на ${w.part} без at (без места носится только предмет игры на голове)`);
+        const g = gameHead(part, display, 2 * hh[1] * k, k), cf = t.some((v) => v !== 0) ? mul(g.cf, angles(rad(t[0]), rad(t[1]), rad(t[2]))) : g.cf;
+        extra.push({ id: `${a.id}.wear${i}.${w.kind}`, asset: `wh:${w.kind}`, cf, scale: g.scale * (w.scale ?? 1), visible: true });
+        continue;
+      }
       extra.push({ id: `${a.id}.wear${i}.${w.kind}`, asset: `wh:${w.kind}`, cf: chain(part, at([w.at[0] * k, w.at[1] * k, w.at[2] * k]), angles(rad(t[0]), rad(t[1]), rad(t[2]))), scale: (w.scale ?? 1) * k, visible: true });
     }
   }
@@ -651,8 +666,24 @@ function sparked(s: SceneState, time: number): SceneState {
   const ps = sparksAt(time, s.camera.cf);
   return ps.length ? { ...s, fx: [...s.fx, { id: `game${s.shot}`, kind: 'sparks', cf: at([0, 0, 0]), age: time, seed: 0, params: {}, instances: particleParts(ps, s.camera.cf) }] } : s;
 }
+/** the things the hands of each actor hold at a moment: their ids in a state and the hand (what an arm turned out of the
+ *  torso carries with it, arms.ts) */
+const heldAt = (time: number) => {
+  const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], u = time - starts[si];
+  return (id: string) => (shot.actors[id]?.props ?? []).flatMap((pr, i) => ((pr.t0 !== undefined && u < pr.t0) || (pr.t1 !== undefined && u >= pr.t1) ? [] : [{ id: `${id}${i + 1}${pr.kind}`, side: pr.hand === 'Left' ? ('Left' as const) : ('Right' as const) }]));
+};
 // (the arms are taken out of the torso before a hand takes its thing: the thing goes with the hand)
-const state = (time: number): SceneState => sparked(lit(worn(held(armsOutOfTorso(gazed(alive(framed(evaluate(ctx, time), time), time), time), (id) => rigMetricsOf(ctx.rigs, plan.cast, id).half), time), time), time), time);
+const state = (time: number): SceneState => sparked(lit(worn(held(armsOutOfTorso(gazed(alive(framed(evaluate(ctx, time), time), time), time), (id) => rigMetricsOf(ctx.rigs, plan.cast, id).half, heldAt(time)), time), time), time), time);
+/** The pose of the plan an actor of a shot is in at a moment (its own, then the last act with a pose begun by then), and
+ *  whether a pose is still blending in (stillness() reads the acts the same way). */
+function planPoseAt(spec: ActorInShot, u: number): { name: string; blending: boolean } {
+  let name = typeof spec.pose === 'string' ? spec.pose : 'rest', blending = false;
+  for (const x of [...(spec.act ?? [])].sort((p, q) => (p.t ?? 0) - (q.t ?? 0)) as (ActSpec & { dur?: number })[]) {
+    if (typeof x.pose !== 'string' || (x.t ?? 0) > u + 1e-9) continue;
+    name = x.pose; blending = u < (x.t ?? 0) + Math.max(x.dur ?? 0.22, 0.3);
+  }
+  return { name, blending };
+}
 const accept = (plan.accept ?? []).map((x) => x.gap);
 /** a gap the plan knows of and explains: by its name everywhere, or as `<name>@<shot>` in one shot */
 /** the step of the script a shot belongs to (the plan of a stager carries where each step starts) */
@@ -679,7 +710,7 @@ const WALL_ALLOW = norm('wall').depth, SLIDE_ALLOW = norm('slide').studs, SLIDE_
 const MOVES = 0.02, LENS_MOVES = 0.008, GROUNDED = 0.08;
 /** `gaps`: what the frames lack or break (no render starts on them); `norms`: what the standard of a cartoon misses (no
  *  final render starts on them); `measured`: the rules of the standard as this plan shows them, for a report */
-interface PlanCheck { gaps: string[]; norms: string[]; measured: Measured[]; feet: { shot: number; actor: string; slid: number; way: number }[] }
+interface PlanCheck { gaps: string[]; norms: string[]; measured: Measured[]; feet: { shot: number; actor: string; slid: number; way: number }[]; turns: string[] }
 function planCheck(f0: number, f1: number): PlanCheck {
   const index = readLib<{ chunk: string }[]>('zones/index.json');
   const zones = index.map((z) => readLib<{ parts: PartRecord[] }>(`zones/${z.chunk}.json`));
@@ -704,6 +735,17 @@ function planCheck(f0: number, f1: number): PlanCheck {
   // ---- the rules of the owner's remarks of 22 Nov 2026 (decision 53): frames flagged in a shot, held to their seconds
   // when the shot closes; the lines of a mouth across their shots; the touches of hands
   const N53 = { mouth: norm('mouth'), badge: norm('badge'), held: norm('held prop'), gaze: norm('gaze'), empty: norm('empty') };
+  // a thing in a hand is held by the fist, not in a body or behind the back (`grip`), and an item of the game where the
+  // game's hand holds it (`minecraft hold`): ADR 0014, the notes of 25 Nov 2026
+  const NGRIP = norm('grip') as { depth: number; back: number; reach: number; along: number; seconds: number }, NMC = norm('minecraft hold');
+  /** a note of the grip: every kind of miss of a run, and the deepest a thing went into a body */
+  const gripNote = (g: GripIssue[]) => (last?: string) => {
+    const was = /^(.*?)(?:, до ([\d.]+) стада)?$/.exec(last ?? ''), whats = new Set([...(last ? was![1].split('; ') : []), ...g.map((x) => x.what)]);
+    const deep = Math.max(was?.[2] ? Number(was[2]) : 0, ...g.filter((x) => x.how === 'body' || x.how === 'head').map((x) => x.value));
+    return `${[...whats].join('; ')}${deep > 0 ? `, до ${deep.toFixed(2)} стада` : ''}`;
+  };
+  /** the turns over the game's own a plan or a library gives its items (listed by --check) */
+  const holdTurns = new Set<string>();
   let flags53 = new Map<string, { flags: boolean[]; min: number; text: (len: number, from: number) => string }>();
   const flag53 = (key: string, k: number, on: boolean, min: number, text: (len: number, from: number) => string) => {
     let x = flags53.get(key);
@@ -766,7 +808,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
   let prevShot = -1, prevRaw: SceneState | null = null, prev: SceneState | null = null;
   const headDump: string[] | null = process.env.SANCHO_HEAD_DUMP ? [] : null;
   for (let i = f0; i < f1; i++) {
-    const time = i / fps, raw = framed(evaluate(ctx, time), time), s = lit(worn(held(gazed(alive(raw, time), time), time), time), time);
+    // (the state the render draws: the arms out of the torso carry what they hold, then the palm and what is worn)
+    const time = i / fps, raw = framed(evaluate(ctx, time), time), s = lit(worn(held(armsOutOfTorso(gazed(alive(raw, time), time), halfOf, heldAt(time)), time), time), time);
     const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], cut = si !== prevShot;
     // (SANCHO_HEAD_DUMP=FILE: the yaw of every head and torso a frame, to find a head that jumps between frames)
     if (headDump) for (const a of s.actors) { const H = a.parts?.Head, T = a.parts?.Torso; if (a.visible && H && T) { const lh = lookVector(H), lt = lookVector(T); headDump.push(`${si + 1}	${time.toFixed(3)}	${a.id}	${(Math.atan2(lh[0], lh[2]) * 180 / Math.PI).toFixed(1)}	${(Math.atan2(lt[0], lt[2]) * 180 / Math.PI).toFixed(1)}	${T[7].toFixed(2)}`); } }
@@ -879,15 +922,48 @@ function planCheck(f0: number, f1: number): PlanCheck {
         const a = s.actors.find((x) => x.id === id), off = a ? headAngle(a as never, gp) : null;
         flag53(`gaze ${id}|point`, k53, off !== null && off > N53.gaze.degrees, N53.gaze.held, (len, from) => `gaze ${id}: план ${si + 1}, ${len.toFixed(2)} с голова не к точке взгляда плана (с ${from.toFixed(2)} с плана, отворот больше ${N53.gaze.degrees} градусов)`);
       }
-      // a thing held in a hand: of the size a hand of the game holds one, lying in the palm
+      // a thing held in a hand: of the size a hand of the game holds one, lying in the palm (a thing of cells); an item
+      // of the game where the game's hand holds it (`minecraft hold`); either in the fist, in no body and not behind
+      // the back (`grip`)
       for (const a of s.actors) {
         const spec = shot.actors[a.id], half = a.visible && a.parts ? halfOf(a.id) : undefined;
         if (!spec?.props?.length || !half) continue;
+        const u = time - starts[si], pose = planPoseAt(spec, u), poseDef = (poses[pose.name] ?? {}) as Record<string, unknown>;
         for (const [pi, pr] of spec.props.entries()) {
-          const q = s.props.find((x) => x.id === `${a.id}${pi + 1}${pr.kind}`), th = q && ctx.whProps?.[pr.kind] ? thingOf(q) : null;
-          if (!th) continue;
-          const issues = heldIssues(a as never, half, pr.hand === 'Left' ? 'Left' : 'Right', th.box, N53.held.share);
-          if (!accepted(`held prop ${a.id}`, si + 1)) flag53(`held ${a.id}|${pr.kind}`, k53, issues.length > 0, 0, (len, from) => `held prop ${a.id}: план ${si + 1}, ${pr.kind} в руке ${len.toFixed(2)} с (с ${from.toFixed(2)} с плана): ${issues.join(', ')}`);
+          const W = ctx.whProps?.[pr.kind], q = s.props.find((x) => x.id === `${a.id}${pi + 1}${pr.kind}`), th = q && W ? thingOf(q) : null;
+          if (!th || !q || !W) continue;
+          const side = pr.hand === 'Left' ? 'Left' : 'Right', arm = `${side} Arm` as R6Part, k = a.scale;
+          if (!W.display) {
+            const issues = heldIssues(a as never, half, side, th.box, N53.held.share);
+            if (!accepted(`held prop ${a.id}`, si + 1)) flag53(`held ${a.id}|${pr.kind}`, k53, issues.length > 0, 0, (len, from) => `held prop ${a.id}: план ${si + 1}, ${pr.kind} в руке ${len.toFixed(2)} с (с ${from.toFixed(2)} с плана): ${issues.join(', ')}`);
+          }
+          // (a cake on both forearms: its grip is off the middle of the arm, the other arm and its long way are its own)
+          const carry = !!W.grip && Math.abs(W.grip[0]) > 1e-6;
+          const grip = gripIssues(a as never, half, side, { kind: pr.kind, box: th.box, solid: solidOf(th.model), at: th.at, k: th.k, axis: axisOf(th.model) }, s.actors as never, halfOf, NGRIP, { back: poseDef.back === true, carry });
+          if (grip.length) note(`grip ${a.id}`, time, gripNote(grip));
+          if (!W.display) continue;
+          // an item of the game: where the game's hand holds it, the game's size, the arm raised as the game raises it
+          const miss: string[] = [], c = a.parts?.[arm], ha = half[arm], turn = (pr.turn as number[] | undefined) ?? W.turn;
+          if (turn?.some((v) => v !== 0)) holdTurns.add(`${pr.kind} [${turn.join(', ')}]`);
+          if (c && ha) {
+            const want = gameHold(lowerHalf(c, arm, (a as { bend?: Partial<Record<R6Part, number>> }).bend?.[arm] ?? 0), side, W.display, 2 * ha[1] * k, k, { turn });
+            const p = position(q.cf), w = position(want.cf), dp = Math.hypot(p[0] - w[0], p[1] - w[1], p[2] - w[2]);
+            if (dp > NMC.at * k) miss.push(`стоит в ${dp.toFixed(2)} стада от кисти игры`);
+            const tr = q.cf[3] * want.cf[3] + q.cf[4] * want.cf[4] + q.cf[5] * want.cf[5] + q.cf[6] * want.cf[6] + q.cf[7] * want.cf[7] + q.cf[8] * want.cf[8] + q.cf[9] * want.cf[9] + q.cf[10] * want.cf[10] + q.cf[11] * want.cf[11];
+            const dr = (Math.acos(Math.max(-1, Math.min(1, (tr - 1) / 2))) * 180) / Math.PI;
+            if (dr > NMC.deg) miss.push(`повёрнут на ${dr.toFixed(0)}° от кисти игры`);
+            const size = (q.scale ?? 1) / want.scale;
+            if (Math.abs(size - 1) > NMC.size) miss.push(`размер ${Math.round(size * 100)}% от размера игры`);
+          }
+          if (pr.scale !== undefined) miss.push(`scale ${pr.scale} плана у предмета игры не действует (размер игры; иначе size)`);
+          // the arm: tested where the plan holds a free arm still (no step, cycle or blending pose, the item fully in hand)
+          const sh = (poseDef[side === 'Left' ? 'lshoulder' : 'rshoulder'] as number[] | undefined) ?? [0, 0, 0], elbow = (poseDef[side === 'Left' ? 'lelbow' : 'relbow'] as number | undefined) ?? 0;
+          const quiet = pr.pose !== false && !pose.blending && stillness(spec, u, shot.dur) >= 0.999 && Math.abs(sh[0]) + Math.abs(sh[1]) + Math.abs(sh[2]) + elbow <= 10
+            && (pr.t0 === undefined || u >= pr.t0 + 0.25) && (pr.t1 === undefined || u <= pr.t1 - 0.25)
+            && !((spec.act ?? []) as (ActSpec & { cycle?: unknown; do?: unknown; cdur?: number })[]).some((x) => (x.cycle || x.do) && u >= (x.t ?? 0) - 0.3 && u < (x.t ?? 0) + (x.cdur ?? 99));
+          const got = quiet ? armPitch(a as never, side) : null, wantArm = itemArm(sh[0] ?? 0);
+          if (got !== null && Math.abs(got - wantArm) > NMC.armTol) miss.push(`рука поднята на ${got.toFixed(0)}°, в игре ${wantArm.toFixed(0)}°`);
+          if (!accepted(`minecraft hold ${a.id}`, si + 1)) flag53(`minecraft hold ${a.id}|${pr.kind}`, k53, miss.length > 0, NMC.seconds, (len, from) => `minecraft hold ${a.id}: план ${si + 1}, ${pr.kind} ${len.toFixed(2)} с (с ${from.toFixed(2)} с плана) держится не как в игре: ${miss.join(', ')}`);
         }
       }
       // the plates at the top: not over the face of the hero of the shot; and where the faces are, corner by corner
@@ -1002,7 +1078,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
     if (q.t0 < p.t1 - 1e-6) over.push(`caption «${q.text}» поверх «${p.text}»: план ${shotAt(q.t0) + 1}, ${(p.t1 - q.t0).toFixed(2)} с вместе`);
     }
   }
-  const kept = [...found, ...foundThings].map(([gap, list]) => [gap, list.filter((x) => !accepted(gap, x.shot))] as const).filter(([, list]) => list.length);
+  // (a grip that lasts less than the rule's seconds is a frame of a swing, not a thing held wrong)
+  const kept = [...found, ...foundThings].map(([gap, list]) => [gap, list.filter((x) => !accepted(gap, x.shot) && (!gap.startsWith('grip ') || x.to - x.from + 1 / fps > NGRIP.seconds + 1e-6))] as const).filter(([, list]) => list.length);
   const gaps = [
     ...(solids ? [] : ['solid: у библиотеки нет твёрдых коробок мира (zones/<зона>.solid.json): пересоберите её, без них проход сквозь блоки, объектив и ступни не проверяются']),
     ...kept.map(([gap, list]) => `${gap}: ${list.map((x) => `план ${x.shot} с ${(x.from - starts[x.shot - 1]).toFixed(2)} по ${(x.to - starts[x.shot - 1]).toFixed(2)} с${x.note ? ` (${x.note})` : ''}`).join('; ')}`),
@@ -1133,7 +1210,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
   if (whole && captions.length && !ui53?.words && !accepted('words', 0)) norms.push('words: в библиотеке не назван шрифт слов серии (fonts/words.json, tools/font-page.ts): надписи рисуются пиксельным шрифтом игры');
   // the library: the mouths of every hero's faces that move, a sick face green from below, the mobs the game's own (the
   // checks of packages/assets, decision 52)
-  const roles = [...new Set(Object.keys(plan.cast).map(characterOf))], faceMiss: string[] = [], mobMiss: string[] = [];
+  const roles = [...new Set(Object.keys(plan.cast).map(characterOf))], faceMiss: string[] = [], mobMiss: string[] = [], holdMiss: string[] = [];
   if (whole) {
     faceMiss.push(...faceArtMisses(library, roles, (gap) => accepted(gap, 0)));
     const kinds = new Set<string>();
@@ -1142,8 +1219,11 @@ function planCheck(f0: number, f1: number): PlanCheck {
       for (const a of Object.values(sh.actors)) for (const p of a.props ?? []) kinds.add(p.kind);
     }
     mobMiss.push(...mobMisses(library, [...kinds], (gap) => accepted(gap, 0)));
+    // the things in the hands that the game has as items but the library made of cells (ADR 0014)
+    const heldKinds = plan.shots.flatMap((sh) => Object.values(sh.actors).flatMap((x) => (x.props ?? []).map((p) => p.kind)));
+    holdMiss.push(...legacyHeldItems(heldKinds, ctx.whProps ?? {}, (gap) => accepted(gap, 0)));
   }
-  norms.push(...faceMiss, ...mobMiss);
+  norms.push(...faceMiss, ...mobMiss, ...holdMiss);
   // the words over the frame are in the game's own hand: its colours of chat, its font in the library
   const palette = new Set([...Object.values(GAME_COLORS), ...Object.values(plan.speakers ?? {}).map((x) => x.color.toLowerCase())]), odd = [...new Set(captions.map((c) => c.color.toLowerCase()).filter((c) => !palette.has(c)))];
   if (whole) for (const c of odd) if (!accepted('words', 0)) norms.push(`words: цвет надписи ${c} не из палитры чата игры (${Object.entries(GAME_COLORS).map(([k, v]) => `${k} ${v}`).join(', ')})`);
@@ -1228,6 +1308,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
       { id: 'mouth', value: `${mouthMiss.length} реплик из ${mouthPics.size} с лицом в кадре`, ok: mouthMiss.length === 0 },
       { id: 'badge', value: `${kinds2('badge')} случаев; лица в верхнем углу (четверть ширины, пятая часть высоты): слева ${pct(corners.left / Math.max(1, corners.frames))}, справа ${pct(corners.right / Math.max(1, corners.frames))} кадров`, ok: kinds2('badge') === 0 },
       { id: 'held prop', value: `${kinds2('held prop')} случаев`, ok: kinds2('held prop') === 0 },
+      { id: 'grip', value: `${count('grip')} героев`, ok: count('grip') === 0 },
+      { id: 'minecraft hold', value: `${kinds2('minecraft hold')} замечаний${holdTurns.size ? `; повороты сверх игры: ${[...holdTurns].join(', ')}` : ''}`, ok: kinds2('minecraft hold') === 0 },
       { id: 'establishing', value: `${establishMiss.length} мест из ${seenPlaces.size}`, ok: establishMiss.length === 0 },
       { id: 'gaze', value: `${kinds2('gaze')} случаев`, ok: kinds2('gaze') === 0 },
       { id: 'interaction', value: `${((touches.bodies + touches.things + touches.gives) / (total / 60)).toFixed(1)} (руки на героях ${touches.bodies}, на предметах ${touches.things}, передач ${touches.gives})`, ok: null },
@@ -1235,13 +1317,13 @@ function planCheck(f0: number, f1: number): PlanCheck {
     );
   }
   if (headDump) fs.writeFileSync(process.env.SANCHO_HEAD_DUMP!, headDump.join(String.fromCharCode(10)));
-  return { gaps, norms, measured, feet };
+  return { gaps, norms, measured, feet, turns: [...holdTurns] };
 }
 const planGaps = (f0: number, f1: number): string[] => planCheck(f0, f1).gaps;
 /** the frames are the whole plan (the rules of a whole video are held to it, not to a piece) */
 const whole = (f0: number, f1: number) => f0 === 0 && f1 >= Math.round(total * fps);
 if (a.includes('--check')) {
-  const { gaps, norms, measured, feet } = planCheck(0, Math.round(total * fps));
+  const { gaps, norms, measured, feet, turns } = planCheck(0, Math.round(total * fps));
   const slide = feet.reduce<PlanCheck['feet'][number] | null>((w, x) => (!w || x.slid > w.slid ? x : w), null);
   const kinds = new Map<string, number>();
   for (const g of gaps) { const k = g.split(/[ :]/)[0]; kinds.set(k, (kinds.get(k) ?? 0) + 1); }
@@ -1253,6 +1335,8 @@ if (a.includes('--check')) {
   // every rule beside what the plan shows; --video adds the measure of a finished file to the table
   const kindsN = new Map<string, number>();
   for (const g of norms) { const k = g.split(/[ :]/)[0]; kindsN.set(k, (kindsN.get(k) ?? 0) + 1); }
+  // (an item of the game turned in the hand beyond the game's own hold: named, so the author sees the override)
+  if (turns.length) console.log(`minecraft hold: повороты сверх руки игры: ${turns.join(', ')}`);
   console.log(norms.length ? `стандарт: промахи (${norms.length}: ${[...kindsN].map(([k, n]) => `${k} ${n}`).join(', ')}):\n  ${norms.join('\n  ')}` : 'стандарт: выполнен');
   if (a.includes('--table') || opt('--measures')) {
     const video = opt('--video'), rows = [...measured];

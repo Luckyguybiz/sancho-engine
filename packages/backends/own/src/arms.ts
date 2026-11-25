@@ -2,7 +2,8 @@
 // library and the life of the pauses turn an arm at the shoulder freely; on a body of blocks an arm turned in, or a
 // forearm bent across the chest, sinks into the torso. Every frame each arm whose box (or the box of its bent forearm)
 // is deeper in the torso than a brush is turned at its shoulder, out to the side or forward, by the least angle that
-// brings it out: steps of 3 degrees up to 60. Pure: the state in, a state out.
+// brings it out: steps of 3 degrees up to 60. What the hand of a turned arm holds goes with it (`heldBy`: the props of
+// an actor and the hand each is in), so a thing never stays where the arm was (ADR 0014). Pure: the state in, a state out.
 import { mul, inv, point, fromAxisAngle, rad } from '@sancho/core';
 import type { CFrame, R6Part, SceneState, Vec3 } from '@sancho/schema';
 import { bodyBoxes } from './plan-checks.ts';
@@ -39,8 +40,10 @@ function turnArm(arm: CFrame, shoulder: Vec3, axis: Vec3, deg: number): CFrame {
   return [moved[0] + shoulder[0], moved[1] + shoulder[1], moved[2] + shoulder[2], ...moved.slice(3)] as unknown as CFrame;
 }
 
-export function armsOutOfTorso(s: SceneState, halfOf: (id: string) => Half | undefined): SceneState {
+export function armsOutOfTorso(s: SceneState, halfOf: (id: string) => Half | undefined, heldBy?: (id: string) => readonly { id: string; side: 'Right' | 'Left' }[]): SceneState {
   let changed = false;
+  /** the turn of the world each held prop takes with its arm */
+  const carried = new Map<string, CFrame>();
   const actors = s.actors.map((a0) => {
     const a = a0 as Actor, half = a.visible && a.parts?.Torso ? halfOf(a.id) : undefined;
     if (!half) return a0;
@@ -64,9 +67,15 @@ export function armsOutOfTorso(s: SceneState, halfOf: (id: string) => Half | und
           if (armDepth({ ...a, parts: { ...parts, [part]: c } }, half, part) <= ARM_BRUSH) { best = c; break; }
         }
       }
-      if (best) { parts = { ...parts, [part]: best }; changed = true; }
+      if (best) {
+        parts = { ...parts, [part]: best }; changed = true;
+        const M = mul(best, inv(arm));
+        for (const h of heldBy?.(a.id) ?? []) if (`${h.side} Arm` === part) carried.set(h.id, M);
+      }
     }
     return parts === a.parts ? a0 : ({ ...a, parts } as never);
   });
-  return changed ? { ...s, actors } : s;
+  if (!changed) return s;
+  const props = carried.size ? s.props.map((p) => { const M = carried.get(p.id); return M ? { ...p, cf: mul(M, p.cf), ...(p.part ? { part: { ...p.part, cf: mul(M, p.part.cf) } } : {}) } : p; }) : s.props;
+  return { ...s, actors, props };
 }

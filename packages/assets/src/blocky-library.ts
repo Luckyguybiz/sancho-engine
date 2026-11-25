@@ -17,7 +17,8 @@ import { BLOCK, PLAYER_SIZE, SKIN_PX, SKIN_SIZE, playerMotors, playerRigMetrics,
 import { BlockGrid, atlasLayout, gridTiles, groundRects, meshGrid, parseTileKey, type AtlasLayout, type BlockMesh, type Tint } from './blocky-mesh.ts';
 import { solidBoxes, type ZoneSolids } from './blocky-solid.ts';
 import { lightField, lightVolume, type GameMoment } from './blocky-light.ts';
-import { buildScene, cloudBoxes, isEntityProp, type BlockPropSpec, type EntityPropSpec, type SceneDescription, type ScenePropSpec } from './blocky-scene.ts';
+import { buildScene, cloudBoxes, isEntityProp, isItemProp, type BlockPropSpec, type EntityPropSpec, type ItemPropSpec, type SceneDescription, type ScenePropSpec } from './blocky-scene.ts';
+import { itemMesh, itemPicture, readGameItem, type GameItem, type ItemDisplayRecord } from './blocky-item.ts';
 import { ENTITY_MODELS, entityMesh } from './blocky-entity.ts';
 import { EMOTE_ICONS, blockyHeroes, heroFaces, legacySkin, paintEmote, skinHair, type Bitmap, type BlockyFaceLook, type BlockyHero, type ExtraBox } from './blocky-skins.ts';
 
@@ -38,6 +39,11 @@ export const GAME_DIRS: readonly [string, string, RegExp][] = [
   ['assets/minecraft/textures/environment/', 'environment', /^(sun|moon_phases)\.png$/],
   // the creatures a library makes props of (blocky-entity.ts, decision 52): their own textures
   ['assets/minecraft/textures/entity/', 'entity', /^(bat|villager\/villager|villager\/type\/[a-z]+|villager\/profession\/[a-z_]+)\.png$/],
+  // the items of the game held and worn as the game holds them (ADR 0014): their definitions and the models of items
+  // and blocks (the display transforms, the layers of a picture)
+  ['assets/minecraft/items/', 'items', /^[a-z0-9_]+\.json$/],
+  ['assets/minecraft/models/item/', 'models/item', /^[a-z0-9_]+\.json$/],
+  ['assets/minecraft/models/block/', 'models/block', /^[a-z0-9_]+\.json$/],
 ];
 
 /** The pictures of a game archive, unpacked once into `cacheDir` (a marker keeps the archive's size and time and the
@@ -46,7 +52,7 @@ export const GAME_DIRS: readonly [string, string, RegExp][] = [
  *  sees half a file). Returns the folder with the block textures; the others lie beside it. */
 export function unpackBlockTextures(jar: string, cacheDir: string): string {
   const st = fs.statSync(jar);
-  const mark = `${path.basename(jar)}|${st.size}|${Math.round(st.mtimeMs)}|5`;
+  const mark = `${path.basename(jar)}|${st.size}|${Math.round(st.mtimeMs)}|6`;
   const out = path.join(cacheDir, 'block'), marker = path.join(cacheDir, 'source.txt');
   if (fs.existsSync(marker) && fs.readFileSync(marker, 'utf8') === mark) return out;
   const buf = fs.readFileSync(jar);
@@ -274,7 +280,7 @@ export interface GamePictures { particles: number; crumbs: number; ui: number }
 
 /** the library image of a picture of the game: `blocky/particle/heart`, `blocky/ui/font`, `blocky/crumb/dirt/2`,
  *  `blocky/entity/bat` (the texture of a creature) */
-export const gameImage = (kind: 'particle' | 'ui' | 'crumb' | 'entity', name: string): string => `blocky/${kind}/${name}`;
+export const gameImage = (kind: 'particle' | 'ui' | 'crumb' | 'entity' | 'item', name: string): string => `blocky/${kind}/${name}`;
 /** where the four crumbs of a 16 px picture are cut from (4x4 px each, as the game cuts the crumbs of a block) */
 export const CRUMB_AT: readonly [number, number][] = [[2, 2], [9, 3], [4, 9], [10, 10]];
 
@@ -306,17 +312,27 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
   const propSpecs: Record<string, BlockPropSpec> = { cake: { cells: [[0, 0, 0, 'cake']], origin: [0.5, 0.25, 0.5], carry: CARRY_ARM } };
   // creatures of the game (decision 52): a model of blocky-entity.ts in a frame, not blocks
   const entitySpecs: Record<string, EntityPropSpec> = {};
+  // items of the game (ADR 0014): a picture pressed out as the game presses it, or the block it is
+  const itemSpecs: Record<string, ItemPropSpec> = {};
   for (const s of o.scenes) for (const [name, spec] of Object.entries(s.props ?? {}) as [string, ScenePropSpec][]) {
     if (!/^[a-z0-9_]+$/.test(name)) throw new Error(`предмет: имя «${name}» должно быть из строчных букв, цифр и подчёркивания`);
     if (isEntityProp(spec)) {
       const m = ENTITY_MODELS[spec.entity];
       if (!m) throw new Error(`предмет ${name}: нет модели существа «${spec.entity}» (есть: ${Object.keys(ENTITY_MODELS).join(', ')})`);
       if (!m.frames[spec.frame]) throw new Error(`предмет ${name}: у модели ${spec.entity} нет кадра «${spec.frame}» (есть: ${Object.keys(m.frames).join(', ')})`);
-      entitySpecs[name] = spec; delete propSpecs[name];
-    } else { propSpecs[name] = spec; delete entitySpecs[name]; }
+      entitySpecs[name] = spec; delete propSpecs[name]; delete itemSpecs[name];
+    } else if (isItemProp(spec)) {
+      if (!/^[a-z0-9_]+$/.test(spec.item)) throw new Error(`предмет ${name}: item «${spec.item}» должен быть именем предмета игры (iron_shovel)`);
+      if (spec.size !== undefined && !(spec.size > 0 && spec.size <= 4)) throw new Error(`предмет ${name}: size ${spec.size}, от 0 до 4`);
+      itemSpecs[name] = spec; delete propSpecs[name]; delete entitySpecs[name];
+    } else { propSpecs[name] = spec; delete entitySpecs[name]; delete itemSpecs[name]; }
   }
+  const gameDir = path.dirname(o.textures);
+  const items: Record<string, GameItem> = Object.fromEntries(Object.entries(itemSpecs).map(([name, spec]) => [name, readGameItem(gameDir, spec.item, spec.display)]));
   const propGrids = Object.fromEntries(Object.entries(propSpecs).map(([name, spec]) => { const g = new BlockGrid(); for (const [x, y, z, b] of spec.cells) g.set(x, y, z, b); return [name, g]; }));
-  const layout = atlasLayout([...grids.flatMap((g) => gridTiles(g)), ...Object.values(propGrids).flatMap((g) => gridTiles(g))]);
+  // (an item that is a block is that block's cube on the atlas)
+  const itemGrids = Object.fromEntries(Object.entries(items).filter(([, it]) => it.block).map(([name, it]) => { const g = new BlockGrid(); g.set(0, 0, 0, it.block!); return [name, g]; }));
+  const layout = atlasLayout([...grids.flatMap((g) => gridTiles(g)), ...Object.values(propGrids).flatMap((g) => gridTiles(g)), ...Object.values(itemGrids).flatMap((g) => gridTiles(g))]);
   const atlasId = 'blocky/atlas';
   write(`images/${libraryKey(atlasId)}.png`, encodePng(atlasImage(layout, o.textures)));
   const grassTile = tile(o.textures, 'grass_block_top', 'grass');
@@ -421,7 +437,7 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
   // the arm that looks up at that angle. The core puts a held prop past the hand along the arm (1 stud from the arm's
   // middle) and 0.2 in front of the palm; the grip moves it from there onto both forearms in the middle of the body,
   // or onto the one palm.
-  const metrics: Record<string, { scale: number; box_center: number[]; box_size: number[]; grip: number[] | null; hold: boolean }> = {};
+  const metrics: Record<string, { scale: number; box_center: number[]; box_size: number[]; grip: number[] | null; hold: boolean; display?: ItemDisplayRecord; item?: string; turn?: number[]; size?: number }> = {};
   for (const [name, spec] of Object.entries(propSpecs)) {
     const g = propGrids[name], b = g.bounds();
     const origin = spec.origin ?? [(b.min[0] + b.max[0]) / 2, b.min[1], (b.min[2] + b.max[2]) / 2];
@@ -438,7 +454,6 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
       metrics[name] = { scale: 1, box_center: [0, 0, 0], box_size: [size[0], 0, size[2]], grip: [0, -(1 - 6 * SKIN_PX), -0.2], hold: true };
     }
   }
-  json('props/metrics.json', { _doc: 'Held props for the core (EvalContext.whProps).', props: metrics });
 
   // poses: the engine's own from the library it was made with, and the few this body adds
   json('poses/blocky-poses.json', BLOCKY_POSES);
@@ -539,8 +554,31 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
     const ext = [0, 1, 2].map((a) => { const v = mesh.positions.filter((_, i) => i % 3 === a); return Math.max(...v) - Math.min(...v); }) as [number, number, number];
     json(`props/${name}.json`, { id: name, entity: { model: model.id, frame: spec.frame, texture: image }, parts: [part({ path: `blocky.props.${name}`, shape: 'mesh', cf: I, size: ext, mesh: { id: meshId, scale: [1, 1, 1], offset: [0, 0, 0] }, textureId: image })] });
   }
+  // items of the game: the picture pressed out one pixel thick (its own texture, every square the colour of its pixel),
+  // or the block's cube about its middle; held and worn by the display transforms of the game's model (core hold.ts)
+  for (const [name, it] of Object.entries(items)) {
+    const spec = itemSpecs[name], meshId = `blocky/prop-${name}`;
+    let mesh: Parameters<typeof meshJson>[0], texture: string, size: [number, number, number];
+    if (it.block) {
+      mesh = meshGrid(itemGrids[name], layout, { origin: [0.5, 0.5, 0.5], shade: false });
+      texture = atlasId; size = [BLOCK, BLOCK, BLOCK];
+    } else {
+      const pic = itemPicture(gameDir, it);
+      texture = gameImage('item', name);
+      const rel = `images/${libraryKey(texture)}.png`;
+      write(rel, encodePng({ width: pic.n, height: pic.n, channels: 4, data: pic.data }));
+      notes[rel] = { source: `textures/${it.layers.join(', textures/')} of the user's own copy of the game`, how: 'blocky-item' };
+      mesh = itemMesh(pic.data, pic.n);
+      if (!mesh.quads) throw new Error(`предмет ${name}: картинка ${it.layers.join(', ')} пустая`);
+      size = [BLOCK, BLOCK, BLOCK / 16];
+    }
+    write(`meshes/${libraryKey(meshId)}.json`, meshJson(mesh));
+    json(`props/${name}.json`, { id: name, item: { id: it.id, display: it.display.kind }, parts: [part({ path: `blocky.props.${name}`, shape: 'mesh', cf: I, size, mesh: { id: meshId, scale: [1, 1, 1], offset: [0, 0, 0] }, textureId: texture })] });
+    metrics[name] = { scale: 1, box_center: [0, 0, 0], box_size: size, grip: null, hold: true, display: it.display, item: it.id, ...(spec.turn ? { turn: spec.turn } : {}), ...(spec.size !== undefined ? { size: spec.size } : {}) };
+  }
+  json('props/metrics.json', { _doc: 'Held props for the core (EvalContext.whProps); `display`: an item of the game, held as the game holds it (ADR 0014).', props: metrics });
   writeManifest(lib, notes);
-  return { out: lib, zones, atlas: layout.size, tiles: Object.keys(layout.tiles).length, heroes, props: [...Object.keys(propSpecs), ...Object.keys(entitySpecs)], game };
+  return { out: lib, zones, atlas: layout.size, tiles: Object.keys(layout.tiles).length, heroes, props: [...Object.keys(propSpecs), ...Object.keys(entitySpecs), ...Object.keys(items)], game };
 }
 
 /** A box of a skin file's hero (`boxes` of <hero>.json): as ExtraBox, its picture a file of the skins folder unwrapped
@@ -620,7 +658,7 @@ const HANG_DROP = -(3 * BLOCK - 2 * PLAYER_SIZE['Right Leg'][1]) / (PLAYER_SIZE.
 
 /** Poses this body adds to the engine's (same joints and signs as poses.json). */
 export const BLOCKY_POSES = {
-  _doc: 'Poses of the blocky player on top of the engine poses: joints and signs as in poses.json. A sitting pose names every joint it needs: a change of pose mixes all joints.',
+  _doc: 'Poses of the blocky player on top of the engine poses: joints and signs as in poses.json. A sitting pose names every joint it needs: a change of pose mixes all joints. back: the hand goes behind the back on purpose (the rule grip lets what it holds be there).',
   // a carried thing is made level for forearms at CARRY_ARM from straight down: the upper arm and the elbow add up to it
   carry_front: { rshoulder: [CARRY_UPPER, 0, 0], lshoulder: [CARRY_UPPER, 0, 0], relbow: CARRY_ARM - CARRY_UPPER, lelbow: CARRY_ARM - CARRY_UPPER, use: 'несёт перед собой на двух согнутых руках (торт)' },
   carry_shield: { rshoulder: [64, 0, 0], lshoulder: [64, 0, 0], relbow: 32, lelbow: 32, torso: [-6, 0, 0], use: 'выставил ношу перед собой как щит' },
@@ -685,7 +723,7 @@ export const BLOCKY_POSES = {
   sit_wave: { ...SIT, rshoulder: [150, 0, 24], relbow: 30, lshoulder: [22, 0, 0], torso: [0, 12, 0], neck: [-6, 14, 0], use: 'сидя на земле машет рукой' },
   wave_walk: { rshoulder: [156, 0, 20], relbow: 24, lshoulder: [6, 6, 0], neck: [-6, 42, 0], torso: [0, 10, 0], use: 'идёт, машет правой рукой и смотрит влево, не вперёд' },
   look_back_run: { rshoulder: [172, 0, 0], lshoulder: [14, 8, 0], torso: [0, 24, 0], neck: [0, 60, 0], use: 'бежит с добычей в поднятой руке и оглядывается назад' },
-  hand_behind: { rshoulder: [-62, 0, 34], relbow: 96, lshoulder: [14, 8, 0], torso: [2, -14, 0], neck: [4, -30, 0], use: 'заводит руку за спину, к панцирю' },
+  hand_behind: { rshoulder: [-62, 0, 34], relbow: 96, lshoulder: [14, 8, 0], torso: [2, -14, 0], neck: [4, -30, 0], back: true, use: 'заводит руку за спину, к панцирю' },
   flung_back: { rshoulder: [40, 80, 0], lshoulder: [40, 80, 0], rhip: [50, 0, 0], lhip: [30, 0, 0], rknee: 40, lknee: 20, torso: [-28, 0, 0], neck: [-20, 0, 0], use: 'отлетает назад после удара: руки в стороны, ноги вперёд' },
   pull_back: { rshoulder: [84, 0, 0], lshoulder: [84, 0, 0], torso: [-22, 0, 0], neck: [14, 0, 0], use: 'тянет на себя двумя руками, отклонившись назад' },
   dizzy_sway: { rshoulder: [20, 50, 0], lshoulder: [20, 50, 0], torso: [4, 0, 12], neck: [-8, 0, -18], use: 'шатается оглушённо, руки в стороны' },
@@ -693,7 +731,7 @@ export const BLOCKY_POSES = {
   kneel_shout: { rhip: [0, 0, 0], lhip: [0, 0, 0], rknee: 104, lknee: 104, rshoulder: [20, 70, 0], lshoulder: [20, 70, 0], torso: [-8, 0, 0], neck: [-24, 0, 0], drop: KNEEL_DROP, use: 'на коленях кричит в небо, руки в стороны' },
   cheeks_grab: { rshoulder: [92, 0, 16], lshoulder: [92, 0, 16], relbow: 20, lelbow: 20, torso: [8, 0, 0], neck: [-6, 0, 0], use: 'берёт стоящего напротив за щёки двумя руками' },
   squeezed: { rshoulder: [10, 30, 0], lshoulder: [10, 30, 0], torso: [-10, 0, 0], neck: [-14, 0, 0], use: 'его держат за щёки: отклонился, руки в стороны' },
-  stuff_back: { rshoulder: [-50, 0, 60], relbow: 80, lshoulder: [14, 8, 0], torso: [4, 18, 0], neck: [0, 26, 0], use: 'суёт руку за спину, в панцирь' },
+  stuff_back: { rshoulder: [-50, 0, 60], relbow: 80, lshoulder: [14, 8, 0], torso: [4, 18, 0], neck: [0, 26, 0], back: true, use: 'суёт руку за спину, в панцирь' },
   // a vampire girl (episode 2): a hiss with the hands as claws, a hover half a block up, a lunge to bite
   vampire_hiss: { rshoulder: [80, 4, 0], lshoulder: [80, 4, 0], relbow: 62, lelbow: 62, torso: [18, 0, 0], neck: [-16, 0, 0], use: 'шипит: наклон вперёд, руки перед собой согнуты когтями' },
   float_hover: { rshoulder: [6, 78, 0], lshoulder: [6, 78, 0], relbow: 12, lelbow: 12, rhip: [-4, 0, 0], lhip: [-4, 0, 0], neck: [-4, 0, 0], drop: HOVER_DROP, use: 'парит на полблока над полом: руки в стороны, ноги вместе (в проверке плана это задуманный случай «в воздухе»)' },

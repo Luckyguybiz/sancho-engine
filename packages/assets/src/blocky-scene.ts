@@ -36,8 +36,18 @@ export interface BlockPropSpec { cells: [number, number, number, string][]; orig
  *  of its frames ('spread', 'up', 'mid', 'down', 'rise', 'hang'), with the game's own texture. A pixel of the model is a
  *  cell of a prop (2.5 studs at scale 1): at scale 1/16 the creature has the game's size beside a hero. */
 export interface EntityPropSpec { entity: string; frame: string }
-export type ScenePropSpec = BlockPropSpec | EntityPropSpec;
+/** The parent model of an item of the game: a tool held by its handle, a rod, a mace, a flat thing, a block. */
+export type ItemDisplayKind = 'handheld' | 'handheld_rod' | 'handheld_mace' | 'generated' | 'block';
+/** An item of the game as a prop (ADR 0014; the owner of 25 Nov 2026: «Лопату и все предметы должны держать как в
+ *  майнкрафте»): its picture (textures/item, layers and tints as the game's model says) pressed out one pixel thick as
+ *  the game presses it, or the block it is; held in a hand and worn on a head as the game holds and wears it (the
+ *  display transforms of its model, core hold.ts). `item`: the game's id (iron_shovel, melon_slice, potion,
+ *  carved_pumpkin); `display`: the parent model when the game's files do not say it; `turn` (degrees): a turn in the
+ *  hand after the game's own; `size`: a scale over the game's size (1). */
+export interface ItemPropSpec { item: string; display?: ItemDisplayKind; turn?: [number, number, number]; size?: number }
+export type ScenePropSpec = BlockPropSpec | EntityPropSpec | ItemPropSpec;
 export const isEntityProp = (s: ScenePropSpec): s is EntityPropSpec => 'entity' in s;
+export const isItemProp = (s: ScenePropSpec): s is ItemPropSpec => 'item' in s;
 export interface SceneDescription {
   id: string;
   steps: SceneStep[];

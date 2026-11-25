@@ -16,6 +16,31 @@ export function faceArtMisses(lib: string, heroes: readonly string[], accepted: 
   return [...by].filter(([id]) => !accepted(`face art ${id}`)).map(([id, list]) => `face art ${id}: ${list.length} замечаний к лицам (${list.slice(0, 3).join('; ')}${list.length > 3 ? '; …' : ''})`);
 }
 
+/** The game's own item a prop of a library stands for, by its name: the game's tools by their own names, and the names
+ *  the series gave to things the game has (ADR 0014). Null: no item of the game (a megaphone), or a carried cake. */
+export function gameItemFor(kind: string): string | null {
+  if (/^(wooden|stone|iron|golden|diamond|netherite)_(shovel|sword|pickaxe|axe|hoe)$/.test(kind)) return kind;
+  const named: Record<string, string> = {
+    spade: 'iron_shovel', spade_gold: 'golden_shovel', spade_wood: 'wooden_shovel', shovel: 'iron_shovel', shovel_gold: 'golden_shovel', slice: 'melon_slice',
+    letter: 'paper', potion: 'potion', spellbook: 'book', book: 'book', golden: 'gold_ingot', ring: 'gold_nugget', glow: 'glowstone_dust', flower: 'pink_tulip', bouquet: 'poppy',
+    apple: 'apple', bread: 'bread', stick: 'stick', bone: 'bone', paper: 'paper', torch: 'torch', diamond: 'diamond', cookie: 'cookie', bucket: 'bucket', fishing_rod: 'fishing_rod', melon_slice: 'melon_slice',
+  };
+  return named[kind] ?? null;
+}
+/** The misses of `minecraft hold` of the library: a thing a plan puts in a hand that the library made of cells with an
+ *  angle on the palm (`hand`) although the game has the item (`minecraft hold <kind>: …`). `metrics` is the library's
+ *  props/metrics.json; a thing carried on both forearms (the cake, its grip off the arm's middle) is the owner's own
+ *  decision and not a miss. */
+export function legacyHeldItems(held: readonly string[], metrics: Record<string, { grip: readonly number[] | null; display?: unknown }>, accepted: (gap: string) => boolean = () => false): string[] {
+  const out: string[] = [];
+  for (const kind of [...new Set(held)].sort()) {
+    const m = metrics[kind], item = gameItemFor(kind);
+    if (!m || m.display || !item || (m.grip && Math.abs(m.grip[0]) > 1e-6) || accepted(`minecraft hold ${kind}`)) continue;
+    out.push(`minecraft hold ${kind}: предмет собран из клеток с углом hand и держится не как в игре, нужен предмет игры {"item": "${item}"} в библиотеке`);
+  }
+  return out;
+}
+
 /** The misses of `mob` for the things a plan shows (`mob <thing>: why`). */
 export function mobMisses(lib: string, kinds: readonly string[], accepted: (gap: string) => boolean = () => false): string[] {
   return mobProblems(lib, [...kinds]).filter((p) => !accepted(/^(mob \S+?):/.exec(p)?.[1] ?? p));
