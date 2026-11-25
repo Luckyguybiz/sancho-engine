@@ -43,7 +43,7 @@ test('an edit to a module the page imports from assets changes the key (К-5: as
     const v = { browser: 'HeadlessChrome/157.0.1', ffmpeg: 'ffmpeg version 8.0', encoder: '-c:v libx264', three: '0.187.0' };
     const k = rendererKey(d, v);
     for (const mod of ['assets/src/r6.ts', 'assets/src/cframe.ts', 'schema/src/scene-state.ts']) {
-      const edited = rendererKey(d, v, (f) => (f.endsWith(mod) ? Buffer.concat([fs.readFileSync(f), Buffer.from('\n// edit')]) : fs.readFileSync(f)));
+      const edited = rendererKey(d, v, (f) => (f.replace(/\\/g, '/').endsWith(mod) ? Buffer.concat([fs.readFileSync(f), Buffer.from('\n// edit')]) : fs.readFileSync(f)));
       assert.notEqual(edited, k, mod);
     }
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
@@ -62,7 +62,7 @@ test('the page graph refuses an import the import map does not know', () => {
 
 const haveFfmpeg = hasProgram('ffmpeg') && hasProgram('ffprobe');
 test('the segment key takes the sources that make pixels, not the tools around them', () => {
-  const rel = rendererSources().map((p) => p.split('packages/')[1]);
+  const rel = rendererSources().map((p) => p.replace(/\\/g, '/').split('packages/')[1]);
   for (const f of ['render/src/browser/world.ts', 'render/src/browser/materials.ts', 'render/src/node/headless.ts', 'render/src/node/encode.ts', 'render/src/node/server.ts', 'assets/src/keys.ts', 'assets/src/r6.ts', 'assets/src/cframe.ts', 'assets/src/contract.ts', 'schema/src/records.ts']) assert.ok(rel.includes(f), `в ключе ${f}`);
   for (const f of ['render/src/node/compare-videos.ts', 'render/src/node/motion-strip.ts', 'render/src/node/runs.ts', 'render/src/node/chrome.ts', 'backends/own/src/video.ts', 'backends/own/src/stills.ts']) assert.ok(!rel.includes(f), `не в ключе ${f}`);
 });
