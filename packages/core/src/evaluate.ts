@@ -68,6 +68,8 @@ function mix(a: Pose, b: Pose, w: number): FullPose {
   }
   return out;
 }
+/** a pose of a gait: a body on its way (run_happy, run_scared, walk_step), by its name or by its own mark `gait` */
+const isGaitPose = (name: unknown, pose: Pose): boolean => (pose as { gait?: boolean }).gait === true || (typeof name === 'string' && /^(run|walk|jog|sprint)(_|$)/.test(name));
 const rnd = (seed: number) => { const x = Math.sin(seed * 12.9898) * 43758.5453; return x - Math.floor(x); };
 
 // ---------------------------------------------------------------- rig (StagingRig.apply)
@@ -514,6 +516,8 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     const rig = gNow === gCam ? rigCam : scaleRig(rigMetricsOf(ctx.rigs, ep.cast, name), (c.scale ?? 1) * gNow);
     grown[name] = (c.scale ?? 1) * gNow;
     let pose: Pose = poseOf(spec.pose);
+    /** how much of the pose of this moment is a pose of a gait (run_*, walk_*: a body on its way) */
+    let gaitW = isGaitPose(spec.pose, pose) ? 1 : 0;
     let face = spec.face;
     let tag: string | null | undefined = (spec as { tag?: string }).tag;
     if (tag === undefined) tag = c.tag ?? null;
@@ -530,6 +534,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
         // Lua truth: only nil and false are false (0 and "" count), as in ShotRig
         if (lua(a.pose)) {
           pose = mix(pose, poseOf(a.pose), w);
+          gaitW += ((isGaitPose(a.pose, poseOf(a.pose)) ? 1 : 0) - gaitW) * w;
           if (!ctx.compat && ((a.ease as string) ?? 'out') === 'snap') {
             // the legs carry the body: they turn on an S curve over at least 0.3 s even on a snap (a kneel to stand
             // on a snap lifted a tiny Lily 0.3 studs in one frame, gate 4.6); the arms and the head keep the snap
@@ -589,7 +594,10 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     /** the planted steps of this moment (ctx.steps), and the bend the walk gives each free elbow */
     let stepNow: StepState | null = null;
     const walkElbow = { Right: 0, Left: 0 };
-    for (const wkey of walkKeys(acts, [start[0] ?? 0, start[1] ?? 0, start[2] ?? 0])) {
+    const wkeys = walkKeys(acts, [start[0] ?? 0, start[1] ?? 0, start[2] ?? 0]);
+    /** how much of the gait is on at this moment (the planted steps: 0 standing, 1 in full stride) */
+    let goNow = 0;
+    for (const wkey of wkeys) {
       if (ctx.steps) {
         if (u < wkey.t && !(wkey as { enter?: boolean }).enter) continue;
         const look = ctx.stepLook === 'reference' ? REFERENCE_STEP_LOOK : ctx.stepLook ?? DEFAULT_STEP_LOOK;
@@ -597,6 +605,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
         if (!st) continue;
         place = [st.x, st.z, st.yaw, place[3]];
         stepNow = st.active ? st : null;
+        goNow = st.active ? st.go : 0;
         walkElbow.Right = walkElbow.Left = 0;
         if (!st.active) continue;
         lift += st.lift;
@@ -616,6 +625,23 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       const g = gaitOffsets(w.dist, w.pace, wkey.gait, rig.k);
       lift += g.lift;
       if (Object.keys(g.joints).length) { const q = mix(pose, pose, 0); for (const [j, v] of Object.entries(g.joints)) for (let i = 0; i < 3; i++) q[j as keyof FullPose][i] += v![i]; pose = q; }
+    }
+    // A pose of a gait is a body on its way. In a shot where the body walks, it stands while it does not go: before
+    // its way begins and after it has ended the legs come together, the torso straightens and the arms that swung
+    // hang, by how little of the gait is on (the owner's note #142 of 25 Nov 2026, «странный стоп кадр»: a hero that
+    // had run to its place stood frozen in the pose of a run to the end of the shot; the rule midstride found 44 such
+    // places). A body with a pose of a gait and no way in its shot is left as the plan has it (the rule tells it),
+    // and so is a run on the spot (the cycle).
+    if (ctx.steps && gaitW > 1e-3 && wkeys.length && !acts.some((a) => a.cycle === 'run' && u >= (a.t ?? 0) && u < (a.t ?? 0) + ((a.cdur as number) ?? 99))) {
+      const rest = gaitW * (1 - clamp(goNow, 0, 1)), k = 1 - rest;
+      if (rest > 1e-4) {
+        const q = mix(pose, pose, 0);
+        for (let i = 0; i < 3; i++) { q.rhip[i] *= k; q.lhip[i] *= k; }
+        q.torso[0] *= k;
+        // (arms that swing, one forward and one back; arms that carry or point, both the same way, stay)
+        if (q.rshoulder[0] * q.lshoulder[0] < 0) for (let i = 0; i < 3; i++) { q.rshoulder[i] *= k; q.lshoulder[i] *= k; }
+        pose = { ...pose, ...q, ...(pose.rknee ? { rknee: (pose.rknee as number) * k } : {}), ...(pose.lknee ? { lknee: (pose.lknee as number) * k } : {}) };
+      }
     }
     // the item pose over the plan's pose, its cycles and its steps: the swing of the arm is halved, 18 degrees forward
     if (itemW.Right > 0 || itemW.Left > 0) {

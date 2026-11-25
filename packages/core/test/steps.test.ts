@@ -105,7 +105,7 @@ const r6: RigMetrics = {
   rest: { Head: at([0, 1.5, 0]), 'Right Arm': at([1.5, 0, 0]), 'Left Arm': at([-1.5, 0, 0]), 'Right Leg': at([0.5, -2, 0]), 'Left Leg': at([-0.5, -2, 0]) },
 };
 const RULES = { hook: { seconds: 0, min_orbit: 0, physical_poses: [] }, crowd: { min_actors: 99 } } as unknown as Rules;
-const POSES: PoseLibrary = { rest: {}, chair: { rhip: [90, 0, 0], lhip: [90, 0, 0], rknee: 90, lknee: 80 }, chair_turned: { rhip: [90, 0, 0], lhip: [90, 0, 0], rknee: 90, lknee: 80, torso: [10, 40, 0] } };
+const POSES: PoseLibrary = { rest: {}, run_happy: { rhip: [45, 0, 0], lhip: [-35, 0, 0], rshoulder: [-40, 10, 0], lshoulder: [50, 10, 0], torso: [12, 0, 0] }, chair: { rhip: [90, 0, 0], lhip: [90, 0, 0], rknee: 90, lknee: 80 }, chair_turned: { rhip: [90, 0, 0], lhip: [90, 0, 0], rknee: 90, lknee: 80, torso: [10, 40, 0] } };
 function ctxOf(act: unknown[], steps: boolean, pose?: string): EvalContext {
   const episode: Episode = {
     schema: 'sancho-episode/1', id: 't/steps', fps: 30, start: 0, end: 4, lead: 0, hide: [], audio: {}, rules: false, hookCheck: false,
@@ -192,4 +192,24 @@ test('a shot from behind on purpose (cam.back): the hero does not turn its head 
   };
   assert.ok(away(make(false)) < 36, `без пометки герой доворачивается к объективу: ${away(make(false)).toFixed(1)}`);
   assert.ok(away(make(true)) > 150, `с пометкой смотрит, куда смотрел: ${away(make(true)).toFixed(1)}`);
+});
+
+test('a pose of a gait stands while the body does not go: before its way and after it the feet are together and the arms hang', () => {
+  // (the owner's note #142 of 25 Nov 2026: a hero that had run to its place stood frozen in the pose of a run)
+  const ctx = ctxOf([{ t: 0.5, walk: [[0, -8]], dur: 1.5, gait: 'run' }], true, 'run_happy');
+  /** how far apart the soles are on the ground, and how far the right arm is from hanging (0: straight down) */
+  const stance = (a: Walker) => {
+    const r = soleOf(a, 'Right').at, l = soleOf(a, 'Left').at, arm = a.parts['Right Arm'];
+    return { feet: Math.hypot(r[0] - l[0], r[2] - l[2]), arm: Math.acos(Math.max(-1, Math.min(1, arm[7]))) * 180 / Math.PI };
+  };
+  const before = stance(actor(ctx, 0.1)), after = stance(actor(ctx, 3.6));
+  assert.ok(before.feet < 1.2 && before.arm < 3, `до пути стоит: ступни ${before.feet.toFixed(2)}, рука ${before.arm.toFixed(0)}`);
+  assert.ok(after.feet < 1.2 && after.arm < 3, `после пути стоит: ступни ${after.feet.toFixed(2)}, рука ${after.arm.toFixed(0)}`);
+  // on its way the body runs: at some moment the feet are far apart
+  let widest = 0;
+  for (let f = 18; f <= 60; f++) widest = Math.max(widest, stance(actor(ctx, f / 30)).feet);
+  assert.ok(widest > 1.8, `в пути шаг широкий: ${widest.toFixed(2)}`);
+  // a body with the pose of a run and no way in its shot is left as the plan has it (the rule midstride tells it)
+  const held = stance(actor(ctxOf([], true, 'run_happy'), 1));
+  assert.ok(held.feet > 1.8 && held.arm > 20, `без пути поза как в плане: ступни ${held.feet.toFixed(2)}, рука ${held.arm.toFixed(0)}`);
 });
