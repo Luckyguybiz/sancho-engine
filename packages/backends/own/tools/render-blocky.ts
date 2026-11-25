@@ -55,7 +55,7 @@ import { countFrames } from '@sancho/render/node/encode';
 import { startServer } from '@sancho/render/node/server';
 import { renderVideo, segmentsDir, type ShotRange } from '../src/video.ts';
 import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@sancho/assets/blocky-solid';
-import { ThingSolid, armPitch, boxCover, faceBox, faceSeen, headInFrame, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
+import { ThingSolid, armPitch, blinks, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
 import { gameHead, gameHold, itemArm } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
 import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, lineCaptions, longestRun, lowerHalf, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
@@ -677,10 +677,10 @@ const state = (time: number): SceneState => sparked(lit(worn(held(armsOutOfTorso
 /** what a pose of the plan says of a thing in the hand: the library's pose file, else the engine's own poses (a library
  *  built before the marks); the engine's hold poses need a thing too */
 const TOOL_POSES: Record<string, string> = { hold_item_forward: 'any', hold_out_r: 'any' };
-const poseMark = (name: string): { tool?: string; back?: boolean } => {
-  const own = (BLOCKY_POSES as unknown as Record<string, { tool?: string; back?: boolean } | string>)[name], lib = poses[name] as { tool?: string; back?: boolean } | undefined;
+const poseMark = (name: string): { tool?: string; back?: boolean; wide?: boolean } => {
+  const own = (BLOCKY_POSES as unknown as Record<string, { tool?: string; back?: boolean; wide?: boolean } | string>)[name], lib = poses[name] as { tool?: string; back?: boolean; wide?: boolean } | undefined;
   const o = typeof own === 'object' ? own : undefined;
-  return { tool: lib?.tool ?? o?.tool ?? TOOL_POSES[name], back: lib?.back ?? o?.back };
+  return { tool: lib?.tool ?? o?.tool ?? TOOL_POSES[name], back: lib?.back ?? o?.back, wide: lib?.wide ?? o?.wide };
 };
 /** The pose of the plan an actor of a shot is in at a moment (its own, then the last act with a pose begun by then), and
  *  whether a pose is still blending in (stillness() reads the acts the same way). */
@@ -752,7 +752,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
     const deep = Math.max(was?.[2] ? Number(was[2]) : 0, ...g.filter((x) => x.how === 'body' || x.how === 'head').map((x) => x.value));
     return `${[...whats].join('; ')}${deep > 0 ? `, до ${deep.toFixed(2)} стада` : ''}`;
   };
-  const NTOOL = norm('tool'), NBACK = norm('back');
+  const NTOOL = norm('tool'), NBACK = norm('back'), NLOST = norm('lost'), NPOSE = norm('pose') as { arm: number; side: number; elbow: number; seconds: number }, NCAM = norm('camera');
+  // the hero out of the frame, each kind of thing seen frame by frame (a blink), the lens's jumps (`lost`, `camera`)
+  let away: boolean[] = [], kindSeen = new Map<string, boolean[]>();
   // the face of the hero turned away from the lens with its head in the frame (null: not in the frame), the frames of
   // each line of a speaker in the frame, and which hero shots are shot from behind (the rule `back`)
   let backs: (boolean | null)[] = [], speakerBacks = new Map<string, (boolean | null)[]>();
@@ -826,9 +828,13 @@ function planCheck(f0: number, f1: number): PlanCheck {
       if (who === hero || who === cb?.over || framedOf(who) || !counted.length) continue;
       if (nb / counted.length > NBACK.share && nb > NBACK.line * fps && !accepted(`back ${who}`, si + 1)) norms2.push(`back ${who}: план ${si + 1}, говорит «${(plan.lines ?? [])[Number(li)]?.text ?? ''}» в кадре и ${(nb / fps).toFixed(2)} с лица не видно`);
     }
+    // the hero out of the frame, a thing that blinks (`lost`)
+    const aw = longestRun(away), awn = away.filter(Boolean).length;
+    if (hero && sh && cb?.back !== true && away.length && ((aw && aw.frames > NLOST.seconds * fps) || awn > NLOST.share * away.length) && !accepted(`lost ${hero}`, si + 1)) lines.push(`lost ${hero}: план ${si + 1}, герой плана вне кадра ${(awn / fps).toFixed(2)} с из ${(away.length / fps).toFixed(2)} (с ${at(aw?.from ?? 0)} с плана)`);
+    for (const [kind, seen] of kindSeen) for (const b of blinks(seen, 2, Math.round(NLOST.blink * fps))) if (!accepted(`lost ${kind}`, si + 1)) lines.push(`lost ${kind}: план ${si + 1}, пропадает на ${(b.frames / fps).toFixed(2)} с и возвращается (с ${at(b.from)} с плана)`);
     // (a miss of decision 53 the plan accepts by its name before the bar: `gaze MIKC`, `gaze MIKC@12`)
     for (const [key, x] of flags53) { if (accepted(key.split('|')[0], si + 1)) continue; const r = longestRun(x.flags.map(Boolean)); if (r && r.frames > x.min * fps + 1e-6) norms53.push(x.text(r.frames / fps, r.from / fps)); }
-    quiet = []; idle = new Map(); slid = new Map(); hidden = []; backs = []; speakerBacks = new Map(); hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); fore = []; foreBy = ''; foreMost = 0; foreLast = null; veiled = [];
+    quiet = []; idle = new Map(); slid = new Map(); hidden = []; backs = []; speakerBacks = new Map(); away = []; kindSeen = new Map(); hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); fore = []; foreBy = ''; foreMost = 0; foreLast = null; veiled = [];
   };
   // the standard (decision 38): how fast every body in sight goes, frame by frame of its shot; how large the hero is;
   // whether a face changes; how far a body walks
@@ -842,7 +848,16 @@ function planCheck(f0: number, f1: number): PlanCheck {
     const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], cut = si !== prevShot;
     // (SANCHO_HEAD_DUMP=FILE: the yaw of every head and torso a frame, to find a head that jumps between frames)
     if (headDump) for (const a of s.actors) { const H = a.parts?.Head, T = a.parts?.Torso; if (a.visible && H && T) { const lh = lookVector(H), lt = lookVector(T); headDump.push(`${si + 1}	${time.toFixed(3)}	${a.id}	${(Math.atan2(lh[0], lh[2]) * 180 / Math.PI).toFixed(1)}	${(Math.atan2(lt[0], lt[2]) * 180 / Math.PI).toFixed(1)}	${T[7].toFixed(2)}`); } }
-    if (cut) { close(prevShot); prevRaw = prev = null; }
+    if (cut) {
+      // two shots in a row on one hero framed nearly the same: the lens relative to the hero's head
+      const on0 = plan.shots[prevShot]?.cam.on, on1 = shot.cam.on, h0 = prev?.actors.find((x) => x.id === on0)?.parts?.Head, h1 = s.actors.find((x) => x.id === on1)?.parts?.Head;
+      if (prev && si === prevShot + 1 && typeof on1 === 'string' && on0 === on1 && h0 && h1) {
+        const e0 = position(prev.camera.cf), e1 = position(s.camera.cf), r0 = [e0[0] - h0[0], e0[1] - h0[1], e0[2] - h0[2]], r1 = [e1[0] - h1[0], e1[1] - h1[1], e1[2] - h1[2]];
+        const st = lensStep(prev.camera, s.camera, null);
+        if (Math.hypot(r1[0] - r0[0], r1[1] - r0[1], r1[2] - r0[2]) < NCAM.near && st.deg < NCAM.turn && st.fov < NCAM.fovCut && !accepted(`camera ${on1}`, si + 1)) norms2.push(`camera ${on1}: план ${si + 1}, склейка с планом ${si} почти той же камерой (глаз ближе ${NCAM.near} стада, поворот ${st.deg.toFixed(0)}°): скачок на месте`);
+      }
+      close(prevShot); prevRaw = prev = null;
+    }
     for (const id of standsOnNothing(ground, s.actors as never)) {
       // who sits or lies has its limbs along the ground: the measure by the lowest part's middle (made for a standing
       // body) misses by a hair. The lowest point of the body itself on a block that carries is ground enough
@@ -996,6 +1011,29 @@ function planCheck(f0: number, f1: number): PlanCheck {
           if (!accepted(`minecraft hold ${a.id}`, si + 1)) flag53(`minecraft hold ${a.id}|${pr.kind}`, k53, miss.length > 0, NMC.seconds, (len, from) => `minecraft hold ${a.id}: план ${si + 1}, ${pr.kind} ${len.toFixed(2)} с (с ${from.toFixed(2)} с плана) держится не как в игре: ${miss.join(', ')}`);
         }
       }
+      // a thing in a hand and the same in the place at once (`lost`, two balls); each kind seen frame by frame (a blink)
+      const heldIds = new Set(Object.entries(shot.actors).flatMap(([id, x]) => (x.props ?? []).map((p, n) => `${id}${n + 1}${p.kind}`)));
+      const inHands = new Set(s.props.filter((q) => q.visible && heldIds.has(q.id)).map((q) => q.asset)), inPlace = new Set(s.props.filter((q) => q.visible && /^set\d/.test(q.id)).map((q) => q.asset));
+      for (const asset of inHands) if (inPlace.has(asset) && !accepted(`lost ${asset.slice(3)}`, si + 1)) note(`lost ${asset.slice(3)}`, time, () => 'в руке и в месте разом: двоится');
+      const kinds53 = new Set([...((shot.props ?? []) as { kind: string }[]).map((p) => p.kind), ...Object.values(shot.actors).flatMap((x) => (x.props ?? []).map((p) => p.kind))]);
+      // (a creature drawn by frames is a chain of kinds of one stem, chicken, chicken_peck, chicken_flap1: one of them is
+      // always seen; the chain blinks, not a frame of it)
+      const stem = (k: string) => k.split('_')[0], chains = new Set([...kinds53].map(stem));
+      for (const chain of chains) { const seen = kindSeen.get(chain) ?? []; seen[k53] = s.props.some((q) => q.visible && q.asset.startsWith('wh:') && stem(q.asset.slice(3)) === chain); kindSeen.set(chain, seen); }
+      // a body in a T-pose (`pose`)
+      for (const a of s.actors) {
+        const spec = shot.actors[a.id];
+        if (!a.visible || !spec) continue;
+        const pn = planPoseAt(spec, time - starts[si]).name;
+        flag53(`pose ${a.id}|t`, k53, !poseMark(pn).wide && tPose(a as never, NPOSE), NPOSE.seconds, (len, from) => `pose ${a.id}: план ${si + 1}, Т-поза ${len.toFixed(2)} с (с ${from.toFixed(2)} с плана, поза ${pn}): руки прямо в стороны`);
+      }
+      // the lens jumps between two frames of a shot (not a whip, a punch or a shake of the plan)
+      const camSpec = shot.cam as { punch?: number; whip_deg?: number; shake?: number };
+      if (prev && !camSpec.punch && !camSpec.whip_deg && !camSpec.shake) {
+        const hh = heroId ? s.actors.find((x) => x.id === heroId)?.parts?.Head : undefined, st = lensStep(prev.camera, s.camera, hh ? position(hh) : null);
+        const jump = st.deg > NCAM.deg || st.move > NCAM.move || st.fov > NCAM.fov;
+        if (!accepted(`camera ${heroId ?? ''}`.trim(), si + 1)) flag53(`camera|jump`, k53, jump, 0, (len, from) => `camera: план ${si + 1}, объектив дёрнулся (с ${from.toFixed(2)} с плана, ${Math.round(len * fps)} кадр.; поворот до ${NCAM.deg}°, сдвиг до ${NCAM.move} расстояния, угол до ${Math.round(NCAM.fov * 100)}% за кадр)`);
+      }
       // a pose that needs a thing in the hand has it there (the rule `tool`: dig a shovel, eat something)
       for (const a of s.actors) {
         const spec = shot.actors[a.id];
@@ -1038,6 +1076,11 @@ function planCheck(f0: number, f1: number): PlanCheck {
         return { name: q.asset.slice(3), box: put(b), faces: b.faces.map(put) };
       });
       const heroNow = s.actors.find((x) => x.id === shot.cam.on);
+      {
+        // (the first and the last half second of a hero that walks or moves are its way in and out of the frame)
+        const u = time - starts[si], goes = ((shot.actors[shot.cam.on]?.act ?? []) as { walk?: unknown; enter?: unknown; move?: unknown }[]).some((x) => x.walk || x.enter || x.move);
+        if (!goes || (u >= NLOST.entry && u <= shot.dur - NLOST.entry)) away.push(!heroNow?.visible || !inFrame(s, heroNow as never, W / H).length);
+      }
       backs.push(heroNow && headInFrame(s, heroNow as never, W / H, solids) ? !faceSeen(s, heroNow as never, W / H, solids) : null);
       const cover = faceCovered(s, halfOf, shot.cam.on, W / H, things);
       masked.push(!!cover && cover.share > NHAND.share);
@@ -1361,6 +1404,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
       { id: 'grip', value: `${count('grip')} героев`, ok: count('grip') === 0 },
       { id: 'back', value: `${kinds2('back')} замечаний; со спины ${heroBacks.filter(Boolean).length} из ${heroBacks.length} планов героя`, ok: kinds2('back') === 0 },
       { id: 'tool', value: `${kinds2('tool')} случаев`, ok: kinds2('tool') === 0 },
+      { id: 'lost', value: `${count('lost')} случаев`, ok: count('lost') === 0 }, { id: 'pose', value: `${kinds2('pose')} случаев`, ok: kinds2('pose') === 0 },
+      { id: 'camera', value: `${kinds2('camera')} случаев`, ok: kinds2('camera') === 0 },
       { id: 'minecraft hold', value: `${kinds2('minecraft hold')} замечаний${holdTurns.size ? `; повороты сверх игры: ${[...holdTurns].join(', ')}` : ''}`, ok: kinds2('minecraft hold') === 0 },
       { id: 'establishing', value: `${establishMiss.length} мест из ${seenPlaces.size}`, ok: establishMiss.length === 0 },
       { id: 'gaze', value: `${kinds2('gaze')} случаев`, ok: kinds2('gaze') === 0 },

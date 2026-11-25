@@ -107,3 +107,21 @@ test('back: a head in the frame with its face turned away is told from a face se
   assert.ok(headInFrame(shot(behind), a as never, 16 / 9) && !faceSeen(shot(behind), a as never, 16 / 9), 'спиной: голова в кадре, лица нет');
   assert.ok(!headInFrame(shot(away), a as never, 16 / 9), 'объектив смотрит прочь');
 });
+
+import { blinks, lensStep, tPose } from '../src/plan-checks.ts';
+test('pose, camera, lost: a T-pose, a lens that jumps, a thing that blinks', () => {
+  const N = { arm: 80, side: 0.9, elbow: 15 };
+  const arms = (deg: number) => body('A', 0, { 'Right Arm': mul(at([6 * PX, Y, 0]), angles(0, 0, rad(deg))), 'Left Arm': mul(at([-6 * PX, Y, 0]), angles(0, 0, rad(-deg))) });
+  assert.ok(tPose(arms(90) as never, N), 'руки в стороны');
+  assert.ok(!tPose(arms(40) as never, N) && !tPose(arms(160) as never, N), 'руки ниже и над головой');
+  assert.ok(!tPose({ ...arms(90), bend: { 'Right Arm': 40 } } as never, N), 'согнутый локоть');
+  assert.ok(!tPose(body('A', 0) as never, N));
+  const cam = (yaw: number, z = 10, fovY = 40) => ({ cf: mul(at([0, 3, z]), angles(0, rad(yaw), 0)), fovY });
+  const st = lensStep(cam(0), cam(8), [0, 3, 0]);
+  assert.ok(Math.abs(st.deg - 8) < 1e-6 && st.move === 0 && st.fov === 0);
+  assert.ok(Math.abs(lensStep(cam(0), cam(0, 9), [0, 3, 0]).move - 1 / 9) < 1e-9);
+  assert.ok(Math.abs(lensStep(cam(0), cam(0, 10, 44), null).fov - 0.1) < 1e-9);
+  const f = false, T = true;
+  assert.deepEqual(blinks([T, T, f, f, T, f, T, f, f, f, f, f, f, f, T], 2, 5), [{ from: 2, frames: 2 }]);
+  assert.deepEqual(blinks([f, f, T, T, f, f], 2, 5), [], 'вход и уход не мигание');
+});

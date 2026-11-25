@@ -658,7 +658,7 @@ const HANG_DROP = -(3 * BLOCK - 2 * PLAYER_SIZE['Right Leg'][1]) / (PLAYER_SIZE.
 
 /** Poses this body adds to the engine's (same joints and signs as poses.json). */
 export const BLOCKY_POSES = {
-  _doc: 'Poses of the blocky player on top of the engine poses: joints and signs as in poses.json. A sitting pose names every joint it needs: a change of pose mixes all joints. back: the hand goes behind the back on purpose (the rule grip lets what it holds be there). tool: the pose needs a thing in the hand (shovel, food, any: the rule tool).',
+  _doc: 'Poses of the blocky player on top of the engine poses: joints and signs as in poses.json. A sitting pose names every joint it needs: a change of pose mixes all joints. back: the hand goes behind the back on purpose (the rule grip lets what it holds be there). tool: the pose needs a thing in the hand (shovel, food, any: the rule tool). wide: the arms out to the sides on purpose (no T-pose for the rule pose).',
   // a carried thing is made level for forearms at CARRY_ARM from straight down: the upper arm and the elbow add up to it
   carry_front: { rshoulder: [CARRY_UPPER, 0, 0], lshoulder: [CARRY_UPPER, 0, 0], relbow: CARRY_ARM - CARRY_UPPER, lelbow: CARRY_ARM - CARRY_UPPER, use: 'несёт перед собой на двух согнутых руках (торт)' },
   carry_shield: { rshoulder: [64, 0, 0], lshoulder: [64, 0, 0], relbow: 32, lelbow: 32, torso: [-6, 0, 0], use: 'выставил ношу перед собой как щит' },
@@ -700,7 +700,7 @@ export const BLOCKY_POSES = {
   sleep_back: { torso: [-90, 0, 0], rshoulder: [0, 4, 0], lshoulder: [0, 4, 0], neck: [0, 0, 0], drop: 1.5, use: 'спит на спине ровно, руки вдоль тела' },
   hug_tight: { rshoulder: [86, 0, 52], lshoulder: [86, 0, 52], torso: [6, 0, 0], neck: [6, 0, 10], use: 'обнимает (двое лицом друг к другу в 1,4 стада), голова к плечу' },
   // a pit three blocks deep: the shot stands on its bottom (the place's ground y), who is above stands 7.5 studs up
-  pit_sag: { rshoulder: [10, 62, 0], lshoulder: [10, 62, 0], neck: [32, 0, 0], drop: PIT_SAG, use: 'ковёр под ним просел: руки в стороны, смотрит вниз' },
+  pit_sag: { rshoulder: [10, 62, 0], lshoulder: [10, 62, 0], neck: [32, 0, 0], drop: PIT_SAG, wide: true, use: 'ковёр под ним просел: руки в стороны, смотрит вниз' },
   pit_fall: { rshoulder: [10, 150, 0], lshoulder: [10, 150, 0], rhip: [20, 0, 0], lhip: [-20, 0, 0], drop: PIT_DROP, use: 'падает в яму глубиной три блока, руки вверх' },
   pit_sit: { ...SIT, rshoulder: [30, 40, 0], lshoulder: [30, 40, 0], torso: [-12, 0, 6], neck: [-10, 0, 14], drop: PIT_DROP + SIT_DROP, use: 'сидит на дне ямы оглушённый' },
   pit_look_up: { rshoulder: [6, 10, 0], lshoulder: [6, 10, 0], neck: [-38, 0, 0], drop: PIT_DROP, use: 'стоит на дне ямы и смотрит вверх' },
@@ -724,17 +724,17 @@ export const BLOCKY_POSES = {
   wave_walk: { rshoulder: [156, 0, 20], relbow: 24, lshoulder: [6, 6, 0], neck: [-6, 42, 0], torso: [0, 10, 0], use: 'идёт, машет правой рукой и смотрит влево, не вперёд' },
   look_back_run: { rshoulder: [172, 0, 0], lshoulder: [14, 8, 0], torso: [0, 24, 0], neck: [0, 60, 0], use: 'бежит с добычей в поднятой руке и оглядывается назад' },
   hand_behind: { rshoulder: [-62, 0, 34], relbow: 96, lshoulder: [14, 8, 0], torso: [2, -14, 0], neck: [4, -30, 0], back: true, use: 'заводит руку за спину, к панцирю' },
-  flung_back: { rshoulder: [40, 80, 0], lshoulder: [40, 80, 0], rhip: [50, 0, 0], lhip: [30, 0, 0], rknee: 40, lknee: 20, torso: [-28, 0, 0], neck: [-20, 0, 0], use: 'отлетает назад после удара: руки в стороны, ноги вперёд' },
+  flung_back: { rshoulder: [40, 80, 0], lshoulder: [40, 80, 0], rhip: [50, 0, 0], lhip: [30, 0, 0], rknee: 40, lknee: 20, torso: [-28, 0, 0], neck: [-20, 0, 0], wide: true, use: 'отлетает назад после удара: руки в стороны, ноги вперёд' },
   pull_back: { rshoulder: [84, 0, 0], lshoulder: [84, 0, 0], torso: [-22, 0, 0], neck: [14, 0, 0], use: 'тянет на себя двумя руками, отклонившись назад' },
-  dizzy_sway: { rshoulder: [20, 50, 0], lshoulder: [20, 50, 0], torso: [4, 0, 12], neck: [-8, 0, -18], use: 'шатается оглушённо, руки в стороны' },
+  dizzy_sway: { rshoulder: [20, 50, 0], lshoulder: [20, 50, 0], torso: [4, 0, 12], neck: [-8, 0, -18], wide: true, use: 'шатается оглушённо, руки в стороны' },
   kneel_cry: { rhip: [0, 0, 0], lhip: [0, 0, 0], rknee: 104, lknee: 104, rshoulder: [150, 0, 34], lshoulder: [150, 0, 34], torso: [12, 0, 0], neck: [16, 0, 0], drop: KNEEL_DROP, use: 'упала на колени и плачет в ладони' },
-  kneel_shout: { rhip: [0, 0, 0], lhip: [0, 0, 0], rknee: 104, lknee: 104, rshoulder: [20, 70, 0], lshoulder: [20, 70, 0], torso: [-8, 0, 0], neck: [-24, 0, 0], drop: KNEEL_DROP, use: 'на коленях кричит в небо, руки в стороны' },
+  kneel_shout: { rhip: [0, 0, 0], lhip: [0, 0, 0], rknee: 104, lknee: 104, rshoulder: [20, 70, 0], lshoulder: [20, 70, 0], torso: [-8, 0, 0], neck: [-24, 0, 0], drop: KNEEL_DROP, wide: true, use: 'на коленях кричит в небо, руки в стороны' },
   cheeks_grab: { rshoulder: [92, 0, 16], lshoulder: [92, 0, 16], relbow: 20, lelbow: 20, torso: [8, 0, 0], neck: [-6, 0, 0], use: 'берёт стоящего напротив за щёки двумя руками' },
   squeezed: { rshoulder: [10, 30, 0], lshoulder: [10, 30, 0], torso: [-10, 0, 0], neck: [-14, 0, 0], use: 'его держат за щёки: отклонился, руки в стороны' },
   stuff_back: { rshoulder: [-50, 0, 60], relbow: 80, lshoulder: [14, 8, 0], torso: [4, 18, 0], neck: [0, 26, 0], back: true, use: 'суёт руку за спину, в панцирь' },
   // a vampire girl (episode 2): a hiss with the hands as claws, a hover half a block up, a lunge to bite
   vampire_hiss: { rshoulder: [80, 4, 0], lshoulder: [80, 4, 0], relbow: 62, lelbow: 62, torso: [18, 0, 0], neck: [-16, 0, 0], use: 'шипит: наклон вперёд, руки перед собой согнуты когтями' },
-  float_hover: { rshoulder: [6, 78, 0], lshoulder: [6, 78, 0], relbow: 12, lelbow: 12, rhip: [-4, 0, 0], lhip: [-4, 0, 0], neck: [-4, 0, 0], drop: HOVER_DROP, use: 'парит на полблока над полом: руки в стороны, ноги вместе (в проверке плана это задуманный случай «в воздухе»)' },
+  float_hover: { rshoulder: [6, 78, 0], lshoulder: [6, 78, 0], relbow: 12, lelbow: 12, rhip: [-4, 0, 0], lhip: [-4, 0, 0], neck: [-4, 0, 0], drop: HOVER_DROP, wide: true, use: 'парит на полблока над полом: руки в стороны, ноги вместе (в проверке плана это задуманный случай «в воздухе»)' },
   bite_lunge: { rshoulder: [112, 26, 0], lshoulder: [112, 26, 0], relbow: 34, lelbow: 34, torso: [32, 0, 0], neck: [-30, 0, 0], rhip: [34, 0, 0], lhip: [-26, 0, 0], rknee: 22, use: 'бросок вперёд, чтобы укусить: корпус и руки к жертве, шаг вперёд' },
   // the whole body turned over about the hips (the torso rolls half a turn) and lifted so its feet are three blocks up,
   // under a beam or a ceiling of that height; the arms hang to the floor

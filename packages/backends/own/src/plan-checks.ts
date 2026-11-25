@@ -43,7 +43,7 @@ export function bodyHits(solids: Solids, a: Posed, half: Half, allow = 0.25): { 
 }
 
 /** The middles of a hero's parts that lie in the frame, in front of the lens (an insert of the legs holds no head). */
-function inFrame(s: SceneState, a: Posed, aspect: number): Vec3[] {
+export function inFrame(s: SceneState, a: Posed, aspect: number): Vec3[] {
   const cam = inv(s.camera.cf), k = 1 / Math.tan(rad(s.camera.fovY) / 2), out: Vec3[] = [];
   for (const c of Object.values(a.parts ?? {})) {
     if (!c) continue;
@@ -479,6 +479,40 @@ export function gripIssues(a: Posed, half: Half, side: 'Right' | 'Left', th: Gri
   return out;
 }
 const PART_RU: Record<string, string> = { Head: 'голове', Torso: 'теле', 'Right Arm': 'правой руке', 'Left Arm': 'левой руке', 'Right Leg': 'правой ноге', 'Left Leg': 'левой ноге' };
+/** Is a body in a T-pose (the rule `pose`): it stands upright, both upper arms at least `arm` degrees off the torso's
+ *  down and not raised over the level as much (an arm up over the head is no T), out to the sides (|the arm's down
+ *  along the torso's right| over `side`), the elbows straighter than `elbow`. */
+export function tPose(a: Posed, n: { arm: number; side: number; elbow: number }): boolean {
+  const T = a.parts?.Torso;
+  if (!T || T[7] < 0.9) return false;
+  for (const side of ['Right', 'Left'] as const) {
+    const pn = `${side} Arm` as R6Part, c = a.parts?.[pn];
+    if (!c || (a.bend?.[pn] ?? 0) >= n.elbow) return false;
+    const dn: Vec3 = [-c[4], -c[7], -c[10]], tdn: Vec3 = [-T[4], -T[7], -T[10]], right: Vec3 = [T[3], T[6], T[9]];
+    const off = (Math.acos(Math.max(-1, Math.min(1, dn[0] * tdn[0] + dn[1] * tdn[1] + dn[2] * tdn[2]))) * 180) / Math.PI;
+    if (off < n.arm || off > 180 - n.arm || Math.abs(dn[0] * right[0] + dn[1] * right[1] + dn[2] * right[2]) <= n.side) return false;
+  }
+  return true;
+}
+/** How much a lens moved between two frames (the rule `camera`): the turn of its view (degrees), the way of its eye
+ *  over its distance to `subject` (a point), the change of its angle of view (a share). */
+export function lensStep(was: SceneState['camera'], now: SceneState['camera'], subject: Vec3 | null): { deg: number; move: number; fov: number } {
+  const a: Vec3 = [-was.cf[5], -was.cf[8], -was.cf[11]], b: Vec3 = [-now.cf[5], -now.cf[8], -now.cf[11]];
+  const deg = (Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]))) * 180) / Math.PI;
+  const e = position(now.cf), d = subject ? Math.max(0.5, Math.hypot(subject[0] - e[0], subject[1] - e[1], subject[2] - e[2])) : 10;
+  return { deg, move: Math.hypot(e[0] - was.cf[0], e[1] - was.cf[1], e[2] - was.cf[2]) / d, fov: Math.abs(now.fovY / was.fovY - 1) };
+}
+/** Runs where a thing vanishes for a moment and comes back in one shot (the rule `lost`, a blink): frames seen, then
+ *  `least` to `most` frames not, then seen again. */
+export function blinks(seen: readonly boolean[], least: number, most: number): { from: number; frames: number }[] {
+  const out: { from: number; frames: number }[] = [];
+  let was = false, gap = -1;
+  for (let i = 0; i < seen.length; i++) {
+    if (seen[i]) { if (was && gap >= 0 && i - gap >= least && i - gap <= most) out.push({ from: gap, frames: i - gap }); was = true; gap = -1; }
+    else if (was && gap < 0) gap = i;
+  }
+  return out;
+}
 /** How far forward an arm is raised off the torso's down, degrees (in the torso's plane of up and front): 0 hanging, 90
  *  straight forward, negative back. */
 export function armPitch(a: Posed, side: 'Right' | 'Left'): number | null {
