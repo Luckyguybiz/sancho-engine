@@ -586,6 +586,15 @@ export function restPoints(a: Posed, half: Half, posture = postureOf(a)): Vec3[]
       const c = b.cf, reach = Math.abs(c[6]) * b.half[0] + Math.abs(c[7]) * b.half[1] + Math.abs(c[8]) * b.half[2];
       out.push([c[0], c[1] - reach, c[2]]);
     }
+    // who squats (the act `dig`: the thighs lie almost flat as a sitter's, the feet are under the hips and carry the
+    // body) rests on its feet as well: the lowest corners of each shin whose sole is under its hip, not out before it
+    // as a sitter's on a chair
+    for (const pn of ['Right Leg', 'Left Leg']) {
+      const legs = boxes.filter((x) => x.part === pn);
+      if (legs.length < 2) continue;
+      const thigh = legs[0].box, shin = legs[legs.length - 1].box, hip = point(thigh.cf, [0, thigh.half[1], 0]), sole = point(shin.cf, [0, -shin.half[1], 0]);
+      if (Math.hypot(sole[0] - hip[0], sole[2] - hip[2]) < 0.6 * (thigh.half[1] + shin.half[1])) out.push(...lowCorners(shin));
+    }
     return out;
   }
   const out: Vec3[] = [];

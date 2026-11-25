@@ -74,7 +74,16 @@ export function autoEffects(actors: Record<string, Acting>, dur: number, o: { gr
           fx.push({ type: 'crumbs', on, t: r2(at), at: [pt[0], pt[1], pt[2]], tex, count: 5, speed: 1.6, up: 3, key: 'dig', auto: true });
           snd.push([r2(at), `dig/sand${(i % 4) + 1}`, -10, on, 'dig']);
         });
-        for (const at of m.toss) if (inShot(at)) fx.push({ type: 'crumbs', on, t: r2(at), at: [r2(pt[0] + rx * DIG.side), r2(pt[1] + DIG.lift), r2(pt[2] + rz * DIG.side)], dir: [r2(rx * 2.6), 0, r2(rz * 2.6)], fall: DIG.lift, tex, count: 6, speed: 0.8, up: 1.4, key: 'dig toss', auto: true });
+        // (a heap the sand goes to, `heap`: thrown from over the way to it, no farther than the blade goes, and it
+        // lands on the heap a moment later)
+        const heap = Array.isArray(x.heap) && (x.heap as unknown[]).length >= 3 ? (x.heap as number[]) : null;
+        const far = heap ? Math.hypot(heap[0] - pt[0], heap[2] - pt[2]) : 0, f = heap ? Math.min(1, DIG.far / Math.max(1e-6, far)) : 0;
+        const from = heap ? [r2(pt[0] + (heap[0] - pt[0]) * f), r2(Math.max(pt[1], heap[1]) + DIG.lift), r2(pt[2] + (heap[2] - pt[2]) * f)] : [r2(pt[0] + rx * DIG.side), r2(pt[1] + DIG.lift), r2(pt[2] + rz * DIG.side)];
+        const dir = heap ? [r2(((heap[0] - pt[0]) / Math.max(1e-6, far)) * 2.6), 0, r2(((heap[2] - pt[2]) / Math.max(1e-6, far)) * 2.6)] : [r2(rx * 2.6), 0, r2(rz * 2.6)];
+        for (const at of m.toss) {
+          if (inShot(at)) fx.push({ type: 'crumbs', on, t: r2(at), at: from, dir, fall: r2(from[1] - (heap ? heap[1] : pt[1])), tex, count: 6, speed: 0.8, up: 1.4, key: 'dig toss', auto: true });
+          if (heap && inShot(at + 0.35)) fx.push({ type: 'crumbs', on, t: r2(at + 0.35), at: [heap[0], heap[1], heap[2]], tex, count: 3, speed: 0.9, up: 1.6, key: 'dig heap', auto: true });
+        }
       }
       if (typeof x.lift === 'number' && x.lift >= LAND_FROM) {
         // a landing: the higher the jump, the more ground it raises; from a high one the game's sound of a fall

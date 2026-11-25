@@ -109,7 +109,7 @@ export interface ToolEnd { tip: readonly [number, number]; elbow: number }
 /** a stroke of a dig, in studs at the body's scale 1: how deep the blade goes, how far it is raised before the stroke
  *  and back to the body, how far it pushes on in the ground, how high and how far to the side of its hand it throws;
  *  and when in the stroke (0 to 1) it is deepest, has pushed, and throws */
-export const DIG = { depth: 0.3, raise: 0.9, back: 0.5, push: 0.3, lift: 1.5, side: 1.1, plunge: 0.3, scoop: 0.46, toss: 0.72 } as const;
+export const DIG = { depth: 0.3, raise: 0.9, back: 0.5, push: 0.3, lift: 1.5, side: 1.1, plunge: 0.3, scoop: 0.46, toss: 0.72, squat: 0.24, far: 1.7, turn: 40 } as const;
 /** a stroke every so many seconds, when the plan does not say */
 export const DIG_EVERY = 0.9;
 const DIG_KEYS: readonly (readonly [number, Vec3])[] = [
@@ -117,14 +117,26 @@ const DIG_KEYS: readonly (readonly [number, Vec3])[] = [
   [DIG.toss, [DIG.side, DIG.lift, 0]], [1, [0, DIG.raise, -DIG.back]],
 ];
 /** The end of the blade at the phase `p` (0 to 1) of a stroke, from the point of the dig on the ground: [to the side of
- *  the hand, up, forward from the body], studs times `k`. */
-export function digPath(p: number, k = 1): Vec3 {
+ *  the hand, up, forward from the body], studs times `k`. `toss`: where the sand is thrown instead of out to the side
+ *  of the hand, in the same axes and in studs at scale 1 (digToss). */
+export function digPath(p: number, k = 1, toss?: Vec3): Vec3 {
   const x = clamp(p, 0, 1);
   let i = 1;
   while (i < DIG_KEYS.length - 1 && x > DIG_KEYS[i][0]) i++;
-  const [p0, a] = DIG_KEYS[i - 1], [p1, b] = DIG_KEYS[i], w = smooth((x - p0) / (p1 - p0));
+  const key = (j: number): Vec3 => (toss && j === 3 ? toss : DIG_KEYS[j][1]);
+  const p0 = DIG_KEYS[i - 1][0], a = key(i - 1), p1 = DIG_KEYS[i][0], b = key(i), w = smooth((x - p0) / (p1 - p0));
   return [(a[0] + (b[0] - a[0]) * w) * k, (a[1] + (b[1] - a[1]) * w) * k, (a[2] + (b[2] - a[2]) * w) * k];
 }
+/** Where the blade throws when the sand goes to a place (another heap, a bucket): over the way to it, no farther from
+ *  the point of the dig than the arm takes a tool (DIG.far), a throw's height over the higher of the two. `to`: the
+ *  place from the point of the dig, [to the side of the hand, up, forward], studs at scale 1. */
+export function digToss(to: Vec3): Vec3 {
+  const far = Math.hypot(to[0], to[2]), f = far > DIG.far ? DIG.far / far : 1;
+  return [to[0] * f, DIG.lift + Math.max(0, to[1]), to[2] * f];
+}
+/** how much of the turn of the body to its throw is on at the phase `p`: none while the blade is in the ground, whole
+ *  at the throw, none again as the blade comes back */
+export const digTurn = (p: number): number => smooth((p - DIG.scoop) / (DIG.toss - DIG.scoop)) * (1 - smooth((p - DIG.toss - 0.06) / (1 - DIG.toss - 0.06)));
 /** how much of the body's bow of a dig is taken off at the phase `p`: 0 while the blade is in the ground, 1 at the top */
 export const digUp = (p: number): number => clamp((digPath(p)[1] + DIG.depth) / (DIG.lift + DIG.depth), 0, 1);
 /** A dig at the moment `u` of its shot: how much of it is on (it comes over a quarter of a second and goes over a

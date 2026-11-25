@@ -49,6 +49,9 @@ export interface ActSpec {
    *  the torso bows to it, the arm takes the tool round a stroke (down into the ground, a push, up and out to the side
    *  of its hand, back), `dur` is the whole dig, `every` one stroke (0.9 s), `hand` the arm (Right by default) */
   dig?: readonly [number, number, number] | number[]; every?: number;
+  /** a dig: `squat` how low the body sits as it digs, a part of the leg's length (0.24 when not told; 0: it stands and
+   *  bows); `heap` the point [x, y, z] the sand is thrown to (another heap): the body turns to it with the throw */
+  squat?: number; heap?: readonly [number, number, number] | number[];
   dur?: number; ease?: 'out' | 'snap' | 'smooth' | 'linear' | string;
   [k: string]: unknown;
 }

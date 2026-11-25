@@ -7,7 +7,7 @@ import { IDENTITY, add, sub, scale, dot, cross, len, unit, UP, cf, at, mul, chai
 import { actionOffsets, angleTo, beatPulse, bodyActions, cameraGrowth, ease, eyesAt, gaitOffsets, growKeys, growthAt, knockedAt, snoreZs, walkAt, walkKeys } from './motion.ts';
 import { DEFAULT_STEP_LOOK, REFERENCE_STEP_LOOK, legTo, soleUp, standing, stepsAt, turnOnSpot, type Legs, type Side, type StepLook, type StepState } from './steps.ts';
 import { DIG_GRIP, gameHold, gripTurn, isTool, itemArm, toolTip, type ItemDisplay } from './hold.ts';
-import { DIG_EVERY, digAt, digLean, digPath, digUp, reachTo, reachWeight, toolTo, type ToolEnd } from './reach.ts';
+import { DIG, DIG_EVERY, digAt, digLean, digPath, digToss, digTurn, digUp, reachTo, reachWeight, toolTo, type ToolEnd } from './reach.ts';
 
 // ---------------------------------------------------------------- inputs
 
@@ -820,6 +820,10 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     // песок вставляться»): `dig` is the point [x, y, z] on the ground, `dur` the whole dig, `every` one stroke. The
     // torso bows as far as the blade needs to go into the ground there, the arm takes the end of its tool round the
     // stroke; the tool is held blade down for as long as it digs (the props below turn it by `digGrip`).
+    // (who stands on straight legs, on the ground, with no step in hand, may sit down to its dig: the legs of a body
+    // that sits, lies, walks or hangs are not this act's)
+    const sits = !!ctx.steps && !stepNow && drop === 0 && tip === 0 && lift >= 0 && (['rhip', 'lhip'] as const).every((j) => ((pose[j] as Joint3) ?? [0, 0, 0]).every((v) => Math.abs(v) < 0.5));
+    let squat = 0;
     for (const a of acts) {
       const pt = a.dig as number[] | undefined;
       if (!Array.isArray(pt) || pt.length < 3) continue;
@@ -841,18 +845,37 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
         digGrip[name] = { side, grip: DIG_GRIP * w };
       }
       // the torso upright, with the twist the pose gives it: the frame the dig is told in
-      const tp = (pose.torso as Joint3) ?? [0, 0, 0];
-      const upright = applyPose(rig, { ...pose, torso: [0, tp[1] ?? 0, 0] }, placeCF).torso;
-      const g = point(origin, [pt[0], 0, pt[2]]);
-      const local = point(inv(upright), [g[0], (sat[1] ?? 0) + pt[1], g[2]]);
+      const tp = (pose.torso as Joint3) ?? [0, 0, 0], sx = side === 'Right' ? 1 : -1;
+      const torsoAt = (yaw: number): CFrame => applyPose(rig, { ...pose, torso: [0, yaw, 0] }, placeCF).torso, base = torsoAt(tp[1] ?? 0);
+      const inTorso = (torso: CFrame, p: readonly number[]): Vec3 => { const g = point(origin, [p[0], 0, p[2]]); return point(inv(torso), [g[0], (sat[1] ?? 0) + p[1], g[2]]); };
+      const local0 = inTorso(base, pt);
+      // where the sand is thrown: out to the side of the hand, or to the place the plan names (another heap); the
+      // body turns to its throw (the manager's note #200, the beach: «сделай более качественную анимацию
+      // перекладывания песка из одной кучи в другую»)
+      const heap = a.heap as number[] | undefined;
+      let toss: Vec3 | undefined;
+      if (Array.isArray(heap) && heap.length >= 3) { const t0 = inTorso(base, heap); toss = digToss([((t0[0] - local0[0]) * sx) / k, (t0[1] - local0[1]) / k, -(t0[2] - local0[2]) / k]); }
+      const thrown = toss ?? digPath(DIG.toss), aim: Vec3 = [local0[0] + sx * thrown[0] * k, 0, local0[2] - thrown[2] * k];
+      const twist = clamp(deg(Math.atan2(-aim[0], -aim[2])), -DIG.turn, DIG.turn) * digTurn(d.p) * w;
+      const yaw = (tp[1] ?? 0) + twist, turned = torsoAt(yaw), local = inTorso(turned, pt);
+      // it sits down to its dig (the manager's note #193, the beach: «добавь им позу копания в присяде на песке»):
+      // the hips come down by a part of the leg's length, a little less as the blade comes up; the legs bend to
+      // feet that stand (below, with the planted steps)
+      // (it sits down over half a second, slowly at first: a leg that begins to bend bends fast, a hundredth of its
+      // length is 16 degrees of the knee; until it sits it bows deeper, so the blade is in the ground from the first stroke)
+      const sit = Math.min(w, ease((u - (a.t ?? 0)) / 0.45, 'smooth')) ** 2;
+      const low = (sits ? clamp(typeof a.squat === 'number' ? a.squat : DIG.squat, 0, 0.45) * 2 * rig.k : 0) * sit;
+      const down = low * (1 - 0.3 * digUp(d.p));
+      squat = Math.max(squat, down);
       const frame = { shoulder: piv, arm: 0, hips: [0, -rig.k, 0] as Vec3 };
-      // the bow: as far as the blade's deepest point needs, a little less while the blade is up
-      const lean = tp[0] + (digLean(local, side, frame, tool, k) - 8 * digUp(d.p) - tp[0]) * w;
-      const v = digPath(d.p, k), sx = side === 'Right' ? 1 : -1;
-      const r = toolTo([local[0] + sx * v[0], local[1] + v[1], local[2] - v[2]], side, frame, lean, tool);
+      // the bow: as far as the blade's deepest point needs from where the body sits, a little less while the blade is up
+      const lean = tp[0] + (digLean([local[0], local[1] + low, local[2]], side, frame, tool, k) - 8 * digUp(d.p) - tp[0]) * w;
+      // (the way of the blade is told about the point in the axes of the body before its turn)
+      const v = digPath(d.p, k, toss), way = point(inv(turned), point(base, [local0[0] + sx * v[0], local0[1] + v[1], local0[2] - v[2]]));
+      const r = toolTo([way[0], way[1] + down, way[2]], side, frame, lean, tool);
       const q = mix(pose, pose, 0);
       for (let i = 0; i < 3; i++) q[joint][i] += (r.shoulder[i] - q[joint][i]) * w;
-      q.torso[0] = lean;
+      q.torso[0] = lean; q.torso[1] = yaw;
       pose = { ...pose, ...q };
       const b = bends[name] ?? { Right: 0, Left: 0 };
       b[side] += (r.elbow - b[side]) * w;
@@ -904,7 +927,8 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       // that frame; a leg 1% too long for its place is a knee bent 16 degrees.)
       if (!stepNow.active && most > -Infinity) {
         const gap = most - least, give = clamp((gap - 0.05 * legs.len) / (0.15 * legs.len), 0, 1);
-        move = most - gap * give * give * (3 - 2 * give);
+        // (a body that sits down to its work, the act `dig`: its hips are that much lower, both legs bend)
+        move = most - gap * give * give * (3 - 2 * give) - squat;
       }
       if (Math.abs(move) > 1e-6) body = applyPose(rig, pose, mul(cf(0, move, 0), placeCF));
       const bent = { Right: 0, Left: 0 };
@@ -917,6 +941,20 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
           const low = mul(leg.cf, angles(-rad(leg.bend), 0, 0)), edge = point(low, [0, -legs.len / 2, 0])[1] - Math.abs(low[6]) * legs.halfX - Math.abs(low[8]) * legs.halfZ;
           if (edge >= wanted) break;
           to[1] += wanted - edge;
+          leg = legTo(h, to, fwd, legs.len);
+        }
+        // a leg bent under a body that sits (a dig): its shin leans back and the toe of its foot would go into the
+        // ground; the foot comes up onto its toe. Only for a body that sits well down: there the correction settles
+        // (for a leg almost straight it does not, see the hop above); it comes in gradually as the hips go from 2 to 8
+        // hundredths of the leg down (by how low the body sits, not by the knee: by the knee it fed itself and the
+        // knee went from 18 to 49 degrees in a frame)
+        if (squat > 0 && stands(side)) for (let pass = 0; pass < 3; pass++) {
+          const on = clamp((squat / legs.len - 0.02) / 0.06, 0, 1);
+          if (on <= 0) break;
+          const low = mul(leg.cf, angles(-rad(leg.bend), 0, 0)), edge = point(low, [0, -legs.len / 2, 0])[1] - Math.abs(low[6]) * legs.halfX - Math.abs(low[8]) * legs.halfZ;
+          const short = floor + stepNow.feet[side].up - edge;
+          if (short <= 1e-4) break;
+          to[1] += short * on;
           leg = legTo(h, to, fwd, legs.len);
         }
         setLimb(rig, body, `${side} Leg`, leg.cf);

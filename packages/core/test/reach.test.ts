@@ -191,3 +191,31 @@ test('through the engine: the blade of a spade goes into the ground at the point
   const lb = blade(lctx, 0.5 + DIG.plunge * 0.9);
   assert.ok(lb[1] < -0.2 && Math.hypot(lb[0] - left[0], lb[2] - left[2]) < 0.1, `левая: ${lb.map((v) => v.toFixed(2))}`);
 });
+
+test('a dig sits down to its work and throws to a heap: the knees bend, the feet stay, the body turns to its throw', () => {
+  const spot: Vec3 = [0.9, 0, -1.7], m = digMoments(0.5, 2.7, 0.9);
+  // by itself it sits: the hips 0.3 of the leg lower in the ground, the knees bent, the blade in the ground all the same
+  const sat = digCtx([{ t: 0.5, dig: spot, dur: 2.7, every: 0.9 }]), a = actor(sat, m.plunge[1]);
+  assert.ok(a.parts.Torso[1] < 2.8125 - 0.45 && a.parts.Torso[1] > 2.8125 - 0.7, `бёдра ниже: торс на ${a.parts.Torso[1].toFixed(2)}`);
+  assert.ok((a.bend?.['Right Leg'] ?? 0) > 50 && (a.bend?.['Left Leg'] ?? 0) > 50, `колени согнуты: ${JSON.stringify(a.bend)}`);
+  const b = blade(sat, m.plunge[1]);
+  assert.ok(b[1] < -0.2 && b[1] > -0.4 && Math.hypot(b[0] - spot[0], b[2] - spot[2]) < 0.1, `лезвие в точке: ${b.map((v) => v.toFixed(2))}`);
+  // the knees come in and go out a little every frame, and the body sits less deep than a standing one bows
+  let pop = 0, prev = 0;
+  for (let f = 12; f <= 110; f++) { const k = actor(sat, f / 30).bend?.['Right Leg'] ?? 0; pop = Math.max(pop, Math.abs(k - prev)); prev = k; }
+  assert.ok(pop < 30, `колено за кадр меняется до ${pop.toFixed(1)}°`);
+  // squat 0: it stands on straight legs and bows deeper
+  const stood = digCtx([{ t: 0.5, dig: spot, dur: 2.7, every: 0.9, squat: 0 }]), s = actor(stood, m.plunge[1]);
+  assert.ok(Math.abs(s.parts.Torso[1] - 2.8125) < 0.35 && (s.bend?.['Right Leg'] ?? 0) < 3, `стоя: торс на ${s.parts.Torso[1].toFixed(2)}, колено ${(s.bend?.['Right Leg'] ?? 0).toFixed(1)}`);
+  assert.ok(s.parts.Torso[2] < a.parts.Torso[2] - 0.1, `стоя кланяется глубже: ${s.parts.Torso[2].toFixed(2)} против ${a.parts.Torso[2].toFixed(2)}`);
+  // a heap to the left and ahead: the blade throws over the way to it (not to the right, the side of its hand), and
+  // the shoulders turn to the left with the throw and come back
+  const heap: Vec3 = [-1.6, 0.4, -2.2], thrown = digCtx([{ t: 0.5, dig: spot, dur: 2.7, every: 0.9, heap }]);
+  const tb = blade(thrown, m.toss[1]);
+  assert.ok(tb[0] < spot[0] - 0.4 && tb[1] > 0.8, `бросок в сторону кучи: ${tb.map((v) => v.toFixed(2))}`);
+  const turned = actor(thrown, m.toss[1]), back = actor(thrown, m.plunge[2]);
+  // (the right shoulder goes forward as the torso turns to the left: the right arm's part is nearer to -Z)
+  assert.ok(turned.parts.Torso[5] !== back.parts.Torso[5], 'корпус поворачивается к броску');
+  const lb = blade(thrown, m.plunge[2]);
+  assert.ok(lb[1] < -0.2 && Math.hypot(lb[0] - spot[0], lb[2] - spot[2]) < 0.1, `после броска лезвие снова в точке: ${lb.map((v) => v.toFixed(2))}`);
+});

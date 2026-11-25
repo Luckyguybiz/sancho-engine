@@ -108,4 +108,11 @@ test('the act dig: sand flies where the blade goes in, with the sound of sand du
   const shot = { dur: 3, actors: { D: { place: [0, 0, -90], act: [{ t: 0.2, dig: [2, 0, 0.5], dur: 1.8, every: 0.9 }] } } };
   assert.equal(missingEffects(shot, { ground: 'sand' }).length, 4);
   assert.deepEqual(missingEffects({ ...shot, fx: r.fx }, { ground: 'sand' }), []);
+  // a heap the sand goes to: thrown from over the way to it (no farther than the blade goes), towards it, and it lands
+  // on the heap a moment later
+  const h = autoEffects({ D: { place: [0, 0, -90], act: [{ t: 0.2, dig: [2, 0, 0.5], dur: 0.9, heap: [2, 0.5, -3.5] }] } }, 3, { ground: 'sand' });
+  assert.deepEqual(h.fx.map((f) => `${f.key}@${f.t}`), ['dig@0.47', 'dig toss@0.85', 'dig heap@1.2']);
+  const ht = h.fx[1] as unknown as { at: number[]; dir: number[]; fall: number };
+  assert.ok(ht.at[2] < -0.9 && ht.at[2] > -1.3 && ht.dir[2] < -2 && Math.abs(ht.dir[0]) < 0.01 && Math.abs(ht.fall - 1.5) < 0.01, JSON.stringify(ht));
+  assert.deepEqual(h.fx[2].at, [2, 0.5, -3.5]);
 });
