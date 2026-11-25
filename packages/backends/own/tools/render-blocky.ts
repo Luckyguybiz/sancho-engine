@@ -757,6 +757,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
   let away: boolean[] = [], kindSeen = new Map<string, boolean[]>();
   const NJERK = norm('jerk'), NFLOAT = norm('float'), NFLIGHT = norm('flight');
   // where each thing of the place stood the frame before (a jump over a stud in a frame, `flight`)
+  /** the last measure of the grip and the float (they are measured every second frame) */
+  const gripLast = new Map<string, GripIssue[]>(), floatLast = new Map<string, { on: boolean; gap: number; over: string }>();
   let flightWas = new Map<string, Vec3>(), flightJumps = new Map<string, { n: number; first: number }>();
   // per shot: the frames each body and each standing thing hangs over what carries it, and the most it hangs (`float`)
   let floats = new Map<string, { flags: boolean[]; most: number; over: string; thing: boolean }>();
@@ -950,6 +952,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
     {
       // ---- decision 53. The things of the place: a body goes through none of them (a door, a shutter, a hatch, a
       // curtain), a thing that moves goes into no block of the world, the lens stands in none (a black frame)
+      const sampled = (i - f0) % 2 === 0 || cut;
+      if (cut) { gripLast.clear(); floatLast.clear(); }
       const k53 = quiet.length, eye = position(s.camera.cf), heroId = typeof shot.cam.on === 'string' ? shot.cam.on : undefined;
       const things = s.props.filter((q) => /^set\d/.test(q.id)).map((q) => ({ id: q.id, cf: q.cf, t: thingOf(q) })).filter((x): x is { id: string; cf: CFrame; t: NonNullable<ReturnType<typeof thingOf>> } => !!x.t && 2 * Math.max(...x.t.box.half) >= 0.6);
       const thingsNow = new Map<string, CFrame>();
@@ -986,14 +990,17 @@ function planCheck(f0: number, f1: number): PlanCheck {
           if (flies) { floatFlag(a.id, k53, false, 0, '', false); continue; }
           const runs = acts.some((x) => (x.cycle === 'run' && u >= (x.t ?? 0) && u < (x.t ?? 0) + (x.cdur ?? 99)) || (x.walk !== undefined && x.run === true));
           const posture = postureOf(a as never), own = new Set([a.id]);
+          // (measured every second frame, the frame between takes it: a float lasts 0.2 s at least)
+          if (!sampled && floatLast.has(a.id)) { const x = floatLast.get(a.id)!; floatFlag(a.id, k53, x.on, x.gap, x.over, false); continue; }
           const g = supportGap(restPoints(a as never, half, posture), (p) => {
             let y: number | null = solids.floor([p[0], p[1] + 0.3, p[2]], 0.6, 4), what = 'блоком';
-            for (const th of things) { const d = solidOf(th.t.model).segment([p[0], p[1] + 0.6, p[2]], [p[0], p[1] - 4, p[2]], th.t.at, th.t.k, STOPS_BODY); if (d !== null && (y === null || p[1] + 0.6 - d > y)) { y = p[1] + 0.6 - d; what = th.t.kind; } }
+            for (const th of things) { const c = position(th.t.box.cf); if (Math.hypot(p[0] - c[0], p[2] - c[2]) > Math.hypot(...th.t.box.half) || p[1] + 0.6 < c[1] - Math.hypot(...th.t.box.half)) continue; const d = solidOf(th.t.model).segment([p[0], p[1] + 0.6, p[2]], [p[0], p[1] - 4, p[2]], th.t.at, th.t.k, STOPS_BODY); if (d !== null && (y === null || p[1] + 0.6 - d > y)) { y = p[1] + 0.6 - d; what = th.t.kind; } }
             for (const b of bodyBoxesAll) { if (own.has(b.id)) continue; const t = boxTopUnder(p, b.box); if (t !== null && (y === null || t > y)) { y = t; what = b.id; } }
             return y === null ? null : { y, what };
           });
           const limit = (posture === 'lie' ? NFLOAT.lie : runs ? NFLOAT.run : NFLOAT.gap) * k;
           floatFlag(a.id, k53, !!g && g.gap > limit, g?.gap ?? 0, g?.over ?? '', false);
+          floatLast.set(a.id, { on: !!g && g.gap > limit, gap: g?.gap ?? 0, over: g?.over ?? '' });
         }
         // a thing of the place that stands still and touches nothing: no block, no other thing, no body
         const heldOrWorn = (q: { id: string }) => !/^set\d/.test(q.id);
@@ -1001,8 +1008,11 @@ function planCheck(f0: number, f1: number): PlanCheck {
           const was = cut ? undefined : thingsWasFloat.get(th.id), moves = !was || th.cf.some((v, j) => Math.abs(v - was[j]) > 1e-3);
           if (heldOrWorn(th) || moves || (ctx.whProps?.[th.t.kind] as { flies?: boolean } | undefined)?.flies) { floatFlag(th.t.kind, k53, false, 0, '', true); continue; }
           const g: Obb = { cf: th.t.box.cf, half: [th.t.box.half[0] + 0.1, th.t.box.half[1] + 0.1, th.t.box.half[2] + 0.1] };
-          const touches = solids.depth(g, STOPS_BODY) > 0 || things.some((o) => o.id !== th.id && solidOf(o.t.model).depth(g, o.t.at, o.t.k) > 0) || bodyBoxesAll.some((b) => obbOverlap(g, b.box));
+          if (!sampled && floatLast.has(th.id)) { floatFlag(th.t.kind, k53, floatLast.get(th.id)!.on, 0, '', true); continue; }
+          const gc = position(g.cf), gr = Math.hypot(...g.half), near = (b: Obb) => { const c = position(b.cf); return Math.hypot(c[0] - gc[0], c[1] - gc[1], c[2] - gc[2]) < gr + Math.hypot(...b.half); };
+          const touches = solids.depth(g, STOPS_BODY) > 0 || bodyBoxesAll.some((b) => near(b.box) && obbOverlap(g, b.box)) || things.some((o) => o.id !== th.id && near(o.t.box) && solidOf(o.t.model).depth(g, o.t.at, o.t.k) > 0);
           floatFlag(th.t.kind, k53, !touches, 0, '', true);
+          floatLast.set(th.id, { on: !touches, gap: 0, over: '' });
         }
         thingsWasFloat = new Map(things.map((th) => [th.id, th.cf]));
         // a thing that jumps over a stud between two frames of a shot (`flight`)
@@ -1072,7 +1082,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
           }
           // (a cake on both forearms: its grip is off the middle of the arm, the other arm and its long way are its own)
           const carry = !!W.grip && Math.abs(W.grip[0]) > 1e-6;
-          const grip = gripIssues(a as never, half, side, { kind: pr.kind, box: th.box, solid: solidOf(th.model), at: th.at, k: th.k, axis: axisOf(th.model) }, s.actors as never, halfOf, NGRIP, { back: poseDef.back === true || poseMark(pose.name).back === true, carry });
+          // (measured every second frame, the frame between takes it: a miss lasts 0.15 s at least)
+          const gkey = `${a.id}${pi + 1}${pr.kind}`, grip = sampled || !gripLast.has(gkey) ? gripIssues(a as never, half, side, { kind: pr.kind, box: th.box, solid: solidOf(th.model), at: th.at, k: th.k, axis: axisOf(th.model) }, s.actors as never, halfOf, NGRIP, { back: poseDef.back === true || poseMark(pose.name).back === true, carry }) : gripLast.get(gkey)!;
+          gripLast.set(gkey, grip);
           if (grip.length) note(`grip ${a.id}`, time, gripNote(grip));
           if (!W.display) continue;
           // an item of the game: where the game's hand holds it, the game's size, the arm raised as the game raises it
