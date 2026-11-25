@@ -402,9 +402,22 @@ export interface SetProp { kind: string; at: number[]; yaw?: number; scale?: num
 
 const TAG_BG: RGB = [250, 244, 222], TAG_FG: RGB = [28, 26, 24], SOLD_BG: RGB = [214, 38, 42], SOLD_FG: RGB = [255, 255, 255];
 
+/** The shot of a moment. The starts of the shots are kept to four places (resolve.ts), a frame's time is not: a shot
+ *  that starts at 1.0666667 s is kept as 1.0667, and its first frame, 0.03 ms before that, was given to the shot
+ *  before it: one frame of the old picture after about a third of the cuts of a film on the grid of frames. A moment
+ *  within the rounding of a start belongs to the shot that starts there. */
+const START_ROUNDING = 6e-5;
 export function shotIndexAt(shots: ResolvedShot[], t: number): number {
-  for (let i = shots.length - 1; i >= 0; i--) if (t >= shots[i].t0) return i;
+  for (let i = shots.length - 1; i >= 0; i--) if (t >= shots[i].t0 - START_ROUNDING) return i;
   return 0;
+}
+/** The time of a moment in its shot. On the grid of frames it is a whole count of frames (the rounding of the shot's
+ *  start is taken out), so a body does the same at the same frame of its shot wherever the shot stands in the film: a
+ *  shot made longer earlier in the film moved the starts of all the later ones by a part of a millisecond, an act that
+ *  begins on a frame began a frame later or earlier, and half the shots of a piece were drawn anew. */
+export function shotTime(t: number, t0: number, fps: number): number {
+  const x = (t - t0) * fps, k = Math.round(x);
+  return Math.abs(x - k) < 0.01 ? Math.max(0, k) / fps : Math.max(0, t - t0);
 }
 
 
@@ -519,12 +532,12 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
 }
 
 /** one frame; `sink` receives the punch side when t is the punch moment of its shot (no state is kept between calls) */
-function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?: number; reach?: number }, pitch = 0, noReach = false): SceneState {
+function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?: number; reach?: number; exact?: boolean }, pitch = 0, noReach = false): SceneState {
   const { episode: ep, resolved, poses, frame: Fz } = ctx;
   const shots = resolved.shots;
   const si = shotIndexAt(shots, t);
   const s = shots[si];
-  const u = t - s.t0;
+  const u = sink?.exact ? t - s.t0 : shotTime(t, s.t0, ep.fps);
   const dur = s.t1 - s.t0;
   const poseOf = (name?: string): Pose => {
     const p = poses[name ?? 'rest'];
@@ -1267,7 +1280,8 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       let side: number | undefined = ctx.compat ? undefined : (c.punch_side as number | undefined);
       const atPunch = u - c.punch_t < 1e-5;
       if (!ctx.compat && side === undefined && !atPunch) {
-        const got: { side?: number } = {};
+        // (the moment of the punch itself, to the microsecond: `exact` keeps it off the grid of frames)
+        const got: { side?: number; exact?: boolean } = { exact: true };
         evaluateRaw(ctx, s.t0 + c.punch_t + 1e-6, 0, got);
         side = got.side;
       }
