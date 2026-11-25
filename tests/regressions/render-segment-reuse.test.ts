@@ -10,7 +10,7 @@ import path from 'node:path';
 import type { SceneState } from '@sancho/schema';
 import { countFrames } from '@sancho/render/node/encode';
 import { hasProgram, runProgram } from '@sancho/platform';
-import { framesOf, segmentFrames, shotKey } from '../../packages/backends/own/src/video.ts';
+import { framesOf, pageManifest, segmentFrames, shotKey } from '../../packages/backends/own/src/video.ts';
 
 const ffmpeg = hasProgram('ffmpeg') && hasProgram('ffprobe');
 const stateAt = (x: number) => ({ t: 0, frame: 0, actors: [{ id: 'a', root: [x, 1, 2] }] }) as unknown as SceneState;
@@ -37,4 +37,12 @@ test('the frames of a segment are read from its index and agree with a decoded c
     fs.writeFileSync(file.replace(/[.]mp4$/, '.frames'), '36');
     assert.equal(segmentFrames(file), 36, 'the count beside a segment is trusted while it is not older than the segment');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a library built again for a pose or a grip keeps the key of the render page; a new picture changes it', () => {
+  const entry = (path: string, sha: string) => ({ path, sha256: sha, bytes: 1, kind: 'x' });
+  const lib = (poses: string, metrics: string, image: string) => JSON.stringify({ version: 1, created: 'c', entries: [entry('poses/blocky-poses.json', poses), entry('props/metrics.json', metrics), entry('images/a.png', image), entry('props/chair.json', 'p')] });
+  assert.equal(pageManifest(lib('1', '1', 'i')), pageManifest(lib('2', '3', 'i')));
+  assert.notEqual(pageManifest(lib('1', '1', 'i')), pageManifest(lib('1', '1', 'j')));
+  assert.equal(pageManifest('not json'), 'not json');
 });

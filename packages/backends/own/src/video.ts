@@ -97,6 +97,21 @@ function threeVersion(): string {
   throw new Error('не найдена версия three');
 }
 
+/** The files of a library the render page never loads: the poses and the grips of props are read by the engine in node
+ *  and reach a frame only through its states, which are in every segment's key already. A library built again for a
+ *  new pose or a new grip (the beach, 25 Nov 2026: 2 of 3003 entries, poses/blocky-poses.json and props/metrics.json)
+ *  made every segment of the film stale. */
+const STATE_ONLY = (p: string) => p.startsWith('poses/') || p === 'props/metrics.json';
+
+/** the manifest's text without the files only the states read (the whole text when it is not a manifest of entries) */
+export function pageManifest(text: string): string {
+  try {
+    const j = JSON.parse(text) as { entries?: { path?: string }[] };
+    if (!Array.isArray(j.entries)) return text;
+    return JSON.stringify({ ...j, entries: j.entries.filter((e) => !(typeof e.path === 'string' && STATE_ONLY(e.path))) });
+  } catch { return text; }
+}
+
 /** Hash of everything that changes pixels or the stream besides the states: the sources that make the pixels
  *  (rendererSources), the GPU switches Chrome starts with, the library manifest and index, three, Chrome, ffmpeg and the
  *  encoder settings (audit К2). */
@@ -107,7 +122,7 @@ export function rendererKey(library: string, v: { browser: string; ffmpeg: strin
   h.update(webgpuFlags().join(' ')).update((renderHost().flags?.() ?? []).join(' '));
   const m = path.join(library, 'manifest.json');
   if (!fs.existsSync(m)) throw new Error(`4.2: у библиотеки ${library} нет manifest.json, рендер без него не кэшируется`);
-  h.update(fs.readFileSync(m));
+  h.update(pageManifest(fs.readFileSync(m, 'utf8')));
   for (const f of ['library.json']) if (fs.existsSync(path.join(library, f))) h.update(fs.readFileSync(path.join(library, f)));
   h.update(`three ${v.three ?? threeVersion()}|${v.browser}|${v.ffmpeg}|${v.encoder}`);
   return h.digest('hex').slice(0, 16);
