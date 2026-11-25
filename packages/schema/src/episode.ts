@@ -41,6 +41,10 @@ export interface ActSpec {
   to?: string;
   /** the eyes from this word on: closed or open (ADR 0008, eyes); a short blink on a word is `do: 'blink'` */
   eyes?: 'closed' | 'open';
+  /** a hand that goes to a thing (ADR 0015): the point [x, y, z] in the studs of the scene the hand reaches for; the
+   *  torso leans and the arm turns to it, `hand` names the arm (Right by default), `dur` is the whole way there and
+   *  back (1 s), `hold` how long the hand stays on the point (0.2 s) */
+  reach?: readonly [number, number, number] | number[]; hand?: 'Right' | 'Left'; hold?: number;
   dur?: number; ease?: 'out' | 'snap' | 'smooth' | 'linear' | string;
   [k: string]: unknown;
 }

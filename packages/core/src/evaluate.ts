@@ -7,6 +7,7 @@ import { add, sub, scale, dot, cross, len, unit, UP, cf, at, mul, chain, inv, po
 import { actionOffsets, angleTo, beatPulse, bodyActions, cameraGrowth, ease, eyesAt, gaitOffsets, growKeys, growthAt, knockedAt, snoreZs, walkAt, walkKeys } from './motion.ts';
 import { DEFAULT_STEP_LOOK, REFERENCE_STEP_LOOK, legTo, soleUp, standing, stepsAt, turnOnSpot, type Legs, type Side, type StepLook, type StepState } from './steps.ts';
 import { gameHold, itemArm, type ItemDisplay } from './hold.ts';
+import { reachTo, reachWeight } from './reach.ts';
 
 // ---------------------------------------------------------------- inputs
 
@@ -714,6 +715,35 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     const origin = mul(cf(sat[0], 0, sat[2]), angles(0, rad(sat[3] ?? 0), 0));
     const p = point(origin, [place[0], 0, place[1]]);
     const placeCF = chain(cf(p[0], y + lift, p[2]), angles(0, rad(yaw), 0), angles(rad(tip), 0, 0));
+    // A hand that goes to a thing (the act `reach`, reach.ts; the owner, 25 Nov 2026: «если персонаж что-то делает, он
+    // должен это делать»): `reach` is the point [x, y, z] in the studs of the scene, `hand` the arm (Right by default),
+    // `dur` the whole way there and back (1 s), `hold` how long the hand stays on the point (0.2 s). The torso leans as
+    // far as the point needs, the arm turns to it and bends at the elbow when it is near; over the pose of the plan.
+    for (const a of acts) {
+      const pt = a.reach as number[] | undefined;
+      if (!Array.isArray(pt) || pt.length < 3) continue;
+      const hold = Math.max(0, (a.hold as number) ?? 0.2), whole = Math.max((a.dur as number) ?? 1, hold + 0.2), go = (whole - hold) / 2;
+      const w = reachWeight(u, a.t ?? 0, go, hold);
+      if (w <= 0) continue;
+      const side: Side = a.hand === 'Left' ? 'Left' : 'Right', limb = `${side} Arm` as R6Part, joint = side === 'Right' ? 'rshoulder' : 'lshoulder';
+      // the torso upright, with the twist the pose gives it: the frame the reach is told in
+      const tp = (pose.torso as Joint3) ?? [0, 0, 0];
+      const upright = applyPose(rig, { ...pose, torso: [0, tp[1] ?? 0, 0] }, placeCF).torso;
+      const g = point(origin, [pt[0], 0, pt[2]]);
+      const local = point(inv(upright), [g[0], (sat[1] ?? 0) + pt[1], g[2]]);
+      const piv: Vec3 = rig.pivots?.[limb] ?? [(side === 'Right' ? 1.5 : -1.5) * rig.k, 0.5 * rig.k, 0];
+      // the arm from its pivot to the middle of its hand (half its width over its end)
+      const armLen = piv[1] - ((rig.rest[limb]?.[1] ?? 0) - rig.armSizeY / 2) - (rig.half?.[limb]?.[0] ?? rig.k / 2);
+      const r = reachTo(local, side, { shoulder: piv, arm: armLen, hips: [0, -rig.k, 0] });
+      const q = mix(pose, pose, 0);
+      for (let i = 0; i < 3; i++) q[joint][i] += (r.shoulder[i] - q[joint][i]) * w;
+      // (a pose that leans further than the reach needs keeps its lean)
+      q.torso[0] += (Math.max(r.lean, q.torso[0]) - q.torso[0]) * w;
+      pose = { ...pose, ...q };
+      const b = bends[name] ?? { Right: 0, Left: 0 };
+      b[side] += (r.elbow - b[side]) * w;
+      bends[name] = b;
+    }
     let body = applyPose(rig, pose, placeCF);
     let usedCF = placeCF;
     // planted steps: who stands on straight legs keeps its feet where they stand while the torso turns over them (the

@@ -12,3 +12,4 @@ export * from './motion.ts';
 export * from './steps.ts';
 export * from './captions.ts';
 export * from './hold.ts';
+export * from './reach.ts';
