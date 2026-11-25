@@ -436,7 +436,12 @@ export function evaluate(ctx: EvalContext, t: number): SceneState {
   const subj = cam?.on;
   // a face turned up or down (arms up to the sky, lying) tilts back towards the lens, the neck up to 35 degrees: a tiny
   // one cheering at the sky showed its chin (5.4)
-  const away = faceAway(st, subj);
+  // (a body of blocks that lies is not tilted to the lens: its head turned to the lens went into the sand and the floor
+  // under the body then lifted it whole, 0.8 studs over a towel; the owner's notes #97, #85 of 25 Nov 2026. The R6 body
+  // of gate 5.4 keeps its tilt)
+  const lying = st.actors.find((x) => x.id === subj && x.visible)?.parts?.Torso as CFrame | undefined, ep = ctx.episode.cast[subj];
+  const blocky = !!(ep && ctx.rigs[`${ep.role}__${ep.outfit ?? 1}`]?.half);
+  const away = blocky && lying && Math.abs(lying[7]) < 0.5 ? null : faceAway(st, subj);
   if (away !== null && away > 50) {
     let best = { st, away };
     for (const p of [35, -35, 20, -20]) {

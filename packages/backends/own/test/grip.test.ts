@@ -143,3 +143,23 @@ test('jerk: a 4 Hz lift train is a tremor, a 1.1 Hz sway and a smooth turn are n
   const gap = track((t) => 0.08 * (1 - Math.abs(((t * 8) % 2) - 1))).map((p, i) => (i % 5 === 0 ? null : p));
   assert.deepEqual(jerkRuns(gap, n, 1).tremors, []);
 });
+
+import { STOPS_BODY as STOPS_BODY_F, Solids as SolidsF } from '@sancho/assets/blocky-solid';
+import { boxTopUnder, postureOf, restPoints, supportGap } from '../src/plan-checks.ts';
+test('float: a body standing, lifted, lying on a bed and sitting on a slab, measured over what carries it', () => {
+  // the ground at 0, a bed block 0.5 high at x 5..7, a slab 1.25 high at x -7..-5
+  const world = new SolidsF([{ block: 1, origin: [0, 0, 0], boxes: [[-50, -2, -50, 50, 0, 50, STOPS_BODY_F], [5, 0, -2, 7, 0.5, 2, STOPS_BODY_F], [-7, 0, -2, -5, 1.25, 2, STOPS_BODY_F]] }]);
+  const top = (p: Vec3) => { const y = world.floor([p[0], p[1] + 0.3, p[2]], 0.6, 4); return y === null ? null : { y, what: 'блоком' }; };
+  const up = (dy: number) => { const b = body('A', 0); return { ...b, parts: Object.fromEntries(Object.entries(b.parts).map(([k, c]) => [k, [c[0], c[1] + dy, ...c.slice(2)] as unknown as CFrame])) }; };
+  assert.equal(postureOf(body('A', 0) as never), 'stand');
+  assert.ok(Math.abs(supportGap(restPoints(body('A', 0) as never, HALF), top)!.gap) < 1e-9, 'стоит на земле');
+  assert.ok(Math.abs(supportGap(restPoints(up(0.3) as never, HALF), top)!.gap - 0.3) < 1e-9, 'висит');
+  // lying on its back on the bed: the torso turned a quarter about x, its back on the bed top, the head on it too
+  const lay = (y: number) => { const R = angles(rad(-90), 0, 0); const parts = { Torso: mul(at([6, y, 0]), R), Head: mul(at([6, y, -10 * PX]), R), 'Right Arm': mul(at([6 + 6 * PX, y, 0]), R), 'Left Arm': mul(at([6 - 6 * PX, y, 0]), R), 'Right Leg': mul(at([6 + 2 * PX, y, 12 * PX]), R), 'Left Leg': mul(at([6 - 2 * PX, y, 12 * PX]), R) }; return { ...body('A', 6), parts }; };
+  assert.equal(postureOf(lay(0.5 + 2 * PX) as never), 'lie');
+  assert.ok(Math.abs(supportGap(restPoints(lay(0.5 + 2 * PX) as never, HALF), top)!.gap) < 1e-9, 'лежит на кровати');
+  assert.ok(supportGap(restPoints(lay(0.5 + 2 * PX + 0.85) as never, HALF), top)!.gap > 0.46, 'висит над полотенцем (#97)');
+  // a box under a point: the top of another body
+  assert.ok(Math.abs(boxTopUnder([0, 6, 0], { cf: at([0, 4.2, 0]), half: [0.6, 0.6, 0.6] })! - 4.8) < 1e-9);
+  assert.equal(boxTopUnder([5, 6, 0], { cf: at([0, 4.2, 0]), half: [0.6, 0.6, 0.6] }), null);
+});

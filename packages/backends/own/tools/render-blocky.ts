@@ -55,7 +55,7 @@ import { countFrames } from '@sancho/render/node/encode';
 import { startServer } from '@sancho/render/node/server';
 import { renderVideo, segmentsDir, type ShotRange } from '../src/video.ts';
 import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@sancho/assets/blocky-solid';
-import { ThingSolid, armPitch, blinks, jerkRuns, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
+import { ThingSolid, armPitch, blinks, boxTopUnder, jerkRuns, obbOverlap, postureOf, restPoints, supportGap, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
 import { gameHead, gameHold, itemArm } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
 import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, lineCaptions, longestRun, lowerHalf, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
@@ -755,7 +755,15 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const NTOOL = norm('tool'), NBACK = norm('back'), NLOST = norm('lost'), NPOSE = norm('pose') as { arm: number; side: number; elbow: number; seconds: number }, NCAM = norm('camera');
   // the hero out of the frame, each kind of thing seen frame by frame (a blink), the lens's jumps (`lost`, `camera`)
   let away: boolean[] = [], kindSeen = new Map<string, boolean[]>();
-  const NJERK = norm('jerk');
+  const NJERK = norm('jerk'), NFLOAT = norm('float');
+  // per shot: the frames each body and each standing thing hangs over what carries it, and the most it hangs (`float`)
+  let floats = new Map<string, { flags: boolean[]; most: number; over: string; thing: boolean }>();
+  const floatFlag = (id: string, k: number, on: boolean, gap: number, over: string, thing: boolean) => {
+    let x = floats.get(id);
+    if (!x) { if (!on) return; x = { flags: [], most: 0, over: '', thing }; floats.set(id, x); }
+    x.flags[k] = on;
+    if (on && gap > x.most) { x.most = gap; x.over = over; }
+  };
   // per shot and actor: the point before the face in the torso's frame, the height and the facing of the body, and the
   // frames where a jerk is asked for (`jerk`)
   let jerkTracks = new Map<string, { k: number; head: (Vec3 | null)[]; height: (Vec3 | null)[]; yaw: (number | null)[]; root: (Vec3 | null)[]; snapOk: boolean[] }>();
@@ -779,7 +787,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const touches = { bodies: 0, things: 0, gives: 0 };
   let touching = new Set<string>(), touchingWas = new Map<string, number>();
   const black: { shot: number; t: number; why: string }[] = [];
-  let thingsWas = new Map<string, CFrame>();
+  let thingsWas = new Map<string, CFrame>(), thingsWasFloat = new Map<string, CFrame>();
   const lines: string[] = [];
   // per shot: the frames where nothing happens, the frames each hero in sight does nothing, how far the feet slid
   let quiet: boolean[] = [], idle = new Map<string, boolean[]>(), slid = new Map<string, { slid: number; way: number }>();
@@ -832,6 +840,11 @@ function planCheck(f0: number, f1: number): PlanCheck {
       if (who === hero || who === cb?.over || framedOf(who) || !counted.length) continue;
       if (nb / counted.length > NBACK.share && nb > NBACK.line * fps && !accepted(`back ${who}`, si + 1)) norms2.push(`back ${who}: план ${si + 1}, говорит «${(plan.lines ?? [])[Number(li)]?.text ?? ''}» в кадре и ${(nb / fps).toFixed(2)} с лица не видно`);
     }
+    // a body or a thing that hangs over what carries it (`float`)
+    for (const [id, x] of floats) {
+      const r = longestRun(x.flags.map(Boolean));
+      if (r && r.frames >= NFLOAT.seconds * fps - 1e-6 && !accepted(`float ${id}`, si + 1)) lines.push(`float ${id}: план ${si + 1} с ${at(r.from)} по ${at(r.from + r.frames)} с (${x.thing ? 'ничего не касается' : `до ${x.most.toFixed(2)} стада над ${x.over}`})`);
+    }
     // a head that shakes or snaps, a body that trembles or jumps (`jerk`)
     for (const [id, tr] of jerkTracks) {
       if (accepted(`jerk ${id}`, si + 1)) continue;
@@ -858,7 +871,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
     for (const [kind, seen] of kindSeen) for (const b of blinks(seen, 2, Math.round(NLOST.blink * fps))) if (!accepted(`lost ${kind}`, si + 1)) lines.push(`lost ${kind}: план ${si + 1}, пропадает на ${(b.frames / fps).toFixed(2)} с и возвращается (с ${at(b.from)} с плана)`);
     // (a miss of decision 53 the plan accepts by its name before the bar: `gaze MIKC`, `gaze MIKC@12`)
     for (const [key, x] of flags53) { if (accepted(key.split('|')[0], si + 1)) continue; const r = longestRun(x.flags.map(Boolean)); if (r && r.frames > x.min * fps + 1e-6) norms53.push(x.text(r.frames / fps, r.from / fps)); }
-    quiet = []; idle = new Map(); slid = new Map(); hidden = []; backs = []; speakerBacks = new Map(); away = []; kindSeen = new Map(); jerkTracks = new Map(); hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); fore = []; foreBy = ''; foreMost = 0; foreLast = null; veiled = [];
+    quiet = []; idle = new Map(); slid = new Map(); hidden = []; backs = []; speakerBacks = new Map(); away = []; kindSeen = new Map(); jerkTracks = new Map(); floats = new Map(); hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); fore = []; foreBy = ''; foreMost = 0; foreLast = null; veiled = [];
   };
   // the standard (decision 38): how fast every body in sight goes, frame by frame of its shot; how large the hero is;
   // whether a face changes; how far a body walks
@@ -946,6 +959,41 @@ function planCheck(f0: number, f1: number): PlanCheck {
         }
       }
       thingsWas = thingsNow;
+      // ---- `float`: a body over what carries it (blocks, the things of the place, the tops of other bodies), by how it
+      // rests; a thing of the place that stands and touches nothing
+      if (solids) {
+        const bodyBoxesAll = s.actors.filter((x) => x.visible && x.parts).flatMap((x) => { const h = halfOf(x.id); return h ? bodyBoxes(x, h).map((b) => ({ id: x.id, box: b.box })) : []; });
+        const carried = new Set(Object.values(shot.actors).flatMap((x) => ((x as { holds?: string[] }).holds ?? [])));
+        for (const a of s.actors) {
+          const spec = shot.actors[a.id], half = a.visible && a.parts ? halfOf(a.id) : undefined;
+          if (!spec || !half || carried.has(a.id)) continue;
+          const u = time - starts[si], k = a.scale, acts = (spec.act ?? []) as (ActSpec & { lift?: number; dur?: number; do?: string; cycle?: string; cdur?: number; walk?: unknown; run?: boolean; grow?: unknown })[];
+          // (a flight the plan asks for: a lift, a knock, a pose over the floor, a grow)
+          const flies = acts.some((x) => ((x.lift ?? 0) >= NFLOAT.lift && u >= (x.t ?? 0) && u <= (x.t ?? 0) + (x.dur ?? 0.22) + 0.1) || (x.do === 'knocked' && u >= (x.t ?? 0) && u <= (x.t ?? 0) + 0.75) || (x.grow !== undefined && Math.abs(u - (x.t ?? 0)) < 0.5))
+            || ((poses[planPoseAt(spec, u).name] as { drop?: number } | undefined)?.drop ?? 0) < 0;
+          if (flies) { floatFlag(a.id, k53, false, 0, '', false); continue; }
+          const runs = acts.some((x) => (x.cycle === 'run' && u >= (x.t ?? 0) && u < (x.t ?? 0) + (x.cdur ?? 99)) || (x.walk !== undefined && x.run === true));
+          const posture = postureOf(a as never), own = new Set([a.id]);
+          const g = supportGap(restPoints(a as never, half, posture), (p) => {
+            let y: number | null = solids.floor([p[0], p[1] + 0.3, p[2]], 0.6, 4), what = 'блоком';
+            for (const th of things) { const d = solidOf(th.t.model).segment([p[0], p[1] + 0.6, p[2]], [p[0], p[1] - 4, p[2]], th.t.at, th.t.k, STOPS_BODY); if (d !== null && (y === null || p[1] + 0.6 - d > y)) { y = p[1] + 0.6 - d; what = th.t.kind; } }
+            for (const b of bodyBoxesAll) { if (own.has(b.id)) continue; const t = boxTopUnder(p, b.box); if (t !== null && (y === null || t > y)) { y = t; what = b.id; } }
+            return y === null ? null : { y, what };
+          });
+          const limit = (posture === 'lie' ? NFLOAT.lie : runs ? NFLOAT.run : NFLOAT.gap) * k;
+          floatFlag(a.id, k53, !!g && g.gap > limit, g?.gap ?? 0, g?.over ?? '', false);
+        }
+        // a thing of the place that stands still and touches nothing: no block, no other thing, no body
+        const heldOrWorn = (q: { id: string }) => !/^set\d/.test(q.id);
+        for (const th of things) {
+          const was = cut ? undefined : thingsWasFloat.get(th.id), moves = !was || th.cf.some((v, j) => Math.abs(v - was[j]) > 1e-3);
+          if (heldOrWorn(th) || moves || (ctx.whProps?.[th.t.kind] as { flies?: boolean } | undefined)?.flies) { floatFlag(th.t.kind, k53, false, 0, '', true); continue; }
+          const g: Obb = { cf: th.t.box.cf, half: [th.t.box.half[0] + 0.1, th.t.box.half[1] + 0.1, th.t.box.half[2] + 0.1] };
+          const touches = solids.depth(g, STOPS_BODY) > 0 || things.some((o) => o.id !== th.id && solidOf(o.t.model).depth(g, o.t.at, o.t.k) > 0) || bodyBoxesAll.some((b) => obbOverlap(g, b.box));
+          floatFlag(th.t.kind, k53, !touches, 0, '', true);
+        }
+        thingsWasFloat = new Map(things.map((th) => [th.id, th.cf]));
+      }
       // a frame all filled by a wall or a thing pressed to the lens (a black frame, the back of a mirror at 9:16)
       const nearThings = things.filter((th) => { const c = position(th.t.box.cf); return Math.hypot(eye[0] - c[0], eye[1] - c[1], eye[2] - c[2]) < Math.hypot(...th.t.box.half) + 6; });
       // (a wall the lens stands inside is not seen from the front: its faces are drawn one way, that is the gap `lens`)
@@ -1447,6 +1495,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
       { id: 'tool', value: `${kinds2('tool')} случаев`, ok: kinds2('tool') === 0 },
       { id: 'lost', value: `${count('lost')} случаев`, ok: count('lost') === 0 }, { id: 'pose', value: `${kinds2('pose')} случаев`, ok: kinds2('pose') === 0 },
       { id: 'camera', value: `${kinds2('camera')} случаев`, ok: kinds2('camera') === 0 }, { id: 'jerk', value: `${kinds2('jerk')} случаев`, ok: kinds2('jerk') === 0 },
+      { id: 'float', value: `${count('float')} случаев`, ok: count('float') === 0 },
       { id: 'minecraft hold', value: `${kinds2('minecraft hold')} замечаний${holdTurns.size ? `; повороты сверх игры: ${[...holdTurns].join(', ')}` : ''}`, ok: kinds2('minecraft hold') === 0 },
       { id: 'establishing', value: `${establishMiss.length} мест из ${seenPlaces.size}`, ok: establishMiss.length === 0 },
       { id: 'gaze', value: `${kinds2('gaze')} случаев`, ok: kinds2('gaze') === 0 },

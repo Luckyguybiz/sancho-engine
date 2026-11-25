@@ -545,6 +545,57 @@ export function jerkRuns(track: readonly (Vec3 | null)[], n: { snap: number; rat
   end();
   return { snaps, tremors };
 }
+/** How a body rests (the rule `float`): it lies (the torso's up under 0.5 of the world's up), sits (both thighs that
+ *  far off upright) or stands. */
+export function postureOf(a: Posed): 'stand' | 'lie' | 'sit' {
+  const T = a.parts?.Torso, r = a.parts?.['Right Leg'], l = a.parts?.['Left Leg'];
+  if (T && Math.abs(T[7]) < 0.5) return 'lie';
+  if (r && l && Math.abs(r[7]) < 0.6 && Math.abs(l[7]) < 0.6) return 'sit';
+  return 'stand';
+}
+/** the four lowest corners of a turned box */
+function lowCorners(b: Obb): Vec3[] {
+  const out: Vec3[] = [];
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) out.push(point(b.cf, [sx * b.half[0], sy * b.half[1], sz * b.half[2]]));
+  return out.sort((p, q) => p[1] - q[1]).slice(0, 4);
+}
+/** The points a body rests on (the rule `float`): standing, the four lowest corners of the lowest box of each leg; lying,
+ *  the four lowest corners of the torso; sitting, the bottom middle of each thigh and of the torso. */
+export function restPoints(a: Posed, half: Half, posture = postureOf(a)): Vec3[] {
+  const boxes = bodyBoxes(a, half);
+  if (posture === 'lie') { const t = boxes.find((b) => b.part === 'Torso'); return t ? lowCorners(t.box) : []; }
+  if (posture === 'sit') {
+    const out: Vec3[] = [];
+    for (const pn of ['Right Leg', 'Left Leg', 'Torso']) {
+      const b = boxes.find((x) => x.part === pn)?.box; // (a bent leg's first box is its thigh)
+      if (!b) continue;
+      const c = b.cf, reach = Math.abs(c[6]) * b.half[0] + Math.abs(c[7]) * b.half[1] + Math.abs(c[8]) * b.half[2];
+      out.push([c[0], c[1] - reach, c[2]]);
+    }
+    return out;
+  }
+  const out: Vec3[] = [];
+  for (const pn of ['Right Leg', 'Left Leg']) {
+    const legs = boxes.filter((x) => x.part === pn);
+    if (!legs.length) continue;
+    const low = legs.reduce((p, q) => (lowCorners(q.box)[0][1] < lowCorners(p.box)[0][1] ? q : p));
+    out.push(...lowCorners(low.box));
+  }
+  return out.length ? out : boxes.length ? [boxes.flatMap((b) => lowCorners(b.box)).sort((p, q) => p[1] - q[1])[0]] : [];
+}
+/** How high a body is over what carries it (the rule `float`): the least height of its rest points over the top
+ *  under each (`top(p)`: the highest thing that carries under a point, or null over nothing), and what is under the
+ *  point that rests lowest. Null: nothing under any point (the rule `ground`). */
+export function supportGap(points: readonly Vec3[], top: (p: Vec3) => { y: number; what: string } | null): { gap: number; over: string } | null {
+  let best: { gap: number; over: string } | null = null;
+  for (const p of points) { const t = top(p); if (t && (!best || p[1] - t.y < best.gap)) best = { gap: p[1] - t.y, over: t.what }; }
+  return best;
+}
+/** the top of a turned box under a point: where the way down from over it meets the box (studs), or null */
+export function boxTopUnder(p: Vec3, box: Obb, up = 0.6, down = 4): number | null {
+  const t = segmentBox([p[0], p[1] + up, p[2]], [p[0], p[1] - down, p[2]], box);
+  return t === null ? null : p[1] + up - t * (up + down);
+}
 /** How far forward an arm is raised off the torso's down, degrees (in the torso's plane of up and front): 0 hanging, 90
  *  straight forward, negative back. */
 export function armPitch(a: Posed, side: 'Right' | 'Left'): number | null {
