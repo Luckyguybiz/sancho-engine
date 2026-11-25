@@ -40,7 +40,7 @@ import { angles, at, chain, evaluate, fromAxisAngle, inv, lookVector, mul, point
 import type { ActSpec, ActorInShot, CamSpec, CastEntry, CFrame, Episode, FxSpec, LightState, R6Part, SceneState, ShotSpec, Vec3 } from '@sancho/schema';
 import { decodePng, encodePng, toRgb } from '@sancho/assets/png';
 import { libraryKey } from '@sancho/assets/keys';
-import { gameImage } from '@sancho/assets/blocky-library';
+import { BLOCKY_POSES, gameImage } from '@sancho/assets/blocky-library';
 import { GAME_COLORS, gameFont, layOver, plateBox, smoothFont, wordsImage, type Box, type GameUi, type SmoothFont, type SmoothFontRecord, type Words } from '../src/game-text.ts';
 import { fxImages, particleParts, particles, type Body, type FxSpec as GameFx, type Particle } from '../src/particles.ts';
 import { missingEffects } from '../src/effects.ts';
@@ -55,7 +55,7 @@ import { countFrames } from '@sancho/render/node/encode';
 import { startServer } from '@sancho/render/node/server';
 import { renderVideo, segmentsDir, type ShotRange } from '../src/video.ts';
 import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@sancho/assets/blocky-solid';
-import { ThingSolid, armPitch, boxCover, faceBox, faceSeen, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
+import { ThingSolid, armPitch, boxCover, faceBox, faceSeen, headInFrame, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
 import { gameHead, gameHold, itemArm } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
 import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, lineCaptions, longestRun, lowerHalf, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
@@ -674,6 +674,14 @@ const heldAt = (time: number) => {
 };
 // (the arms are taken out of the torso before a hand takes its thing: the thing goes with the hand)
 const state = (time: number): SceneState => sparked(lit(worn(held(armsOutOfTorso(gazed(alive(framed(evaluate(ctx, time), time), time), time), (id) => rigMetricsOf(ctx.rigs, plan.cast, id).half, heldAt(time)), time), time), time), time);
+/** what a pose of the plan says of a thing in the hand: the library's pose file, else the engine's own poses (a library
+ *  built before the marks); the engine's hold poses need a thing too */
+const TOOL_POSES: Record<string, string> = { hold_item_forward: 'any', hold_out_r: 'any' };
+const poseMark = (name: string): { tool?: string; back?: boolean } => {
+  const own = (BLOCKY_POSES as unknown as Record<string, { tool?: string; back?: boolean } | string>)[name], lib = poses[name] as { tool?: string; back?: boolean } | undefined;
+  const o = typeof own === 'object' ? own : undefined;
+  return { tool: lib?.tool ?? o?.tool ?? TOOL_POSES[name], back: lib?.back ?? o?.back };
+};
 /** The pose of the plan an actor of a shot is in at a moment (its own, then the last act with a pose begun by then), and
  *  whether a pose is still blending in (stillness() reads the acts the same way). */
 function planPoseAt(spec: ActorInShot, u: number): { name: string; blending: boolean } {
@@ -744,6 +752,11 @@ function planCheck(f0: number, f1: number): PlanCheck {
     const deep = Math.max(was?.[2] ? Number(was[2]) : 0, ...g.filter((x) => x.how === 'body' || x.how === 'head').map((x) => x.value));
     return `${[...whats].join('; ')}${deep > 0 ? `, до ${deep.toFixed(2)} стада` : ''}`;
   };
+  const NTOOL = norm('tool'), NBACK = norm('back');
+  // the face of the hero turned away from the lens with its head in the frame (null: not in the frame), the frames of
+  // each line of a speaker in the frame, and which hero shots are shot from behind (the rule `back`)
+  let backs: (boolean | null)[] = [], speakerBacks = new Map<string, (boolean | null)[]>();
+  const heroBacks: boolean[] = [];
   /** the turns over the game's own a plan or a library gives its items (listed by --check) */
   const holdTurns = new Set<string>();
   let flags53 = new Map<string, { flags: boolean[]; min: number; text: (len: number, from: number) => string }>();
@@ -797,9 +810,25 @@ function planCheck(f0: number, f1: number): PlanCheck {
       feet.push({ shot: si + 1, actor: id, slid: x.slid, way: x.way });
       if (x.slid > SLIDE_ALLOW && x.slid > SLIDE_SHARE * x.way && !accepted(`slide ${id}`, si + 1)) lines.push(`slide ${id}: план ${si + 1}, ступни проехали по земле ${x.slid.toFixed(2)} стада на ногу при пути тела ${x.way.toFixed(2)}`);
     }
+    // the face from behind: the hero of the shot, the speakers in the frame (a declared shot from behind, the shoulder of
+    // an over-the-shoulder shot and a hero framed by the waist or the legs do not count)
+    const sh = plan.shots[si], cb = sh?.cam as { back?: boolean; over?: string } | undefined, framedOf = (id: string) => (sh?.actors[id] as { framed?: string } | undefined)?.framed;
+    if (hero && sh && cb?.back !== true && !framedOf(hero)) {
+      const counted = backs.filter((x): x is boolean => x !== null), nb = counted.filter(Boolean).length, run = longestRun(backs.map((x) => x === true));
+      if (counted.length) {
+        const fail = nb / counted.length > NBACK.share && (sh.dur < 2 * NBACK.seconds || (!!run && run.frames > NBACK.seconds * fps));
+        heroBacks.push(fail);
+        if (fail && !accepted(`back ${hero}`, si + 1)) norms2.push(`back ${hero}: план ${si + 1}, лицо героя плана не видно ${(nb / fps).toFixed(2)} с из ${(counted.length / fps).toFixed(2)} в кадре (с ${at(run?.from ?? 0)} с плана): объектив в спину`);
+      }
+    }
+    if (sh && cb?.back !== true) for (const [key, flags] of speakerBacks) {
+      const [who, li] = key.split('|'), counted = flags.filter((x): x is boolean => x !== null), nb = counted.filter(Boolean).length;
+      if (who === hero || who === cb?.over || framedOf(who) || !counted.length) continue;
+      if (nb / counted.length > NBACK.share && nb > NBACK.line * fps && !accepted(`back ${who}`, si + 1)) norms2.push(`back ${who}: план ${si + 1}, говорит «${(plan.lines ?? [])[Number(li)]?.text ?? ''}» в кадре и ${(nb / fps).toFixed(2)} с лица не видно`);
+    }
     // (a miss of decision 53 the plan accepts by its name before the bar: `gaze MIKC`, `gaze MIKC@12`)
     for (const [key, x] of flags53) { if (accepted(key.split('|')[0], si + 1)) continue; const r = longestRun(x.flags.map(Boolean)); if (r && r.frames > x.min * fps + 1e-6) norms53.push(x.text(r.frames / fps, r.from / fps)); }
-    quiet = []; idle = new Map(); slid = new Map(); hidden = []; hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); fore = []; foreBy = ''; foreMost = 0; foreLast = null; veiled = [];
+    quiet = []; idle = new Map(); slid = new Map(); hidden = []; backs = []; speakerBacks = new Map(); hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); fore = []; foreBy = ''; foreMost = 0; foreLast = null; veiled = [];
   };
   // the standard (decision 38): how fast every body in sight goes, frame by frame of its shot; how large the hero is;
   // whether a face changes; how far a body walks
@@ -901,6 +930,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
         if (time < l.t - 1e-6 || time >= l.t + d - 1e-6) continue;
         const a = s.actors.find((x) => x.id === l.who), list = mouthPics.get(li) ?? [], k = Math.round((time - l.t) * fps);
         list[k] = a && faceSeen(s, a as never, W / H, solids) ? facePicture(a.character, a.face.replace(/\.blink/, '')) : null;
+        if (a?.visible) { const sb = speakerBacks.get(`${l.who}|${li}`) ?? []; sb.push(headInFrame(s, a as never, W / H, solids) ? !faceSeen(s, a as never, W / H, solids) : null); speakerBacks.set(`${l.who}|${li}`, sb); }
         mouthPics.set(li, list);
         // who listens does not look the other way from who speaks (decision 53, the rule `gaze`)
         const sp = a?.visible ? a.parts?.Head : undefined;
@@ -939,7 +969,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
           }
           // (a cake on both forearms: its grip is off the middle of the arm, the other arm and its long way are its own)
           const carry = !!W.grip && Math.abs(W.grip[0]) > 1e-6;
-          const grip = gripIssues(a as never, half, side, { kind: pr.kind, box: th.box, solid: solidOf(th.model), at: th.at, k: th.k, axis: axisOf(th.model) }, s.actors as never, halfOf, NGRIP, { back: poseDef.back === true, carry });
+          const grip = gripIssues(a as never, half, side, { kind: pr.kind, box: th.box, solid: solidOf(th.model), at: th.at, k: th.k, axis: axisOf(th.model) }, s.actors as never, halfOf, NGRIP, { back: poseDef.back === true || poseMark(pose.name).back === true, carry });
           if (grip.length) note(`grip ${a.id}`, time, gripNote(grip));
           if (!W.display) continue;
           // an item of the game: where the game's hand holds it, the game's size, the arm raised as the game raises it
@@ -965,6 +995,21 @@ function planCheck(f0: number, f1: number): PlanCheck {
           if (got !== null && Math.abs(got - wantArm) > NMC.armTol) miss.push(`рука поднята на ${got.toFixed(0)}°, в игре ${wantArm.toFixed(0)}°`);
           if (!accepted(`minecraft hold ${a.id}`, si + 1)) flag53(`minecraft hold ${a.id}|${pr.kind}`, k53, miss.length > 0, NMC.seconds, (len, from) => `minecraft hold ${a.id}: план ${si + 1}, ${pr.kind} ${len.toFixed(2)} с (с ${from.toFixed(2)} с плана) держится не как в игре: ${miss.join(', ')}`);
         }
+      }
+      // a pose that needs a thing in the hand has it there (the rule `tool`: dig a shovel, eat something)
+      for (const a of s.actors) {
+        const spec = shot.actors[a.id];
+        if (!a.visible || !spec) continue;
+        // (a dig is often two poses in turn, dig and a push: a pose that needs a tool holds the need for a second after it)
+        const u = time - starts[si], recent = [planPoseAt(spec, u).name, ...((spec.act ?? []) as ActSpec[]).filter((x) => typeof x.pose === 'string' && (x.t ?? 0) <= u + 1e-9 && (x.t ?? 0) > u - 1).map((x) => x.pose as string)];
+        const pose = recent.find((n) => poseMark(n).tool), need = pose ? poseMark(pose).tool : undefined;
+        if (!pose || !need) { flag53(`tool ${a.id}`, k53, false, NTOOL.seconds, () => ''); continue; }
+        const inHand = (spec.props ?? []).filter((p) => (p.t0 === undefined || u >= p.t0) && (p.t1 === undefined || u < p.t1));
+        const isShovel = (kind: string) => /shovel|spade/.test(kind) || /shovel/.test(String((ctx.whProps?.[kind] as { item?: string } | undefined)?.item ?? ''));
+        const has = need === 'shovel' ? inHand.some((p) => isShovel(p.kind)) : inHand.length > 0;
+        const onArm = ((spec as { wear?: Worn[] }).wear ?? []).find((w) => /Arm$/.test(w.part) && (need !== 'shovel' || isShovel(w.kind)));
+        const what = need === 'shovel' ? 'лопаты' : need === 'food' ? 'еды' : 'предмета';
+        if (!accepted(`tool ${a.id}`, si + 1)) flag53(`tool ${a.id}`, k53, !has, NTOOL.seconds, (len, from) => `tool ${a.id}: план ${si + 1}, поза ${pose} ${len.toFixed(2)} с без ${what} в руке (с ${from.toFixed(2)} с плана)${onArm ? `: ${onArm.kind} надет на руку, а не держится` : ''}`);
       }
       // the plates at the top: not over the face of the hero of the shot; and where the faces are, corner by corner
       const hero = heroId ? s.actors.find((x) => x.id === heroId) : undefined, hb = hero && hero.parts ? faceBox(s, hero as never, halfOf(hero.id) ?? {}, W, H) : null;
@@ -992,6 +1037,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
         const put = (x: { cf: CFrame; half: Vec3 }) => ({ cf: mul(q.cf, [x.cf[0] * k, x.cf[1] * k, x.cf[2] * k, ...x.cf.slice(3)] as unknown as CFrame), half: [x.half[0] * k, x.half[1] * k, x.half[2] * k] as Vec3 });
         return { name: q.asset.slice(3), box: put(b), faces: b.faces.map(put) };
       });
+      const heroNow = s.actors.find((x) => x.id === shot.cam.on);
+      backs.push(heroNow && headInFrame(s, heroNow as never, W / H, solids) ? !faceSeen(s, heroNow as never, W / H, solids) : null);
       const cover = faceCovered(s, halfOf, shot.cam.on, W / H, things);
       masked.push(!!cover && cover.share > NHAND.share);
       if (cover && cover.share > maskedMost) { maskedMost = cover.share; maskedBy = cover.by; }
@@ -1224,6 +1271,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
     holdMiss.push(...legacyHeldItems(heldKinds, ctx.whProps ?? {}, (gap) => accepted(gap, 0)));
   }
   norms.push(...faceMiss, ...mobMiss, ...holdMiss);
+  // (the shots of the hero from behind over the part: the angle of the whole part, not of one shot)
+  const backShare = heroBacks.length ? heroBacks.filter(Boolean).length / heroBacks.length : 0;
+  if (whole && backShare > NBACK.scene && !accepted('back', 0)) norms.push(`back: со спины ${heroBacks.filter(Boolean).length} из ${heroBacks.length} планов героя (${pct(backShare)}), норма до ${pct(NBACK.scene)}: мало ракурсов на лицо`);
   // the words over the frame are in the game's own hand: its colours of chat, its font in the library
   const palette = new Set([...Object.values(GAME_COLORS), ...Object.values(plan.speakers ?? {}).map((x) => x.color.toLowerCase())]), odd = [...new Set(captions.map((c) => c.color.toLowerCase()).filter((c) => !palette.has(c)))];
   if (whole) for (const c of odd) if (!accepted('words', 0)) norms.push(`words: цвет надписи ${c} не из палитры чата игры (${Object.entries(GAME_COLORS).map(([k, v]) => `${k} ${v}`).join(', ')})`);
@@ -1309,6 +1359,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
       { id: 'badge', value: `${kinds2('badge')} случаев; лица в верхнем углу (четверть ширины, пятая часть высоты): слева ${pct(corners.left / Math.max(1, corners.frames))}, справа ${pct(corners.right / Math.max(1, corners.frames))} кадров`, ok: kinds2('badge') === 0 },
       { id: 'held prop', value: `${kinds2('held prop')} случаев`, ok: kinds2('held prop') === 0 },
       { id: 'grip', value: `${count('grip')} героев`, ok: count('grip') === 0 },
+      { id: 'back', value: `${kinds2('back')} замечаний; со спины ${heroBacks.filter(Boolean).length} из ${heroBacks.length} планов героя`, ok: kinds2('back') === 0 },
+      { id: 'tool', value: `${kinds2('tool')} случаев`, ok: kinds2('tool') === 0 },
       { id: 'minecraft hold', value: `${kinds2('minecraft hold')} замечаний${holdTurns.size ? `; повороты сверх игры: ${[...holdTurns].join(', ')}` : ''}`, ok: kinds2('minecraft hold') === 0 },
       { id: 'establishing', value: `${establishMiss.length} мест из ${seenPlaces.size}`, ok: establishMiss.length === 0 },
       { id: 'gaze', value: `${kinds2('gaze')} случаев`, ok: kinds2('gaze') === 0 },

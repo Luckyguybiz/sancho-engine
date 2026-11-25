@@ -658,17 +658,17 @@ const HANG_DROP = -(3 * BLOCK - 2 * PLAYER_SIZE['Right Leg'][1]) / (PLAYER_SIZE.
 
 /** Poses this body adds to the engine's (same joints and signs as poses.json). */
 export const BLOCKY_POSES = {
-  _doc: 'Poses of the blocky player on top of the engine poses: joints and signs as in poses.json. A sitting pose names every joint it needs: a change of pose mixes all joints. back: the hand goes behind the back on purpose (the rule grip lets what it holds be there).',
+  _doc: 'Poses of the blocky player on top of the engine poses: joints and signs as in poses.json. A sitting pose names every joint it needs: a change of pose mixes all joints. back: the hand goes behind the back on purpose (the rule grip lets what it holds be there). tool: the pose needs a thing in the hand (shovel, food, any: the rule tool).',
   // a carried thing is made level for forearms at CARRY_ARM from straight down: the upper arm and the elbow add up to it
   carry_front: { rshoulder: [CARRY_UPPER, 0, 0], lshoulder: [CARRY_UPPER, 0, 0], relbow: CARRY_ARM - CARRY_UPPER, lelbow: CARRY_ARM - CARRY_UPPER, use: 'несёт перед собой на двух согнутых руках (торт)' },
   carry_shield: { rshoulder: [64, 0, 0], lshoulder: [64, 0, 0], relbow: 32, lelbow: 32, torso: [-6, 0, 0], use: 'выставил ношу перед собой как щит' },
-  eat_bite: { rshoulder: [50, 0, 40], lshoulder: [10, 8, 0], relbow: 100, neck: [8, 0, 0], use: 'подносит кусок ко рту согнутой рукой' },
+  eat_bite: { rshoulder: [50, 0, 40], lshoulder: [10, 8, 0], relbow: 100, neck: [8, 0, 0], tool: 'food', use: 'подносит кусок ко рту согнутой рукой' },
   // an arm that wraps: raised to the side and turned forward (so the elbow folds the forearm across, level with the
   // chest, not up to the face); the other arm goes round the back of the one who is hugged
   hug_wrap: { rshoulder: [0, 76, 90], lshoulder: [0, 76, 90], relbow: 78, lelbow: 78, torso: [6, 0, 0], neck: [6, 0, 10], use: 'обнимает двумя согнутыми руками того, кто перед ним' },
   hug_side_r: { rshoulder: [0, 76, 90], relbow: 74, lshoulder: [34, 72, 0], torso: [4, 0, -4], neck: [4, 0, -12], use: 'обнимает стоящего слева от него: правая рука спереди согнута, левая за его спиной' },
   hug_side_l: { lshoulder: [0, 76, 90], lelbow: 74, rshoulder: [34, 72, 0], torso: [4, 0, 4], neck: [4, 0, 12], use: 'обнимает стоящего справа от него: левая рука спереди согнута, правая за его спиной' },
-  hold_high: { rshoulder: [172, 0, 0], lshoulder: [14, 8, 0], use: 'держит добычу в поднятой руке' },
+  hold_high: { rshoulder: [172, 0, 0], lshoulder: [14, 8, 0], tool: 'any', use: 'держит добычу в поднятой руке' },
   // an umbrella over the head (decision 51): a thing held on the palm stands 70 degrees off the forearm, so the forearm
   // goes nearly level, forward and out from the side; the handle rises beside the face, leaning in by about 28 degrees,
   // and the canopy comes over the middle of the head (found by a search over the shoulder and the elbow, the hand check
@@ -688,7 +688,7 @@ export const BLOCKY_POSES = {
   blow_kiss: { rshoulder: [112, 0, 30], lshoulder: [8, 14, 0], torso: [-4, 8, 0], neck: [-4, 0, -8], use: 'воздушный поцелуй: ладонь от губ вперёд' },
   cast_hearts: { rshoulder: [92, 20, 0], lshoulder: [92, 20, 0], torso: [-4, 0, 0], neck: [-4, 0, 0], use: 'пускает сердечки двумя руками вперёд' },
   hands_hips: { rshoulder: [10, 46, -30], lshoulder: [10, 46, -30], torso: [-4, 0, 0], use: 'руки в боки' },
-  dig: { rshoulder: [70, 0, 10], lshoulder: [50, 0, 10], torso: [22, 0, 0], neck: [10, 0, 0], use: 'копает: наклон вперёд, руки вниз' },
+  dig: { rshoulder: [70, 0, 10], lshoulder: [50, 0, 10], torso: [22, 0, 0], neck: [10, 0, 0], tool: 'shovel', use: 'копает: наклон вперёд, руки вниз' },
   sneak: { rshoulder: [30, 0, 0], lshoulder: [-20, 0, 0], torso: [20, 0, 0], neck: [-12, 0, 0], rhip: [20, 0, 0], lhip: [-14, 0, 0], use: 'крадётся, пригнувшись' },
   // the owner, 24.11: «крадётся красиво, как вампир»: bent forward, the hands up before her as claws, the chin up
   vamp_creep: { rshoulder: [76, 26, 0], lshoulder: [76, 26, 0], relbow: 38, lelbow: 38, torso: [16, 0, 0], neck: [-18, 0, 0], use: 'крадётся как вампир: пригнулась, руки-когти перед собой, подбородок вверх' },

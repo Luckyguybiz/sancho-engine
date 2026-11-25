@@ -98,3 +98,12 @@ test('minecraft hold of the library: a spade of cells held by an angle on the pa
   assert.deepEqual(legacyHeldItems(['spade', 'spade', 'shovel', 'cake', 'megaphone'], metrics), ['minecraft hold spade: предмет собран из клеток с углом hand и держится не как в игре, нужен предмет игры {"item": "iron_shovel"} в библиотеке']);
   assert.deepEqual(legacyHeldItems(['spade'], metrics, (gap) => gap === 'minecraft hold spade'), []);
 });
+
+import { faceSeen, headInFrame } from '../src/plan-checks.ts';
+test('back: a head in the frame with its face turned away is told from a face seen and from a head out of the frame', () => {
+  const a = body('A', 0), shot = (eye: CFrame) => ({ camera: { cf: eye, fovY: 40 }, actors: [a], props: [], fx: [] }) as unknown as SceneState;
+  const front = mul(at([0, 3, -10]), angles(0, Math.PI, 0)), behind = at([0, 3, 10]), away = mul(at([0, 3, 10]), angles(0, Math.PI, 0));
+  assert.ok(headInFrame(shot(front), a as never, 16 / 9) && faceSeen(shot(front), a as never, 16 / 9), 'лицом к объективу');
+  assert.ok(headInFrame(shot(behind), a as never, 16 / 9) && !faceSeen(shot(behind), a as never, 16 / 9), 'спиной: голова в кадре, лица нет');
+  assert.ok(!headInFrame(shot(away), a as never, 16 / 9), 'объектив смотрит прочь');
+});

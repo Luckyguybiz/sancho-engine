@@ -346,6 +346,14 @@ export function faceSeen(s: SceneState, a: Posed, aspect: number, solids?: Solid
   if (!head) return false;
   const eye = position(s.camera.cf), hp = position(head), look: Vec3 = [-head[5], -head[8], -head[11]], to: Vec3 = [eye[0] - hp[0], eye[1] - hp[1], eye[2] - hp[2]], far = Math.hypot(to[0], to[1], to[2]);
   if (far < 1e-6 || (look[0] * to[0] + look[1] * to[1] + look[2] * to[2]) / far < 0.25) return false;
+  return headInFrame(s, a, aspect, solids);
+}
+/** Is the head of a hero in the frame: its middle in front of the lens and inside the frame, the way to it free of
+ *  blocks (turned to the lens or not: the rule `back` tells a head turned away from one out of the frame). */
+export function headInFrame(s: SceneState, a: Posed, aspect: number, solids?: Solids | null): boolean {
+  const head = a.visible ? a.parts?.Head : undefined;
+  if (!head) return false;
+  const eye = position(s.camera.cf), hp = position(head), far = Math.hypot(eye[0] - hp[0], eye[1] - hp[1], eye[2] - hp[2]);
   const q = point(inv(s.camera.cf), hp), k = 1 / Math.tan(rad(s.camera.fovY) / 2);
   if (q[2] > -0.05 || Math.abs(((q[0] / -q[2]) * k) / aspect) > 1 || Math.abs((q[1] / -q[2]) * k) > 1) return false;
   if (solids) { const hit = solids.segment(eye, hp, STOPS_SIGHT); if (hit !== null && hit < far - 0.6) return false; }
