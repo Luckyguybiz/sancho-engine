@@ -75,7 +75,8 @@ test('the stage holds the rules of the shots: no face for a body in action, no s
     .beat({ lens: 'close', on: 'A', say: { who: 'A', text: 'Run!' }, acts: { A: [{ t: 0, walk: [[5, 0]] }] } }) // a body in action
     .beat({ lens: 'face', on: 'A', dur: 2.4 })                                             // a face without a line longer than a second
     .beat({ lens: 'close', on: 'A', say: { who: 'A', text: 'Fine.' } });
-  for (let i = 0; i < 4; i++) st.beat({ lens: 'wide', on: 'A', dur: 1, say: { who: 'A', text: 'Go.' } }).beat({ lens: 'close', on: 'A', say: { who: 'A', text: 'Yes.' } });
+  // (faces with lines one after another: past the share of the standard, 55% since 26 Nov 2026, every other one is a waist shot)
+  for (let i = 0; i < 8; i++) st.beat({ lens: 'close', on: 'A', say: { who: 'A', text: 'Yes.' } });
   const rigs = (st.plan() as { shots: { cam: { rig: string } }[] }).shots.map((s) => s.cam.rig);
   assert.deepEqual(rigs.slice(0, 5), ['face', 'close', 'close', 'close', 'face'], 'лицо, затем три замены на план по пояс (риг close), затем лицо');
   assert.equal(st.notes.length >= 4, true);
@@ -84,7 +85,7 @@ test('the stage holds the rules of the shots: no face for a body in action, no s
   assert.match(st.notes[2], /план 4: .*дольше секунды/);
   assert.ok(st.notes.some((n) => /больше доли стандарта/.test(n)), 'сверх доли лиц объектив тоже меняется');
   const faces = rigs.filter((r) => r === 'face').length;
-  assert.ok(faces / rigs.length <= 0.35, `лиц ${faces} из ${rigs.length}`);
+  assert.ok(faces / rigs.length <= 0.55, `лиц ${faces} из ${rigs.length}`);
 });
 
 test('the air of a scene lives in the shots where the heroes do not fill the frame', () => {
