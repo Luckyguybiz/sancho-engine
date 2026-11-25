@@ -838,6 +838,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const heroBacks: boolean[] = [];
   /** the turns over the game's own a plan or a library gives its items (listed by --check) */
   const holdTurns = new Set<string>();
+  /** the items of the game a plan gives a `scale` in a hand (it does nothing there): told once for an item, not in
+   *  every shot for every hand (the owner's films had 300 to 400 such lines) */
+  const holdScales = new Map<string, { scale: unknown; shots: Set<number>; who: Set<string> }>();
   let flags53 = new Map<string, { flags: boolean[]; min: number; text: (len: number, from: number) => string }>();
   /** the step of the lens at every frame of the shot, in shares of the norm (the rule `camera`) */
   let camSteps: (number | undefined)[] = [];
@@ -1187,7 +1190,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
           }
           if (turn?.some((v) => v !== 0)) holdTurns.add(`${pr.kind} [${turn.join(', ')}]`);
           if (c && ha) {
-            const fore = lowerHalf(c, arm, (a as { bend?: Partial<Record<R6Part, number>> }).bend?.[arm] ?? 0), want = gameHold(fore, side, W.display, 2 * ha[1] * k, k, { turn });
+            const fore = lowerHalf(c, arm, (a as { bend?: Partial<Record<R6Part, number>> }).bend?.[arm] ?? 0), want = gameHold(fore, side, W.display, 2 * ha[1] * k, k, { turn, size: ((pr.size as number | undefined) ?? 1) * (W.size ?? 1) });
             if (digs) want.cf = gripTurn(want.cf, fore, 2 * ha[1] * k, DIG_GRIP * digs);
             const p = position(q.cf), w = position(want.cf), dp = Math.hypot(p[0] - w[0], p[1] - w[1], p[2] - w[2]);
             if (dp > NMC.at * k) miss.push(`стоит в ${dp.toFixed(2)} стада от кисти игры`);
@@ -1197,7 +1200,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
             const size = (q.scale ?? 1) / want.scale;
             if (Math.abs(size - 1) > NMC.size) miss.push(`размер ${Math.round(size * 100)}% от размера игры`);
           }
-          if (pr.scale !== undefined) miss.push(`scale ${pr.scale} плана у предмета игры не действует (размер игры; иначе size)`);
+          // (the size an item is given on purpose, `size` of the library or of the plan, is its size: not a miss)
+          if (pr.scale !== undefined && !accepted(`minecraft hold ${a.id}`, si + 1)) { const x = holdScales.get(pr.kind) ?? { scale: pr.scale, shots: new Set<number>(), who: new Set<string>() }; x.shots.add(si + 1); x.who.add(a.id); holdScales.set(pr.kind, x); }
           // the arm: tested where the plan holds a free arm still (no step, cycle or blending pose, the item fully in hand)
           const sh = (poseDef[side === 'Left' ? 'lshoulder' : 'rshoulder'] as number[] | undefined) ?? [0, 0, 0], elbow = (poseDef[side === 'Left' ? 'lelbow' : 'relbow'] as number | undefined) ?? 0;
           const quiet = !digs && pr.pose !== false && !pose.blending && stillness(spec, u, shot.dur) >= 0.999 && Math.abs(sh[0]) + Math.abs(sh[1]) + Math.abs(sh[2]) + elbow <= 10
@@ -1527,6 +1531,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
     const bad = mouthWindows(pics, fps, N53.mouth.least, voiced).filter((w) => w.changes < w.need);
     if (bad.length && !accepted(`mouth ${l.who}`, si + 1)) mouthMiss.push(`mouth ${l.who}: план ${si + 1}, «${l.text}»: за ${bad[0].len.toFixed(1)} с речи с ${(l.t + bad[0].from).toFixed(2)} с ролика рот сменился ${bad[0].changes} раз, норма от ${bad[0].need}${bad.length > 1 ? ` (таких секунд ${bad.length})` : ''}`);
   }
+  for (const [kind, x] of holdScales) if (!accepted(`minecraft hold ${kind}`, 0)) norms53.push(`minecraft hold ${kind}: scale ${x.scale} плана у предмета игры в руке не действует (размер игры; иначе size): ${x.shots.size} планов (${[...x.shots].slice(0, 8).join(', ')}${x.shots.size > 8 ? ', …' : ''}), у ${[...x.who].join(', ')}`);
   norms.push(...mouthMiss, ...norms53);
   // a frame all black: the lens in a block or in a thing (a frame filled under a title is black on purpose)
   const filled = (t: number) => captions.some((c) => c.back && t >= c.t0 - 1e-6 && t < c.t1);
