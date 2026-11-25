@@ -35,15 +35,15 @@ test('a reach: a point within the arm bends the elbow, a far and low one leans t
   assert.ok(near(close.elbow, 120, 1e-6) && near(close.shoulder[0], 30, 1e-6) && close.lean === 0, JSON.stringify(close));
   // a thing at the height of the knees a step before the body (the wall of a sand castle): out of reach upright, the
   // torso leans to it and the hand comes onto it
-  const low: Vec3 = [3 * PX, -10 * PX, -10 * PX];
+  const low: Vec3 = [3 * PX, -9 * PX, -10 * PX];
   const down = reachTo(low, 'Right', BODY);
-  assert.ok(down.lean >= 20 && down.lean <= 70, `наклон ${down.lean}`);
+  assert.ok(down.lean >= 20 && down.lean <= 55, `наклон ${down.lean}`);
   assert.ok(down.short < 0.05, `кисть на точке: не хватает ${down.short.toFixed(2)}`);
   assert.ok(down.shoulder[0] > -30 && down.shoulder[0] < 80, `рука вниз и вперёд: ${down.shoulder[0].toFixed(0)}`);
   // a thing on the ground far before the feet: the deepest bow, and the reach says how much is short (the staging
   // kneels or steps to it)
   const out = reachTo([0, -18 * PX, -40 * PX], 'Right', BODY);
-  assert.ok(out.lean === 70 && out.short > 1, JSON.stringify(out));
+  assert.ok(out.lean >= 54 && out.lean <= 55 && out.short > 1, JSON.stringify(out));
   // a point behind the body is not leaned to
   assert.equal(reachTo([0, 0, 30 * PX], 'Right', BODY).lean, 0);
 });
@@ -100,7 +100,7 @@ test('through the engine: the hand goes to the point of a reach, stays on it and
   const left: Vec3 = [-1.5, 3.5, -1];
   assert.ok(far(hand(actor(ctxOf([{ t: 0.5, reach: left, hand: 'Left', dur: 1, hold: 0.2 }]), 1.0), 'Left'), left) < 0.02);
   // a point low and far before the body: the torso leans to it (its top goes forward) and the hand comes near
-  const low: Vec3 = [1.5, 1.6, -1.8];
+  const low: Vec3 = [1.5, 2, -1.8];
   const down = actor(ctxOf([{ t: 0.5, reach: low, dur: 1, hold: 0.2 }]), 1.0);
   assert.ok(down.parts.Torso[2] < -0.2, `корпус наклонён вперёд: ${down.parts.Torso[2].toFixed(2)}`);
   assert.ok(far(hand(down, 'Right'), low) < 0.3, `кисть у точки: ${far(hand(down, 'Right'), low).toFixed(2)}`);

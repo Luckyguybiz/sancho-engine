@@ -41,10 +41,11 @@ export interface Reach {
   lean: number; short: number;
 }
 /** The reach of one arm to a point in the frame of a torso that stands upright: the torso leans forward about its hips
- *  as little as brings the point into the arm's length (up to `most` degrees: a deep bow; a thing on the ground before
- *  the feet is out of a standing body's reach, the staging kneels to it), the arm points at the point from where its
+ *  as little as brings the point into the arm's length (up to `most` degrees: a deep bow, short of the 60 degrees past
+ *  which the engine takes a body for one that lies; a thing on the ground before the feet is out of a standing body's
+ *  reach, the staging kneels to it), the arm points at the point from where its
  *  shoulder then is, and bends at the elbow when the point is nearer than the arm is long. */
-export function reachTo(point: Vec3, side: Side, body: ReachBody, most = 70): Reach {
+export function reachTo(point: Vec3, side: Side, body: ReachBody, most = 55): Reach {
   // the shoulder after a lean of `a` degrees about the hips (forward is -z), in the frame of the upright torso
   const shoulderAt = (a: number): Vec3 => {
     const r = [body.shoulder[0] - body.hips[0], body.shoulder[1] - body.hips[1], body.shoulder[2] - body.hips[2]], c = Math.cos(rad(a)), s = Math.sin(rad(a));
