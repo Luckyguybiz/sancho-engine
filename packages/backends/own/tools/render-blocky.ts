@@ -59,6 +59,7 @@ import { ThingSolid, boxCover, faceBox, faceSeen, fistBox, frameFilled, handTouc
 import { armsOutOfTorso } from '../src/arms.ts';
 import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, lineCaptions, longestRun, lowerHalf, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
 import { norm, standardTable, type Measured } from '../src/standard.ts';
+import { heldStrides, strideSample, type StrideNorm, type StrideSample } from '../src/stride-held.ts';
 import { motionMisses, motionOf } from '../src/motion-metric.ts';
 import { loudnessSteps, readWavMono } from '../src/wav.ts';
 import { mouthSteps, mouthWindows, type Mouth } from '../src/mouth.ts';
@@ -761,6 +762,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
   };
   // the standard (decision 38): how fast every body in sight goes, frame by frame of its shot; how large the hero is;
   // whether a face changes; how far a body walks
+  const strideBy = new Map<string, Map<number, (StrideSample | null)[]>>();
   const speeds = new Map<string, Map<number, (number | null)[]>>(), heads = new Map<number, number[]>(), faceTurns = new Set<number>(), walked = new Set<number>(), shotFrames = new Map<number, number>(), thingFrames = new Map<number, number>();
   const baseFace = (f: string) => f.replace(/\.(m[12]|blink)/g, '');
   let prevShot = -1, prevRaw: SceneState | null = null, prev: SceneState | null = null;
@@ -960,6 +962,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
       const k = shotFrames.get(si) ?? 0, byShot = speeds.get(a.id) ?? new Map<number, (number | null)[]>(), list = byShot.get(si) ?? [];
       list[k] = seen && before?.visible ? bodyMotion(before, a, half) * fps : null;
       byShot.set(si, list); speeds.set(a.id, byShot);
+      // the reach of its step, for the rule of a stride held (a body frozen in the pose of a run)
+      { const by = strideBy.get(a.id) ?? new Map<number, (StrideSample | null)[]>(), reach = by.get(si) ?? []; reach[k] = seen ? strideSample(a, half) : null; by.set(si, reach); strideBy.set(a.id, by); }
       if (seen && before?.visible && baseFace(before.face) !== baseFace(a.face)) faceTurns.add(si);
       if (seen && before?.parts?.Torso && a.parts?.Torso && Math.hypot(a.parts.Torso[0] - before.parts.Torso[0], a.parts.Torso[2] - before.parts.Torso[2]) * fps > 2) walked.add(si);
     }
@@ -1079,6 +1083,12 @@ function planCheck(f0: number, f1: number): PlanCheck {
   }
   frozen.sort((p, q) => q.len - p.len);
   for (const f of frozen) norms.push(`frozen ${f.id}: план ${f.shot}, ${f.len.toFixed(2)} с подряд неподвижен (с ${f.from.toFixed(2)} с плана), норма до ${NF.max}`);
+  // a stride held: a body that stands in the pose of a step or a run and goes nowhere (a shot grown past its walk)
+  const NSH = norm('midstride') as unknown as StrideNorm;
+  for (const [id, by] of strideBy) for (const [si, v] of by) {
+    if (accepted(`midstride ${id}`, si + 1)) continue;
+    for (const h of heldStrides(v, fps, NSH)) norms.push(`midstride ${id}: план ${si + 1}, ${h.len.toFixed(2)} с стоит в позе шага и никуда не идёт (с ${h.from.toFixed(2)} с плана, ступни врозь на ${h.apart.toFixed(2)} длины ноги), норма до ${NSH.seconds} с: путь героя должен идти до конца плана или кончаться позой остановки`);
+  }
   norms.push(...norms2);
   // a step that starts anew after a cut: who walked into the cut goes on at under half its pace
   for (const st of strides) if (st.after !== undefined && st.after < st.before * NSTR.share && !accepted(`stride ${st.id}`, st.shot)) norms.push(`stride ${st.id}: план ${st.shot}, до склейки шёл ${st.before.toFixed(1)} стада в секунду, после неё ${st.after.toFixed(1)}: шаг начат заново`);
