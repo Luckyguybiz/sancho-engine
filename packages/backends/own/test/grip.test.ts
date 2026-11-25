@@ -75,8 +75,8 @@ test('the arm of an item: raised 18 degrees forward reads 18; one turned out of 
   const raised = body('A', 0, { 'Right Arm': mul(at([6 * PX, Y, 0]), angles(rad(18), 0, 0)) });
   assert.ok(Math.abs(armPitch(raised as never, 'Right')! - 18) < 1e-9);
   assert.ok(Math.abs(armPitch(body('A', 0) as never, 'Right')!) < 1e-9);
-  // the right arm half in the torso: turned out, and the shovel in its hand with it
-  const a = body('A', 0, { 'Right Arm': at([3 * PX, Y - PX, -0.5 * PX]) }), arm = a.parts['Right Arm'];
+  // the right arm turned in about its shoulder, its hand in the torso: turned out, and the shovel in its hand with it
+  const a = body('A', 0, { 'Right Arm': mul(at([6 * PX, Y + 4 * PX, 0]), mul(mul(angles(rad(12), 0, 0), angles(0, 0, rad(-25))), at([0, -4 * PX, 0]))) }), arm = a.parts['Right Arm'];
   const hold = gameHold(arm, 'Right', GAME_DISPLAY.handheld, 12 * PX, 1);
   const s = { camera: { cf: at([0, 0, 0]), fovY: 40 }, actors: [a], props: [{ id: 'A1spade', asset: 'wh:spade', cf: hold.cf, scale: hold.scale, visible: true }, { id: 'B1spade', asset: 'wh:spade', cf: hold.cf, scale: 1, visible: true }], fx: [] } as unknown as SceneState;
   const out = armsOutOfTorso(s, halfOf, (id) => (id === 'A' ? [{ id: 'A1spade', side: 'Right' }] : []));

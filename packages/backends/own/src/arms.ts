@@ -15,8 +15,8 @@ const ARMS: readonly R6Part[] = ['Right Arm', 'Left Arm'];
 export const ARM_BRUSH = 0.06;
 const STEP = 3, MOST = 60;
 
-/** how deep the arm `part` of an actor sits in its torso, studs (0: not in it). The arm is asked along its length
- *  (its corners at five heights), without its shoulder: the cube at its top about the pivot is the joint. An arm
+/** how deep the arm `part` of an actor sits in its torso, studs (0: not in it). The arm is asked by the corners of
+ *  its boxes, without its shoulder: the cube at its top about the pivot is the joint. An arm
  *  raised to the side turns about its shoulder, and its upper inner corner goes into the torso by up to 0.4 of its
  *  half width (0.13 studs at 45 degrees), as in the game. Counted as a pass through the body, that corner turned
  *  every arm raised to the side out to a T-pose (`hands_hips` from 47 degrees to 87: the coordinator's review of
@@ -33,7 +33,7 @@ export function armDepth(a: Actor, half: Half, part: R6Part): number {
     if (pn !== part) continue;
     const [bx, by, bz] = box.half, upper = first;
     first = false;
-    for (const sx of [-1, 1]) for (const sy of [-1, -0.5, 0, 0.5, 1]) for (const sz of [-1, 1]) {
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
       const p = point(box.cf, [sx * bx, sy * by, sz * bz]);
       // (the first box of an arm is the whole arm or, of a bent one, its upper half: the joint is in it)
       if (upper && pivot && up && (p[0] - pivot[0]) * up[0] + (p[1] - pivot[1]) * up[1] + (p[2] - pivot[2]) * up[2] > -w + 1e-9) continue;
