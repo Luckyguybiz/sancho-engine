@@ -561,15 +561,17 @@ const TIGHT = norm('tight');
  *  is the one the plan staged, so the rules of faces (faces, face pair, hang) count a shot by it and not by the
  *  widened picture (with a head held at 40% no shot ever reached their 47.5% and the three rules fell silent) */
 const stagedFov = new Map<number, number>();
-function framed(s: SceneState, time: number): SceneState {
-  const si = shotIndexAt(resolved.shots, time), on = resolved.shots[si]?.cam?.on;
+/** by how much the frame `s` asks its lens to be wider for the head of the hero of its shot (the tangent of half
+ *  the angle, 1: as the plan has it) */
+function tightNeed(s: SceneState, si: number): number {
+  const on = resolved.shots[si]?.cam?.on;
   const a = on ? s.actors.find((x) => x.id === on && x.visible) : undefined, H0 = a?.parts?.Head, hh = a ? rigMetricsOf(ctx.rigs, plan.cast, a.id).half?.Head : undefined;
-  if (!a || !H0 || !hh) return s;
+  if (!a || !H0 || !hh) return 1;
   const box = { cf: H0, half: [hh[0] * a.scale, hh[1] * a.scale, hh[2] * a.scale] as Vec3 };
   let cam = s.camera;
   for (let i = 0; i < 3; i++) {
     const sb = screenBox({ ...s, camera: cam }, box, W, H), q = point(inv(cam.cf), position(H0));
-    if (!sb || q[2] > -0.05) return i ? { ...s, camera: cam } : s;
+    if (!sb || q[2] > -0.05) break;
     const share = (sb.y1 - sb.y0) / H;
     if (share <= TIGHT.head + 1e-3) break;
     // (the lens stays where it stands and takes a wider angle: a step back put it behind a shoulder or into a wall)
@@ -577,8 +579,32 @@ function framed(s: SceneState, time: number): SceneState {
     if (fovY > TIGHT.fov) { cam = { ...cam, fovY: Math.max(cam.fovY, TIGHT.fov) }; break; }
     cam = { ...cam, fovY };
   }
-  if (cam !== s.camera) stagedFov.set(time, s.camera.fovY);
-  return cam === s.camera ? s : { ...s, camera: cam };
+  return cam === s.camera ? 1 : Math.tan(rad(cam.fovY) / 2) / Math.tan(rad(s.camera.fovY) / 2);
+}
+/** One widening for a whole shot: the most any of its moments asks (every third frame is asked). Taken frame by
+ *  frame, the angle followed the head: a hero that bent, hopped or came nearer made the lens pump (part 5 of the
+ *  beach, shot 24: 42 degrees, 48.7 on the next frame; the rule `camera` told 139 such places on the plans of
+ *  25 Nov 2026). The moves of the plan's own lens stay: the widening multiplies them. */
+const tightOf = new Map<number, number>();
+function shotTight(si: number): number {
+  let k = tightOf.get(si);
+  if (k !== undefined) return k;
+  k = 1;
+  if (typeof resolved.shots[si]?.cam?.on === 'string') {
+    const f0 = Math.round(starts[si] * fps), f1 = Math.max(f0 + 1, Math.round((starts[si] + plan.shots[si].dur) * fps));
+    for (let f = f0; f < f1; f += 3) k = Math.max(k, tightNeed(evaluate(ctx, f / fps), si));
+    k = Math.max(k, tightNeed(evaluate(ctx, (f1 - 1) / fps), si));
+  }
+  tightOf.set(si, k);
+  return k;
+}
+function framed(s: SceneState, time: number): SceneState {
+  const si = shotIndexAt(resolved.shots, time), k = si >= 0 && plan.shots[si] ? shotTight(si) : 1;
+  if (k <= 1 + 1e-6) return s;
+  const fovY = Math.max(s.camera.fovY, Math.min(TIGHT.fov, (2 * Math.atan(Math.tan(rad(s.camera.fovY) / 2) * k) * 180) / Math.PI));
+  if (fovY <= s.camera.fovY + 1e-9) return s;
+  stagedFov.set(time, s.camera.fovY);
+  return { ...s, camera: { ...s.camera, fovY } };
 }
 /** A thing a hand holds lies in the palm, as a hand of the game holds one (decision 53; the owner's words of 22 Nov
  *  2026: «гарлик… он не в руке, на 24 секунде он просто внутри руки»): a thing whose middle the core put inside the fist
