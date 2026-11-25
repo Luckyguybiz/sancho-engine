@@ -427,26 +427,105 @@ function gazePoint(s: SceneState, si: number): Vec3 | null {
  *  and up or down (up to 45), after the life of the pauses. */
 function gazed(s: SceneState, time: number): SceneState {
   const si = shotIndexAt(resolved.shots, time), g = plan.shots[si].gaze as Gaze | undefined, to = g ? gazePoint(s, si) : null;
-  if (!g || !to) return s;
-  const wrap = (x: number) => Math.atan2(Math.sin(x), Math.cos(x)), clamp = (x: number, m: number) => Math.max(-m, Math.min(m, x));
+  // (the talk first: who speaks and is not of the gaze looks at whom it speaks to, not at the lens)
+  const s1 = talked(s, time);
+  if (!g || !to) return s1;
+  const actors = s1.actors.map((a) => (!g.who.includes(a.id) || a.id === g.on || !a.visible ? a : turnHead(a, to, 1, null)));
+  return { ...s1, actors };
+}
+const wrapA = (x: number) => Math.atan2(Math.sin(x), Math.cos(x)), clampA = (x: number, m: number) => Math.max(-m, Math.min(m, x));
+/** A head turned round its neck to a point of the world: to the side the whole way, at most 70 degrees off the body,
+ *  and up or down, at most 45; by a share `w` of the turn (0: as the pose has it). `lens`: the eye of the camera, when
+ *  the face must stay turned to it at most `TALK.lens` degrees (the hero of a shot of talk shows its face). */
+function turnHead(a: SceneState['actors'][number], to: Vec3, w: number, lens: Vec3 | null): SceneState['actors'][number] {
+  const T = a.parts?.Torso, H = a.parts?.Head;
+  if (!T || !H || w <= 0) return a;
+  const rig = rigMetricsOf(ctx.rigs, plan.cast, a.id), pv = rig.pivots?.Head;
+  if (!pv) return a;
+  const k = a.scale, pivot = point(T, [pv[0] * k, pv[1] * k, pv[2] * k]), hp = position(H), d: Vec3 = [to[0] - hp[0], to[1] - hp[1], to[2] - hp[2]];
+  const look = lookVector(H), body = lookVector(T), yaw = (v: Vec3) => Math.atan2(v[0], v[2]);
+  let wantWorld = yaw(d);
+  if (lens) { const yc = yaw([lens[0] - hp[0], 0, lens[2] - hp[2]]), off = wrapA(wantWorld - yc), cap = rad(TALK.lens); if (Math.abs(off) > cap) wantWorld = yc + Math.sign(off) * cap; }
+  // to the side: the whole way to the point, at most 70 degrees off the body
+  const want = clampA(wrapA(wantWorld - yaw(body)), rad(70)), side = w * wrapA(want - wrapA(yaw(look) - yaw(body)));
+  const R1 = fromAxisAngle([0, 1, 0], side), turned = vector(R1, look);
+  // up or down: from where the turned face looks to the height of the point, at most 45 degrees
+  const pitch = w * (clampA(Math.atan2(d[1], Math.hypot(d[0], d[2])), rad(45)) - Math.atan2(turned[1], Math.hypot(turned[0], turned[2])));
+  const across: Vec3 = [-turned[2], 0, turned[0]], n = Math.hypot(across[0], across[2]);
+  const R = n > 1e-6 ? mul(fromAxisAngle([across[0] / n, 0, across[2] / n], pitch), R1) : R1;
+  const M = chain(at(pivot), R, at([-pivot[0], -pivot[1], -pivot[2]]));
+  return { ...a, parts: { ...a.parts, Head: mul(M, H) } };
+}
+/** the numbers of the rule `gaze` (the owner's remark of 25 Nov 2026 about episode 1, #110) */
+const TALK = norm('gaze');
+/** a body stands or sits upright (a lying or sleeping one does not turn its head to a voice) */
+const upright = (a: SceneState['actors'][number]) => { const T = a.parts?.Torso; return !!T && T[7] > 0.8; };
+/** the line a moment of talk belongs to: the last one begun before it that sounds or ended less than `TALK.after` ago */
+function talkLine(time: number): number {
+  const ls = plan.lines ?? [];
+  let best = -1;
+  for (const [i, l] of ls.entries()) if (l.t <= time + 1e-6 && time < l.t + lineDur(l) + TALK.after && (best < 0 || l.t >= ls[best].t)) best = i;
+  return best;
+}
+/** where a hero looks in the talk of a line: who speaks at whom it speaks (the nearest hero to it), who listens near the
+ *  speaker at the speaker */
+function talkPoint(s: SceneState, li: number, a: SceneState['actors'][number]): Vec3 | null {
+  const l = (plan.lines ?? [])[li], sp = s.actors.find((x) => x.id === l.who && x.visible)?.parts?.Head;
+  if (!sp || !a.parts?.Head) return null;
+  const hp = position(a.parts.Head), spp = position(sp);
+  if (a.id !== l.who) return Math.hypot(hp[0] - spp[0], hp[2] - spp[2]) <= TALK.near ? spp : null;
+  let best: Vec3 | null = null, bd = TALK.near;
+  for (const b of s.actors) {
+    const h = b.id !== a.id && b.visible && upright(b) ? b.parts?.Head : undefined;
+    if (!h) continue;
+    const p = position(h), d = Math.hypot(p[0] - hp[0], p[2] - hp[2]);
+    if (d <= bd) { bd = d; best = p; }
+  }
+  return best;
+}
+/** Who talks looks at whom it talks to, who listens looks at who talks (the owner of 25 Nov 2026: «персонажи всё время
+ *  смотрят не в ту сторону»; the engine turned only the heroes of a gaze the plan names, and the hero of every other
+ *  shot to the lens). In a shot without a gaze of its own, while a line sounds and a little after it, the heads of the
+ *  upright heroes near the speaker turn to it and its head to the nearest of them; the hero of the shot keeps its face
+ *  turned to the lens at most `TALK.lens` degrees. A new line turns the heads from the old point to the new one over
+ *  `TALK.turn` seconds; on a cut they are there already. */
+function talked(s: SceneState, time: number): SceneState {
+  const li = talkLine(time);
+  if (li < 0) return s;
+  const si = shotIndexAt(resolved.shots, time), l = (plan.lines ?? [])[li], from = Math.max(l.t, starts[si]);
+  const ramp = from <= starts[si] + 1e-6 ? 1 : smooth((time - from) / TALK.turn);
+  const before = ramp < 1 ? talkLine(l.t - 1e-3) : -1, on = resolved.shots[si]?.cam?.on, eye = position(s.camera.cf);
   const actors = s.actors.map((a) => {
-    const T = a.parts?.Torso, H = a.parts?.Head;
-    if (!g.who.includes(a.id) || a.id === g.on || !a.visible || !T || !H) return a;
-    const rig = rigMetricsOf(ctx.rigs, plan.cast, a.id), pv = rig.pivots?.Head;
-    if (!pv) return a;
-    const k = a.scale, pivot = point(T, [pv[0] * k, pv[1] * k, pv[2] * k]), hp = position(H), d: Vec3 = [to[0] - hp[0], to[1] - hp[1], to[2] - hp[2]];
-    const look = lookVector(H), body = lookVector(T), yaw = (v: Vec3) => Math.atan2(v[0], v[2]);
-    // to the side: the whole way to the point, at most 70 degrees off the body
-    const want = clamp(wrap(yaw(d) - yaw(body)), rad(70)), side = wrap(want - wrap(yaw(look) - yaw(body)));
-    const R1 = fromAxisAngle([0, 1, 0], side), turned = vector(R1, look);
-    // up or down: from where the turned face looks to the height of the point, at most 45 degrees
-    const pitch = clamp(Math.atan2(d[1], Math.hypot(d[0], d[2])), rad(45)) - Math.atan2(turned[1], Math.hypot(turned[0], turned[2]));
-    const across: Vec3 = [-turned[2], 0, turned[0]], n = Math.hypot(across[0], across[2]);
-    const R = n > 1e-6 ? mul(fromAxisAngle([across[0] / n, 0, across[2] / n], pitch), R1) : R1;
-    const M = chain(at(pivot), R, at([-pivot[0], -pivot[1], -pivot[2]]));
-    return { ...a, parts: { ...a.parts, Head: mul(M, H) } };
+    if (!a.visible || !upright(a)) return a;
+    const to = talkPoint(s, li, a);
+    if (!to) return a;
+    const was = before >= 0 && before !== li ? talkPoint(s, before, a) : null;
+    const p: Vec3 = was && ramp < 1 ? [was[0] + (to[0] - was[0]) * ramp, was[1] + (to[1] - was[1]) * ramp, was[2] + (to[2] - was[2]) * ramp] : to;
+    return turnHead(a, p, was ? 1 : ramp, a.id === on ? eye : null);
   });
   return { ...s, actors };
+}
+/** The face of the hero of a shot never fills the frame (the owner of 25 Nov 2026, #112: «планы на лицо слишком
+ *  близкие бывают»; piece 2, shot 108: Mikey's face the whole frame): where its head is taller than `TIGHT.head` of
+ *  the frame, the lens takes a wider angle until it is not (the shoulders come into the frame), up to `TIGHT.fov` degrees. */
+const TIGHT = norm('tight');
+function framed(s: SceneState, time: number): SceneState {
+  const si = shotIndexAt(resolved.shots, time), on = resolved.shots[si]?.cam?.on;
+  const a = on ? s.actors.find((x) => x.id === on && x.visible) : undefined, H0 = a?.parts?.Head, hh = a ? rigMetricsOf(ctx.rigs, plan.cast, a.id).half?.Head : undefined;
+  if (!a || !H0 || !hh) return s;
+  const box = { cf: H0, half: [hh[0] * a.scale, hh[1] * a.scale, hh[2] * a.scale] as Vec3 };
+  let cam = s.camera;
+  for (let i = 0; i < 3; i++) {
+    const sb = screenBox({ ...s, camera: cam }, box, W, H), q = point(inv(cam.cf), position(H0));
+    if (!sb || q[2] > -0.05) return i ? { ...s, camera: cam } : s;
+    const share = (sb.y1 - sb.y0) / H;
+    if (share <= TIGHT.head + 1e-3) break;
+    // (the lens stays where it stands and takes a wider angle: a step back put it behind a shoulder or into a wall)
+    const fovY = (2 * Math.atan(Math.tan(rad(cam.fovY) / 2) * (share / TIGHT.head) * 1.01) * 180) / Math.PI;
+    if (fovY > TIGHT.fov) { cam = { ...cam, fovY: Math.max(cam.fovY, TIGHT.fov) }; break; }
+    cam = { ...cam, fovY };
+  }
+  return cam === s.camera ? s : { ...s, camera: cam };
 }
 /** A thing a hand holds lies in the palm, as a hand of the game holds one (decision 53; the owner's words of 22 Nov
  *  2026: «гарлик… он не в руке, на 24 секунде он просто внутри руки»): a thing whose middle the core put inside the fist
@@ -533,7 +612,7 @@ function sparked(s: SceneState, time: number): SceneState {
   return ps.length ? { ...s, fx: [...s.fx, { id: `game${s.shot}`, kind: 'sparks', cf: at([0, 0, 0]), age: time, seed: 0, params: {}, instances: particleParts(ps, s.camera.cf) }] } : s;
 }
 // (the arms are taken out of the torso before a hand takes its thing: the thing goes with the hand)
-const state = (time: number): SceneState => sparked(lit(worn(held(armsOutOfTorso(gazed(alive(evaluate(ctx, time), time), time), (id) => rigMetricsOf(ctx.rigs, plan.cast, id).half), time), time), time), time);
+const state = (time: number): SceneState => sparked(lit(worn(held(armsOutOfTorso(gazed(alive(framed(evaluate(ctx, time), time), time), time), (id) => rigMetricsOf(ctx.rigs, plan.cast, id).half), time), time), time), time);
 const accept = (plan.accept ?? []).map((x) => x.gap);
 /** a gap the plan knows of and explains: by its name everywhere, or as `<name>@<shot>` in one shot */
 /** the step of the script a shot belongs to (the plan of a stager carries where each step starts) */
@@ -636,7 +715,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
       feet.push({ shot: si + 1, actor: id, slid: x.slid, way: x.way });
       if (x.slid > SLIDE_ALLOW && x.slid > SLIDE_SHARE * x.way && !accepted(`slide ${id}`, si + 1)) lines.push(`slide ${id}: план ${si + 1}, ступни проехали по земле ${x.slid.toFixed(2)} стада на ногу при пути тела ${x.way.toFixed(2)}`);
     }
-    for (const [, x] of flags53) { const r = longestRun(x.flags.map(Boolean)); if (r && r.frames > x.min * fps + 1e-6) norms53.push(x.text(r.frames / fps, r.from / fps)); }
+    // (a miss of decision 53 the plan accepts by its name before the bar: `gaze MIKC`, `gaze MIKC@12`)
+    for (const [key, x] of flags53) { if (accepted(key.split('|')[0], si + 1)) continue; const r = longestRun(x.flags.map(Boolean)); if (r && r.frames > x.min * fps + 1e-6) norms53.push(x.text(r.frames / fps, r.from / fps)); }
     quiet = []; idle = new Map(); slid = new Map(); hidden = []; hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); fore = []; foreBy = ''; foreMost = 0; foreLast = null; veiled = [];
   };
   // the standard (decision 38): how fast every body in sight goes, frame by frame of its shot; how large the hero is;
@@ -645,7 +725,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const baseFace = (f: string) => f.replace(/\.(m[12]|blink)/g, '');
   let prevShot = -1, prevRaw: SceneState | null = null, prev: SceneState | null = null;
   for (let i = f0; i < f1; i++) {
-    const time = i / fps, raw = evaluate(ctx, time), s = lit(worn(held(gazed(alive(raw, time), time), time), time), time);
+    const time = i / fps, raw = framed(evaluate(ctx, time), time), s = lit(worn(held(gazed(alive(raw, time), time), time), time), time);
     const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], cut = si !== prevShot;
     if (cut) { close(prevShot); prevRaw = prev = null; }
     for (const id of standsOnNothing(ground, s.actors as never)) {
@@ -739,9 +819,15 @@ function planCheck(f0: number, f1: number): PlanCheck {
         // who listens does not look the other way from who speaks (decision 53, the rule `gaze`)
         const sp = a?.visible ? a.parts?.Head : undefined;
         if (sp) for (const b of s.actors) {
+          // (a hero the plan's own gaze turns somewhere else is held by the rule of the gaze point below)
+          const ownGaze = shot.gaze as Gaze | undefined;
+          if (ownGaze && ownGaze.on !== l.who && ownGaze.who.includes(b.id)) continue;
           if (b.id === l.who || !b.visible || !b.parts || (solids && sightOf(solids, s, b as never, W / H) !== 'seen')) continue;
-          const away = headAngle(b as never, position(sp), true);
-          flag53(`gaze ${b.id}|${li}`, k53, away !== null && away > N53.gaze.away, N53.gaze.seconds, (len, from) => `gaze ${b.id}: план ${si + 1}, слушает «${l.text}» (${l.who}) и ${len.toFixed(2)} с смотрит в другую сторону (с ${from.toFixed(2)} с плана, отворот больше ${N53.gaze.away} градусов)`);
+          const away = headAngle(b as never, position(sp), true), bh = b.parts.Head ? position(b.parts.Head) : null, spp = position(sp);
+          // (a hero that stands near the speaker turns its head to it; one far off, walking or lying only does not turn its back)
+          const goes = !!shot.actors[b.id] && stillness(shot.actors[b.id], time - starts[si], shot.dur) < 0.5;
+          const near = !goes && !!bh && upright(b as never) && Math.hypot(bh[0] - spp[0], bh[2] - spp[2]) <= N53.gaze.near, lim = near ? N53.gaze.listen : N53.gaze.away;
+          flag53(`gaze ${b.id}|${li}`, k53, away !== null && away > lim, N53.gaze.seconds, (len, from) => `gaze ${b.id}: план ${si + 1}, слушает «${l.text}» (${l.who}) и ${len.toFixed(2)} с смотрит в другую сторону (с ${from.toFixed(2)} с плана, отворот больше ${lim} градусов)`);
         }
       }
       // where the heroes of a gaze look
