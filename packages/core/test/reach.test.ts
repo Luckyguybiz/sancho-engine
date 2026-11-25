@@ -4,8 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Vec3 } from '@sancho/schema';
 import { armAlong, armDirection, reachTo, reachWeight, type ReachBody } from '../src/reach.ts';
-import type { CFrame, Episode, RigMetrics, Rules } from '@sancho/schema';
-import { evaluate, point, resolveEpisode, type EvalContext } from '../src/index.ts';
+import type { CFrame, Episode } from '@sancho/schema';
+import { evaluate, point, resolveEpisode, type EvalContext, type RigMetrics, type Rules } from '../src/index.ts';
 
 const near = (a: number, b: number, eps = 1e-6) => Math.abs(a - b) <= eps;
 // the blocky player in studs (a pixel is 5/32): the shoulder 6 px out and 4 px over the torso's middle, the arm 10 px

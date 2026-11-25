@@ -69,6 +69,13 @@ function mix(a: Pose, b: Pose, w: number): FullPose {
   }
   return out;
 }
+/** how much of the reach of an act is on at the moment `u` of its shot (`dur`: the whole way there and back, 1 s;
+ *  `hold`: how long the hand stays on the point, 0.2 s) */
+function reachOn(a: { reach?: unknown; hold?: unknown; dur?: unknown; t?: number }, u: number): number {
+  if (!Array.isArray(a.reach) || a.reach.length < 3) return 0;
+  const hold = Math.max(0, (a.hold as number) ?? 0.2), whole = Math.max((a.dur as number) ?? 1, hold + 0.2);
+  return reachWeight(u, a.t ?? 0, (whole - hold) / 2, hold);
+}
 /** a pose of a gait: a body on its way (run_happy, run_scared, walk_step), by its name or by its own mark `gait` */
 const isGaitPose = (name: unknown, pose: Pose): boolean => (pose as { gait?: boolean }).gait === true || (typeof name === 'string' && /^(run|walk|jog|sprint)(_|$)/.test(name));
 const rnd = (seed: number) => { const x = Math.sin(seed * 12.9898) * 43758.5453; return x - Math.floor(x); };
@@ -420,56 +427,99 @@ function headTurn(st: SceneState, who: string): { turn: number; sign: number } {
  *  torso turn it back to 30 (gate 5.4 allows 35). */
 /** the angle in space between a face turned up or down and the way to the lens (as gate 5.4 measures it), else null */
 function faceAway(st: SceneState, who: string): number | null {
+  const f = faceTilt(st, who);
+  return f && f.up > 0.6 ? f.away : null;
+}
+/** how far a face is turned up or down (`up`: the height of its look, 0 level, 1 straight up or down) and the angle
+ *  between its look and the way to the lens, degrees */
+function faceTilt(st: SceneState, who: string): { up: number; away: number } | null {
   const a = st.actors.find((x) => x.id === who && x.visible && x.parts?.Head);
   if (!a) return null;
   const hc = a.parts!.Head as CFrame;
   const look: Vec3 = [-hc[5], -hc[8], -hc[11]];
-  if (Math.abs(look[1]) <= 0.6) return null;
   const to: Vec3 = [st.camera.cf[0] - hc[0], st.camera.cf[1] - hc[1], st.camera.cf[2] - hc[2]];
   const l = Math.hypot(...look), d = Math.hypot(...to);
-  return l < 1e-6 || d < 1e-6 ? null : (Math.acos(Math.max(-1, Math.min(1, (look[0] * to[0] + look[1] * to[1] + look[2] * to[2]) / (l * d)))) * 180) / Math.PI;
+  if (l < 1e-6 || d < 1e-6) return null;
+  return { up: Math.abs(look[1]) / l, away: (Math.acos(Math.max(-1, Math.min(1, (look[0] * to[0] + look[1] * to[1] + look[2] * to[2]) / (l * d)))) * 180) / Math.PI };
 }
 
 export function evaluate(ctx: EvalContext, t: number): SceneState {
-  const st = evaluateRaw(ctx, t, 0);
+  const sink0: { side?: number; reach?: number } = {};
+  const st = evaluateRaw(ctx, t, 0, sink0);
   if (ctx.compat) return st;
   const cam = ctx.resolved.shots[Number(st.shot) - 1]?.cam;
   // a shot from behind on purpose (`back`: what a hero hides behind its back is the point of the frame): no cheat
   if (cam?.back === true) return st;
   const subj = cam?.on;
+  const ep = ctx.episode.cast[subj];
+  const blocky = !!(ep && ctx.rigs[`${ep.role}__${ep.outfit ?? 1}`]?.half);
+  // A body of blocks whose hand goes to a thing (the act reach) looks at its work: the turn and the tilt to the lens
+  // are those it would have without its reach, taken off by how much of the reach is on. Measured on the bowed body
+  // itself they jumped: the turn switches off as the head's look passes 0.6 of the way down, and a hero cheated 74
+  // degrees to the lens snapped back within one frame of its bow.
+  const work = blocky ? clamp(sink0.reach ?? 0, 0, 1) : 0;
+  const raw = (cheat: number, pitch: number): SceneState => evaluateRaw(ctx, t, cheat, undefined, pitch, work > 0);
+  const st0 = work > 0 ? raw(0, 0) : st;
   // a face turned up or down (arms up to the sky, lying) tilts back towards the lens, the neck up to 35 degrees: a tiny
   // one cheering at the sky showed its chin (5.4)
   // (a body of blocks that lies is not tilted to the lens: its head turned to the lens went into the sand and the floor
   // under the body then lifted it whole, 0.8 studs over a towel; the owner's notes #97, #85 of 25 Nov 2026. The R6 body
   // of gate 5.4 keeps its tilt)
-  const lying = st.actors.find((x) => x.id === subj && x.visible)?.parts?.Torso as CFrame | undefined, ep = ctx.episode.cast[subj];
-  const blocky = !!(ep && ctx.rigs[`${ep.role}__${ep.outfit ?? 1}`]?.half);
-  const away = blocky && lying && Math.abs(lying[7]) < 0.5 ? null : faceAway(st, subj);
-  if (away !== null && away > 50) {
-    let best = { st, away };
-    for (const p of [35, -35, 20, -20]) {
-      const st2 = evaluateRaw(ctx, t, 0, undefined, p);
-      const a2 = faceAway(st2, subj) ?? 0;
-      if (a2 < best.away) best = { st: st2, away: a2 };
+  const lying = st0.actors.find((x) => x.id === subj && x.visible)?.parts?.Torso as CFrame | undefined;
+  // A body of blocks tilts its face back to the lens by an amount that grows with how far the face is turned up or down
+  // and away from the lens, not by one of four ready angles: taken as the best of 35, -35, 20 and -20 degrees the neck
+  // jumped by 20 degrees and more within one frame as a body bowed (look_down, laugh_bend): the «рывок головы» of the
+  // rule jerk. The turn of the head to the lens below goes on over it. The R6 body of gate 5.4 keeps its four angles.
+  let pitch = 0, base = st0;
+  if (blocky) {
+    const f = lying && Math.abs(lying[7]) < 0.5 ? null : faceTilt(st0, subj);
+    const amount = f ? Math.min(35, Math.max(0, f.away - 50)) * clamp((f.up - 0.6) / 0.15, 0, 1) : 0;
+    if (f && amount > 0.05) {
+      const up = raw(0, amount), down = raw(0, -amount);
+      const au = faceTilt(up, subj)?.away ?? 999, ad = faceTilt(down, subj)?.away ?? 999;
+      if (Math.min(au, ad) < f.away) { pitch = au <= ad ? amount : -amount; base = au <= ad ? up : down; }
     }
-    return best.st;
+  } else {
+    const away = faceAway(st, subj);
+    if (away !== null && away > 50) {
+      let best = { st, away };
+      for (const p of [35, -35, 20, -20]) {
+        const st2 = evaluateRaw(ctx, t, 0, undefined, p);
+        const a2 = faceAway(st2, subj) ?? 0;
+        if (a2 < best.away) best = { st: st2, away: a2 };
+      }
+      return best.st;
+    }
   }
-  const { turn, sign } = headTurn(st, subj);
-  const limit = 30;
-  if (turn <= limit) return st;
-  let cheat = sign * (turn - limit);
-  for (let i = 0; i < 2; i++) {
-    const st2 = evaluateRaw(ctx, t, cheat);
-    const r = headTurn(st2, subj);
-    if (r.turn <= limit + 0.5) return st2;
-    cheat += r.sign * (r.turn - limit);
-    if (i === 1) return headTurn(evaluateRaw(ctx, t, cheat), subj).turn < r.turn ? evaluateRaw(ctx, t, cheat) : st2;
-  }
-  return st;
+  // the turn of the head to the lens: the cheat that brings the face within 30 degrees of it
+  const settle = (): { st: SceneState; cheat: number } => {
+    const { turn, sign } = headTurn(base, subj);
+    const limit = 30;
+    if (turn <= limit) return { st: base, cheat: 0 };
+    let cheat = sign * (turn - limit);
+    for (let i = 0; i < 2; i++) {
+      const st2 = raw(cheat, pitch);
+      const r = headTurn(st2, subj);
+      if (r.turn <= limit + 0.5) return { st: st2, cheat };
+      const was = cheat;
+      cheat += r.sign * (r.turn - limit);
+      if (i === 1) { const st3 = raw(cheat, pitch); return headTurn(st3, subj).turn < r.turn ? { st: st3, cheat } : { st: st2, cheat: was }; }
+    }
+    return { st: base, cheat: 0 };
+  };
+  const done = settle();
+  if (!blocky) return done.st;
+  if (work > 0) return done.cheat || pitch ? evaluateRaw(ctx, t, done.cheat * (1 - work), undefined, pitch * (1 - work)) : st;
+  // A body of blocks is turned to the lens less and less as its face goes down or up. The turn used to switch off
+  // within one frame as the look of the head passed 0.6 of the way down (headTurn): a hero cheated to the lens snapped
+  // back as a pose bowed it, head and body, the «рывок головы» and «рывок разворота тела» of the rule jerk.
+  const up = faceTilt(base, subj)?.up ?? 0, fade = 1 - clamp((up - 0.45) / 0.15, 0, 1), k = fade * fade * (3 - 2 * fade);
+  if (k >= 1 - 1e-6 || !done.cheat) return done.st;
+  return evaluateRaw(ctx, t, done.cheat * k, undefined, pitch);
 }
 
 /** one frame; `sink` receives the punch side when t is the punch moment of its shot (no state is kept between calls) */
-function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?: number }, pitch = 0): SceneState {
+function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?: number; reach?: number }, pitch = 0, noReach = false): SceneState {
   const { episode: ep, resolved, poses, frame: Fz } = ctx;
   const shots = resolved.shots;
   const si = shotIndexAt(shots, t);
@@ -679,6 +729,8 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     }
     const neckAdd = (spec as { neck?: number[] }).neck;
     if (neckAdd) { const q = mix(pose, pose, 0); for (let i = 0; i < 3; i++) q.neck[i] += neckAdd[i] ?? 0; pose = q; }
+    // (how much of a reach of the hero of the shot is on: evaluate() turns it to the lens less by that much)
+    if (sink && name === s.cam.on) sink.reach = acts.reduce((m, a) => Math.max(m, reachOn(a, u)), 0);
     if (cheat && name === s.cam.on) {
       // the cheat to the lens: the neck turns up to 50 degrees more, the torso takes the rest. In full stride of the
       // planted steps a body looks where it goes: the cheat comes back as it stops
@@ -722,8 +774,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     for (const a of acts) {
       const pt = a.reach as number[] | undefined;
       if (!Array.isArray(pt) || pt.length < 3) continue;
-      const hold = Math.max(0, (a.hold as number) ?? 0.2), whole = Math.max((a.dur as number) ?? 1, hold + 0.2), go = (whole - hold) / 2;
-      const w = reachWeight(u, a.t ?? 0, go, hold);
+      const w = noReach && name === s.cam.on ? 0 : reachOn(a, u);
       if (w <= 0) continue;
       const side: Side = a.hand === 'Left' ? 'Left' : 'Right', limb = `${side} Arm` as R6Part, joint = side === 'Right' ? 'rshoulder' : 'lshoulder';
       // the torso upright, with the twist the pose gives it: the frame the reach is told in
