@@ -99,6 +99,7 @@ export const STANDARD: readonly Rule[] = [
   // short of motion: its actors stand 25-34% of their time on the screen, twenty times longer than a second in a row
   { id: 'still', what: 'актёр в кадре неподвижен', n: { share: 0.1, window: 0.5, energy: 0.15 }, norm: 'не больше 10% своего экранного времени', source: `${NIKITA_ACT1}: «не хватает движений в целом»`, check: 'plan' },
   { id: 'frozen', what: 'актёр в кадре неподвижен подряд', n: { max: 1 }, norm: 'не дольше 1 с', source: `${NIKITA_ACT1}: «не хватает движений в целом»`, check: 'plan' },
+  { id: 'midstride', what: 'герой застыл в позе шага', n: { apart: 0.65, seconds: 0.4, speed: 0.6, swing: 0.5 }, norm: 'стоящий на ногах не держит ступни врозь по ходу (от 0,65 длины ноги: поза шага или бега) дольше 0,4 с, если никуда не идёт и не переступает', source: 'слова Никиты 25.11.2026 о пляже (заметка 142, 0:20): «странный стоп кадр»; план удлинили под реплику, а путь героя кончился там, где кончался план, и он застыл в позе бега на 0,44 с', check: 'plan' },
   { id: 'action', what: 'средние и общие планы с телом в действии', n: { min: 0.45, energy: 2.0, gesture: 1.0, share: 0.4 }, norm: 'не меньше 45% планов', source: `${NIKITA_ACT1}: «не хватает движений»; у Chapapa всё держится на действии`, check: 'plan' },
   // ---- the sound
   { id: 'sound', what: 'источник каждого звука', n: {}, norm: 'каталог лицензий, установленная игра или дубль голоса', source: `${NIKITA_V4}: «не было ии звуков»`, check: 'plan' },
