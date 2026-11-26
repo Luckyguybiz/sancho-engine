@@ -77,10 +77,14 @@ export function libraryDeps(library: string, keep?: string): LibraryDeps | null 
   const assets = (id: string): string[] => {
     if (!id || id.length > 300) return [];
     const k = libraryKey(id);
-    return [`images/${k}.png`, `meshes/${k}.json`, ...(id.startsWith('materials/') ? [`${id}.png`] : [])].filter((p) => sha.has(p));
+    // (meshes/index.json lists the meshes there are: a name of the library, not of a mesh)
+    return [`images/${k}.png`, `meshes/${k}.json`, ...(id.startsWith('materials/') ? [`${id}.png`] : [])].filter((p) => sha.has(p) && p !== 'meshes/index.json');
   };
   /** a file and what it names: pictures, meshes, and the meshes it draws with the atlas */
   interface Root { files: Set<string>; atlasMeshes: Set<string> }
+  /** a zone's file carries the hash of the whole scene it was built from (`source`: where it came from, nothing the
+   *  page draws): any prop of the scene changed it. Its own hash here is of what it holds without that. */
+  const own = new Map<string, string>();
   const memo = new Map<string, Root>();
   const root = (p: string): Root => {
     let r = memo.get(p);
@@ -92,6 +96,7 @@ export function libraryDeps(library: string, keep?: string): LibraryDeps | null 
     if (p.endsWith('.json') && !p.startsWith('meshes/') && !/\.(light|solid)\.json$/.test(p) && fs.existsSync(f) && fs.statSync(f).size < 64e6) {
       let j: unknown = null;
       try { j = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { /* not a JSON to read names from */ }
+      if (/^zones\/[^/]+\.json$/.test(p) && j && typeof j === 'object' && !Array.isArray(j) && 'source' in j) own.set(p, createHash('sha256').update(JSON.stringify({ ...(j as object), source: null })).digest('hex'));
       const walk = (v: unknown): void => {
         if (typeof v === 'string') { for (const a of assets(v)) r!.files.add(a); return; }
         if (Array.isArray(v)) { if (typeof v[0] !== 'number') for (const x of v) walk(x); return; }
@@ -157,7 +162,7 @@ export function libraryDeps(library: string, keep?: string): LibraryDeps | null 
       for (const n of names) for (const p of named(n)) take(p);
       // (a file named again by one already taken: a character's picture, a prop's mesh)
       for (let grew = true; grew;) { grew = false; for (const f of [...files]) if (!memo.has(f)) { take(f); grew = true; } }
-      const lines = [...files].sort().map((f) => `${f} ${sha.get(f) ?? ''}`);
+      const lines = [...files].sort().map((f) => `${f} ${own.get(f) ?? sha.get(f) ?? ''}`);
       for (const m of [...meshes].sort()) lines.push(`atlas ${m} ${atlasOf(m)}`);
       return createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 24);
     },
