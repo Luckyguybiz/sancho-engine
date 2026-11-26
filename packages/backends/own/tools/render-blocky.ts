@@ -1129,9 +1129,13 @@ function planCheck(f0: number, f1: number): PlanCheck {
         const solid = solidOf(th.t.model), r = Math.hypot(...th.t.box.half), c = position(th.t.box.cf);
         if (moves && solids) { const d = solids.depth(th.t.box, STOPS_BODY); if (d > WALL_ALLOW) note(`wall ${th.t.kind}`, time, deepest(`движется сквозь блок у ${(solids.where ?? c).map((v) => v.toFixed(1)).join(' ')}`, d), foundThings); }
         if (Math.hypot(eye[0] - c[0], eye[1] - c[1], eye[2] - c[2]) < r + 0.3 && (solid.depth({ cf: at(eye), half: [0.2, 0.2, 0.2] }, th.t.at, th.t.k) > 0 || solid.inside(eye, th.t.at, th.t.k))) note('lens в предмете', time, () => th.t.kind, foundThings);
+        // (a thing thrown from a hand into a hand, ADR 0018, is in those hands before and after its flight: the bodies
+        // of the thrower and the catcher are not walls it went through)
+        const rec = ((shot.props ?? []) as { from?: string; into?: string }[])[Number(/^set(\d+)/.exec(th.id)?.[1] ?? 0) - 1];
+        const hands = new Set([rec?.from, rec?.into].filter((x): x is string => typeof x === 'string').map((x) => x.split('.')[0]));
         for (const a of s.actors) {
           const half = a.visible && a.parts ? halfOf(a.id) : undefined, tp = a.parts?.Torso;
-          if (!half || !tp || Math.hypot(tp[0] - c[0], tp[1] - c[1], tp[2] - c[2]) > r + 4 * a.scale) continue;
+          if (!half || !tp || hands.has(a.id) || Math.hypot(tp[0] - c[0], tp[1] - c[1], tp[2] - c[2]) > r + 4 * a.scale) continue;
           let deep = 0;
           for (const { box } of bodyBoxes(a, half)) deep = Math.max(deep, solid.depth(box, th.t.at, th.t.k));
           if (deep > WALL_ALLOW) note(`wall ${a.id}`, time, deepest(`в предмете ${th.t.kind}`, deep), foundThings);

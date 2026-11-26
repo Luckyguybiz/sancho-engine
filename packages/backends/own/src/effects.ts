@@ -21,7 +21,7 @@ const EMOTES: Record<string, { type: string; dur?: number; more?: Record<string,
   anger: { type: 'angry' }, fear: { type: 'sweat' }, cry: { type: 'tears', dur: 0.9 }, cry2: { type: 'tears', dur: 0.9 }, dizzy: { type: 'dizzy', dur: 1.4 }, love: { type: 'hearts', dur: 0.5, more: { rate: 5, size: 1 } }, joy: { type: 'sparkles', more: { count: 4 } },
 };
 /** the texture whose crumbs fly when a thing is eaten, by the thing in the hand */
-const FOOD: Record<string, string> = { cake_slice: 'cake_side', cake: 'cake_side', cake_cut: 'cake_side', bread: 'item_bread', cookie: 'item_cookie' };
+const FOOD: Record<string, string> = { cake_slice: 'cake_side', cake: 'cake_side', cake_cut: 'cake_side', cake_item: 'cake_side', bread: 'item_bread', cookie: 'item_cookie' };
 /** how high a jump is from which its landing raises the ground (the small springs of a gesture do not) */
 export const LAND_FROM = 0.5;
 
