@@ -870,3 +870,75 @@ export function heldGaps(shots: readonly { dur: number; at?: unknown; props?: re
   }
   return out;
 }
+
+/** How deep two turned boxes sit in each other, studs: the least overlap over the separating axes of both and their
+ *  crossings (the shortest way that takes them apart); 0 when they do not meet. */
+export function obbDepth(p: Obb, q: Obb): number {
+  const A: Vec3[] = [[p.cf[3], p.cf[6], p.cf[9]], [p.cf[4], p.cf[7], p.cf[10]], [p.cf[5], p.cf[8], p.cf[11]]], B: Vec3[] = [[q.cf[3], q.cf[6], q.cf[9]], [q.cf[4], q.cf[7], q.cf[10]], [q.cf[5], q.cf[8], q.cf[11]]];
+  const t: Vec3 = [q.cf[0] - p.cf[0], q.cf[1] - p.cf[1], q.cf[2] - p.cf[2]];
+  let least = Infinity;
+  const ask = (L: Vec3): boolean => {
+    const n = Math.hypot(L[0], L[1], L[2]);
+    if (n < 1e-6) return true;
+    let ra = 0, rb = 0;
+    for (let i = 0; i < 3; i++) { ra += Math.abs(A[i][0] * L[0] + A[i][1] * L[1] + A[i][2] * L[2]) * p.half[i]; rb += Math.abs(B[i][0] * L[0] + B[i][1] * L[1] + B[i][2] * L[2]) * q.half[i]; }
+    const over = (ra + rb - Math.abs(t[0] * L[0] + t[1] * L[1] + t[2] * L[2])) / n;
+    if (over <= 0) return false;
+    if (over < least) least = over;
+    return true;
+  };
+  for (const u of [...A, ...B]) if (!ask(u)) return 0;
+  for (const u of A) for (const v of B) if (!ask([u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]])) return 0;
+  return least === Infinity ? 0 : least;
+}
+
+/** The parts of two bodies that sit in each other, the deepest pair first. An arm that lies along its own torso hangs
+ *  at the side: it is the body's width, as its trunk is. An arm turned away from the torso reaches (`arm`): a touch, a
+ *  hug and a blow are made by such arms, so two of them that meet are hands that meet and are not told. */
+export function bodiesMeet(a: Posed, b: Posed, halfA: Half, halfB: Half): { a: string; b: string; depth: number; arm: boolean }[] {
+  const ta = a.parts?.Torso, tb = b.parts?.Torso;
+  if (!ta || !tb || Math.hypot(ta[0] - tb[0], ta[1] - tb[1], ta[2] - tb[2]) > 3.5 * (a.scale + b.scale)) return [];
+  const reaches = (part: string, box: Obb, torso: CFrame) => (ARMS as readonly string[]).includes(part) && Math.abs(box.cf[4] * torso[4] + box.cf[7] * torso[7] + box.cf[10] * torso[10]) < 0.9;
+  const out: { a: string; b: string; depth: number; arm: boolean }[] = [], bb = bodyBoxes(b, halfB).map((y) => ({ ...y, reach: reaches(y.part, y.box, tb) }));
+  for (const x of bodyBoxes(a, halfA)) {
+    const rx = reaches(x.part, x.box, ta);
+    for (const y of bb) {
+      if (rx && y.reach) continue;
+      const d = obbDepth(x.box, y.box);
+      if (d > 0) out.push({ a: x.part, b: y.part, depth: d, arm: rx || y.reach });
+    }
+  }
+  return out.sort((p, q) => q.depth - p.depth);
+}
+
+/** Where a point of the world stands in a frame: -1..1 across (left to right) and up (bottom to top); null behind the lens. */
+export function spotInFrame(s: SceneState, p: Vec3, aspect: number): { x: number; y: number } | null {
+  const k = 1 / Math.tan(rad(s.camera.fovY) / 2), q = point(inv(s.camera.cf), p);
+  return q[2] > -0.05 ? null : { x: ((q[0] / -q[2]) * k) / aspect, y: (q[1] / -q[2]) * k };
+}
+
+/** Is the place where a body stood seen in a frame the body is not in (the rule `vanish`): the middle of its torso in
+ *  the frame, the body tall enough in it to be missed (`tall`: a share of the frame's height), nobody standing in the
+ *  place (`near` studs: the hero in another costume, or who took the place), and a free way from the lens to the torso
+ *  or the head past the blocks, the things of the place (`hit`) and the other bodies. A place much nearer the lens than
+ *  the hero of the shot (`front`: a share of the way to `subject`) is where the lens itself stands: the shot looks from
+ *  the place, nobody is missed in it. */
+export function ghostSeen(solids: Solids | null, s: SceneState, ghost: Posed, halfOf: (id: string) => Half | undefined, aspect: number, n: { tall: number; near: number; front?: number }, hit?: (from: Vec3, to: Vec3) => number | null, subject?: string): boolean {
+  const torso = ghost.parts?.Torso;
+  if (!torso) return false;
+  const at = position(torso), eye = position(s.camera.cf), k = 1 / Math.tan(rad(s.camera.fovY) / 2), q = point(inv(s.camera.cf), at);
+  if (q[2] > -0.05 || Math.abs(((q[0] / -q[2]) * k) / aspect) >= 1 || Math.abs((q[1] / -q[2]) * k) >= 1) return false;
+  if ((5 * ghost.scale * k) / (2 * -q[2]) < n.tall) return false;
+  const others = (s.actors as Posed[]).filter((a) => a.id !== ghost.id && a.visible && a.parts?.Torso);
+  const on = n.front && subject ? others.find((a) => a.id === subject)?.parts?.Torso : undefined;
+  if (on && Math.hypot(at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]) < n.front! * Math.hypot(on[0] - eye[0], on[1] - eye[1], on[2] - eye[2])) return false;
+  for (const a of others) { const t = a.parts!.Torso!; if (Math.hypot(t[0] - at[0], t[2] - at[2]) < n.near) return false; }
+  const boxes = others.flatMap((a) => { const half = halfOf(a.id); return half ? bodyBoxes(a, half) : []; });
+  for (const p of [at, ...(ghost.parts?.Head ? [position(ghost.parts.Head)] : [])]) {
+    const len = Math.hypot(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]);
+    const wall = solids ? solids.segment(eye, p, STOPS_SIGHT) : null, thing = hit ? hit(eye, p) : null;
+    if ((wall !== null && wall < len - 0.4) || (thing !== null && thing < len - 0.4)) continue;
+    if (!boxes.some(({ box }) => segmentBox(eye, p, box) !== null)) return true;
+  }
+  return false;
+}

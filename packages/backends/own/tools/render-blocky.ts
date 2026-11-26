@@ -62,7 +62,7 @@ import { framesOf as countFrames, pageGaps, renderVideo, segmentPlan, segmentsDi
 import { ffmpegVersion } from '@sancho/render/node/encode';
 import { fileURLToPath } from 'node:url';
 import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@sancho/assets/blocky-solid';
-import { ThingSolid, thingTouches, armPitch, blinks, boxTopUnder, flightIssues, jerkRuns, lensJumps, obbOverlap, postureOf, restPoints, supportGap, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
+import { ThingSolid, thingTouches, bodiesMeet, ghostSeen, spotInFrame, armPitch, blinks, boxTopUnder, flightIssues, jerkRuns, lensJumps, obbOverlap, postureOf, restPoints, supportGap, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
 import { DIG_EVERY, DIG_GRIP, LIE_GRIP, digAt, gameHead, gameHold, gripTurn, isTool, itemArm, swivels, toolTip } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
 import { keysMemo, openCheckMemo } from '../src/memo.ts';
@@ -1078,6 +1078,47 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const calmBy = new Map<string, Map<number, boolean[]>>();
   const speeds = new Map<string, Map<number, (number | null)[]>>(), heads = new Map<number, number[]>(), faceTurns = new Set<number>(), walked = new Set<number>(), shotFrames = new Map<number, number>(), thingFrames = new Map<number, number>();
   const baseFace = (f: string) => f.replace(/\.(m[12]|blink)/g, '');
+  // ---- the bodies in each other (`bodies`), a body that walks through a thing of the place (`through`), a hero gone
+  // from a place the frame holds (`vanish`): the notes of the owner #309, #313, #308 and #311 of 26 Nov 2026
+  const NBODIES = norm('bodies') as { seconds: number; depth: number; arm: number }, NTHROUGH = norm('through') as { seconds: number; depth: number; speed: number };
+  const NVANISH = norm('vanish') as { shots: number; seconds: number; tall: number; near: number; speed: number; front: number };
+  type Ghost = { id: string; body: SceneState['actors'][number]; shot: number; why: string };
+  let meets = new Map<string, { flags: boolean[]; most: number; parts: string }>(), walksIn = new Map<string, { flags: boolean[]; most: number }>();
+  let torsoWas = new Map<string, Vec3>(), thingAt = new Map<string, Vec3>(), ghosts: (Ghost & { flags: boolean[]; side?: string })[] = [], sampled: SceneState[] = [], sampledWas: SceneState[] = [];
+  const lastSeen = new Map<string, Ghost & { still: boolean; seen: boolean }>(), vanished = new Set<string>(), inFromStart = new Set<string>();
+  /** the scene of a film a shot belongs to (a film of scenes names them; a hero is not carried over their joint) */
+  const sceneOf = (si: number) => ((plan as { _scenes?: { shot0: number; shot1: number }[] })._scenes ?? []).findIndex((x) => si + 1 >= x.shot0 && si + 1 <= x.shot1);
+  const samePlace = (p: number, q: number) => sceneOf(p) === sceneOf(q) && JSON.stringify(plan.shots[p]?.at ?? null) === JSON.stringify(plan.shots[q]?.at ?? null) && !plan.shots.slice(p + 1, q + 1).some((x) => (x as { establish?: boolean }).establish);
+  /** how far along a way a thing of the place of a state stands (the things that stop a look) */
+  const thingsHit = (st: SceneState) => {
+    const list = st.props.filter((q) => /^set\d/.test(q.id)).map((q) => thingOf(q)).filter((x): x is NonNullable<ReturnType<typeof thingOf>> => !!x);
+    return (from: Vec3, to: Vec3): number | null => { let best: number | null = null; for (const x of list) { const d = solidOf(x.model).segment(from, to, x.at, x.k); if (d !== null && (best === null || d < best)) best = d; } return best; };
+  };
+  /** where in a frame the place of a body is, in the words of a line */
+  const sideOf = (st: SceneState, body: SceneState['actors'][number]) => { const sp = body.parts?.Torso ? spotInFrame(st, position(body.parts.Torso), W / H) : null; return !sp ? '' : sp.x < -0.33 ? 'слева' : sp.x > 0.33 ? 'справа' : 'в середине'; };
+  /** where a body stands on the ground, in the words of a line (the animator puts the hero back there) */
+  const groundOf = (body: SceneState['actors'][number]) => { const p = position(body.root); return `у точки ${p[0].toFixed(1)} ${p[2].toFixed(1)}`; };
+  /** are two names of the cast one hero in two costumes: the colour of their words is one and their roles differ (JJ and
+   *  JJ in pyjamas; two bandits of one role and one colour are two bodies) */
+  const sameHero = (p: string, q: string) => { const sp = (plan as { speakers?: Record<string, { color?: string }> }).speakers ?? {}; return p !== q && !!sp[p]?.color && sp[p]?.color === sp[q]?.color && plan.cast[p]?.role !== plan.cast[q]?.role; };
+  const vanishLine = (id: string, shot: number, text: string) => { if (vanished.has(`${id}|${shot}`) || accepted(`vanish ${id}`, shot)) return; vanished.add(`${id}|${shot}`); norms2.push(`vanish ${id}: план ${shot}, ${text}`); };
+  const closeBodies = (si: number) => {
+    if (si < 0) return;
+    const at = (f: number) => (f / fps).toFixed(2);
+    for (const [pair, x] of meets) {
+      const r = longestRun(x.flags), ids = pair.split('|');
+      if (r && r.frames > NBODIES.seconds * fps + 1e-6 && !accepted(`bodies ${ids[0]}+${ids[1]}`, si + 1) && !accepted(`bodies ${ids[1]}+${ids[0]}`, si + 1)) norms2.push(`bodies ${ids[0]}+${ids[1]}: план ${si + 1}, тела друг в друге ${at(r.frames)} с (${x.parts}, до ${x.most.toFixed(2)} стада; с ${at(r.from)} с плана): расставь героев шире`);
+    }
+    for (const [key, x] of walksIn) {
+      const r = longestRun(x.flags), [id, kind] = key.split('|');
+      if (r && r.frames > NTHROUGH.seconds * fps + 1e-6 && !accepted(`through ${id}`, si + 1)) norms2.push(`through ${id}: план ${si + 1}, идёт сквозь предмет ${kind} ${at(r.frames)} с (торс или голова в нём до ${x.most.toFixed(2)} стада; с ${at(r.from)} с плана): путь героя обходит предмет`);
+    }
+    for (const g of ghosts) {
+      const r = longestRun(g.flags);
+      if (r && r.frames * 2 > NVANISH.seconds * fps + 1e-6) vanishLine(g.id, si + 1, `героя нет в плане, а место, где он ${g.why}, в кадре ${g.side} ${at(g.flags.filter(Boolean).length * 2)} с (с ${at(r.from * 2)} с плана): поставь героя в план или смени ракурс`);
+    }
+    meets = new Map(); walksIn = new Map(); ghosts = []; sampledWas = sampled; sampled = [];
+  };
   let prevShot = -1, prevRaw: SceneState | null = null, prev: SceneState | null = null;
   const headDump: string[] | null = process.env.SANCHO_HEAD_DUMP ? [] : null;
   for (let i = f0; i < f1; i++) {
@@ -1095,6 +1136,69 @@ function planCheck(f0: number, f1: number): PlanCheck {
         if (Math.hypot(r1[0] - r0[0], r1[1] - r0[1], r1[2] - r0[2]) < NCAM.near && st.deg < NCAM.turn && st.fov < NCAM.fovCut && !accepted(`camera ${on1}`, si + 1)) norms2.push(`camera ${on1}: план ${si + 1}, склейка с планом ${si} почти той же камерой (глаз ближе ${NCAM.near} стада, поворот ${st.deg.toFixed(0)}°): скачок на месте`);
       }
       close(prevShot); prevRaw = prev = null;
+    }
+
+    if (cut) { closeBodies(prevShot); inFromStart.clear(); }
+    {
+      const posed = s.actors.filter((x) => x.visible && x.parts?.Torso), here = shot.actors as unknown as Record<string, { act?: { t?: number; walk?: unknown; enter?: unknown; move?: unknown }[] }>, shotF0 = Math.round(starts[si] * fps);
+      const run = <T extends { flags: boolean[] }>(bag: Map<string, T>, key: string, fresh: () => T): T => { let x = bag.get(key); if (!x) { x = fresh(); bag.set(key, x); } while (x.flags.length < i - shotF0) x.flags.push(false); return x; };
+      // (a body in a body: the trunks by the rule's depth, an arm in a body by its own)
+      for (let p = 0; p < posed.length; p++) for (let q = p + 1; q < posed.length; q++) {
+        const hp = halfOf(posed[p].id), hq = halfOf(posed[q].id);
+        if (!hp || !hq) continue;
+        const m = bodiesMeet(posed[p] as never, posed[q] as never, hp, hq).find((x) => x.depth > (x.arm ? NBODIES.arm : NBODIES.depth));
+        if (!m) continue;
+        const x = run(meets, `${posed[p].id}|${posed[q].id}`, () => ({ flags: [], most: 0, parts: '' }));
+        x.flags.push(true);
+        if (m.depth > x.most) { x.most = m.depth; x.parts = `${m.a} ${posed[p].id} в ${m.b} ${posed[q].id}`; }
+      }
+      // (a body that goes while its trunk is in a thing of the place: it walks through the thing)
+      const torsoNow = new Map<string, Vec3>(posed.map((a) => [a.id, position(a.parts!.Torso!)])), thingNow = new Map<string, Vec3>();
+      for (const q of s.props) {
+        if (!/^set\d/.test(q.id)) continue;
+        const th = thingOf(q);
+        if (!th || 2 * Math.max(...th.box.half) < 0.6) continue;
+        const c = position(th.box.cf), fresh = cut || !thingAt.has(q.id), cw = fresh ? undefined : thingAt.get(q.id), r = Math.hypot(...th.box.half);
+        thingNow.set(q.id, c);
+        for (const a of posed) {
+          const tp = torsoNow.get(a.id)!, was = cut ? undefined : torsoWas.get(a.id), half = halfOf(a.id), key = `${a.id}|${q.id}`;
+          if (!half || Math.hypot(tp[0] - c[0], tp[1] - c[1], tp[2] - c[2]) > r + 4 * a.scale) continue;
+          let deep = 0;
+          for (const { part, box } of bodyBoxes(a as never, half)) if (part === 'Torso' || part === 'Head') deep = Math.max(deep, solidOf(th.model).depth(box, th.at, th.k));
+          // (who is in the thing from its first frame of the shot is in it by the plan: buried in sand, in a boat, in a bed;
+          // it may leave it. The rule is for a body that walks into a thing)
+          if (fresh || !was) { if (deep > NTHROUGH.depth) inFromStart.add(key); continue; }
+          if (deep <= NTHROUGH.depth || inFromStart.has(key)) continue;
+          // (the body itself goes and the thing stands: a thing that moves is carried, worn, pushed or thrown, and who
+          // the plan puts at a height or lifts stands on the thing or in a hole on purpose: a heap of a digging contest)
+          const rec = here[a.id] as { place?: number[]; act?: { lift?: number }[] } | undefined;
+          if (Math.hypot(tp[0] - was[0], tp[2] - was[2]) * fps < NTHROUGH.speed || !cw || Math.hypot(c[0] - cw[0], c[1] - cw[1], c[2] - cw[2]) * fps > 0.1) continue;
+          if ((rec?.place?.[3] ?? 0) !== 0 || (rec?.act ?? []).some((x) => x.lift)) continue;
+          const x = run(walksIn, `${a.id}|${th.kind}`, () => ({ flags: [], most: 0 }));
+          x.flags.push(true);
+          x.most = Math.max(x.most, deep);
+        }
+      }
+      // (a hero gone from a place the frame holds: who stood in sight at the end of a shot of this place and is in none
+      // since; who stands in this shot from its start and was not in the one before, whose frames held its place)
+      if (cut) {
+        ghosts = [...lastSeen.values()].filter((g) => !here[g.id] && !Object.keys(here).some((x) => sameHero(x, g.id)) && g.still && g.seen && si > g.shot && si - g.shot <= NVANISH.shots && samePlace(g.shot, si)).map((g) => ({ id: g.id, body: g.body, shot: g.shot, why: `стоял в конце плана ${g.shot + 1} (${groundOf(g.body)})`, flags: [] }));
+        if (prevShot >= 0 && si === prevShot + 1 && samePlace(prevShot, si) && sampledWas.length) for (const a of posed) {
+          const goes = (here[a.id]?.act ?? []).some((x) => (x.walk || x.enter || x.move) && (x.t ?? 0) <= 0.3);
+          if (!here[a.id] || plan.shots[prevShot].actors[a.id] || Object.keys(plan.shots[prevShot].actors).some((x) => sameHero(x, a.id)) || goes || (solids && sightOf(solids, s, a as never, W / H) !== 'seen') || !inFrame(s, a as never, W / H).length) continue;
+          const onWas = plan.shots[prevShot].cam.on, held = sampledWas.filter((st) => ghostSeen(solids, st, a as never, halfOf, W / H, NVANISH, thingsHit(st), typeof onWas === 'string' ? onWas : undefined)), n = held.length;
+          if (n * 2 > NVANISH.seconds * fps + 1e-6) vanishLine(a.id, si, `героя нет в плане, а в плане ${si + 1} он с первого кадра стоит на месте (${groundOf(a)}), которое было в кадре ${sideOf(held[0], a)} ${(n * 2 / fps).toFixed(2)} с: поставь героя в план или смени ракурс`);
+        }
+      }
+      if ((i - shotF0) % 2 === 0) {
+        sampled.push(s);
+        if (ghosts.length) { const hit = thingsHit(s); for (const g of ghosts) { const seen = ghostSeen(solids, s, g.body as never, halfOf, W / H, NVANISH, hit, typeof shot.cam.on === 'string' ? shot.cam.on : undefined); g.flags.push(seen); if (seen && !g.side) g.side = sideOf(s, g.body); } }
+      }
+      if (i + 1 >= f1 || shotIndexAt(resolved.shots, (i + 1) / fps) !== si) for (const a of posed) {
+        const was = cut ? undefined : torsoWas.get(a.id), tp = torsoNow.get(a.id)!;
+        lastSeen.set(a.id, { id: a.id, body: a, shot: si, why: '', still: !!was && Math.hypot(tp[0] - was[0], tp[1] - was[1], tp[2] - was[2]) * fps < NVANISH.speed, seen: inFrame(s, a as never, W / H).length > 0 && (!solids || sightOf(solids, s, a as never, W / H) === 'seen') });
+      }
+      torsoWas = torsoNow; thingAt = thingNow;
     }
     // The page that draws names `ground <actor>` by this very measure and stops the render. The check used to forgive
     // who lies or sits with the lowest point of the body on a block that carries; the page does not, so a plan passed
@@ -1572,6 +1676,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
     prevShot = si; prevRaw = raw; prev = s;
   }
   close(prevShot);
+  closeBodies(prevShot);
   // two captions on the screen at once lie one over the other (a line still shown when the next one starts)
   const over: string[] = [];
   // a badge at the top and a line at the bottom do not lie on each other: each place of the frame is told apart
@@ -1861,7 +1966,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
       { id: 'back', value: `${kinds2('back')} замечаний; со спины ${heroBacks.filter(Boolean).length} из ${heroBacks.length} планов героя`, ok: kinds2('back') === 0 },
       { id: 'asset', value: `${count('asset') - count('asset draft')} вне листа`, ok: count('asset') - count('asset draft') === 0 }, { id: 'asset draft', value: `${count('asset draft')} вне листа`, ok: count('asset draft') === 0 },
       { id: 'tool', value: `${kinds2('tool')} случаев`, ok: kinds2('tool') === 0 }, { id: 'dig', value: `${kinds2('dig')} случаев`, ok: kinds2('dig') === 0 },
-      { id: 'lost', value: `${count('lost')} случаев`, ok: count('lost') === 0 }, { id: 'pose', value: `${kinds2('pose')} случаев`, ok: kinds2('pose') === 0 },
+      { id: 'lost', value: `${count('lost')} случаев`, ok: count('lost') === 0 }, { id: 'bodies', value: `${kinds2('bodies')} случаев`, ok: kinds2('bodies') === 0 }, { id: 'through', value: `${kinds2('through')} случаев`, ok: kinds2('through') === 0 }, { id: 'vanish', value: `${kinds2('vanish')} случаев`, ok: kinds2('vanish') === 0 }, { id: 'pose', value: `${kinds2('pose')} случаев`, ok: kinds2('pose') === 0 },
       { id: 'camera', value: `${kinds2('camera')} случаев`, ok: kinds2('camera') === 0 }, { id: 'jerk', value: `${kinds2('jerk')} случаев`, ok: kinds2('jerk') === 0 },
       { id: 'float', value: `${count('float')} случаев`, ok: count('float') === 0 }, { id: 'flight', value: `${kinds2('flight')} случаев`, ok: kinds2('flight') === 0 },
       { id: 'minecraft hold', value: `${kinds2('minecraft hold')} замечаний${holdTurns.size ? `; повороты сверх игры: ${[...holdTurns].join(', ')}` : ''}`, ok: kinds2('minecraft hold') === 0 },
