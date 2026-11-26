@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { CFrame, R6Part, Vec3 } from '@sancho/schema';
-import { applyPose, scaleRig, type RigMetrics } from '../src/evaluate.ts';
+import { applyPose, poseLack, scaleRig, type RigMetrics } from '../src/evaluate.ts';
 import { cf, inv, mul, point } from '../src/cframe.ts';
 
 const I = [1, 0, 0, 0, 1, 0, 0, 0, 1];
@@ -69,4 +69,17 @@ test('pivots and half sizes scale with the body', () => {
   const rig = scaleRig(player, 3);
   assert.ok(near(rig.pivots!['Right Arm']!, [18 * PX, 12 * PX, 0]) && near(rig.half!.Torso!, [12 * PX, 18 * PX, 6 * PX]));
   assert.ok(Math.abs(rig.k - 18 * PX) < 1e-12);
+});
+
+test('the drop of a pose that leaves the body over the floor is made up; a jump, a body that lies and a drop that sinks are left (#260)', () => {
+  const rig = scaleRig(player, 1), sit = { rhip: [90, 0, 0], lhip: [90, 0, 0] };
+  // legs forward: the lowest of the body is the underside of the thighs, 10 px over the soles of the body standing;
+  // a drop is in heads of 1.2 studs (8 px here): 1.5 is those 10 px
+  assert.ok(Math.abs(poseLack(rig, { ...sit, drop: 1.5 } as never)) < 1e-9);
+  assert.ok(Math.abs(poseLack(rig, { ...sit, drop: 1.2 } as never) - 2 * PX) < 1e-6, 'two pixels short');
+  assert.equal(poseLack(rig, { ...sit, drop: 1.8 } as never), 0, 'a drop that sinks the body is not raised');
+  assert.equal(poseLack(rig, { ...sit } as never), 0, 'no drop: in the air by its own will (a jump)');
+  assert.equal(poseLack(rig, { torso: [80, 0, 0], drop: 0.5 } as never), 0, 'a body that lies rests on its back and its head');
+  // a rig twice the size: twice the gap
+  assert.ok(Math.abs(poseLack(scaleRig(player, 2), { ...sit, drop: 1.2 } as never) - 4 * PX) < 1e-6);
 });

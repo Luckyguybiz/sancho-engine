@@ -181,6 +181,37 @@ export function applyPose(rig: ScaledRig, pose: Pose, place: CFrame): Body {
   return { torso: T, parts, joints, k, headSizeY: rig.headSizeY, armSizeY: rig.armSizeY };
 }
 
+/** How far over a flat floor the drop of a pose leaves a body, studs at the rig's size (the owner's notes on bodies that
+ *  hang over the ground, #260 and 22 more; the beach, 26 Nov 2026: who sits `sit_relaxed` hung 0.19 over the sand, who
+ *  hides `crouch_hide` 0.90). The drop of a pose is a number someone wrote by eye; where the body ends is known: the
+ *  lowest corner of its torso and its legs (a bent leg is two halves, the lower turned at the knee) against the soles
+ *  of the same body standing. Only a pose that goes down (`drop` over 0) is brought the rest of the way: a jump and a
+ *  hover are in the air by their own will. A body that lies rests on its head and its back, not on its torso's lowest
+ *  corner: left as its pose has it. A drop that sinks the body is somebody's decision too: never raised. */
+export function poseLack(rig: ScaledRig, pose: Pose): number {
+  const drop = ((pose.drop as number) || 0) * (rig.headSizeY / 1.2);
+  if (!(drop > 0)) return 0;
+  const low = (p: Pose): number | null => {
+    const b = applyPose(rig, p, cf(0, 0, 0));
+    if (Math.abs(b.torso[7]) < 0.5) return null;
+    let y = Infinity;
+    for (const part of ['Torso', 'Right Leg', 'Left Leg'] as R6Part[]) {
+      const c = b.parts[part];
+      if (!c) continue;
+      const h: Vec3 = rig.half?.[part] ?? (part === 'Torso' ? [rig.k, rig.k, rig.k / 2] : [rig.k / 2, rig.k, rig.k / 2]);
+      const bend = part === 'Right Leg' ? (p.rknee as number) || 0 : part === 'Left Leg' ? (p.lknee as number) || 0 : 0;
+      const q: Vec3 = [h[0], h[1] / 2, h[2]];
+      const boxes: [CFrame, Vec3][] = bend ? [[mul(c, cf(0, h[1] / 2, 0)), q], [mul(mul(c, angles(rad(-bend), 0, 0)), cf(0, -h[1] / 2, 0)), q]] : [[c, h]];
+      for (const [f, hs] of boxes) y = Math.min(y, f[1] - (Math.abs(f[6]) * hs[0] + Math.abs(f[7]) * hs[1] + Math.abs(f[8]) * hs[2]));
+    }
+    return y;
+  };
+  const posed = low(pose), stood = low({});
+  if (posed === null || stood === null || !Number.isFinite(posed) || !Number.isFinite(stood)) return 0;
+  const lack = posed - drop - stood;
+  return lack > 0.02 ? lack : 0;
+}
+
 /** The legs of a rig at its size, for the planted steps. */
 function legsOf(rig: ScaledRig): Legs {
   const h = rig.half?.['Right Leg'];
@@ -806,11 +837,15 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     // the drop of a sitting or kneeling pose blends with the pose (ShotRig switched it at once: the body fell 1.25 studs in a frame)
     const dropOf = (n?: string) => ((poses[n ?? 'rest']?.drop as number) || 0);
     let drop = dropOf(spec.pose);
+    // (what the drop of the pose leaves between the body and the floor, blended as the drop is: poseLack. Not for a body
+    // the plan put at a height itself, a seat, a sledge, a tower: its author looked at it there)
+    const lackOf = (n?: string) => (ctx.compat || place[3] ? 0 : poseLack(rig, (poses[n ?? 'rest'] ?? {}) as Pose));
+    let lack = lackOf(spec.pose);
     for (const a of acts) {
       const at_ = a.t ?? 0;
       // the body goes down and up on an S curve over at least 0.3 s: a snap moved it 80% in one frame, an ease out 30%
       // (a pop, gate 4.6)
-      if (lua(a.pose) && u >= at_) drop += (dropOf(a.pose) - drop) * (ctx.compat ? 1 : ease((u - at_) / Math.max((a.dur as number) ?? 0.22, 0.3), 'smooth'));
+      if (lua(a.pose) && u >= at_) { const w = ctx.compat ? 1 : ease((u - at_) / Math.max((a.dur as number) ?? 0.22, 0.3), 'smooth'); drop += (dropOf(a.pose) - drop) * w; lack += (lackOf(a.pose) - lack) * w; }
     }
     // the elbows of a pose bend with the pose, on its own curve (ADR 0012); a pose without them leaves the arms straight
     const bendOf = (n: unknown, k: 'relbow' | 'lelbow' | 'rknee' | 'lknee') => ((poses[typeof n === 'string' ? n : 'rest']?.[k] as number) || 0);
@@ -826,7 +861,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     // (the game's arm with an item has no elbow: neither the pose's bend of a tucked arm nor the bend of a walk's swing)
     bendR *= 1 - Math.max(itemW.Right, tuckW.Right); bendL *= 1 - Math.max(itemW.Left, tuckW.Left);
     if (bendR || bendL) bends[name] = { Right: bendR, Left: bendL };
-    const y = (sat[1] ?? 0) + (place[3] ?? 0) - drop * (rig.headSizeY / 1.2);
+    const y = (sat[1] ?? 0) + (place[3] ?? 0) - drop * (rig.headSizeY / 1.2) - lack;
     const yaw = (sat[3] ?? 0) + (place[2] ?? 0);
     const origin = mul(cf(sat[0], 0, sat[2]), angles(0, rad(sat[3] ?? 0), 0));
     const p = point(origin, [place[0], 0, place[1]]);
