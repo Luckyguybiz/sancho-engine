@@ -40,6 +40,7 @@ test('bodies in each other (#309): the trunks and the arms at the sides by their
   // the owner's frame: the bodies 1.5 studs apart, an arm at the side of one in the torso of the other
   const merged = deepest(body('A', 0, 0), body('B', 1.5, 0));
   assert.ok(merged && merged.depth > 0.25 && !merged.arm, `стоят друг в друге: ${JSON.stringify(merged)}`);
+  assert.ok(merged.at[0] > 0 && merged.at[0] < 1.5 && Math.abs(merged.at[2]) < 1e-9, `место, где части сошлись, между телами: ${merged.at}`);
   // two who face each other 2.4 apart with their arms stretched to each other: the hands meet, the trunks do not
   const a = body('A', 0, 0, { 'Right Arm': forward(0.9, 3.3, -1.2), 'Left Arm': forward(-0.9, 3.3, -1.2) });
   const b = body('B', 0, -3, { 'Right Arm': forward(-0.9, 3.3, -1.8), 'Left Arm': forward(0.9, 3.3, -1.8) });

@@ -894,18 +894,19 @@ export function obbDepth(p: Obb, q: Obb): number {
 
 /** The parts of two bodies that sit in each other, the deepest pair first. An arm that lies along its own torso hangs
  *  at the side: it is the body's width, as its trunk is. An arm turned away from the torso reaches (`arm`): a touch, a
- *  hug and a blow are made by such arms, so two of them that meet are hands that meet and are not told. */
-export function bodiesMeet(a: Posed, b: Posed, halfA: Half, halfB: Half): { a: string; b: string; depth: number; arm: boolean }[] {
+ *  hug and a blow are made by such arms, so two of them that meet are hands that meet and are not told. `at` is where
+ *  the two parts meet (between their middles): the rule asks whether the lens sees that point. */
+export function bodiesMeet(a: Posed, b: Posed, halfA: Half, halfB: Half): { a: string; b: string; depth: number; arm: boolean; at: Vec3 }[] {
   const ta = a.parts?.Torso, tb = b.parts?.Torso;
   if (!ta || !tb || Math.hypot(ta[0] - tb[0], ta[1] - tb[1], ta[2] - tb[2]) > 3.5 * (a.scale + b.scale)) return [];
   const reaches = (part: string, box: Obb, torso: CFrame) => (ARMS as readonly string[]).includes(part) && Math.abs(box.cf[4] * torso[4] + box.cf[7] * torso[7] + box.cf[10] * torso[10]) < 0.9;
-  const out: { a: string; b: string; depth: number; arm: boolean }[] = [], bb = bodyBoxes(b, halfB).map((y) => ({ ...y, reach: reaches(y.part, y.box, tb) }));
+  const out: { a: string; b: string; depth: number; arm: boolean; at: Vec3 }[] = [], bb = bodyBoxes(b, halfB).map((y) => ({ ...y, reach: reaches(y.part, y.box, tb) }));
   for (const x of bodyBoxes(a, halfA)) {
     const rx = reaches(x.part, x.box, ta);
     for (const y of bb) {
       if (rx && y.reach) continue;
       const d = obbDepth(x.box, y.box);
-      if (d > 0) out.push({ a: x.part, b: y.part, depth: d, arm: rx || y.reach });
+      if (d > 0) out.push({ a: x.part, b: y.part, depth: d, arm: rx || y.reach, at: [(x.box.cf[0] + y.box.cf[0]) / 2, (x.box.cf[1] + y.box.cf[1]) / 2, (x.box.cf[2] + y.box.cf[2]) / 2] });
     }
   }
   return out.sort((p, q) => q.depth - p.depth);

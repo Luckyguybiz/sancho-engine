@@ -1101,6 +1101,14 @@ function planCheck(f0: number, f1: number): PlanCheck {
   /** are two names of the cast one hero in two costumes: the colour of their words is one and their roles differ (JJ and
    *  JJ in pyjamas; two bandits of one role and one colour are two bodies) */
   const sameHero = (p: string, q: string) => { const sp = (plan as { speakers?: Record<string, { color?: string }> }).speakers ?? {}; return p !== q && !!sp[p]?.color && sp[p]?.color === sp[q]?.color && plan.cast[p]?.role !== plan.cast[q]?.role; };
+  /** does the lens of a state see a point: in the frame (a tenth over its edge counts: a part is wider than its middle), no
+   *  block and no thing of the place before it */
+  const meetSeen = (st: SceneState, p: Vec3) => {
+    const sp = spotInFrame(st, p, W / H), eye = position(st.camera.cf), len = Math.hypot(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]);
+    if (!sp || Math.abs(sp.x) > 1.1 || Math.abs(sp.y) > 1.1) return false;
+    const wall = solids ? solids.segment(eye, p, STOPS_SIGHT) : null, thing = thingsHit(st)(eye, p);
+    return !(wall !== null && wall < len - 0.3) && !(thing !== null && thing < len - 0.3);
+  };
   const vanishLine = (id: string, shot: number, text: string) => { if (vanished.has(`${id}|${shot}`) || accepted(`vanish ${id}`, shot)) return; vanished.add(`${id}|${shot}`); norms2.push(`vanish ${id}: план ${shot}, ${text}`); };
   const closeBodies = (si: number) => {
     if (si < 0) return;
@@ -1146,7 +1154,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
       for (let p = 0; p < posed.length; p++) for (let q = p + 1; q < posed.length; q++) {
         const hp = halfOf(posed[p].id), hq = halfOf(posed[q].id);
         if (!hp || !hq) continue;
-        const m = bodiesMeet(posed[p] as never, posed[q] as never, hp, hq).find((x) => x.depth > (x.arm ? NBODIES.arm : NBODIES.depth));
+        // (told where the lens sees the parts meet: the point in the frame, with a free way to it past the blocks and the
+        // things of the place. Arms inside a heap of sand and legs out of a close frame are in each other unseen)
+        const m = bodiesMeet(posed[p] as never, posed[q] as never, hp, hq).find((x) => x.depth > (x.arm ? NBODIES.arm : NBODIES.depth) && meetSeen(s, x.at));
         if (!m) continue;
         const x = run(meets, `${posed[p].id}|${posed[q].id}`, () => ({ flags: [], most: 0, parts: '' }));
         x.flags.push(true);
