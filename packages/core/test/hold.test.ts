@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { GAME_DISPLAY, ITEM_ARM, at, evaluate, gameHead, gameHold, gameSize, importShots, inv, itemArm, mul, point, resolveEpisode, type PoseLibrary, type RigMetrics, type Rules, type ShotsJson, type WarehouseProp } from '@sancho/core';
+import { GAME_DISPLAY, ITEM_ARM, at, evaluate, gameHead, gameHold, gameSize, importShots, inv, itemArm, mul, point, resolveEpisode, tuckedHand, type PoseLibrary, type RigMetrics, type Rules, type ShotsJson, type WarehouseProp } from '@sancho/core';
 import type { CFrame, Vec3, Word } from '@sancho/schema';
 
 /** a pixel of the player's skin, studs (assets blocky-player SKIN_PX) */
@@ -102,4 +102,46 @@ test('evaluate: an item of the game in the hand where the game holds it, and the
   // pose false keeps the plan's arm
   const st2 = evaluate(ctx([{ kind: 'spade', hand: 'Right', pose: false }]), t), arm2 = st2.actors.find((x) => x.id === who)!.parts!['Right Arm'] as CFrame;
   assert.ok(Math.abs(down(arm2) - down(arm0)) < 1e-6);
+});
+
+test('a hand the pose tucks against the body: a bent arm before the chest, arms crossed; a hand held out, at the face, overhead is not', () => {
+  // (the owner, 26 Nov 2026, eight notes: «лопата в руке, а не в кисти»)
+  assert.ok(tuckedHand([30, 0, 0], 90, 'Right') > 0.9, 'a run: the elbow bent, the fist before the chest');
+  assert.ok(tuckedHand([80, 0, 62], 0, 'Right') > 0.9, 'arms crossed');
+  assert.ok(tuckedHand([80, 0, 62], 0, 'Left') > 0.9);
+  assert.ok(tuckedHand([-18, 0, 30], 0, 'Right') > 0.9, 'a hand behind the back');
+  assert.equal(tuckedHand([70, 12, 0], 0, 'Right'), 0, 'held out forward');
+  assert.equal(tuckedHand([90, 0, 0], 0, 'Left'), 0, 'points forward');
+  assert.equal(tuckedHand([172, 0, 0], 0, 'Right'), 0, 'held up');
+  assert.equal(tuckedHand([60, 0, 0], 120, 'Right'), 0, 'at the mouth');
+  assert.equal(tuckedHand([0, 90, 0], 0, 'Right'), 0, 'out to a side');
+});
+
+test("evaluate: an arm the pose tucks takes the arm of the game with an item in its hand: straight, no turn; pose false and an empty hand keep the pose", () => {
+  const plan = structuredClone(fx.plan) as ShotsJson;
+  const s0 = plan.shots[0], who = (s0.cam as { on: string }).on;
+  const shovel: WarehouseProp = { scale: 1, box_center: [0, 0, 0], box_size: [2.5, 2.5, 0.16], grip: null, hold: true, display: GAME_DISPLAY.handheld };
+  const ep = importShots(plan, words, 't/tuck');
+  const R = fx.rules as Rules, F = R.frame;
+  // a pose of the test: the right arm crossed over the chest with its elbow bent
+  const lib: PoseLibrary = { ...poses, tucked_test: { ...(poses.rest as object), rshoulder: [80, 0, 62], relbow: 40 } } as PoseLibrary;
+  const ctx = (props?: unknown[]) => {
+    const e = structuredClone(ep);
+    const sp = e.shots[0].actors[who] as { props?: unknown[]; pose?: string; act?: unknown[] };
+    sp.pose = 'tucked_test'; sp.act = [];
+    if (props) sp.props = props;
+    return { episode: e, resolved: resolveEpisode(e, R), poses: lib, rigs, whProps: { spade: shovel }, frame: { top: F.safe.top, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min } };
+  };
+  const c1 = ctx([{ kind: 'spade', hand: 'Right' }]), t = c1.resolved.shots[0].t0 + 0.2;
+  const of = (c: ReturnType<typeof ctx>) => {
+    const a = evaluate(c, t).actors.find((x) => x.id === who)!, torso = a.parts!.Torso as CFrame, arm = mul(inv(torso), a.parts!['Right Arm'] as CFrame);
+    // the arm's own down axis in the torso's frame: forward (-z) and across the body (-x for the right arm)
+    return { bend: (a as { bend?: Record<string, number> }).bend?.['Right Arm'] ?? 0, forward: (Math.atan2(arm[10], arm[7]) * 180) / Math.PI, across: arm[4] };
+  };
+  const held = of(c1), empty = of(ctx()), kept = of(ctx([{ kind: 'spade', hand: 'Right', pose: false }]));
+  assert.ok(empty.bend > 30 && Math.abs(empty.across) > 0.3, `the pose bends and crosses the arm: ${JSON.stringify(empty)}`);
+  assert.ok(Math.abs(held.bend) < 1e-6, `no elbow with an item: ${held.bend}`);
+  assert.ok(Math.abs(held.across) < 0.02, `no turn across the body: ${held.across}`);
+  assert.ok(Math.abs(held.forward - itemArm(80)) < 1, `the game's angle of the arm: ${held.forward}`);
+  assert.deepEqual(kept, empty, 'pose false keeps the arm of the plan');
 });

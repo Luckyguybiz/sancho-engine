@@ -82,6 +82,26 @@ function digOn(a: { dig?: unknown; dur?: unknown; every?: unknown; t?: number },
   const every = Math.max(0.4, (a.every as number) ?? DIG_EVERY);
   return digAt(u, a.t ?? 0, (a.dur as number) ?? every, every);
 }
+/** How much the hand of a pose is tucked against the body, 0-1 (the owner, 26 Nov 2026, eight notes of one viewing:
+ *  «лопата в руке, а не в кисти»): the game holds an item at the end of a straight arm, out of the body's outline; a
+ *  pose that bends the arm (a run, arms crossed, a hand on the chest) brought the item to the chest and the chin, where
+ *  it reads as tucked under the arm. `sh`: the shoulder's angles of the pose, degrees; `elbow`: its bend. The hand in
+ *  the torso's own frame of an R6 body at scale 1 (a torso 2 x 2 x 1, an arm 2 long from its pivot half a stud under
+ *  the shoulder's top, forward is -z). Not tucked, the plan's pose stays: a hand held out (the arm nearly straight, the
+ *  hand a stud and more before the body on its own side: it gives, shows, points, carries), raised to the face or over
+ *  the head (it eats, drinks, calls, cheers), out to a side, down by the knee. Everything else is tucked: a bent arm
+ *  with its fist before the chest, an arm across the body, a hand behind the back. */
+export function tuckedHand(sh: readonly number[], elbow: number, side: 'Right' | 'Left'): number {
+  const left = side === 'Left', name = left ? 'lshoulder' : 'rshoulder';
+  const h = point(chain(at([left ? -1.5 : 1.5, 0.5, 0]), jointCF(name, [sh[0] ?? 0, sh[1] ?? 0, sh[2] ?? 0]), at([0, -0.5, 0]), angles(rad(elbow || 0), 0, 0)), [0, -1.15, 0]);
+  const fade = (v: number, a: number, b: number) => 1 - clamp((v - a) / (b - a), 0, 1);
+  const own = h[0] * (left ? -1 : 1), reach = Math.hypot(own - 1.5, h[1] - 0.5, h[2]) / 1.65;
+  const heldOut = (1 - fade(reach, 0.75, 0.9)) * (1 - fade(-h[2], 1.0, 1.4)) * (1 - fade(own, 0.2, 0.8));
+  // (at the mouth: the elbow folded, the fist up before the face on the middle of the body; arms crossed keep the
+  // elbow open)
+  const atMouth = (1 - fade(elbow || 0, 60, 90)) * (1 - fade(h[1], 0.4, 0.8)) * fade(Math.abs(h[0]), 1.0, 1.4);
+  return (1 - heldOut) * (1 - atMouth) * fade(Math.abs(h[0]), 2.2, 2.8) * fade(h[1], 1.1, 1.4) * fade(-h[1], 1.4, 1.8);
+}
 /** a pose of a gait: a body on its way (run_happy, run_scared, walk_step), by its name or by its own mark `gait` */
 const isGaitPose = (name: unknown, pose: Pose): boolean => (pose as { gait?: boolean }).gait === true || (typeof name === 'string' && /^(run|walk|jog|sprint)(_|$)/.test(name));
 const rnd = (seed: number) => { const x = Math.sin(seed * 12.9898) * 43758.5453; return x - Math.floor(x); };
@@ -636,7 +656,10 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     // an arm that holds an item of the game takes the game's pose for it (ArmPose.ITEM, ADR 0014): how much, by the
     // pose of the plan before its cycles and steps (an arm the pose raises, carries or points with is left alone, the
     // same measure as the free arm of a walk), over a fifth of a second as the item comes into the hand and goes
-    const itemW = { Right: 0, Left: 0 };
+    // A hand the pose tucks against the body with an item in it (tuckedHand): that arm straightens as the game's arm is
+    // (no elbow, no turn out or round) and takes the game's angle. An arm at work with its item (reach, dig) is left.
+    const itemW = { Right: 0, Left: 0 }, tuckW = { Right: 0, Left: 0 };
+    const atWork = acts.reduce((m, a) => Math.max(m, reachOn(a, u), digOn(a, u).w), 0);
     for (const pr of spec.props ?? []) {
       if (!ctx.whProps?.[pr.kind]?.display || pr.pose === false) continue;
       const sm = (x: number) => { const v = clamp(x, 0, 1); return v * v * (3 - 2 * v); };
@@ -644,6 +667,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       const left = pr.hand === 'Left', sh = ((left ? pose.lshoulder : pose.rshoulder) as Joint3 | undefined) ?? [0, 0, 0], elbow = ((left ? pose.lelbow : pose.relbow) as number) || 0;
       const free = 1 - clamp((Math.abs(sh[0]) + Math.abs(sh[1]) + Math.abs(sh[2]) + elbow - 10) / 25, 0, 1);
       itemW[left ? 'Left' : 'Right'] = Math.max(itemW[left ? 'Left' : 'Right'], on * free);
+      if (!ctx.compat) tuckW[left ? 'Left' : 'Right'] = Math.max(tuckW[left ? 'Left' : 'Right'], on * (1 - free) * (1 - atWork) * tuckedHand(sh, elbow, left ? 'Left' : 'Right'));
     }
     for (const a of acts) {
       const at_ = a.t ?? 0;
@@ -721,9 +745,10 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       }
     }
     // the item pose over the plan's pose, its cycles and its steps: the swing of the arm is halved, 18 degrees forward
-    if (itemW.Right > 0 || itemW.Left > 0) {
+    if (itemW.Right > 0 || itemW.Left > 0 || tuckW.Right > 0 || tuckW.Left > 0) {
       const q = mix(pose, pose, 0);
-      q.rshoulder[0] = itemArm(q.rshoulder[0], itemW.Right); q.lshoulder[0] = itemArm(q.lshoulder[0], itemW.Left);
+      for (let i = 1; i < 3; i++) { q.rshoulder[i] *= 1 - tuckW.Right; q.lshoulder[i] *= 1 - tuckW.Left; }
+      q.rshoulder[0] = itemArm(q.rshoulder[0], Math.max(itemW.Right, tuckW.Right)); q.lshoulder[0] = itemArm(q.lshoulder[0], Math.max(itemW.Left, tuckW.Left));
       pose = { ...pose, ...q };
     }
     const doing = bodyActions(acts, dur, shotWords);
@@ -787,6 +812,8 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       kneeR += (bendOf(a.pose, 'rknee') - kneeR) * w; kneeL += (bendOf(a.pose, 'lknee') - kneeL) * w;
     }
     bendR += walkElbow.Right; bendL += walkElbow.Left;
+    // (the game's arm with an item has no elbow: neither the pose's bend of a tucked arm nor the bend of a walk's swing)
+    bendR *= 1 - Math.max(itemW.Right, tuckW.Right); bendL *= 1 - Math.max(itemW.Left, tuckW.Left);
     if (bendR || bendL) bends[name] = { Right: bendR, Left: bendL };
     const y = (sat[1] ?? 0) + (place[3] ?? 0) - drop * (rig.headSizeY / 1.2);
     const yaw = (sat[3] ?? 0) + (place[2] ?? 0);
