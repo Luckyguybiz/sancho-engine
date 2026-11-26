@@ -22,10 +22,20 @@ const ATLAS = 'blocky/atlas';
  *  props' metrics are read by the states alone: the states are in the key themselves. */
 const FAMILY = /^(images|meshes|characters|props|zones|poses)\//;
 const CELL = 32;
+/** the page of the words font and what names it (fonts/words.json, fonts/<name>.json, fonts/<name>.png, the log of its
+ *  build; tools/font-page.ts): the words are drawn from it into pictures of the frame's size by the tool, and the key of a
+ *  shot takes the bytes of those pictures (`words` of a segment). A font page added to a library or drawn again changes
+ *  the shots with words, by their pictures, and no other shot (the beach, 26 Nov 2026: three titles in 628 shots, and
+ *  the font of the series added to its library would have made every one of them old). The font files the page loads
+ *  (`fonts` of a job: .ttf, .otf) are read by every frame as before. */
+const WORDS_PAGE = /^fonts\/(?!.*\.(ttf|otf|woff2?)$)/i;
 
 export interface LibraryDeps {
   /** the text for the key of a shot: the files it draws with and their hashes, by the names its states carry */
   of(names: Iterable<string>): string;
+  /** the same text as it was while the page of the words font was among the files of every frame: the key a segment
+   *  was kept under before, to take it over. Equal to `of` in a library without that page. */
+  was(names: Iterable<string>): string;
 }
 
 /** every name of an asset a state carries: the zone, the characters and their faces, the props (and the parts they
@@ -114,7 +124,8 @@ export function libraryDeps(library: string, keep?: string): LibraryDeps | null 
     }
     return r;
   };
-  const always = [...sha.keys()].filter((p) => !FAMILY.test(p) && p !== 'manifest.json').concat(['zones/index.json', 'meshes/unavailable.json'].filter((p) => sha.has(p)), PAGE_ASSETS.flatMap(assets));
+  const alwaysWas = [...sha.keys()].filter((p) => !FAMILY.test(p) && p !== 'manifest.json').concat(['zones/index.json', 'meshes/unavailable.json'].filter((p) => sha.has(p)), PAGE_ASSETS.flatMap(assets));
+  const always = alwaysWas.filter((p) => !WORDS_PAGE.test(p));
   /** the files a name of a state stands for */
   const namedMemo = new Map<string, string[]>();
   const named = (name: string): string[] => { let v = namedMemo.get(name); if (!v) { v = namedOf(name); namedMemo.set(name, v); } return v; };
@@ -154,17 +165,16 @@ export function libraryDeps(library: string, keep?: string): LibraryDeps | null 
     cellText.set(mesh, t);
     return t;
   };
-  return {
-    of(names) {
+  const text = (names: Iterable<string>, every: readonly string[]): string => {
       const files = new Set<string>(), meshes = new Set<string>();
       const take = (p: string) => { const r = root(p); for (const f of r.files) files.add(f); for (const m of r.atlasMeshes) meshes.add(m); };
-      for (const p of always) take(p);
+      for (const p of every) take(p);
       for (const n of names) for (const p of named(n)) take(p);
       // (a file named again by one already taken: a character's picture, a prop's mesh)
       for (let grew = true; grew;) { grew = false; for (const f of [...files]) if (!memo.has(f)) { take(f); grew = true; } }
       const lines = [...files].sort().map((f) => `${f} ${own.get(f) ?? sha.get(f) ?? ''}`);
       for (const m of [...meshes].sort()) lines.push(`atlas ${m} ${atlasOf(m)}`);
       return createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 24);
-    },
   };
+  return { of: (names) => text(names, always), was: (names) => (always.length === alwaysWas.length ? text(names, always) : text([...names], alwaysWas)) };
 }

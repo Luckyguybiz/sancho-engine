@@ -50,6 +50,23 @@ test('the cells of the atlas a mesh falls into, read from its file as bytes', ()
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('the page of the words font is not a file of every frame: a library that gets it keeps the key of its shots; a font file of the page changes them', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'libdeps-')), lib = path.join(dir, 'lib'), keep = path.join(dir, 'keep');
+  try {
+    const deps = (files: Record<string, string | Uint8Array>) => { library(lib, files); return libraryDeps(lib, keep)!; };
+    const names = ['z', 'hero'];
+    const plain = { ...base(), 'fonts/Montserrat-Black.ttf': 'ttf 1' };
+    const a = deps(plain);
+    assert.equal(a.was(names), a.of(names), 'no page of words: one key');
+    const paged = { ...plain, 'fonts/words.json': '{"font":"ariblk"}', 'fonts/ariblk.json': '{}', 'fonts/ariblk.png': 'page 1', 'fonts/words.log': 'log' };
+    const b = deps(paged);
+    assert.equal(b.of(names), a.of(names), 'the page of the words font added: the shots are the same');
+    assert.notEqual(b.was(names), b.of(names), 'the key these shots had while the page was a file of every frame');
+    assert.equal(deps({ ...paged, 'fonts/ariblk.png': 'page 2' }).of(names), a.of(names), 'the page drawn again: the words are in the key by their pictures');
+    assert.notEqual(deps({ ...plain, 'fonts/Montserrat-Black.ttf': 'ttf 2' }).of(names), a.of(names), 'a font file the page loads: every shot');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a shot depends on what it shows: a new prop, a new tile, another prop\'s mesh leave it; its own zone, hero, prop and tile change it', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'libdeps-')), lib = path.join(dir, 'lib'), keep = path.join(dir, 'keep');
   try {

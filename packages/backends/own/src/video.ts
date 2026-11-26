@@ -250,7 +250,7 @@ export async function segmentPlan(job: VideoJob): Promise<SegmentPlanItem[]> {
     // (keyAccept: the key by the gaps the page can raise, and the key of the whole list the segment may be kept under)
     const mine = typeof job.keyAccept === 'function' ? job.keyAccept(s) : job.keyAccept;
     const narrowed = mine !== undefined && accepted(mine) !== accepted(job.accept);
-    let key: string, whole: string | undefined;
+    let key: string, whole: string | undefined, prior: string | undefined;
     if (deps) {
       // the library by what the shot draws with: the names its states carry are gathered in the same pass, so the
       // library's part closes the hash; the key of the whole manifest and the whole list beside it, to take over
@@ -258,11 +258,15 @@ export async function segmentPlan(job: VideoJob): Promise<SegmentPlanItem[]> {
       const was = createHash('sha256').update(base).update(extra(job.accept)).update('|key 2');
       const names = new Set<string>();
       for (const st of states()) { const text = JSON.stringify(st, keyNumber); now.update(text); was.update(text); stateNames(st, names); }
-      key = now.update('|library ').update(deps.of(names)).digest('hex').slice(0, 20);
+      // (prior: the key of the same shot while the page of the words font was a file of every frame, library-deps.ts)
+      const lib = deps.of(names), libWas = deps.was(names);
+      now.update('|library ');
+      if (libWas !== lib) prior = now.copy().update(libWas).digest('hex').slice(0, 20);
+      key = now.update(lib).digest('hex').slice(0, 20);
       whole = was.digest('hex').slice(0, 20);
     } else [key, whole] = shotKeys(states(), base, narrowed ? [extra(mine), extra(job.accept)] : [extra(job.accept)]);
     const file = path.join(job.cacheDir, `${key}.mp4`);
-    if (whole) adoptSegment(job.cacheDir, key, whole);
+    for (const old of [prior, whole]) if (old) adoptSegment(job.cacheDir, key, old);
     let cached = false;
     if (fs.existsSync(file)) { try { cached = segmentFrames(file) === count; } catch { cached = false; } }
     return { shot: s, states, count, file, key, cached, words, ...(whole ? { legacy: whole } : {}) };
