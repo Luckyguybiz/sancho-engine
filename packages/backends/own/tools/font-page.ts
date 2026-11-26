@@ -64,7 +64,13 @@ try {
   for (const [c, g] of m.glyphs) {
     const cx = (c % COLS) * CELL, cy = Math.floor(c / COLS) * CELL;
     let x0 = Infinity, y0 = Infinity;
-    for (let y = cy; y < cy + CELL; y++) for (let x = cx; x < cx + CELL; x++) if (page.data[(y * page.width + x) * page.channels] > 127) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); }
+    // (the ink is looked for where this glyph can be, its own box at its pen and two pixels round it, not in the whole
+    // cell: a descender of the row above hangs twenty pixels into the top of the cell under it (an em of 144 in a cell
+    // of 192), and taken for the top of this glyph it moved the glyph down by the difference: K under the semicolon,
+    // k, m, w, z, 8, 9 and eleven more drew broken, the beach's «KIDS 0 : 0 NEIGHBORS» of 26 Nov 2026)
+    const top = Math.max(cy, Math.floor(cy + base - g.yMax * s) - 2), bottom = Math.min(cy + CELL, Math.ceil(cy + base - g.yMin * s) + 2);
+    const left = Math.max(cx, Math.floor(cx + pad + g.xMin * s) - 2), right = Math.min(cx + CELL, Math.ceil(cx + pad + g.xMax * s) + 2);
+    for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) if (page.data[(y * page.width + x) * page.channels] > 127) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); }
     // (a glyph without ink, a space: its pen is where it was asked to stand)
     const ox = Number.isFinite(x0) && g.xMax > g.xMin ? x0 + 0.5 - g.xMin * s - cx : pad, oy = Number.isFinite(y0) && g.yMax > g.yMin ? y0 + 0.5 + g.yMax * s - cy : base;
     glyphs[c] = [g.advance, g.xMin, g.yMin, g.xMax, g.yMax, Math.round(ox * 100) / 100, Math.round(oy * 100) / 100];
