@@ -75,6 +75,9 @@ test('a shot depends on what it shows: a new prop, a new tile, another prop\'s m
     assert.equal(of({ ...base(), 'images/blocky_skin-hero.png': 'skin 2' }, ['z', 'wh:crab']), of(base(), ['z', 'wh:crab']), 'a shot without the hero');
     assert.notEqual(of({ ...base(), 'meshes/blocky_zone-z.json': mesh(0.12, 0.1) }, plain), a);
     assert.notEqual(of({ ...base(), 'library.json': JSON.stringify({ zoneIndex: 'zones/index.json', look: 1 }) }, plain), a);
+    // the zone's note of the scene it was built from (`source`) is not what the page draws
+    const z = (hash: string) => JSON.stringify({ id: 'z', source: { place: 'blocky:z', sha256: hash }, parts: [partOf('blocky/zone-z')] });
+    assert.equal(of({ ...base(), 'zones/z.json': z('one') }, plain), of({ ...base(), 'zones/z.json': z('two') }, plain));
     // poses are read by the states, which are in the key themselves
     assert.equal(of({ ...base(), 'poses/poses.json': '{"a":1}' }, plain), a);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
