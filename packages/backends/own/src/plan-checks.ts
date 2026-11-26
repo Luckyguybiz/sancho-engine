@@ -764,7 +764,7 @@ export function frameFilled(s: SceneState, aspect: number, hit: (from: Vec3, to:
  *  to the hero's head; a ray that meets another actor's body, or a block (`solidHit`: studs to the first block, or null)
  *  above the ground the hero stands on, before that is filled. The floor under the lens does not count; neither does
  *  the hero's own body. Null: the hero is not in the frame. */
-export function foreground(s: SceneState, halfOf: (id: string) => Half | undefined, subject: string, aspect: number, solidHit: (from: Vec3, to: Vec3) => number | null, o: { share?: number; nx?: number; ny?: number } = {}): { share: number; by: string } | null {
+export function foreground(s: SceneState, halfOf: (id: string) => Half | undefined, subject: string, aspect: number, solidHit: (from: Vec3, to: Vec3) => number | null, o: { share?: number; nx?: number; ny?: number } = {}): { share: number; by: string; bodies: number; body: string } | null {
   const hero = (s.actors as Posed[]).find((a) => a.id === subject);
   if (!hero || !hero.visible || !hero.parts?.Head) return null;
   const eye = position(s.camera.cf), head = position(hero.parts.Head), floor = position(hero.root)[1] + 0.6;
@@ -792,7 +792,9 @@ export function foreground(s: SceneState, halfOf: (id: string) => Half | undefin
     if (who) { filled++; by.set(who, (by.get(who) ?? 0) + 1); }
   }
   const top = [...by.entries()].sort((p, q) => q[1] - p[1])[0];
-  return { share: filled / (nx * ny), by: top ? top[0] : '' };
+  // (bodies: the part of it other actors' bodies fill, and the one that fills the most of that)
+  const men = [...by.entries()].filter(([k]) => k !== 'блок').sort((p, q) => q[1] - p[1]);
+  return { share: filled / (nx * ny), by: top ? top[0] : '', bodies: men.reduce((t, [, n]) => t + n, 0) / (nx * ny), body: men[0]?.[0] ?? '' };
 }
 
 /** Is the head of the hero of a frame in the frame but behind a block (ADR 0012, decision 63): the way from the lens to

@@ -803,6 +803,9 @@ const keyAccept = (s: ShotRange): string[] => {
  *  hero in the frame may stand with nothing to do, seconds */
 /** how loud a finished video is, LUFS (the standard) */
 const LUFS = norm('loudness').lufs;
+const NCROWD = norm('crowd');
+/** --check --crowd: how much of every shot's frame another body near the lens fills, a line a shot (fix.mjs chooses a lens by it) */
+const crowdShares: string[] = [];
 const WALL_ALLOW = norm('wall').depth, SLIDE_ALLOW = norm('slide').studs, SLIDE_SHARE = norm('slide').share, PAUSE_S = norm('pause').seconds, IDLE_S = norm('idle').seconds, BLOCKED_S = norm('blocked').seconds, BLOCKED_SHARE = norm('blocked').share, NHAND = norm('hand'), NHEAD = norm('headroom'), NFORE = norm('fore'), NVEIL = norm('veil'), NSTR = norm('stride'), NAIR = norm('air');
 /** the least way of a body part and of the lens between two frames that is a motion, studs; how high over the ground
  *  a sole still stands on it */
@@ -918,6 +921,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
   let masked: boolean[] = [], maskedBy = '', maskedMost = 0, cropped: boolean[] = [];
   // the frames where a body or a block in front of the hero fills a third of the frame (decision 63)
   let fore: boolean[] = [], foreBy = '', foreMost = 0, foreLast: { share: number; by: string } | null = null, veiled: boolean[] = [];
+  // (crowd: another body near the lens; measured on a finer grid than fore, bodies alone)
+  let crowd: boolean[] = [], crowdBy = '', crowdMost = 0, crowdLast: { bodies: number; body: string } | null = null;
   const norms2: string[] = [];
   // who went through a cut and how fast before it: the pace is asked again a moment later (a step that starts anew)
   const strides: { id: string; shot: number; before: number; at0: Vec3; frame: number; after?: number }[] = [];
@@ -939,6 +944,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
     if (hero && cr && cr.frames > NHEAD.seconds * fps + 1e-6 && !accepted(`headroom ${hero}`, si + 1)) norms2.push(`headroom ${hero}: план ${si + 1}, глаза героя плана ${(cr.frames / fps).toFixed(2)} с за верхом кадра (с ${at(cr.from)} с плана): прыжок или поза выносят голову`);
     const vr = longestRun(veiled);
     if (hero && vr && vr.frames > NVEIL.seconds * fps + 1e-6 && !accepted(`veil ${hero}`, si + 1)) norms2.push(`veil ${hero}: план ${si + 1}, голова героя плана ${(vr.frames / fps).toFixed(2)} с за блоком (с ${at(vr.from)} с плана): объектив за столбом, стеной или деревом`);
+    const cw = longestRun(crowd);
+    if (hero && cw && cw.frames > NCROWD.seconds * fps + 1e-6 && !accepted(`crowd ${hero}`, si + 1)) norms2.push(`crowd ${hero}: план ${si + 1}, тело ${crowdBy} у объектива ${(cw.frames / fps).toFixed(2)} с закрывает до ${Math.round(crowdMost * 100)}% кадра (с ${at(cw.from)} с плана), норма до ${Math.round(NCROWD.share * 100)}%: другой объектив (node series/tools/fix.mjs <сцена> --crowd подбирает его замером)`);
+    if (hero) crowdShares.push(`crowd-share ${si + 1} ${hero} ${Math.round(crowdMost * 100)} ${crowdBy || '-'}`);
     const fr = longestRun(fore);
     if (hero && fr && fr.frames > NFORE.seconds * fps + 1e-6 && !accepted(`fore ${hero}`, si + 1)) norms2.push(`fore ${hero}: план ${si + 1}, передний план ${(fr.frames / fps).toFixed(2)} с закрывает до ${Math.round(foreMost * 100)}% кадра (${foreBy}; с ${at(fr.from)} с плана): объектив за чужой спиной или за блоком`);
     for (const [id, x] of slid) {
@@ -1013,7 +1021,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
     }
     digLows = new Map();
     for (const [key, x] of flags53) { if (accepted(key.split('|')[0], si + 1)) continue; const r = longestRun(x.flags.map(Boolean)); if (r && r.frames > x.min * fps + 1e-6) norms53.push(x.text(r.frames / fps, r.from / fps)); }
-    quiet = []; idle = new Map(); slid = new Map(); hidden = []; backs = []; speakerBacks = new Map(); away = []; kindSeen = new Map(); jerkTracks = new Map(); floats = new Map(); flightWas = new Map(); flightJumps = new Map(); hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); camSteps = []; fore = []; foreBy = ''; foreMost = 0; foreLast = null; veiled = [];
+    quiet = []; idle = new Map(); slid = new Map(); hidden = []; backs = []; speakerBacks = new Map(); away = []; kindSeen = new Map(); jerkTracks = new Map(); floats = new Map(); flightWas = new Map(); flightJumps = new Map(); hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); camSteps = []; fore = []; foreBy = ''; foreMost = 0; foreLast = null; crowd = []; crowdBy = ''; crowdMost = 0; crowdLast = null; veiled = [];
   };
   // the standard (decision 38): how fast every body in sight goes, frame by frame of its shot; how large the hero is;
   // whether a face changes; how far a body walks
@@ -1378,6 +1386,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
       fore.push(!!foreLast && foreLast.share > NFORE.share);
       veiled.push(headVeiled(s, shot.cam.on, W / H, (from, to) => (solids ? solids.segment(from, to, STOPS_SIGHT | STOPS_BODY) : null)));
       if (foreLast && foreLast.share > foreMost) { foreMost = foreLast.share; foreBy = foreLast.by; }
+      if ((i - f0) % 3 === 0 || crowdLast === null) crowdLast = foreground(s, halfOf, shot.cam.on, W / H, () => null, { share: 0.97, nx: NCROWD.nx, ny: NCROWD.ny });
+      crowd.push(!!crowdLast && crowdLast.bodies > NCROWD.share);
+      if (crowdLast && crowdLast.bodies > crowdMost) { crowdMost = crowdLast.bodies; crowdBy = crowdLast.body; }
     }
     // a step across a cut: who walked before the cut and stands where it stood is asked how fast it goes on
     const roots = new Map<string, Vec3>(raw.actors.filter((x) => x.visible).map((x) => [x.id, position(x.root)]));
@@ -1790,6 +1801,7 @@ if (a.includes('--check')) {
   for (const g of norms) { const k = g.split(/[ :]/)[0]; kindsN.set(k, (kindsN.get(k) ?? 0) + 1); }
   // (an item of the game turned in the hand beyond the game's own hold: named, so the author sees the override)
   if (turns.length) console.log(`minecraft hold: повороты сверх руки игры: ${turns.join(', ')}`);
+  if (a.includes('--crowd')) for (const l of crowdShares) console.log(l);
   console.log(norms.length ? `стандарт: промахи (${norms.length}: ${[...kindsN].map(([k, n]) => `${k} ${n}`).join(', ')}):\n  ${norms.join('\n  ')}` : 'стандарт: выполнен');
   // the rules on trial: told, they stop nothing (look at each on the frame; a true one is to be mended, a false one told to the engineer)
   if (warns.length) {
