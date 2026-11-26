@@ -54,6 +54,13 @@ export interface VideoJob {
   /** exact keys of known gaps the job accepts on purpose, each with its reason in the plan (an actor in the air over
    *  a pit: `ground <actor>`); never a pattern */
   accept?: string[];
+  /** the accepted gaps that enter a segment's key (default: all of `accept`, as before). A plan's list also names the
+   *  misses of the standard it explains (`frozen JJ`, `wall MIK`): the page never raises those, yet every new one
+   *  changed the key of every shot of the plan and the whole part was drawn again (26 Nov 2026: 44 of 181 commits
+   *  of ten beach plans). With `keyAccept` only the gaps the page can raise are in the key (pageGaps), and a segment
+   *  kept under the key of the whole list is taken over without a render (adoptSegment). A function names the gaps
+   *  of one shot: a gap accepted in one shot (`ground JJ@430`) then changes the key of that shot alone, not of the film. */
+  keyAccept?: string[] | ((shot: ShotRange) => string[]);
   /** look constants over the library's own and the defaults */
   tune?: Partial<Tune>;
   onProgress?: (p: { done: number; total: number; shot: string; cached: boolean }) => void;
@@ -167,14 +174,40 @@ export function segmentFrames(file: string): number {
 }
 
 export function shotKey(states: Iterable<SceneState>, base: string, extra: string): string {
-  const h = createHash('sha256').update(base).update(extra).update('|key 2');
-  for (const s of states) h.update(JSON.stringify(s, keyNumber));
-  return h.digest('hex').slice(0, 20);
+  return shotKeys(states, base, [extra])[0];
+}
+
+/** The keys of one shot for several `extra` texts in one pass over its states (making a state and its text is the
+ *  cost of a key; a second hash over the same text is nearly free). */
+export function shotKeys(states: Iterable<SceneState>, base: string, extras: readonly string[]): string[] {
+  const hs = extras.map((extra) => createHash('sha256').update(base).update(extra).update('|key 2'));
+  for (const s of states) { const text = JSON.stringify(s, keyNumber); for (const h of hs) h.update(text); }
+  return hs.map((h) => h.digest('hex').slice(0, 20));
+}
+
+/** The gaps a page can raise, by their first word (world.ts, library.ts: what a frame names in `missing`). The misses
+ *  of the standard and the gaps only a check of the plan finds (frozen, wall, slide, idle, empty...) are not among them. */
+const PAGE_GAP = /^(ground|mesh|image|prop|zone|character|outfit|accessory|approx|union|light|sky|font|face)(\s|$)/;
+export const pageGaps = (accept: readonly string[]): string[] => accept.filter((g) => PAGE_GAP.test(g));
+
+/** A segment kept under an older key of the same picture (`legacy`) is taken over under `key` without a render: a
+ *  hard link (no bytes copied; the older engine in another tree still finds its own name), a copy where links are not
+ *  allowed. True when the segment is there under `key` afterwards. */
+export function adoptSegment(dir: string, key: string, legacy: string): boolean {
+  const file = path.join(dir, `${key}.mp4`), old = path.join(dir, `${legacy}.mp4`);
+  if (fs.existsSync(file)) return true;
+  if (key === legacy || !fs.existsSync(old)) return false;
+  try { fs.linkSync(old, file); } catch { try { fs.copyFileSync(old, file); } catch { return false; } }
+  const side = old.replace(/\.mp4$/, '.frames');
+  try { if (fs.existsSync(side)) fs.copyFileSync(side, file.replace(/\.mp4$/, '.frames')); } catch { /* counted again from the file */ }
+  return true;
 }
 
 /** One shot of a video laid out against the segment cache: its key (the file it is kept in) and whether that file is
  *  already there whole. */
-export interface SegmentPlanItem { shot: ShotRange; states: () => Generator<SceneState>; count: number; file: string; key: string; cached: boolean; words: Overlay[] }
+export interface SegmentPlanItem { shot: ShotRange; states: () => Generator<SceneState>; count: number; file: string; key: string; cached: boolean; words: Overlay[];
+  /** the key the same shot had with the whole list of accepted gaps in it, when that is another key (keyAccept) */
+  legacy?: string }
 
 /** The shots of a job laid out against the segment cache without drawing anything: the same keys renderVideo draws
  *  and finds by (render-blocky --cache-plan tells from it what a run would draw and how long it would take). */
@@ -196,12 +229,17 @@ export async function segmentPlan(job: VideoJob): Promise<SegmentPlanItem[]> {
     const count = s.end - s.start;
     const states = function* () { for (let k = s.start; k < s.end; k++) yield job.state(k); };
     const words = over(s);
-    const more = (job.accept?.length || job.tune ? `|${(job.accept ?? []).join(',')}|${JSON.stringify(job.tune ?? {})}` : '') + (words.length ? `|words ${words.map((v) => `${hashOf(v.file)}:${v.from}-${v.to}`).join(',')}` : '');
-    const key = shotKey(states(), base, `${width}x${height}|${job.fps}|${quality}|${mode}|${(job.hide ?? []).join(',')}|${JSON.stringify(fonts)}${more}`);
+    const accepted = (list: readonly string[] | undefined) => (list?.length || job.tune ? `|${(list ?? []).join(',')}|${JSON.stringify(job.tune ?? {})}` : '');
+    const extra = (list: readonly string[] | undefined) => `${width}x${height}|${job.fps}|${quality}|${mode}|${(job.hide ?? []).join(',')}|${JSON.stringify(fonts)}${accepted(list)}` + (words.length ? `|words ${words.map((v) => `${hashOf(v.file)}:${v.from}-${v.to}`).join(',')}` : '');
+    // (keyAccept: the key by the gaps the page can raise, and the key of the whole list the segment may be kept under)
+    const mine = typeof job.keyAccept === 'function' ? job.keyAccept(s) : job.keyAccept;
+    const narrowed = mine !== undefined && accepted(mine) !== accepted(job.accept);
+    const [key, whole] = shotKeys(states(), base, narrowed ? [extra(mine), extra(job.accept)] : [extra(job.accept)]);
     const file = path.join(job.cacheDir, `${key}.mp4`);
+    if (narrowed) adoptSegment(job.cacheDir, key, whole);
     let cached = false;
     if (fs.existsSync(file)) { try { cached = segmentFrames(file) === count; } catch { cached = false; } }
-    return { shot: s, states, count, file, key, cached, words };
+    return { shot: s, states, count, file, key, cached, words, ...(narrowed ? { legacy: whole } : {}) };
   });
 }
 
