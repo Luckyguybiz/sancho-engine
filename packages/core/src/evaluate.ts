@@ -5,7 +5,7 @@
 import type { CFrame, Vec3, RGB, Episode, Resolved, ResolvedShot, SceneState, ActorState, PropState, LabelState, FxState, LightState, PartRecord, R6Joint, R6Part } from '@sancho/schema';
 import { IDENTITY, add, sub, scale, dot, cross, len, unit, UP, cf, at, mul, chain, inv, point, position, rotation, angles, rad, deg, lookAt, fromAxisAngle, vector } from './cframe.ts';
 import { actionOffsets, angleTo, beatPulse, bodyActions, cameraGrowth, ease, eyesAt, gaitOffsets, growKeys, growthAt, knockedAt, snoreZs, walkAt, walkKeys } from './motion.ts';
-import { DEFAULT_STEP_LOOK, REFERENCE_STEP_LOOK, legTo, soleUp, standing, stepsAt, turnOnSpot, type Legs, type Side, type StepLook, type StepState } from './steps.ts';
+import { DEFAULT_STEP_LOOK, REFERENCE_STEP_LOOK, legTo, soleUp, standing, stepsAt, turnOnSpot, turnSteps, type Legs, type Side, type StepLook, type StepState } from './steps.ts';
 import { DIG_GRIP, gameHold, gripTurn, isTool, itemArm, toolTip, type ItemDisplay } from './hold.ts';
 import { DIG, DIG_EVERY, digAt, digLean, digPath, digToss, digTurn, digUp, reachTo, reachWeight, toolTo, type ToolEnd } from './reach.ts';
 
@@ -626,7 +626,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
           // trailing foot stayed while the body turned 120 degrees away, the hips dropped to reach it and the knees went
           // from 0 to 50-87 degrees and back in a few frames (the owner, 26 Nov 2026, #238, #251: «дёргаются коленки
           // везде у всех»; 107 such kicks in the beach film). It turns on its feet as a body does in the game.
-          if (ctx.steps && x < 1 && Math.abs(a.turn as number) >= 20 && Math.abs(a.turn as number) <= 120 && ((a.dur as number) ?? 0.22) >= 0.7) turning = { yaw: place[2] ?? 0, by: a.turn as number, f: x };
+          if (ctx.steps && x < 1 && turnSteps(a.turn as number, (a.dur as number) ?? 0.22)) turning = { yaw: place[2] ?? 0, by: a.turn as number, f: x };
           place = [place[0], place[1], (place[2] ?? 0) + (a.turn as number) * w, place[3]];
         }
         if (lua(a.lift)) lift = (a.lift as number) * 4 * w * (1 - w) * ((u - at_) < ((a.dur as number) ?? 0.22) ? 1 : 0);

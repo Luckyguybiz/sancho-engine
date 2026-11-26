@@ -63,7 +63,7 @@ import { ffmpegVersion } from '@sancho/render/node/encode';
 import { fileURLToPath } from 'node:url';
 import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@sancho/assets/blocky-solid';
 import { ThingSolid, armPitch, blinks, boxTopUnder, flightIssues, jerkRuns, lensJumps, obbOverlap, postureOf, restPoints, supportGap, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
-import { DIG_EVERY, DIG_GRIP, digAt, gameHead, gameHold, gripTurn, isTool, itemArm, toolTip } from '@sancho/core';
+import { DIG_EVERY, DIG_GRIP, digAt, gameHead, gameHold, gripTurn, isTool, itemArm, swivels, toolTip } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
 import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, lineCaptions, longestRun, lowerHalf, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
 import { isAdvisory, norm, standardTable, type Measured } from '../src/standard.ts';
@@ -1403,6 +1403,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
         // a body that stays where it is and changes its pose (sits down, kicks) moves its legs, it does not slide
         const turned = Math.abs(Math.atan2(a.parts.Torso[5], a.parts.Torso[11]) - Math.atan2(before.parts.Torso[5], before.parts.Torso[11]));
         if (went < 0.004 && turned < 0.002) { slid.set(a.id, x); continue; }
+        // a turn too fast for steps is made on the feet (core turnSteps): its feet swivel under the body by design
+        if (swivels((plan.shots[si]?.actors[a.id]?.act ?? []) as never, time - starts[si])) { slid.set(a.id, x); continue; }
         for (const [k, q] of now.entries()) {
           const p = was[k], top = solids.floor(q.at), topWas = p ? solids.floor(p.at) : null;
           if (!p || top === null || topWas === null || q.low - top > GROUNDED || p.low - topWas > GROUNDED) continue;

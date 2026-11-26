@@ -254,6 +254,18 @@ export function stepsAt(x: number, from: readonly [number, number, number], key:
 /** A turn on the spot with two small steps: the foot of the side it turns to goes to its new place over the first half
  *  of the turn, the other over the second half, each from where it stood. `by` is the turn in degrees (more than zero
  *  to the left), f its share done. */
+/** Is a turn on the spot (`turn` degrees over `dur` seconds) made with steps? At least 20 degrees, at most 120, and no
+ *  faster than 0.7 s (two steps of a third of a second). A faster one turns on its feet, as a body does in the game: its
+ *  feet swivel under it (the plan check does not count them as feet that slide). */
+export function turnSteps(turn: number, dur: number): boolean {
+  const by = Math.abs(turn);
+  return by >= 20 && by <= 120 && dur >= 0.7;
+}
+/** Is the actor turning on its feet (a turn too fast for steps, see turnSteps) at the moment `u` of its shot? */
+export function swivels(act: readonly { t?: number; turn?: unknown; dur?: unknown }[] | undefined, u: number): boolean {
+  return (act ?? []).some((a) => typeof a.turn === 'number' && Math.abs(a.turn) >= 20 && u >= (a.t ?? 0) && u <= (a.t ?? 0) + ((a.dur as number) ?? 0.22) + 1e-6 && !turnSteps(a.turn, (a.dur as number) ?? 0.22));
+}
+
 export function turnOnSpot(x: number, z: number, yaw: number, by: number, f: number, legs: Legs, up0 = 0): StepState {
   const st = standing(x, z, yaw + by * smooth(f), legs, up0), a = standing(x, z, yaw, legs), b = standing(x, z, yaw + by, legs);
   // a shuffle, not a march: the foot clears the ground by a few hundredths of the leg (0.3 stud of before was a knee
