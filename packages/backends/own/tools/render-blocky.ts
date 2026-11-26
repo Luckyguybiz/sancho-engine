@@ -65,7 +65,7 @@ import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@san
 import { ThingSolid, armPitch, blinks, boxTopUnder, flightIssues, jerkRuns, lensJumps, obbOverlap, postureOf, restPoints, supportGap, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
 import { DIG_EVERY, DIG_GRIP, digAt, gameHead, gameHold, gripTurn, isTool, itemArm, swivels, toolTip } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
-import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, lineCaptions, longestRun, lowerHalf, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
+import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, creatureOf, lineCaptions, longestRun, lowerHalf, mobTrack, pointInFrame, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
 import { isAdvisory, norm, standardTable, type Measured } from '../src/standard.ts';
 import { sheetLines, type FilmSheet } from '../src/sheet.ts';
 import { heldStrides, strideSample, type StrideNorm, type StrideSample } from '../src/stride-held.ts';
@@ -74,6 +74,7 @@ import { motionMisses, motionOf } from '../src/motion-metric.ts';
 import { loudnessSteps, readWavMono } from '../src/wav.ts';
 import { mouthSteps, mouthWindows, type Mouth } from '../src/mouth.ts';
 import { faceArtMisses, legacyHeldItems, mobMisses } from '../src/library-checks.ts';
+import { mobModelOf } from '@sancho/assets/blocky-entity';
 
 /** a line of words on the picture: at the bottom (speech, a title), or a badge at the top with the icon of the sun
  *  (`sun`: how high it stands, 1 noon, 0 the horizon): a deadline that stays while the story goes on under it */
@@ -870,6 +871,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const NTOOL = norm('tool'), NBACK = norm('back'), NLOST = norm('lost'), NPOSE = norm('pose') as { arm: number; side: number; elbow: number; seconds: number }, NCAM = norm('camera');
   // the hero out of the frame, each kind of thing seen frame by frame (a blink), the lens's jumps (`lost`, `camera`)
   let away: boolean[] = [], kindSeen = new Map<string, boolean[]>();
+  // (the creatures of the game a shot shows, by their model: frame by frame of the shot, what is drawn and where)
+  let mobTracks = new Map<string, ({ sig: string; inside: boolean } | null)[]>();
+  const NMOBSTILL = norm('mobstill') as { seconds: number }, NMOBPOP = norm('mobpop') as { edge: number };
   const NJERK = norm('jerk'), NFLOAT = norm('float'), NFLIGHT = norm('flight');
   // where each thing of the place stood the frame before (a jump over a stud in a frame, `flight`)
   /** the last measure of the grip and the float (they are measured every second frame) */
@@ -1008,6 +1012,11 @@ function planCheck(f0: number, f1: number): PlanCheck {
     const aw = longestRun(away), awn = away.filter(Boolean).length;
     if (hero && sh && cb?.back !== true && away.length && ((aw && aw.frames > NLOST.seconds * fps) || awn > NLOST.share * away.length) && !accepted(`lost ${hero}`, si + 1)) lines.push(`lost ${hero}: план ${si + 1}, герой плана вне кадра ${(awn / fps).toFixed(2)} с из ${(away.length / fps).toFixed(2)} (с ${at(aw?.from ?? 0)} с плана)`);
     for (const [kind, seen] of kindSeen) for (const b of blinks(seen, 2, Math.round(NLOST.blink * fps))) if (!accepted(`lost ${kind}`, si + 1)) lines.push(`lost ${kind}: план ${si + 1}, пропадает на ${(b.frames / fps).toFixed(2)} с и возвращается (с ${at(b.from)} с плана)`);
+    for (const [mob, track] of mobTracks) {
+      const m = mobTrack(track);
+      if (m.still && m.still.frames > NMOBSTILL.seconds * fps + 1e-6 && !accepted(`mobstill ${mob}`, si + 1)) norms2.push(`mobstill ${mob}: план ${si + 1}, существо в кадре ${(m.still.frames / fps).toFixed(2)} с без смены кадра модели и без движения (с ${at(m.still.from)} с плана), норма до ${NMOBSTILL.seconds} с: запись существа с frames и every или путь to`);
+      if ((m.in.length || m.out.length) && !accepted(`mobpop ${mob}`, si + 1)) norms2.push(`mobpop ${mob}: план ${si + 1}, существо ${[...m.in.map((f) => `появляется внутри кадра на ${at(f)} с`), ...m.out.map((f) => `пропадает внутри кадра на ${at(f)} с`)].join(', ')} плана: вход и выход от края кадра, из-за блока или на склейке (запись существа до конца плана)`);
+    }
     // (a miss of decision 53 the plan accepts by its name before the bar: `gaze MIKC`, `gaze MIKC@12`)
     // the lens jumps between two frames of the shot (a step over the norm and well over the steps beside it)
     {
@@ -1021,7 +1030,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
     }
     digLows = new Map();
     for (const [key, x] of flags53) { if (accepted(key.split('|')[0], si + 1)) continue; const r = longestRun(x.flags.map(Boolean)); if (r && r.frames > x.min * fps + 1e-6) norms53.push(x.text(r.frames / fps, r.from / fps)); }
-    quiet = []; idle = new Map(); slid = new Map(); hidden = []; backs = []; speakerBacks = new Map(); away = []; kindSeen = new Map(); jerkTracks = new Map(); floats = new Map(); flightWas = new Map(); flightJumps = new Map(); hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); camSteps = []; fore = []; foreBy = ''; foreMost = 0; foreLast = null; crowd = []; crowdBy = ''; crowdMost = 0; crowdLast = null; veiled = [];
+    quiet = []; idle = new Map(); slid = new Map(); hidden = []; backs = []; speakerBacks = new Map(); away = []; kindSeen = new Map(); mobTracks = new Map(); jerkTracks = new Map(); floats = new Map(); flightWas = new Map(); flightJumps = new Map(); hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); camSteps = []; fore = []; foreBy = ''; foreMost = 0; foreLast = null; crowd = []; crowdBy = ''; crowdMost = 0; crowdLast = null; veiled = [];
   };
   // the standard (decision 38): how fast every body in sight goes, frame by frame of its shot; how large the hero is;
   // whether a face changes; how far a body walks
@@ -1290,6 +1299,22 @@ function planCheck(f0: number, f1: number): PlanCheck {
       // always seen; the chain blinks, not a frame of it)
       const stem = (k: string) => k.split('_')[0], chains = new Set([...kinds53].map(stem));
       for (const chain of chains) { const seen = kindSeen.get(chain) ?? []; seen[k53] = s.props.some((q) => q.visible && q.asset.startsWith('wh:') && stem(q.asset.slice(3)) === chain); kindSeen.set(chain, seen); }
+      {
+        // (creatures of the game among the props of the place: what of each model is drawn and where, this frame)
+        // (carried: in a hand or on a body this frame; a creature that goes from the place into a hand has not vanished)
+        const now = new Map<string, { sig: string[]; inside: boolean }>(), carried = new Set<string>();
+        for (const q of s.props) {
+          if (!q.visible || !q.asset.startsWith('wh:')) continue;
+          const mob = mobModelOf(q.asset.slice(3)) ?? creatureOf(q.asset.slice(3));
+          if (!mob) continue;
+          if (!/^set\d/.test(q.id)) { carried.add(mob); continue; }
+          const x = now.get(mob) ?? { sig: [], inside: false }, at0 = position(q.cf), p: Vec3 = [at0[0], at0[1] + 0.6, at0[2]];   // (its middle, not its soles: the way to a point on the ground ends in the ground)
+          x.sig.push(`${q.asset} ${q.cf.map((v) => v.toFixed(2)).join(' ')}`);
+          x.inside ||= pointInFrame(s, p, W / H, NMOBPOP.edge) && !(solids && solids.segment(position(s.camera.cf), p, STOPS_SIGHT) !== null);
+          now.set(mob, x);
+        }
+        for (const mob of new Set([...mobTracks.keys(), ...now.keys(), ...carried])) { const t = mobTracks.get(mob) ?? []; const x = now.get(mob); t[k53] = x ? { sig: x.sig.sort().join('|'), inside: x.inside } : carried.has(mob) ? { sig: `carried ${k53}`, inside: false } : null; mobTracks.set(mob, t); }
+      }
       // the points a jerk is measured at, frame by frame of the shot (`jerk`): the head and the body of the state drawn
       for (const a of s.actors) {
         const spec = shot.actors[a.id], T = a.parts?.Torso, Hd = a.parts?.Head;

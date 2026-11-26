@@ -202,6 +202,34 @@ export function lensMotion(a: SceneState, b: SceneState): number {
 }
 
 /** The longest run of `true` in a row of frames: its first frame and its length; null when there is none. */
+/** Is a point of the world in the frame, in front of the lens, no nearer to an edge than `edge` of the half frame. */
+export function pointInFrame(s: SceneState, p: Vec3, aspect: number, edge = 1): boolean {
+  const q = point(inv(s.camera.cf), p), k = 1 / Math.tan(rad(s.camera.fovY) / 2);
+  return q[2] < -0.05 && Math.abs(((q[0] / -q[2]) * k) / aspect) < edge && Math.abs((q[1] / -q[2]) * k) < edge;
+}
+
+/** The creatures a series builds of boxes and names by their kind (`crab_step1`, `chicken_peck`, `shark_fin`): the game's
+ *  models (blocky-entity.ts) are found by their own names, these by the first word of the kind. */
+const CREATURE = /^(crab|chicken|gull|seagull|bird|parrot|dolphin|shark|fish|cod|salmon|turtle|squid|axolotl|frog|cow|pig|sheep|goat|horse|llama|rabbit|wolf|dog|cat|fox|panda|bear|bee|butterfly|spider|zombie|skeleton|creeper|enderman|slime|golem)(?=_|$)/;
+export const creatureOf = (kind: string): string | undefined => CREATURE.exec(kind)?.[1];
+
+/** What a creature of the game does in a shot, by its track frame by frame of the shot (null or a hole: no prop of it
+ *  is shown; `sig`: the frame of its model and where it stands; `inside`: in the frame, away from its edges, not behind
+ *  blocks). `still`: the longest run it is in sight and neither the frame of its model nor its place changes (a crab
+ *  that stands as a figure, the owner, 26 Nov 2026, #276). `in`, `out`: the frames at which it comes to be, or ceases to
+ *  be, inside the frame between two frames of one shot: no way in from an edge, from behind a block, no cut (#273, #277:
+ *  the crab was gone in the middle of a shot). */
+export function mobTrack(track: readonly ({ sig: string; inside: boolean } | null | undefined)[]): { still: { from: number; frames: number } | null; in: number[]; out: number[] } {
+  const same: boolean[] = [], ins: number[] = [], outs: number[] = [];
+  for (let i = 0; i < track.length; i++) {
+    const a = i > 0 ? track[i - 1] : undefined, b = track[i];
+    same.push(!!a && !!b && b.inside && a.sig === b.sig);
+    if (i > 0 && !a && b && b.inside) ins.push(i);
+    if (a && a.inside && !b) outs.push(i);
+  }
+  return { still: longestRun(same), in: ins, out: outs };
+}
+
 export function longestRun(flags: readonly boolean[]): { from: number; frames: number } | null {
   let best: { from: number; frames: number } | null = null, start = -1;
   for (let i = 0; i <= flags.length; i++) {

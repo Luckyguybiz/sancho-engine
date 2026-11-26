@@ -195,6 +195,8 @@ export const ENTITY_MODELS: Record<string, { model: EntityModel; frames: Record<
 /** Is a prop of this name a creature of the game (its name is a model's or begins with it and "_")? The rule "mob" of
  *  the standard asks such props to be the game's model, not blocks. */
 export const isMobKind = (kind: string): boolean => Object.keys(ENTITY_MODELS).some((m) => kind === m || kind.startsWith(`${m}_`));
+/** the model of the game a kind of prop is drawn from (`crab_walk1` of `crab`; the longest name that fits), or none */
+export const mobModelOf = (kind: string): string | undefined => Object.keys(ENTITY_MODELS).filter((m) => kind === m || kind.startsWith(`${m}_`)).sort((p, q) => q.length - p.length)[0];
 
 /** The mesh of a posed model, in the format of a library mesh (v of the uvs down), with one quad per face: positions in
  *  studs (`scale` studs a pixel of the model) around the frame's origin, the game's faces wound to the outside. */

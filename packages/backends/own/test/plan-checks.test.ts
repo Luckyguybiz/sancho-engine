@@ -191,3 +191,24 @@ test('the head of the hero behind a block: a wall between the lens and the head;
   assert.equal(headVeiled(scene(at(0, 4.2, 2), [body('A', 0, -12)]), 'A', 16 / 9, hit), true, 'стена между объективом и головой');
   assert.equal(headVeiled(scene(at(0, 4.2, 2), [body('A', 40, -12)]), 'A', 16 / 9, hit), false, 'голова вне кадра');
 });
+
+test('a creature of the game: a figure that stands, a crab gone in the middle of a shot, a crab that comes from the edge (#273, #276, #277)', async () => {
+  const { mobTrack, creatureOf } = await import('../src/plan-checks.ts');
+  assert.deepEqual(['crab_step1', 'chicken', 'shark_fin', 'fin_helmet', 'fishing_rod', 'catapult'].map(creatureOf), ['crab', 'chicken', 'shark', undefined, undefined, undefined]);
+  const at = (sig: string, inside = true) => ({ sig, inside });
+  // a figure: one frame of the model in one place for 40 frames
+  assert.deepEqual(mobTrack(Array.from({ length: 40 }, () => at('crab 1 0 2'))).still, { from: 1, frames: 39 });
+  // frames of the model in turn, every 5 frames: no run longer than 4
+  assert.equal(mobTrack(Array.from({ length: 40 }, (_, i) => at(`crab_walk${Math.floor(i / 5) % 2} 1 0 2`))).still!.frames, 4);
+  // out of sight a figure is nobody's trouble
+  assert.equal(mobTrack(Array.from({ length: 40 }, () => at('crab 1 0 2', false))).still, null);
+  // gone in the middle of a shot inside the frame, and back
+  const gone = mobTrack([at('a'), at('b'), null, null, at('c'), at('d')]);
+  assert.deepEqual([gone.out, gone.in], [[2], [4]]);
+  // there from the first frame of the shot (a cut), walks out past the edge, then its record ends: no pop
+  const walked = mobTrack([at('a'), at('b'), at('c', false), null, null]);
+  assert.deepEqual([walked.in, walked.out], [[], []]);
+  // comes in from outside the frame: first shown out of the frame, then inside
+  const came = mobTrack([undefined, undefined, at('a', false), at('b')]);
+  assert.deepEqual([came.in, came.out], [[], []]);
+});
