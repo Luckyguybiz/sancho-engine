@@ -895,7 +895,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       // (a hop during a turn turns with its steps in the air: it used to switch to a plain stand for the frames of the
       // hop, and on the frame the hop's height passed zero the foot of the step came back for one frame, a knee from 0
       // to 45-60 degrees and back: the beach, 26 Nov 2026)
-      stepNow = turning ? turnOnSpot(place[0], place[1], turning.yaw, turning.by, turning.f, legsOf(rig), lift) : standing(place[0], place[1], place[2] ?? 0, legsOf(rig), lift);
+      stepNow = turning ? turnOnSpot(place[0], place[1], turning.yaw, turning.by, turning.f, legsOf(rig), lift, true) : standing(place[0], place[1], place[2] ?? 0, legsOf(rig), lift);
     }
     if (stepNow) {
       // planted steps: the hips come down to a standing foot they cannot reach, then each leg goes to its foot
