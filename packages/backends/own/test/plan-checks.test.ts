@@ -212,3 +212,19 @@ test('a creature of the game: a figure that stands, a crab gone in the middle of
   const came = mobTrack([undefined, undefined, at('a', false), at('b')]);
   assert.deepEqual([came.in, came.out], [[], []]);
 });
+
+test('the line of the eyes behind a thing: asked over the middle of the head, in the frame only (#270)', async () => {
+  const { headVeiled } = await import('../src/plan-checks.ts');
+  const I = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  const s = { camera: { cf: [0, 5, 20, ...I], fovY: 40 }, actors: [{ id: 'A', visible: true, scale: 1, parts: { Head: [0, 5, 0, ...I] } }] } as never;
+  const asked: number[][] = [];
+  // a wall five studs before the head hides it; the ray goes to the point asked
+  assert.equal(headVeiled(s, 'A', 16 / 9, (from, to) => { asked.push([...to]); return 15; }), true);
+  assert.equal(headVeiled(s, 'A', 16 / 9, (from, to) => { asked.push([...to]); return 15; }, 0.25), true);
+  assert.deepEqual(asked, [[0, 5, 0], [0, 5.25, 0]]);
+  // nothing in the way, or a thing at the head itself (nearer than 0.6 to it)
+  assert.equal(headVeiled(s, 'A', 16 / 9, () => null, 0.25), false);
+  assert.equal(headVeiled(s, 'A', 16 / 9, () => 19.7, 0.25), false);
+  // a head out of the frame is not asked
+  assert.equal(headVeiled({ camera: { cf: [0, 5, 20, ...I], fovY: 40 }, actors: [{ id: 'A', visible: true, scale: 1, parts: { Head: [60, 5, 0, ...I] } }] } as never, 'A', 16 / 9, () => 5, 0.25), false);
+});

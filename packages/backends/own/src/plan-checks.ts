@@ -828,10 +828,12 @@ export function foreground(s: SceneState, halfOf: (id: string) => Half | undefin
 /** Is the head of the hero of a frame in the frame but behind a block (ADR 0012, decision 63): the way from the lens to
  *  the middle of its head meets a block (`solidHit`: studs to the first block, or null) before the head. A head out of
  *  the frame is not this (that is the headroom and the sight). */
-export function headVeiled(s: SceneState, subject: string, aspect: number, solidHit: (from: Vec3, to: Vec3) => number | null): boolean {
+export function headVeiled(s: SceneState, subject: string, aspect: number, solidHit: (from: Vec3, to: Vec3) => number | null, up = 0): boolean {
   const a = (s.actors as Posed[]).find((x) => x.id === subject), head = a && a.visible ? a.parts?.Head : undefined;
   if (!head) return false;
-  const eye = position(s.camera.cf), hp = position(head), far = Math.hypot(hp[0] - eye[0], hp[1] - eye[1], hp[2] - eye[2]);
+  // (`up`: asked that far over the middle of the head along the head's own up, studs at the actor's size 1: the line of the eyes)
+  const eye = position(s.camera.cf), mid = position(head), lift = up * (a!.scale ?? 1), hp: Vec3 = [mid[0] + head[4] * lift, mid[1] + head[7] * lift, mid[2] + head[10] * lift];
+  const far = Math.hypot(hp[0] - eye[0], hp[1] - eye[1], hp[2] - eye[2]);
   const q = point(inv(s.camera.cf), hp), k = 1 / Math.tan(rad(s.camera.fovY) / 2);
   if (q[2] > -0.05 || Math.abs(((q[0] / -q[2]) * k) / aspect) > 1 || Math.abs((q[1] / -q[2]) * k) > 1) return false;
   const hit = solidHit(eye, hp);

@@ -927,6 +927,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
   let masked: boolean[] = [], maskedBy = '', maskedMost = 0, cropped: boolean[] = [];
   // the frames where a body or a block in front of the hero fills a third of the frame (decision 63)
   let fore: boolean[] = [], foreBy = '', foreMost = 0, foreLast: { share: number; by: string } | null = null, veiled: boolean[] = [];
+  // (screen: the line of the hero's eyes behind a thing of the place)
+  let screened: boolean[] = [], screenedBy = '';
+  const NSCREEN = norm('screen') as { seconds: number; before: number; eyes: number };
   // (crowd: another body near the lens; measured on a finer grid than fore, bodies alone)
   let crowd: boolean[] = [], crowdBy = '', crowdMost = 0, crowdLast: { bodies: number; body: string } | null = null;
   const norms2: string[] = [];
@@ -953,6 +956,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
     const cw = longestRun(crowd);
     if (hero && cw && cw.frames > NCROWD.seconds * fps + 1e-6 && !accepted(`crowd ${hero}`, si + 1)) norms2.push(`crowd ${hero}: план ${si + 1}, тело ${crowdBy} у объектива ${(cw.frames / fps).toFixed(2)} с закрывает до ${Math.round(crowdMost * 100)}% кадра (с ${at(cw.from)} с плана), норма до ${Math.round(NCROWD.share * 100)}%: другой объектив (node series/tools/fix.mjs <сцена> --crowd подбирает его замером)`);
     if (hero) crowdShares.push(`crowd-share ${si + 1} ${hero} ${Math.round(crowdMost * 100)} ${crowdBy || '-'}`);
+    const sc = longestRun(screened);
+    if (hero && sc && sc.frames > NSCREEN.seconds * fps + 1e-6 && !accepted(`screen ${hero}`, si + 1)) norms2.push(`screen ${hero}: план ${si + 1}, глаза героя плана ${(sc.frames / fps).toFixed(2)} с за предметом места ${screenedBy} (с ${at(sc.from)} с плана): другой ракурс или предмет в сторону`);
     const fr = longestRun(fore);
     if (hero && fr && fr.frames > NFORE.seconds * fps + 1e-6 && !accepted(`fore ${hero}`, si + 1)) norms2.push(`fore ${hero}: план ${si + 1}, передний план ${(fr.frames / fps).toFixed(2)} с закрывает до ${Math.round(foreMost * 100)}% кадра (${foreBy}; с ${at(fr.from)} с плана): объектив за чужой спиной или за блоком`);
     for (const [id, x] of slid) {
@@ -1033,7 +1038,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
     }
     digLows = new Map();
     for (const [key, x] of flags53) { if (accepted(key.split('|')[0], si + 1)) continue; const r = longestRun(x.flags.map(Boolean)); if (r && r.frames > x.min * fps + 1e-6) norms53.push(x.text(r.frames / fps, r.from / fps)); }
-    quiet = []; idle = new Map(); slid = new Map(); hidden = []; backs = []; speakerBacks = new Map(); away = []; kindSeen = new Map(); mobTracks = new Map(); jerkTracks = new Map(); floats = new Map(); flightWas = new Map(); flightJumps = new Map(); hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); camSteps = []; fore = []; foreBy = ''; foreMost = 0; foreLast = null; crowd = []; crowdBy = ''; crowdMost = 0; crowdLast = null; veiled = [];
+    quiet = []; idle = new Map(); slid = new Map(); hidden = []; backs = []; speakerBacks = new Map(); away = []; kindSeen = new Map(); screened = []; screenedBy = ''; mobTracks = new Map(); jerkTracks = new Map(); floats = new Map(); flightWas = new Map(); flightJumps = new Map(); hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); camSteps = []; fore = []; foreBy = ''; foreMost = 0; foreLast = null; crowd = []; crowdBy = ''; crowdMost = 0; crowdLast = null; veiled = [];
   };
   // the standard (decision 38): how fast every body in sight goes, frame by frame of its shot; how large the hero is;
   // whether a face changes; how far a body walks
@@ -1415,6 +1420,17 @@ function planCheck(f0: number, f1: number): PlanCheck {
       if ((i - f0) % 3 === 0 || foreLast === null) foreLast = foreground(s, halfOf, shot.cam.on, W / H, (from, to) => (solids ? solids.segment(from, to, STOPS_SIGHT) : null), { share: NFORE.way });
       fore.push(!!foreLast && foreLast.share > NFORE.share);
       veiled.push(headVeiled(s, shot.cam.on, W / H, (from, to) => (solids ? solids.segment(from, to, STOPS_SIGHT | STOPS_BODY) : null)));
+      {
+        // (a thing of the place between the lens and the eyes: an umbrella, the bars of a tower. Things in hands and on
+        // bodies are `hand`'s; a thing at the head itself, the sand a hero is buried in, is the plan's own picture)
+        const placed = s.props.filter((q) => q.visible && /^set\d/.test(q.id)).map((q) => thingOf(q)).filter((t): t is NonNullable<ReturnType<typeof thingOf>> => !!t && 2 * Math.max(...t.box.half) >= 0.6);
+        screened.push(placed.length > 0 && headVeiled(s, shot.cam.on, W / H, (from, to) => {
+          const far = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+          let hit: number | null = null;
+          for (const t of placed) { const d = solidOf(t.model).segment(from, to, t.at, t.k); if (d !== null && d < far - NSCREEN.before && (hit === null || d < hit)) { hit = d; screenedBy = t.kind; } }
+          return hit;
+        }, NSCREEN.eyes));
+      }
       if (foreLast && foreLast.share > foreMost) { foreMost = foreLast.share; foreBy = foreLast.by; }
       if ((i - f0) % 3 === 0 || crowdLast === null) crowdLast = foreground(s, halfOf, shot.cam.on, W / H, () => null, { share: 0.97, nx: NCROWD.nx, ny: NCROWD.ny });
       crowd.push(!!crowdLast && crowdLast.bodies > NCROWD.share);
