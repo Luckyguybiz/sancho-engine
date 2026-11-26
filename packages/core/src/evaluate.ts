@@ -422,7 +422,14 @@ function fxHeartShot(from: Vec3, to: Vec3, u: number, hh: number, right: Vec3, u
 
 /** A prop that stands in the place of a shot (ADR 0012): a carpet over a pit, a cake on a table. `at` and `to` are
  *  [x, y, z] in the place (y over its ground); shown from t0 to t1; from tm it moves to `to` over dur on an arc. */
-export interface SetProp { kind: string; at: number[]; yaw?: number; scale?: number; t0?: number; t1?: number; to?: number[]; tm?: number; dur?: number; ease?: string; arc?: number; spin?: number }
+/** `frames`, `every`: a creature that moves by the frames of its model (crab, crab_step1...): the kinds shown in turn,
+ *  each for `every` seconds (0.12), as one prop for its whole time, so it is there from its first moment to its last
+ *  (the owner, 26 Nov 2026: «краб пропадает», «краб без анимации»). `ground`: it stands on what is under it (a backend
+ *  that knows the ground puts it there: «краб левитирует»). */
+export interface SetProp { kind: string; at: number[]; yaw?: number; scale?: number; t0?: number; t1?: number; to?: number[]; tm?: number; dur?: number; ease?: string; arc?: number; spin?: number; frames?: string[]; every?: number; ground?: boolean }
+/** the kind a prop of frames shows at the moment `u` of its shot */
+export const propFrame = (pr: Pick<SetProp, 'kind' | 'frames' | 'every' | 't0'>, u: number): string =>
+  (pr.frames?.length ? pr.frames[Math.floor(Math.max(0, u - (pr.t0 ?? 0)) / Math.max(pr.every ?? 0.12, 0.02) + 1e-9) % pr.frames.length] : pr.kind);
 
 // ---------------------------------------------------------------- evaluate
 
@@ -1106,7 +1113,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       p3 = [p3[0] + (pr.to[0] - p3[0]) * w, p3[1] + ((pr.to[1] ?? 0) - p3[1]) * w + (pr.arc ?? 0) * 4 * w * (1 - w), p3[2] + (pr.to[2] - p3[2]) * w];
       turn += (pr.spin ?? 0) * w;
     }
-    props.push({ id: `set${i + 1}${pr.kind}`, asset: `wh:${pr.kind}`, cf: chain(place3, cf(p3[0], p3[1], p3[2]), angles(0, rad(turn), 0)), scale: pr.scale ?? 1, visible: true });
+    props.push({ id: `set${i + 1}${pr.kind}`, asset: `wh:${propFrame(pr, u)}`, cf: chain(place3, cf(p3[0], p3[1], p3[2]), angles(0, rad(turn), 0)), scale: pr.scale ?? 1, visible: true });
   });
 
   // camera: framed on the largest size of a growing actor (its camera body), the real bodies come back after it

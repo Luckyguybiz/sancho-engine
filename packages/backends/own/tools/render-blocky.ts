@@ -730,7 +730,33 @@ const heldAt = (time: number) => {
   return (id: string) => (shot.actors[id]?.props ?? []).flatMap((pr, i) => ((pr.t0 !== undefined && u < pr.t0) || (pr.t1 !== undefined && u >= pr.t1) ? [] : [{ id: `${id}${i + 1}${pr.kind}`, side: pr.hand === 'Left' ? ('Left' as const) : ('Right' as const) }]));
 };
 // (the arms are taken out of the torso before a hand takes its thing: the thing goes with the hand)
-const state = (time: number): SceneState => sparked(lit(worn(held(armsOutOfTorso(gazed(alive(framed(evaluate(ctx, time), time), time), time), (id) => rigMetricsOf(ctx.rigs, plan.cast, id).half, heldAt(time)), time), time), time), time);
+/** A prop of the place with `ground` stands on what carries under it (the owner, 25 and 26 Nov 2026: «краб левитирует»,
+ *  four notes): the height of a plan is a guess of who staged it, the ground is known here. The floor is looked for
+ *  from a stud and a half over the plan's height to six under it; the lowest point of the prop's model comes onto it.
+ *  A prop in the air of a throw (`to` with an arc, on its way) is left to its arc. */
+let groundSolids: Solids | null | undefined;
+function grounded(s: SceneState, time: number): SceneState {
+  const si = shotIndexAt(resolved.shots, time), set = ((plan.shots[si] as { props?: { kind: string; ground?: boolean; frames?: string[]; every?: number; t0?: number; to?: number[]; tm?: number; dur?: number; arc?: number }[] }).props ?? []);
+  if (!set.some((p) => p.ground)) return s;
+  // (the table of solids is read at the first prop that asks for the ground: a plan without one pays nothing)
+  const solids = (groundSolids === undefined ? (groundSolids = solidsOf()) : groundSolids);
+  if (!solids) return s;
+  const u = time - starts[si];
+  const props = s.props.map((q) => {
+    const i = /^set(\d+)/.exec(q.id), pr = i ? set[Number(i[1]) - 1] : undefined;
+    if (!pr?.ground || q.id !== `set${i![1]}${pr.kind}`) return q;
+    if (pr.to && pr.arc && u >= (pr.tm ?? 0) && u < (pr.tm ?? 0) + (pr.dur ?? 0.4)) return q;
+    const W = ctx.whProps?.[q.asset.replace(/^wh:/, '')], k = q.scale ?? 1;
+    const low = W ? (W.box_center[1] - W.box_size[1] / 2) * k : 0;
+    const top = solids.floor([q.cf[0], q.cf[1] + low, q.cf[2]], 1.5, 6);
+    if (top === null) return q;
+    const cf = [...q.cf] as CFrame;
+    cf[1] = top - low;
+    return { ...q, cf };
+  });
+  return { ...s, props };
+}
+const state = (time: number): SceneState => sparked(lit(worn(held(armsOutOfTorso(gazed(alive(framed(grounded(evaluate(ctx, time), time), time), time), time), (id) => rigMetricsOf(ctx.rigs, plan.cast, id).half, heldAt(time)), time), time), time), time);
 /** what a pose of the plan says of a thing in the hand: the library's pose file, else the engine's own poses (a library
  *  built before the marks); the engine's hold poses need a thing too */
 const TOOL_POSES: Record<string, string> = { hold_item_forward: 'any', hold_out_r: 'any' };
@@ -1000,7 +1026,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const headDump: string[] | null = process.env.SANCHO_HEAD_DUMP ? [] : null;
   for (let i = f0; i < f1; i++) {
     // (the state the render draws: the arms out of the torso carry what they hold, then the palm and what is worn)
-    const time = i / fps, raw = framed(evaluate(ctx, time), time), s = lit(worn(held(armsOutOfTorso(gazed(alive(raw, time), time), halfOf, heldAt(time)), time), time), time);
+    const time = i / fps, raw = framed(grounded(evaluate(ctx, time), time), time), s = lit(worn(held(armsOutOfTorso(gazed(alive(raw, time), time), halfOf, heldAt(time)), time), time), time);
     const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], cut = si !== prevShot;
     // (SANCHO_HEAD_DUMP=FILE: the yaw of every head and torso a frame, to find a head that jumps between frames)
     if (headDump) for (const a of s.actors) { const H = a.parts?.Head, T = a.parts?.Torso; if (a.visible && H && T) { const lh = lookVector(H), lt = lookVector(T); headDump.push(`${si + 1}	${time.toFixed(3)}	${a.id}	${(Math.atan2(lh[0], lh[2]) * 180 / Math.PI).toFixed(1)}	${(Math.atan2(lt[0], lt[2]) * 180 / Math.PI).toFixed(1)}	${T[7].toFixed(2)}`); } }
