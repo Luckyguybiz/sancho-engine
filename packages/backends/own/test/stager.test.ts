@@ -235,3 +235,29 @@ test('a look together (decision 53): the bodies turn to the point, the shot carr
   assert.deepEqual(plan.places, { kitchen: { at: [100, 0, 0], main: { at: [100, 10, -60], size: 40 } } });
   assert.throws(() => st.beat({ lens: 'medium', on: 'A', gaze: { on: 'Nobody' } }), /нет на сцене/);
 });
+
+test('the stager: a decision of the rules of faces taken from an approved plan holds whatever the takes do', () => {
+  // (episode 1, the fit by takes: a longer take cuts a line in two shots, the rules of faces count by shots and by what
+  // is heard, and a face of another beat turned into a medium shot or back: the approval of the animation did not hold)
+  const key = takeKey('voiceA', 'model', 0.5, 0.75, 'A long line that goes on.');
+  const run = (heardOver: boolean, lensRule?: string) => {
+    const st = new Stage({ id: 't', rules: true, cast: { A: { role: 'a', outfit: 1 }, B: { role: 'b', outfit: 1 } }, speakers: { A: { color: '#fff', voice: 'voiceA' } }, voice: { model: 'model' },
+      take: (k) => (k === key ? { file: '/takes/a.wav', seconds: 3 } : null) });
+    st.scene([0, 0, 0, 0], { A: { place: [0, 0, 180] }, B: { place: [3, 0, 180] } });
+    st.beat({ lens: 'medium', on: 'A', cast: [], dur: heardOver ? 1.2 : 3.4, cut: false, say: { who: 'A', text: 'A long line that goes on.' } }).beat({ lens: 'face', on: 'B', cast: [], dur: 1.5, ...(lensRule ? { lensRule } : {}) });
+    return st.plan() as { shots: { cam: { rig: string } }[]; _notes?: string[] };
+  };
+  // the decision as the rule itself took it: the very same plan, to the byte (the freeze of an approved plan changes nothing)
+  assert.equal(JSON.stringify(run(true, 'keep')), JSON.stringify(run(true)));
+  assert.equal(JSON.stringify(run(false, 'medium: лицо без реплики дольше секунды')), JSON.stringify(run(false)));
+  // the takes changed what the rule would say: the decision holds
+  assert.equal(run(false, 'keep').shots[1].cam.rig, 'face', 'a face that was kept stays a face in silence');
+  assert.equal(run(false, 'keep')._notes, undefined);
+  assert.equal(run(true, 'medium: лицо без реплики дольше секунды').shots[1].cam.rig, 'close', 'a face that was opened stays a medium shot under a line');
+  assert.match(run(true, 'medium')._notes!.join(' '), /объектив face заменён на medium: так решено в одобренном плане/);
+  // a lens that is not a face is not touched by a decision
+  const st = new Stage({ id: 't', rules: true, cast: { A: { role: 'a', outfit: 1 } } });
+  st.scene([0, 0, 0, 0], { A: { place: [0, 0, 180] } });
+  st.beat({ lens: 'wide', on: 'A', dur: 2, lensRule: 'medium: x' });
+  assert.equal((st.plan() as { _notes?: string[] })._notes, undefined);
+});

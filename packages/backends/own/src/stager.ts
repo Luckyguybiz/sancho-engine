@@ -66,6 +66,12 @@ export interface Beat {
    *  longer than the standard lets is cut by the stage itself, on a word, by a lens of another size; `false`: this
    *  shot is never cut (a freeze, a flight in one piece) */
   cut?: false | Cut | Cut[];
+  /** the decision of the rules of faces for this beat, taken from a plan already approved (stagekit --freeze-lens):
+   *  `'keep'`: the face or close lens stays whatever the count of faces says now; `'medium: <reason>'`: it is opened to
+   *  a medium shot as the rule opened it then, with the reason it gave. The takes change how many shots a scene has
+   *  and the rules count by shots and by what is heard: without the decision a fit by takes turned a face into a
+   *  medium shot, or back, in a fifth of the scenes of episode 1, and the approval of the animation did not hold. */
+  lensRule?: string;
 }
 /** a second angle inside a shot: `at` seconds from its start (default: a word near the middle), the lens (default: a
  *  step nearer or wider than the first), its hero (default: who speaks at that moment) */
@@ -263,8 +269,10 @@ export class Stage {
     const voiced = spoken.length > 0 || heardBefore > this.t + 0.4;
     if (this.o.rules && isFace(lens)) {
       const cap = norm('faces').max - 0.03, n = this.shots.length;
-      const why = bodyActs ? 'в плане действие тела' : this.lastFace && (!voiced || !this.lastFace.voiced) ? 'второе лицо подряд, одно из двух без реплики'
-        : n >= 6 && (this.faces + 1) / (n + 1) > cap ? `лиц уже ${this.faces} из ${n}, больше доли стандарта` : !voiced && (b.dur ?? LENSES[lens as 'face'].dur) > norm('empty').reaction + 1e-6 ? 'лицо без реплики дольше секунды' : '';
+      // (a decision taken from an approved plan stands in place of the count: '' keeps the lens, a reason opens it)
+      const decided = b.lensRule === 'keep' ? '' : b.lensRule?.startsWith('medium') ? b.lensRule.slice('medium'.length).replace(/^:\s*/, '') || 'так решено в одобренном плане' : null;
+      const why = decided ?? (bodyActs ? 'в плане действие тела' : this.lastFace && (!voiced || !this.lastFace.voiced) ? 'второе лицо подряд, одно из двух без реплики'
+        : n >= 6 && (this.faces + 1) / (n + 1) > cap ? `лиц уже ${this.faces} из ${n}, больше доли стандарта` : !voiced && (b.dur ?? LENSES[lens as 'face'].dur) > norm('empty').reaction + 1e-6 ? 'лицо без реплики дольше секунды' : '');
       if (why) { this.notes.push(`план ${n + 1}: объектив ${lens} заменён на medium: ${why}`); lens = 'medium'; const { move: _m, amount: _a, ...rest } = b; beat = rest as Beat; }
     }
     this.lastFace = isFace(lens) ? { voiced } : null;
