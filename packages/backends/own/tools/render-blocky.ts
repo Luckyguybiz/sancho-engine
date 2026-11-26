@@ -65,7 +65,7 @@ import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@san
 import { ThingSolid, armPitch, blinks, boxTopUnder, flightIssues, jerkRuns, lensJumps, obbOverlap, postureOf, restPoints, supportGap, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
 import { DIG_EVERY, DIG_GRIP, digAt, gameHead, gameHold, gripTurn, isTool, itemArm, swivels, toolTip } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
-import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, creatureOf, lineCaptions, longestRun, lowerHalf, mobTrack, pointInFrame, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
+import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, creatureOf, heldGaps, lineCaptions, longestRun, lowerHalf, mobTrack, pointInFrame, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
 import { isAdvisory, norm, standardTable, type Measured } from '../src/standard.ts';
 import { sheetLines, type FilmSheet } from '../src/sheet.ts';
 import { heldStrides, strideSample, type StrideNorm, type StrideSample } from '../src/stride-held.ts';
@@ -1692,6 +1692,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
     touches.gives += held.filter((p) => p.t1 !== undefined && held.some((q) => q.id !== p.id && q.kind === p.kind && q.t0 !== undefined && Math.abs(q.t0 - p.t1!) < 0.06)).length;
   }
   // the words: the font of the series, not the pixels of the game's
+  // (a thing of a hand gone for a shot or three and back: `continuity`)
+  if (whole) for (const g of heldGaps(plan.shots as never, norm('continuity').shots)) if (!g.gone.some((n) => accepted(`continuity ${g.who}`, n))) norms.push(`continuity ${g.who}: ${g.kind} в руке в плане ${g.shot}, нет в ${g.gone.length > 1 ? 'планах' : 'плане'} ${g.gone.join(', ')}, снова в руке в плане ${g.back}: предмет выпал из постановки (или положи его в место, или дай в руку)`);
   if (whole && captions.length && !ui53?.words && !accepted('words', 0)) norms.push('words: в библиотеке не назван шрифт слов серии (fonts/words.json, tools/font-page.ts): надписи рисуются пиксельным шрифтом игры');
   // the library: the mouths of every hero's faces that move, a sick face green from below, the mobs the game's own (the
   // checks of packages/assets, decision 52)

@@ -228,3 +228,24 @@ test('the line of the eyes behind a thing: asked over the middle of the head, in
   // a head out of the frame is not asked
   assert.equal(headVeiled({ camera: { cf: [0, 5, 20, ...I], fovY: 40 }, actors: [{ id: 'A', visible: true, scale: 1, parts: { Head: [60, 5, 0, ...I] } }] } as never, 'A', 16 / 9, () => 5, 0.25), false);
 });
+
+test('a thing of a hand gone for a shot and back is a gap; put down, given, or after another place it is not (the notes «пропал предмет»)', async () => {
+  const { heldGaps } = await import('../src/plan-checks.ts');
+  const A = (kinds: string[]) => ({ props: kinds.map((kind) => ({ kind })) });
+  const shot = (jj: string[] | null, o: Record<string, unknown> = {}) => ({ dur: 2, at: [0, 0, 0], actors: { ...(jj ? { JJ: A(jj) } : {}), MIK: A([]) }, ...o });
+  assert.deepEqual(heldGaps([shot(['spade']), shot([]), shot(['spade'])] as never), [{ who: 'JJ', kind: 'spade', shot: 1, gone: [2], back: 3 }]);
+  assert.deepEqual(heldGaps([shot(['spade']), shot(['spade']), shot(['spade'])] as never), []);
+  // put down between: the spade is a prop of the place
+  assert.deepEqual(heldGaps([shot(['spade']), shot([], { props: [{ kind: 'spade' }] }), shot(['spade'])] as never), []);
+  // given: in the other hero's hand between
+  assert.deepEqual(heldGaps([shot(['spade']), { dur: 2, at: [0, 0, 0], actors: { JJ: A([]), MIK: A(['spade']) } }, shot(['spade'])] as never), []);
+  // the hero is not in the shot between: nothing to see
+  assert.deepEqual(heldGaps([shot(['spade']), shot(null), shot(['spade'])] as never), []);
+  // another place between (another scene, another time)
+  assert.deepEqual(heldGaps([shot(['spade']), shot([], { at: [50, 0, 0] }), shot(['spade'])] as never), []);
+  // dropped for good, or gone longer than three shots: the plan's own story
+  assert.deepEqual(heldGaps([shot(['spade']), shot([]), shot([])] as never), []);
+  assert.deepEqual(heldGaps([shot(['spade']), shot([]), shot([]), shot([]), shot([]), shot(['spade'])] as never), []);
+  // let go inside the first shot (t1): it was not in the hand at the cut
+  assert.deepEqual(heldGaps([{ dur: 2, at: [0, 0, 0], actors: { JJ: { props: [{ kind: 'spade', t1: 1 }] } } }, shot([]), shot(['spade'])] as never), []);
+});

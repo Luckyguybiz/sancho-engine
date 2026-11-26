@@ -839,3 +839,24 @@ export function headVeiled(s: SceneState, subject: string, aspect: number, solid
   const hit = solidHit(eye, hp);
   return hit !== null && hit < far - 0.6;
 }
+
+/** A thing in a hand that is gone and back: a hero holds a thing at the end of a shot, is in the next one to three shots
+ *  of the same place without it, and holds it again at the start of the shot after them (the owner's notes of the class
+ *  «пропал предмет», ten of them: each shot is staged by itself, and the thing of the hand was left out of one). Not a
+ *  miss when the thing is somewhere meanwhile: among the props of the place (put down, thrown) or in another hero's
+ *  hand (given). `shot`, `back`, `gone`: numbers of shots from 1. */
+export function heldGaps(shots: readonly { dur: number; at?: unknown; props?: readonly { kind: string }[]; actors: Record<string, { props?: readonly { kind: string; t0?: number; t1?: number }[] }> }[], most = 3): { who: string; kind: string; shot: number; gone: number[]; back: number }[] {
+  const out: { who: string; kind: string; shot: number; gone: number[]; back: number }[] = [];
+  const place = (i: number) => JSON.stringify(shots[i].at ?? null), stem = (k: string) => k.split('_')[0];
+  const holds = (i: number, who: string, kind: string) => (shots[i].actors[who]?.props ?? []).filter((q) => q.kind === kind);
+  for (let i = 0; i < shots.length; i++) for (const [who, a] of Object.entries(shots[i].actors)) for (const kind of new Set((a.props ?? []).map((q) => q.kind))) {
+    if (!holds(i, who, kind).some((q) => q.t1 === undefined || q.t1 >= shots[i].dur - 0.15)) continue;
+    let m = i + 1;
+    while (m < shots.length && m - i <= most && place(m) === place(i) && shots[m].actors[who] && !holds(m, who, kind).length) m++;
+    if (m === i + 1 || m >= shots.length || m - i > most + 1 || place(m) !== place(i) || !holds(m, who, kind).some((q) => q.t0 === undefined || q.t0 <= 0.15)) continue;
+    const between = shots.slice(i + 1, m);
+    if (between.some((s) => (s.props ?? []).some((z) => stem(z.kind) === stem(kind)) || Object.entries(s.actors).some(([o, z]) => o !== who && (z.props ?? []).some((w) => w.kind === kind)))) continue;
+    out.push({ who, kind, shot: i + 1, gone: between.map((_, d) => i + 2 + d), back: m + 1 });
+  }
+  return out;
+}
