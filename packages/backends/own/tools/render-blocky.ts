@@ -750,9 +750,9 @@ function grounded(s: SceneState, time: number): SceneState {
     const low = W ? (W.box_center[1] - W.box_size[1] / 2) * k : 0;
     const top = solids.floor([q.cf[0], q.cf[1] + low, q.cf[2]], 1.5, 6);
     if (top === null) return q;
-    const cf = [...q.cf] as CFrame;
-    cf[1] = top - low;
-    return { ...q, cf };
+    const to = [...q.cf];
+    to[1] = top - low;
+    return { ...q, cf: to as unknown as CFrame };
   });
   return { ...s, props };
 }
