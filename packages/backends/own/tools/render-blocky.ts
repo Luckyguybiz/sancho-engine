@@ -65,6 +65,7 @@ import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@san
 import { ThingSolid, armPitch, blinks, boxTopUnder, flightIssues, jerkRuns, lensJumps, obbOverlap, postureOf, restPoints, supportGap, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
 import { DIG_EVERY, DIG_GRIP, digAt, gameHead, gameHold, gripTurn, isTool, itemArm, swivels, toolTip } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
+import { itemsToLens } from '../src/item-face.ts';
 import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, creatureOf, heldGaps, lineCaptions, longestRun, lowerHalf, mobTrack, pointInFrame, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
 import { isAdvisory, norm, standardTable, type Measured } from '../src/standard.ts';
 import { sheetLines, type FilmSheet } from '../src/sheet.ts';
@@ -650,6 +651,18 @@ function held(s: SceneState, time: number): SceneState {
   }
   return props ? { ...s, props } : s;
 }
+/** A flat item of the game in a hand turns its face to the lens (item-face.ts): the items of the kind `generated` the
+ *  actors of the shot hold at this moment, but for one the plan or the library turns itself (`turn`). */
+function faced(s: SceneState, time: number): SceneState {
+  const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si];
+  if (!shot) return s;
+  let flat: Set<string> | null = null;
+  for (const [id, a] of Object.entries(shot.actors)) for (const [i, pr] of (a.props ?? []).entries()) {
+    const W = ctx.whProps?.[pr.kind];
+    if (W?.display?.kind === 'generated' && (pr as { turn?: unknown }).turn === undefined && !W.turn) (flat ??= new Set()).add(`${id}${i + 1}${pr.kind}`);
+  }
+  return flat ? itemsToLens(s, (propId) => flat!.has(propId)) : s;
+}
 /** the light of the shot over a state, with the beam of the shot at this moment */
 const lit = (s: SceneState, time: number): SceneState => {
   const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si];
@@ -757,7 +770,7 @@ function grounded(s: SceneState, time: number): SceneState {
   });
   return { ...s, props };
 }
-const state = (time: number): SceneState => sparked(lit(worn(held(armsOutOfTorso(gazed(alive(framed(grounded(evaluate(ctx, time), time), time), time), time), (id) => rigMetricsOf(ctx.rigs, plan.cast, id).half, heldAt(time)), time), time), time), time);
+const state = (time: number): SceneState => sparked(lit(worn(faced(held(armsOutOfTorso(gazed(alive(framed(grounded(evaluate(ctx, time), time), time), time), time), (id) => rigMetricsOf(ctx.rigs, plan.cast, id).half, heldAt(time)), time), time), time), time), time);
 /** what a pose of the plan says of a thing in the hand: the library's pose file, else the engine's own poses (a library
  *  built before the marks); the engine's hold poses need a thing too */
 const TOOL_POSES: Record<string, string> = { hold_item_forward: 'any', hold_out_r: 'any' };
@@ -1051,7 +1064,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const headDump: string[] | null = process.env.SANCHO_HEAD_DUMP ? [] : null;
   for (let i = f0; i < f1; i++) {
     // (the state the render draws: the arms out of the torso carry what they hold, then the palm and what is worn)
-    const time = i / fps, raw = framed(grounded(evaluate(ctx, time), time), time), s = lit(worn(held(armsOutOfTorso(gazed(alive(raw, time), time), halfOf, heldAt(time)), time), time), time);
+    const time = i / fps, raw = framed(grounded(evaluate(ctx, time), time), time), s = lit(worn(faced(held(armsOutOfTorso(gazed(alive(raw, time), time), halfOf, heldAt(time)), time), time), time), time);
     const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], cut = si !== prevShot;
     // (SANCHO_HEAD_DUMP=FILE: the yaw of every head and torso a frame, to find a head that jumps between frames)
     if (headDump) for (const a of s.actors) { const H = a.parts?.Head, T = a.parts?.Torso; if (a.visible && H && T) { const lh = lookVector(H), lt = lookVector(T); headDump.push(`${si + 1}	${time.toFixed(3)}	${a.id}	${(Math.atan2(lh[0], lh[2]) * 180 / Math.PI).toFixed(1)}	${(Math.atan2(lt[0], lt[2]) * 180 / Math.PI).toFixed(1)}	${T[7].toFixed(2)}`); } }
