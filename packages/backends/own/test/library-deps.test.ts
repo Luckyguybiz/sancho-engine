@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { encodePng } from '@sancho/assets/png';
-import { libraryDeps, meshCells } from '../src/library-deps.ts';
+import { libraryDeps, meshCells, stateNames } from '../src/library-deps.ts';
 
 const sha = (b: Uint8Array | string) => createHash('sha256').update(b).digest('hex');
 /** a library of the test in a folder: files by their paths, the manifest written from them */
@@ -105,5 +105,25 @@ test('a library without a manifest of entries gives no dependencies: the caller 
   try {
     fs.writeFileSync(path.join(dir, 'manifest.json'), '{"files":[]}');
     assert.equal(libraryDeps(dir), null);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the zone of a state named by its place stands for the chunks of the library: a change of the world changes the key (the beach, 26 Nov 2026)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'libdeps-')), lib = path.join(dir, 'lib'), keep = path.join(dir, 'keep');
+  try {
+    const of = (files: Record<string, string | Uint8Array>, names: string[]) => { library(lib, files); return libraryDeps(lib, keep)!.of(names); };
+    const indexed = (): Record<string, string | Uint8Array> => ({ ...base(), 'zones/index.json': JSON.stringify([{ id: 'z', chunk: 'z' }]) });
+    // (what stateNames gives for a state of a plan: its place by its coordinates)
+    const names = new Set<string>();
+    stateNames({ zone: 'at:0,0,0', actors: [{ character: 'hero', face: 'joy' }], props: [], fx: [], labels: [], light: {} } as never, names);
+    assert.ok(names.has('zone:at:0,0,0'));
+    const a = of(indexed(), [...names]);
+    // the world changed: the mesh of the zone is another one
+    assert.notEqual(of({ ...indexed(), 'meshes/blocky_zone-z.json': mesh(0.15, 0.1) }, [...names]), a, 'the mesh of the zone');
+    assert.notEqual(of({ ...indexed(), 'zones/z.solid.json': 'solids 2' }, [...names]), of({ ...indexed(), 'zones/z.solid.json': 'solids 1' }, [...names]), 'a file of the chunk');
+    // a zone named by its id is the same chunk; no zone at all has no chunk
+    assert.equal(of(indexed(), ['zone:z', 'hero', 'joy']), a);
+    assert.notEqual(of(indexed(), ['zone:none', 'hero', 'joy']), a);
+    assert.equal(of({ ...indexed(), 'meshes/blocky_zone-z.json': mesh(0.15, 0.1) }, ['zone:none', 'hero', 'joy']), of(indexed(), ['zone:none', 'hero', 'joy']), 'a cast sheet does not see the world');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

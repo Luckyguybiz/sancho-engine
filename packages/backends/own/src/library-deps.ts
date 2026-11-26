@@ -22,6 +22,8 @@ const ATLAS = 'blocky/atlas';
  *  props' metrics are read by the states alone: the states are in the key themselves. */
 const FAMILY = /^(images|meshes|characters|props|zones|poses)\//;
 const CELL = 32;
+/** how a state's zone is told from its other names */
+export const ZONE = 'zone:';
 /** the page of the words font and what names it (fonts/words.json, fonts/<name>.json, fonts/<name>.png, the log of its
  *  build; tools/font-page.ts): the words are drawn from it into pictures of the frame's size by the tool, and the key of a
  *  shot takes the bytes of those pictures (`words` of a segment). A font page added to a library or drawn again changes
@@ -41,7 +43,10 @@ export interface LibraryDeps {
 /** every name of an asset a state carries: the zone, the characters and their faces, the props (and the parts they
  *  bring), the effects, the light and its sky */
 export function stateNames(s: SceneState, into: Set<string>): void {
-  into.add(s.zone);
+  // (the zone of a state under a name of its own kind: a state of a plan names its place by its coordinates, `at:0,0,0`,
+  // and the page then shows every chunk near the lens; taken as a plain name it stood for no file at all, and a change
+  // of the world changed no key: the beach, 26 Nov 2026, posts taken out of the world stayed in three shots)
+  into.add(`${ZONE}${s.zone}`);
   for (const a of s.actors) { into.add(a.character); into.add(a.face); }
   const walk = (v: unknown): void => {
     if (typeof v === 'string') into.add(v);
@@ -129,8 +134,22 @@ export function libraryDeps(library: string, keep?: string): LibraryDeps | null 
   /** the files a name of a state stands for */
   const namedMemo = new Map<string, string[]>();
   const named = (name: string): string[] => { let v = namedMemo.get(name); if (!v) { v = namedOf(name); namedMemo.set(name, v); } return v; };
+  // the chunks of the library (zones/index.json): a zone named by its id or its chunk is that chunk; any other name of a
+  // zone but `none` is a place, and the page shows the chunks near the lens: every chunk of the library stands for it
+  // (more than the page shows only in a library of zones far apart, and then a shot is redrawn once too often, never
+  // once too seldom)
+  let chunks: { id?: string; chunk?: string }[] = [];
+  try { const j = JSON.parse(fs.readFileSync(path.join(library, 'zones', 'index.json'), 'utf8')) as unknown; if (Array.isArray(j)) chunks = j as { id?: string; chunk?: string }[]; } catch { /* a library without zones */ }
+  const zoneFiles = (zone: string): string[] => {
+    if (zone === 'none') return [];
+    const named1 = chunks.find((z) => z.id === zone || z.chunk === zone);
+    const of = (chunk: string) => { const pre = `zones/${encodeURIComponent(chunk)}.`; return [...sha.keys()].filter((p) => p.startsWith(pre)); };
+    if (named1) return of(String(named1.chunk ?? named1.id));
+    return chunks.length ? chunks.flatMap((z) => of(String(z.chunk ?? z.id))) : of(zone);
+  };
   const namedOf = (name: string): string[] => {
     if (!name || name.length > 300) return [];
+    if (name.startsWith(ZONE)) return zoneFiles(name.slice(ZONE.length));
     const out = assets(name), kind = name.replace(/^wh:/, '');
     if (/^[A-Za-z0-9_.-]+$/.test(name) && sha.has(`characters/${name}.json`)) out.push(`characters/${name}.json`);
     if (/^[A-Za-z0-9_]+$/.test(kind) && sha.has(`props/${kind}.json`)) out.push(`props/${kind}.json`);
