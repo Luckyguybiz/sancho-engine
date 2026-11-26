@@ -63,7 +63,7 @@ import { ffmpegVersion } from '@sancho/render/node/encode';
 import { fileURLToPath } from 'node:url';
 import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@sancho/assets/blocky-solid';
 import { ThingSolid, armPitch, blinks, boxTopUnder, flightIssues, jerkRuns, lensJumps, obbOverlap, postureOf, restPoints, supportGap, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
-import { DIG_EVERY, DIG_GRIP, digAt, gameHead, gameHold, gripTurn, isTool, itemArm, swivels, toolTip } from '@sancho/core';
+import { DIG_EVERY, DIG_GRIP, LIE_GRIP, digAt, gameHead, gameHold, gripTurn, isTool, itemArm, swivels, toolTip } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
 import { itemsToLens } from '../src/item-face.ts';
 import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, creatureOf, heldGaps, lineCaptions, longestRun, lowerHalf, mobTrack, pointInFrame, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
@@ -1300,11 +1300,19 @@ function planCheck(f0: number, f1: number): PlanCheck {
           if (c && ha) {
             const fore = lowerHalf(c, arm, (a as { bend?: Partial<Record<R6Part, number>> }).bend?.[arm] ?? 0), want = gameHold(fore, side, W.display, 2 * ha[1] * k, k, { turn, size: ((pr.size as number | undefined) ?? 1) * (W.size ?? 1) });
             if (digs) want.cf = gripTurn(want.cf, fore, 2 * ha[1] * k, DIG_GRIP * digs);
+            // (a body that lies holds its tool along its arm, on the ground: the core's LIE_GRIP, #271; asked against the
+            // game's upright hold it was «в 1.32 стада от кисти игры, повёрнут на 90°», the beach x08 shot 15)
+            else if (isTool(W.display) && Math.abs((a.parts?.Torso as CFrame | undefined)?.[7] ?? 1) < 0.5) want.cf = gripTurn(want.cf, fore, 2 * ha[1] * k, LIE_GRIP);
             const p = position(q.cf), w = position(want.cf), dp = Math.hypot(p[0] - w[0], p[1] - w[1], p[2] - w[2]);
             if (dp > NMC.at * k) miss.push(`стоит в ${dp.toFixed(2)} стада от кисти игры`);
             const tr = q.cf[3] * want.cf[3] + q.cf[4] * want.cf[4] + q.cf[5] * want.cf[5] + q.cf[6] * want.cf[6] + q.cf[7] * want.cf[7] + q.cf[8] * want.cf[8] + q.cf[9] * want.cf[9] + q.cf[10] * want.cf[10] + q.cf[11] * want.cf[11];
-            const dr = (Math.acos(Math.max(-1, Math.min(1, (tr - 1) / 2))) * 180) / Math.PI;
-            if (dr > NMC.deg) miss.push(`повёрнут на ${dr.toFixed(0)}° от кисти игры`);
+            // (a flat item a plan turns to the lens, `flat_items: lens`, is turned about its own upright on purpose: what is
+            // asked of it is how it stands in the fist, its upright against the game's, not the turn about it. The rule
+            // named every such item of the beach x scenes «повёрнут на 76-150°», 26 Nov 2026)
+            const toLens = (plan as { flat_items?: string }).flat_items === 'lens' && W.display.kind === 'generated' && !turn?.some((v) => v !== 0);
+            const upDot = q.cf[4] * want.cf[4] + q.cf[7] * want.cf[7] + q.cf[10] * want.cf[10];
+            const dr = (Math.acos(Math.max(-1, Math.min(1, toLens ? upDot : (tr - 1) / 2))) * 180) / Math.PI;
+            if (dr > NMC.deg) miss.push(toLens ? `стоит под ${dr.toFixed(0)}° к тому, как держит кисть игры` : `повёрнут на ${dr.toFixed(0)}° от кисти игры`);
             const size = (q.scale ?? 1) / want.scale;
             if (Math.abs(size - 1) > NMC.size) miss.push(`размер ${Math.round(size * 100)}% от размера игры`);
           }
