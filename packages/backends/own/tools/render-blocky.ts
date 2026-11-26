@@ -1017,9 +1017,26 @@ function planCheck(f0: number, f1: number): PlanCheck {
     // The page that draws names `ground <actor>` by this very measure and stops the render. The check used to forgive
     // who lies or sits with the lowest point of the body on a block that carries; the page does not, so a plan passed
     // the check and its render stopped (26 Nov 2026, episode 1 s21b: JJ ran lying, piece 7 of the draft fell on its
-    // frame 430 after six minutes; the same plan checked without the pardon names `ground JJ` in its shot 7). Until the
-    // page forgives the same, the check says what the page will say: fix the pose or accept `ground <actor>@<shot>`.
-    for (const id of standsOnNothing(ground, s.actors as never)) note(`ground ${id}`, time);
+    // frame 430 after six minutes; the same plan checked without the pardon names `ground JJ` in its shot 7). The page
+    // lets a gap through by its name alone (pageAccept): where the plan accepts `ground <actor>` in any shot the render
+    // goes on, and the pardon stays (a strict check named three such shots of the beach that draw without a stop: a
+    // false alarm). Where it accepts none, the check says what the page will say: fix the pose or accept
+    // `ground <actor>@<shot>`.
+    for (const id of standsOnNothing(ground, s.actors as never)) {
+      if (pageAccept.includes(`ground ${id}`)) {
+        // who sits or lies has its limbs along the ground: the measure by the lowest part's middle (made for a standing
+        // body) misses by a hair. The lowest point of the body itself on a block that carries is ground enough
+        const a = s.actors.find((x) => x.id === id)!, half = a.parts ? halfOf(id) : undefined;
+        let low: Vec3 | null = null;
+        if (solids && half) for (const { box } of bodyBoxes(a, half)) {
+          const c = box.cf, y = c[1] - Math.abs(c[6]) * box.half[0] - Math.abs(c[7]) * box.half[1] - Math.abs(c[8]) * box.half[2];
+          if (!low || y < low[1]) low = [c[0], y, c[2]];
+        }
+        const top = low ? solids!.floor([low[0], low[1] + 0.3, low[2]], 0.6, 1.5) : null;
+        if (low && top !== null && Math.abs(low[1] - top) < 0.45) continue;
+      }
+      note(`ground ${id}`, time);
+    }
     for (const a of s.actors) {
       if (!a.visible) continue;
       const m = /^(.*?)(\.m[12])?$/.exec(a.face)!;
