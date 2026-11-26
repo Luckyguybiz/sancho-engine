@@ -1389,8 +1389,11 @@ function planCheck(f0: number, f1: number): PlanCheck {
       for (const a of s.actors) {
         const spec = shot.actors[a.id];
         if (!a.visible || !spec) continue;
-        const pn = planPoseAt(spec, time - starts[si]).name;
-        flag53(`pose ${a.id}|t`, k53, !poseMark(pn).wide && tPose(a as never, NPOSE), NPOSE.seconds, (len, from) => `pose ${a.id}: план ${si + 1}, Т-поза ${len.toFixed(2)} с (с ${from.toFixed(2)} с плана, поза ${pn}): руки прямо в стороны`);
+        const up = time - starts[si], pn = planPoseAt(spec, up).name;
+        // (the rule is of one who stands: a body the plan throws up or knocks is in its flight, and the engine spreads
+        // its arms at the top of a high lift. The beach, x12 shot 13, 26 Nov 2026: Mikey 14 studs up, a T for 0.67 s)
+        const inFlight = ((spec.act ?? []) as (ActSpec & { lift?: number; dur?: number; do?: string })[]).some((x) => ((x.lift ?? 0) >= NFLOAT.lift && up >= (x.t ?? 0) && up <= (x.t ?? 0) + (x.dur ?? 0.22) + 0.1) || (x.do === 'knocked' && up >= (x.t ?? 0) && up <= (x.t ?? 0) + 0.75));
+        flag53(`pose ${a.id}|t`, k53, !inFlight && !poseMark(pn).wide && tPose(a as never, NPOSE), NPOSE.seconds, (len, from) => `pose ${a.id}: план ${si + 1}, Т-поза ${len.toFixed(2)} с (с ${from.toFixed(2)} с плана, поза ${pn}): руки прямо в стороны`);
       }
       // the lens jumps between two frames of a shot (not a whip, a punch or a shake of the plan)
       const camSpec = shot.cam as { punch?: number; whip_deg?: number; shake?: number };
