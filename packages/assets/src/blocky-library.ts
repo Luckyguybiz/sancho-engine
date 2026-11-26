@@ -96,20 +96,50 @@ function tile(dir: string, tex: string, tint?: Tint): Uint8Array {
   return out;
 }
 
+/** the 16 px picture of a tile of the atlas: its texture tinted, its overlay laid over */
+function tilePixels(texDir: string, key: string): Uint8Array {
+  const k = parseTileKey(key);
+  const px = tile(texDir, k.tex, k.tint);
+  if (k.overlay) {
+    const ov = tile(texDir, k.overlay, k.overlayTint);
+    for (let i = 0; i < 256; i++) {
+      const a = ov[i * 4 + 3] / 255;
+      for (let c = 0; c < 3; c++) px[i * 4 + c] = Math.round(px[i * 4 + c] * (1 - a) + ov[i * 4 + c] * a);
+    }
+  }
+  return px;
+}
+
+/** Where the tiles lie in the atlas of a library built before (atlasLayout's `prior`), read from its picture alone:
+ *  a tile is found by its 16 px picture among the atlas's cells, so no file beside the library has to remember the
+ *  layout and a library of any age gives it. Two tiles of one picture take the cells in the order of their names, as
+ *  the first layout gave them. A tile the old atlas does not hold is not in the answer. */
+export function atlasLayoutOf(atlas: Image, keys: readonly string[], texDir: string): AtlasLayout {
+  const cell = 32, pad = 8, per = Math.floor(atlas.width / cell);
+  const text = (px: Uint8Array) => Buffer.from(px.buffer, px.byteOffset, px.byteLength).toString('latin1');
+  const cells = new Map<string, [number, number][]>();
+  if (atlas.channels === 4 && atlas.width === atlas.height) for (let i = 0; i < per * per; i++) {
+    const x0 = (i % per) * cell + pad, y0 = Math.floor(i / per) * cell + pad, px = new Uint8Array(16 * 16 * 4);
+    for (let y = 0; y < 16; y++) px.set(atlas.data.subarray(((y0 + y) * atlas.width + x0) * 4, ((y0 + y) * atlas.width + x0 + 16) * 4), y * 64);
+    const k = text(px);
+    (cells.get(k) ?? cells.set(k, []).get(k)!).push([x0, y0]);
+  }
+  const tiles: Record<string, [number, number]> = {};
+  for (const key of [...new Set(keys)].sort()) {
+    let px: Uint8Array;
+    try { px = tilePixels(texDir, key); } catch { continue; }
+    const at = cells.get(text(px))?.shift();
+    if (at) tiles[key] = at;
+  }
+  return { size: atlas.width, cell, pad, tiles };
+}
+
 /** The atlas picture of a layout: every tile with its overlay and tints baked in, wrapped around itself in its cell. */
 export function atlasImage(layout: AtlasLayout, texDir: string): Image {
   const { size, cell, pad } = layout;
   const data = new Uint8Array(size * size * 4);
   for (const [key, [tx, ty]] of Object.entries(layout.tiles)) {
-    const k = parseTileKey(key);
-    const px = tile(texDir, k.tex, k.tint);
-    if (k.overlay) {
-      const ov = tile(texDir, k.overlay, k.overlayTint);
-      for (let i = 0; i < 256; i++) {
-        const a = ov[i * 4 + 3] / 255;
-        for (let c = 0; c < 3; c++) px[i * 4 + c] = Math.round(px[i * 4 + c] * (1 - a) + ov[i * 4 + c] * a);
-      }
-    }
+    const px = tilePixels(texDir, key);
     const cx = tx - pad, cy = ty - pad;
     for (let y = 0; y < cell; y++) for (let x = 0; x < cell; x++) {
       const s = ((((y - pad) % 16) + 16) % 16) * 16 + ((((x - pad) % 16) + 16) % 16);
@@ -250,6 +280,9 @@ export const BLOCKY_TUNE = { sun: 2.0, hemi: 1.0, ambient: 1.4, env: 0, bg: 1, e
 export const REFERENCE_TUNE = { toneMapping: 'none', sun: 3.0, ambient: 1.0, hemi: 0.85, shadowBias: 0.04, shadowNormalBias: 0.03, dof: 2 } as const;
 
 export interface BlockyLibraryOptions {
+  /** a library built before this one: the tiles of its atlas keep their cells (atlasLayout's `prior`), so the meshes
+   *  of what did not change stay the same bytes. Default: the folder built over, when it holds an atlas. */
+  atlasFrom?: string;
   out: string;
   scenes: SceneDescription[];
   /** folder with the block textures (unpackBlockTextures); the game's other pictures (particle, item, font,
@@ -332,8 +365,17 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
   const propGrids = Object.fromEntries(Object.entries(propSpecs).map(([name, spec]) => { const g = new BlockGrid(); for (const [x, y, z, b] of spec.cells) g.set(x, y, z, b); return [name, g]; }));
   // (an item that is a block is that block's cube on the atlas)
   const itemGrids = Object.fromEntries(Object.entries(items).filter(([, it]) => it.block).map(([name, it]) => { const g = new BlockGrid(); g.set(0, 0, 0, it.block!); return [name, g]; }));
-  const layout = atlasLayout([...grids.flatMap((g) => gridTiles(g)), ...Object.values(propGrids).flatMap((g) => gridTiles(g)), ...Object.values(itemGrids).flatMap((g) => gridTiles(g))]);
   const atlasId = 'blocky/atlas';
+  const tileKeys = [...grids.flatMap((g) => gridTiles(g)), ...Object.values(propGrids).flatMap((g) => gridTiles(g)), ...Object.values(itemGrids).flatMap((g) => gridTiles(g))];
+  // the atlas of the library built before this one (atlasFrom, or the very folder built over): its tiles keep their cells
+  let prior: AtlasLayout | undefined;
+  for (const dir of [o.atlasFrom, lib]) {
+    const f = dir ? path.join(dir, 'images', `${libraryKey(atlasId)}.png`) : '';
+    if (!f || !fs.existsSync(f)) continue;
+    try { prior = atlasLayoutOf(decodePng(fs.readFileSync(f)), tileKeys, o.textures); } catch { prior = undefined; }
+    break;
+  }
+  const layout = atlasLayout(tileKeys, prior);
   write(`images/${libraryKey(atlasId)}.png`, encodePng(atlasImage(layout, o.textures)));
   const grassTile = tile(o.textures, 'grass_block_top', 'grass');
   const grass = [0, 1, 2].map((c) => { let s = 0; for (let i = 0; i < 256; i++) s += grassTile[i * 4 + c]; return Math.round(s / 256); }) as [number, number, number];
