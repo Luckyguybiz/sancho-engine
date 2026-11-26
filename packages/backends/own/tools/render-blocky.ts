@@ -62,7 +62,7 @@ import { framesOf as countFrames, pageGaps, renderVideo, segmentPlan, segmentsDi
 import { ffmpegVersion } from '@sancho/render/node/encode';
 import { fileURLToPath } from 'node:url';
 import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@sancho/assets/blocky-solid';
-import { ThingSolid, thingTouches, bodiesMeet, ghostSeen, hiddenByBody, spotInFrame, armPitch, blinks, boxTopUnder, flightIssues, jerkRuns, lensJumps, obbOverlap, postureOf, restPoints, supportGap, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
+import { ThingSolid, thingTouches, bodiesMeet, pickAddressee, ghostSeen, hiddenByBody, spotInFrame, armPitch, blinks, boxTopUnder, flightIssues, jerkRuns, lensJumps, obbOverlap, postureOf, restPoints, supportGap, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
 import { DIG_EVERY, DIG_GRIP, LIE_GRIP, digAt, gameHead, gameHold, gripTurn, isTool, itemArm, swivels, toolTip } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
 import { keysMemo, openCheckMemo } from '../src/memo.ts';
@@ -536,15 +536,18 @@ const addressees = new Map<number, string | null>();
 function addresseeOf(li: number): string | null {
   if (addressees.has(li)) return addressees.get(li)!;
   const l = (plan.lines ?? [])[li], s0 = evaluate(ctx, Math.min(total - 1e-3, l.t + 0.05)), mh = s0.actors.find((x) => x.id === l.who && x.visible)?.parts?.Head;
-  let best: string | null = null, bd = TALK.near;
+  let best: string | null = null;
   if (mh) {
-    const me = position(mh);
+    // (a hero the plan marks `aside` in the shot of the line stands by: it is spoken to only when nobody else is near)
+    const me = position(mh), cast = plan.shots[shotIndexAt(resolved.shots, Math.min(total - 1e-3, l.t + 0.05))]?.actors as Record<string, { aside?: boolean } | undefined> | undefined;
+    const cands: { id: string; d: number; aside: boolean }[] = [];
     for (const b of s0.actors) {
       const h = b.id !== l.who && b.visible && upright(b) ? b.parts?.Head : undefined;
       if (!h) continue;
-      const p = position(h), d = Math.hypot(p[0] - me[0], p[2] - me[2]);
-      if (d <= bd) { bd = d; best = b.id; }
+      const p = position(h);
+      cands.push({ id: b.id, d: Math.hypot(p[0] - me[0], p[2] - me[2]), aside: !!cast?.[b.id]?.aside });
     }
+    best = pickAddressee(cands, TALK.near);
   }
   addressees.set(li, best);
   return best;
@@ -1119,7 +1122,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
     if (vanished.has(`${id}|${shot}`) || accepted(`vanish ${id}`, shot)) return;
     vanished.add(`${id}|${shot}`);
     norms2.push(`vanish ${id}: план ${shot}, ${text}`);
-    if (fix && a.includes('--vanish')) { const r = fix.body.root, p = position(r); console.log(`vanish-fix ${JSON.stringify({ id, shot, from: fix.from, branch: fix.branch, at: p.map((v) => Math.round(v * 100) / 100), yaw: Math.round((Math.atan2(r[5], r[11]) * 1800) / Math.PI) / 10, tall: Math.round(fix.tall * 100) / 100, posture: postureOf(fix.body as never) })}`); }
+    if (fix && a.includes('--vanish')) { const r = fix.body.root, p = position(r); console.log(`vanish-fix ${JSON.stringify({ id, shot, from: fix.from, branch: fix.branch, at: p.map((v) => Math.round(v * 100) / 100), yaw: Math.round((Math.atan2(r[5], r[11]) * 1800) / Math.PI) / 10, tall: Math.round(fix.tall * 100) / 100, posture: postureOf(fix.body as never), v: 2 })}`); }
   };
   const closeBodies = (si: number) => {
     if (si < 0) return;
