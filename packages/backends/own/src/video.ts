@@ -197,7 +197,12 @@ export function adoptSegment(dir: string, key: string, legacy: string): boolean 
   const file = path.join(dir, `${key}.mp4`), old = path.join(dir, `${legacy}.mp4`);
   if (fs.existsSync(file)) return true;
   if (key === legacy || !fs.existsSync(old)) return false;
-  try { fs.linkSync(old, file); } catch { try { fs.copyFileSync(old, file); } catch { return false; } }
+  // (never over a file that is there: two runs may take the same segment over at one moment, and a copy written over
+  // a link to the very file it copies would cut that file short)
+  try { fs.linkSync(old, file); } catch {
+    if (fs.existsSync(file)) return true;
+    try { fs.copyFileSync(old, file, fs.constants.COPYFILE_EXCL); } catch { return fs.existsSync(file); }
+  }
   const side = old.replace(/\.mp4$/, '.frames');
   try { if (fs.existsSync(side)) fs.copyFileSync(side, file.replace(/\.mp4$/, '.frames')); } catch { /* counted again from the file */ }
   return true;
