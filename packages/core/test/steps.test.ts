@@ -106,13 +106,16 @@ const r6: RigMetrics = {
 };
 const RULES = { hook: { seconds: 0, min_orbit: 0, physical_poses: [] }, crowd: { min_actors: 99 } } as unknown as Rules;
 const POSES: PoseLibrary = { rest: {}, lean_turn: { torso: [14, 18, 0] }, lean_other: { torso: [6, -22, 4] }, lean_far: { torso: [0, 0, 24] }, run_happy: { rhip: [45, 0, 0], lhip: [-35, 0, 0], rshoulder: [-40, 10, 0], lshoulder: [50, 10, 0], torso: [12, 0, 0] }, chair: { rhip: [90, 0, 0], lhip: [90, 0, 0], rknee: 90, lknee: 80 }, chair_turned: { rhip: [90, 0, 0], lhip: [90, 0, 0], rknee: 90, lknee: 80, torso: [10, 40, 0] } };
-function ctxOf(act: unknown[], steps: boolean, pose?: string): EvalContext {
+/** a leg of the game's proportions (4 by 12 pixels of a torso 12 tall: two thirds of a stud wide, two long); the r6
+ *  above has legs a stud wide */
+const blocky = { ...r6, half: { 'Right Leg': [1 / 3, 1, 1 / 3], 'Left Leg': [1 / 3, 1, 1 / 3] } } as RigMetrics;
+function ctxOf(act: unknown[], steps: boolean, pose?: string, rig: RigMetrics = r6): EvalContext {
   const episode: Episode = {
     schema: 'sancho-episode/1', id: 't/steps', fps: 30, start: 0, end: 4, lead: 0, hide: [], audio: {}, rules: false, hookCheck: false,
     words: [{ i: 0, word: 'go', start: 0, end: 0.2 }], cast: { A: { role: 'a', outfit: 1 }, B: { role: 'a', outfit: 1 } },
     shots: [{ w: 0, at: [0, 0, 0, 0], actors: { A: { place: [0, 0, 0], act, ...(pose ? { pose } : {}) }, B: { place: [20, 0, 0] } }, cam: { on: 'B', eye: [20, 4, 12], look: [20, 3, 0], fov: 40 } }] as Episode['shots'],
   };
-  return { episode, resolved: resolveEpisode(episode, RULES), poses: POSES, rigs: { a__1: r6 }, frame: { top: 0, head_target: 0.2, hero_target: 0.3 }, ...(steps ? { steps: true } : {}) };
+  return { episode, resolved: resolveEpisode(episode, RULES), poses: POSES, rigs: { a__1: rig }, frame: { top: 0, head_target: 0.2, hero_target: 0.3 }, ...(steps ? { steps: true } : {}) };
 }
 type Walker = { parts: Record<string, CFrame>; bend?: Record<string, number> };
 const actor = (ctx: EvalContext, t: number) => evaluate(ctx, t).actors.find((a) => a.id === 'A') as unknown as Walker;
@@ -145,9 +148,10 @@ test('through the engine: the knees reach the renderer, a sole on the ground sta
 });
 
 test('through the engine: a turn on the spot lifts a foot and slides none; without the steps the frame is what it was', () => {
-  const ctx = ctxOf([{ t: 0.5, turn: 90, dur: 0.5 }], true);
+  // (a turn of 0.8 s: a faster one turns on its feet with no steps, see below)
+  const ctx = ctxOf([{ t: 0.5, turn: 90, dur: 0.8 }], true);
   let lifted = 0, slid = 0, prev = actor(ctx, 0.4);
-  for (let f = 13; f <= 36; f++) {
+  for (let f = 13; f <= 45; f++) {
     const a = actor(ctx, f / 30);
     for (const side of ['Right', 'Left']) {
       const p = soleOf(prev, side), q = soleOf(a, side);
@@ -250,4 +254,31 @@ test('a torso that leans and turns over feet that stand: the knees stay straight
   // it rolls far to a side: the leg on that side gives at the knee, a little more every frame
   const far = knees(ctxOf([{ t: 0.2, pose: 'lean_far', dur: 0.6, ease: 'smooth' }], true, 'rest'));
   assert.ok(far.worst > 20 && far.pop < 16, `большой наклон: колено до ${far.worst.toFixed(1)}°, скачок ${far.pop.toFixed(1)}°`);
+});
+
+test('a turn on the spot bends the knees gently: no jump between two frames, a spin too fast for steps turns on its feet', () => {
+  // (the beach, 26 Nov 2026, the owner's #238, #251 «дёргаются коленки везде у всех»: 107 knees went from 0 to 35-87
+  // degrees or back in one frame in the film's turns on the spot)
+  const jumps = (act: unknown[], t0: number, t1: number) => {
+    const ctx = ctxOf(act, true, undefined, blocky);
+    let most = 0, bent = 0, prev = actor(ctx, t0);
+    for (let f = Math.round(t0 * 30) + 1; f <= Math.round(t1 * 30); f++) {
+      const a = actor(ctx, f / 30);
+      for (const leg of ['Right Leg', 'Left Leg']) { most = Math.max(most, Math.abs((a.bend?.[leg] ?? 0) - (prev.bend?.[leg] ?? 0))); bent = Math.max(bent, a.bend?.[leg] ?? 0); }
+      prev = a;
+    }
+    return { most, bent };
+  };
+  const slow = jumps([{ t: 0.1, turn: 40, dur: 1.8 }], 0, 2.2);
+  assert.ok(slow.bent > 10 && slow.most < 30, `медленный поворот: колено до ${slow.bent.toFixed(0)}, скачок за кадр ${slow.most.toFixed(1)}`);
+  const quick = jumps([{ t: 0.5, turn: 90, dur: 0.8 }], 0.4, 1.5);
+  assert.ok(quick.most < 30, `поворот на 90 за 0,8 с: скачок за кадр ${quick.most.toFixed(1)}`);
+  // a turn of 90 in half a second is too quick for two steps: on its feet, knees straight
+  assert.ok(jumps([{ t: 0.5, turn: 90, dur: 0.5 }], 0.4, 1.3).bent < 1);
+  // a spin of 248 degrees in 0.4 s is no steps: the knees stay straight
+  const spin = jumps([{ t: 0.1, turn: 248, dur: 0.4 }], 0, 0.8);
+  assert.ok(spin.bent < 1, `быстрый разворот без шагов: колено ${spin.bent.toFixed(1)}`);
+  // a hop in the middle of a turn: the steps go on in the air, no frame where a foot comes back alone
+  const hop = jumps([{ t: 0.1, turn: 60, dur: 1.2 }, { t: 0.5, lift: 0.3, dur: 0.4 }], 0, 1.6);
+  assert.ok(hop.most < 30, `подскок в повороте: скачок за кадр ${hop.most.toFixed(1)}`);
 });

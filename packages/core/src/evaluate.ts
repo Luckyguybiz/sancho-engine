@@ -621,7 +621,12 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
         if (lua(a.turn)) {
           // planted steps: a turn of the body on the spot is made with two small steps, the feet do not slide round
           const x = (u - at_) / Math.max((a.dur as number) ?? 0.22, 0.01);
-          if (ctx.steps && x < 1 && Math.abs(a.turn as number) >= 20) turning = { yaw: place[2] ?? 0, by: a.turn as number, f: x };
+          // ... but only a turn slow enough for steps: at most 120 degrees in two steps of at least a third of a second.
+          // A faster one (a spin of 248 degrees in 0.4 s, a twirl of 360 in 0.6 s) was two steps of 3-6 frames: the
+          // trailing foot stayed while the body turned 120 degrees away, the hips dropped to reach it and the knees went
+          // from 0 to 50-87 degrees and back in a few frames (the owner, 26 Nov 2026, #238, #251: «дёргаются коленки
+          // везде у всех»; 107 such kicks in the beach film). It turns on its feet as a body does in the game.
+          if (ctx.steps && x < 1 && Math.abs(a.turn as number) >= 20 && Math.abs(a.turn as number) <= 120 && ((a.dur as number) ?? 0.22) >= 0.7) turning = { yaw: place[2] ?? 0, by: a.turn as number, f: x };
           place = [place[0], place[1], (place[2] ?? 0) + (a.turn as number) * w, place[3]];
         }
         if (lua(a.lift)) lift = (a.lift as number) * 4 * w * (1 - w) * ((u - at_) < ((a.dur as number) ?? 0.22) ? 1 : 0);
@@ -887,7 +892,10 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     // cheat to the lens, a twist of a pose), so nothing jumps as a walk ends
     const hipsStraight = (['rhip', 'lhip'] as const).every((j) => ((pose[j] as Joint3) ?? [0, 0, 0]).every((v) => Math.abs(v) < 0.5));
     if (ctx.steps && !stepNow && hipsStraight && drop === 0 && tip === 0 && lift >= 0) {
-      stepNow = turning && lift === 0 ? turnOnSpot(place[0], place[1], turning.yaw, turning.by, turning.f, legsOf(rig)) : standing(place[0], place[1], place[2] ?? 0, legsOf(rig), lift);
+      // (a hop during a turn turns with its steps in the air: it used to switch to a plain stand for the frames of the
+      // hop, and on the frame the hop's height passed zero the foot of the step came back for one frame, a knee from 0
+      // to 45-60 degrees and back: the beach, 26 Nov 2026)
+      stepNow = turning ? turnOnSpot(place[0], place[1], turning.yaw, turning.by, turning.f, legsOf(rig), lift) : standing(place[0], place[1], place[2] ?? 0, legsOf(rig), lift);
     }
     if (stepNow) {
       // planted steps: the hips come down to a standing foot they cannot reach, then each leg goes to its foot
@@ -925,7 +933,9 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       // more and more. (Which leg set the height used to be told by which foot was behind its hip: as the torso
       // turned through the middle the answer changed in one frame, and a knee went from straight to 23 degrees in
       // that frame; a leg 1% too long for its place is a knee bent 16 degrees.)
-      if (!stepNow.active && most > -Infinity) {
+      // (a turn on the spot too: with the walk's rule its hips dropped to the rear foot in the first frame of the turn
+      // and rose in the last, a knee from 0 to 35-50 degrees in one frame at both ends)
+      if ((!stepNow.active || stepNow.spot) && most > -Infinity) {
         const gap = most - least, give = clamp((gap - 0.05 * legs.len) / (0.15 * legs.len), 0, 1);
         // (a body that sits down to its work, the act `dig`: its hips are that much lower, both legs bend)
         move = most - gap * give * give * (3 - 2 * give) - squat;
@@ -937,11 +947,26 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
         let leg = legTo(h, to, fwd, legs.len);
         // a foot in the air (a step's swing; not a hop, whose feet are as they stood): its lowest edge, not its
         // middle, keeps the height of the swing (a few corrections)
-        for (let pass = 0; pass < 4 && !stands(side); pass++) {
-          const low = mul(leg.cf, angles(-rad(leg.bend), 0, 0)), edge = point(low, [0, -legs.len / 2, 0])[1] - Math.abs(low[6]) * legs.halfX - Math.abs(low[8]) * legs.halfZ;
-          if (edge >= wanted) break;
-          to[1] += wanted - edge;
-          leg = legTo(h, to, fwd, legs.len);
+        // (it comes in with the foot's rise: in full from a twentieth of the leg up. In full from the first frame of the
+        // step it put the foot up a tenth of a stud at once, a knee from 0 to 38 degrees in one frame at the start of
+        // every step of a turn and back at its end: the beach, 26 Nov 2026, #238, #251)
+        // Near the ground it is the foot that stands (on the roll of its sole, as `sole` puts a standing foot), so a
+        // step leaves the ground and lands where the standing foot was and is, with no jump at either end.
+        // (A step of a turn on the spot is corrected once, not four times: the correction fed itself, a raised foot
+        // tilted the shin, the tilted shin raised the foot, up to a knee of 90 for a foot a tenth of a stud up.)
+        if (!stands(side)) {
+          const into = clamp(stepNow.feet[side].clear / (0.05 * legs.len), 0, 1), base = to[1];
+          for (let pass = 0; pass < (stepNow.spot ? 1 : 4); pass++) {
+            const low = mul(leg.cf, angles(-rad(leg.bend), 0, 0)), edge = point(low, [0, -legs.len / 2, 0])[1] - Math.abs(low[6]) * legs.halfX - Math.abs(low[8]) * legs.halfZ;
+            if (edge >= wanted) break;
+            to[1] += wanted - edge;
+            leg = legTo(h, to, fwd, legs.len);
+          }
+          if (into < 1) {
+            const roll = soleUp(Math.hypot(to[0] - h[0], to[2] - h[2]), legs);
+            to[1] = base + (to[1] - base) * into + roll * (1 - into);
+            leg = legTo(h, to, fwd, legs.len);
+          }
         }
         // a leg bent under a body that sits (a dig): its shin leans back and the toe of its foot would go into the
         // ground; the foot comes up onto its toe. Only for a body that sits well down: there the correction settles

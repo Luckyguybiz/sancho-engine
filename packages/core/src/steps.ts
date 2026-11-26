@@ -169,6 +169,8 @@ export interface StepState {
   x: number; z: number; yaw: number;
   /** is the key at work at this moment (from its word to the end of its last turn) */
   active: boolean;
+  /** a turn on the spot (turnOnSpot): its hips stand as a standing body's, not as a walk's */
+  spot?: boolean;
   /** how far the hips are from their standing height (down is less than zero), studs */
   lift: number;
   feet: Record<Side, Foot>;
@@ -252,16 +254,22 @@ export function stepsAt(x: number, from: readonly [number, number, number], key:
 /** A turn on the spot with two small steps: the foot of the side it turns to goes to its new place over the first half
  *  of the turn, the other over the second half, each from where it stood. `by` is the turn in degrees (more than zero
  *  to the left), f its share done. */
-export function turnOnSpot(x: number, z: number, yaw: number, by: number, f: number, legs: Legs): StepState {
-  const st = standing(x, z, yaw + by * smooth(f), legs), a = standing(x, z, yaw, legs), b = standing(x, z, yaw + by, legs);
-  const high = legs.len * (0.05 + 0.1 * Math.min(1, Math.abs(by) / 90));
+export function turnOnSpot(x: number, z: number, yaw: number, by: number, f: number, legs: Legs, up0 = 0): StepState {
+  const st = standing(x, z, yaw + by * smooth(f), legs, up0), a = standing(x, z, yaw, legs), b = standing(x, z, yaw + by, legs);
+  // a shuffle, not a march: the foot clears the ground by a few hundredths of the leg (0.3 stud of before was a knee
+  // of 60 degrees in a step of a quarter of a second). A turn too fast for steps is not stepped at all (evaluate.ts)
+  const high = legs.len * (0.05 + 0.05 * Math.min(1, Math.abs(by) / 90));
   const lead: Side = by > 0 ? 'Left' : 'Right', trail: Side = lead === 'Right' ? 'Left' : 'Right';
   for (const [s, p] of [[lead, clamp01(f * 2)], [trail, clamp01(f * 2 - 1)]] as [Side, number][]) {
-    const e = carry(p);
-    const up = high * Math.sin(Math.PI * p);
+    // (the foot goes across only while it is well off the ground, the middle of the step: it does not drag)
+    const e = smooth((p - 0.35) / 0.3);
+    // (sin² and not sin: the foot leaves the ground and lands with no speed, so the knee starts and ends its bend
+    // gently; sin put a third of the height into the first frame of a step)
+    const up = high * Math.sin(Math.PI * p) ** 2 + up0;
     st.feet[s] = { x: a.feet[s].x + (b.feet[s].x - a.feet[s].x) * e, z: a.feet[s].z + (b.feet[s].z - a.feet[s].z) * e, up, clear: up, planted: p <= 0 || p >= 1 };
   }
   st.active = true;
+  st.spot = true;
   return st;
 }
 
