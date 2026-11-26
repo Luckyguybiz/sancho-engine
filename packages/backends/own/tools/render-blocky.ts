@@ -762,6 +762,8 @@ const state = (time: number): SceneState => sparked(lit(worn(held(armsOutOfTorso
  *  built before the marks); the engine's hold poses need a thing too */
 const TOOL_POSES: Record<string, string> = { hold_item_forward: 'any', hold_out_r: 'any' };
 /** the things that fly by themselves (a bat with a letter, a bee, a gull): one that hangs in the air is not a float */
+/** poses a body hangs in the air in by its own will */
+const HOVER_POSE = /^(float|hover|fly|levitat)/;
 const FLYERS = /^(bat|bee|parrot|phantom|ghast|allay|vex|gull|seagull|bird|butterfly|firefly|cloud|balloon)/;
 const poseMark = (name: string): { tool?: string; back?: boolean; wide?: boolean } => {
   const own = (BLOCKY_POSES as unknown as Record<string, { tool?: string; back?: boolean; wide?: boolean } | string>)[name], lib = poses[name] as { tool?: string; back?: boolean; wide?: boolean } | undefined;
@@ -986,7 +988,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
     // a body or a thing that hangs over what carries it (`float`)
     for (const [id, x] of floats) {
       const r = longestRun(x.flags.map(Boolean));
-      if (r && r.frames >= NFLOAT.seconds * fps - 1e-6 && !accepted(`float ${id}`, si + 1)) lines.push(`float ${id}: план ${si + 1} с ${at(r.from)} по ${at(r.from + r.frames)} с (${x.thing ? 'ничего не касается' : `до ${x.most.toFixed(2)} стада над ${x.over}`})`);
+      // (a body the plan says is not on the ground in this shot, `ground <who>` with its reason, is not asked the same twice)
+      if (r && r.frames >= NFLOAT.seconds * fps - 1e-6 && !accepted(`float ${id}`, si + 1) && (x.thing || !accepted(`ground ${id}`, si + 1))) lines.push(`float ${id}: план ${si + 1} с ${at(r.from)} по ${at(r.from + r.frames)} с (${x.thing ? 'ничего не касается' : `до ${x.most.toFixed(2)} стада над ${x.over}`})`);
     }
     // a head that shakes or snaps, a body that trembles or jumps (`jerk`)
     for (const [id, tr] of jerkTracks) {
@@ -1145,7 +1148,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
           // (a flight the plan asks for: a lift, a knock, a pose over the floor, a grow)
           const flies = acts.some((x) => ((x.lift ?? 0) >= NFLOAT.lift && u >= (x.t ?? 0) && u <= (x.t ?? 0) + (x.dur ?? 0.22) + 0.1) || (x.do === 'knocked' && u >= (x.t ?? 0) && u <= (x.t ?? 0) + 0.75) || (x.grow !== undefined && Math.abs(u - (x.t ?? 0)) < 0.5))
             || ((poses[planPoseAt(spec, u).name] as { drop?: number } | undefined)?.drop ?? 0) < 0;
-          if (flies) { floatFlag(a.id, k53, false, 0, '', false); continue; }
+          // (a body whose pose in this shot is a hover: float_hover, fly_*, the sister over the beach)
+          const hovers = [spec.pose, ...acts.map((x) => (x as { pose?: string }).pose)].some((n) => typeof n === 'string' && HOVER_POSE.test(n));
+          if (flies || hovers) { floatFlag(a.id, k53, false, 0, '', false); continue; }
           // (a run: the cycle, or a walk with the gait run, as the core marks one; a small hop of the plan leaves the ground too)
           const runs = acts.some((x) => (x.cycle === 'run' && u >= (x.t ?? 0) && u < (x.t ?? 0) + (x.cdur ?? 99)) || (x.walk !== undefined && (x.run === true || (x as { gait?: string }).gait === 'run') && u >= (x.t ?? 0) - 0.05 && u <= (x.t ?? 0) + (x.dur ?? 99) + 0.1)
             || ((x.lift ?? 0) > 0 && u >= (x.t ?? 0) && u <= (x.t ?? 0) + (x.dur ?? 0.22) + 0.1));
