@@ -248,7 +248,10 @@ export class Stage {
       this.heard = Math.max(this.heard, this.t + t0 + seconds);
       // one voice never says two words at once: a line of a hero that starts while its own line before still sounds
       // breaks that line off there (a shout cut by a blow)
-      const mine = this.lastLine.get(say.who), startAt = r3(this.t + t0);
+      // (the line's second of the scene keeps its place in the shot to a millisecond: rounding the sum moved that place
+      // by a third of a millisecond with the shot's start, a whole count of frames, and the shot was drawn anew after
+      // every fit before it)
+      const mine = this.lastLine.get(say.who), startAt = Math.round((this.t + r3(t0)) * 1e6) / 1e6;
       if (mine && mine.end > startAt + 0.02) mine.rec.stop = r3(startAt - (mine.rec.t as number));
       const rec: Record<string, unknown> = { t: startAt, who: say.who, text: say.text, ...(take ? { voice: take.file } : {}), ...(say.sub === false ? { sub: false } : {}) };
       this.lines.push(rec);
