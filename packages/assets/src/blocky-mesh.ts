@@ -339,15 +339,33 @@ export interface AtlasLayout { size: number; cell: number; pad: number; tiles: R
 
 /** Cells of 32 px: the 16 px tile in the middle, wrapped copies of itself around it. Mip levels down to one texel a
  *  cell then never mix two tiles, and a bilinear sample at a tile's edge reads the tile's own other edge. */
-export function atlasLayout(keys: readonly string[]): AtlasLayout {
+/** `prior`: the layout of the library built before this one. A tile it holds keeps its cell, a new tile takes a free
+ *  one: the atlas is only added to. Laid out anew by the alphabet, one new block moved every tile after it, so the
+ *  meshes of the scene and of every prop changed with nothing changed in them, and the whole film was drawn again
+ *  (26 Nov 2026: three new props of the beach changed 44 meshes and the zone). The atlas grows (and every mesh with
+ *  it) only when its cells run out. */
+export function atlasLayout(keys: readonly string[], prior?: AtlasLayout): AtlasLayout {
   const sorted = [...new Set(keys)].sort();
   const cell = 32, pad = 8;
-  let size = 64;
+  const old = prior && prior.cell === cell && prior.pad === pad ? prior : undefined;
+  let size = Math.max(64, old?.size ?? 0);
   while ((size / cell) ** 2 < sorted.length) size *= 2;
   const per = size / cell;
-  const tiles: Record<string, [number, number]> = {};
-  sorted.forEach((k, i) => { tiles[k] = [(i % per) * cell + pad, Math.floor(i / per) * cell + pad]; });
-  return { size, cell, pad, tiles };
+  const tiles: Record<string, [number, number]> = {}, taken = new Set<number>();
+  for (const k of sorted) {
+    const t = old?.tiles[k];
+    if (!t) continue;
+    tiles[k] = [t[0], t[1]];
+    taken.add(((t[1] - pad) / cell) * per + (t[0] - pad) / cell);
+  }
+  let i = 0;
+  for (const k of sorted) {
+    if (tiles[k]) continue;
+    while (taken.has(i)) i++;
+    tiles[k] = [(i % per) * cell + pad, Math.floor(i / per) * cell + pad];
+    taken.add(i);
+  }
+  return { size, cell, pad, tiles: Object.fromEntries(sorted.map((k) => [k, tiles[k]])) };
 }
 
 // ---------------------------------------------------------------- the mesh

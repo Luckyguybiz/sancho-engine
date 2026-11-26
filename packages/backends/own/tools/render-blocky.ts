@@ -2094,7 +2094,7 @@ if (a.includes('--cache-plan')) {
       if (f1 > f0) wordsOver.push({ file, from: f0, to: f1 });
     }
     const laid = await segmentPlan({
-      library, frames: to - from, fps, state: (i) => videoState(i + from), shots, out: path.resolve(out), cacheDir: segmentsDir(), quality: wantQuality, width: W, height: H, fonts: {}, accept: pageAccept, keyAccept, tune: planTune,
+      library, frames: to - from, fps, state: (i) => videoState(i + from), shots, out: path.resolve(out), cacheDir: segmentsDir(), quality: wantQuality, width: W, height: H, fonts: {}, accept: pageAccept, keyAccept, keyLibrary: true, tune: planTune,
       ...(a.includes('--master') ? { x264: { crf: 18, preset: 'slow' } } : {}), overlays: wordsOver,
     });
     lap('ключи');
@@ -2154,7 +2154,7 @@ if (picture && (!fs.existsSync(picture) || picture === outAbs)) throw new Error(
 const res = picture
   ? { frames: to - from, codec: 'copy', workers: 0, seconds: 0, msPerFrame: 0, shots: shots.map(() => ({ cached: true })) }
   : await renderVideo({
-    library, frames: to - from, fps, state: (i) => videoState(i + from), shots, out: clean, cacheDir: segmentsDir(), quality, width: W, height: H, fonts: {}, accept: pageAccept, keyAccept, tune: planTune,
+    library, frames: to - from, fps, state: (i) => videoState(i + from), shots, out: clean, cacheDir: segmentsDir(), quality, width: W, height: H, fonts: {}, accept: pageAccept, keyAccept, keyLibrary: true, tune: planTune,
     ...(master ? { x264: { crf: 18, preset: 'slow' } } : {}), overlays,
     workers: opt('--workers') ? Number(opt('--workers')) : undefined,
     onProgress: (p) => { if (p.done - last >= 30 || p.done === p.total) { last = p.done; process.stderr.write(`\r${p.done}/${p.total} кадров`); } },

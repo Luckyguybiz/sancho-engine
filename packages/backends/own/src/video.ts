@@ -18,6 +18,7 @@ import { budget, waitForBudget } from '@sancho/render/node/resources';
 import { pageModules } from '@sancho/render/node/server';
 import { heavySlot, tryProgram, webgpuFlags } from '@sancho/platform';
 import { REPO_ROOT } from '@sancho/assets/library-dir';
+import { libraryDeps, stateNames } from './library-deps.ts';
 
 export interface ShotRange { id: string; start: number; end: number } // frames [start, end)
 
@@ -61,6 +62,10 @@ export interface VideoJob {
    *  kept under the key of the whole list is taken over without a render (adoptSegment). A function names the gaps
    *  of one shot: a gap accepted in one shot (`ground JJ@430`) then changes the key of that shot alone, not of the film. */
   keyAccept?: string[] | ((shot: ShotRange) => string[]);
+  /** the key of a segment takes of the library what the shot draws with (library-deps.ts), not its whole manifest: a
+   *  prop added to the library then leaves the segments without it as they are. A segment kept under the key of the
+   *  whole manifest is taken over without a render. */
+  keyLibrary?: boolean;
   /** look constants over the library's own and the defaults */
   tune?: Partial<Tune>;
   onProgress?: (p: { done: number; total: number; shot: string; cached: boolean }) => void;
@@ -122,15 +127,18 @@ export function pageManifest(text: string): string {
 /** Hash of everything that changes pixels or the stream besides the states: the sources that make the pixels
  *  (rendererSources), the GPU switches Chrome starts with, the library manifest and index, three, Chrome, ffmpeg and the
  *  encoder settings (audit К2). */
-export function rendererKey(library: string, v: { browser: string; ffmpeg: string; encoder: string; three?: string }, read: (file: string) => Buffer = (f) => fs.readFileSync(f)): string {
+export function rendererKey(library: string, v: { browser: string; ffmpeg: string; encoder: string; three?: string }, read: (file: string) => Buffer = (f) => fs.readFileSync(f), withLibrary = true): string {
   const h = createHash('sha256');
   const pkgs = path.resolve(RENDER_SRC, '..', '..');
   for (const p of rendererSources()) h.update(path.relative(pkgs, p)).update(read(p));
   h.update(webgpuFlags().join(' ')).update((renderHost().flags?.() ?? []).join(' '));
   const m = path.join(library, 'manifest.json');
   if (!fs.existsSync(m)) throw new Error(`4.2: у библиотеки ${library} нет manifest.json, рендер без него не кэшируется`);
-  h.update(pageManifest(fs.readFileSync(m, 'utf8')));
-  for (const f of ['library.json']) if (fs.existsSync(path.join(library, f))) h.update(fs.readFileSync(path.join(library, f)));
+  // (withLibrary false: the library enters the key of each shot by what the shot draws with, keyLibrary)
+  if (withLibrary) {
+    h.update(pageManifest(fs.readFileSync(m, 'utf8')));
+    for (const f of ['library.json']) if (fs.existsSync(path.join(library, f))) h.update(fs.readFileSync(path.join(library, f)));
+  }
   h.update(`three ${v.three ?? threeVersion()}|${v.browser}|${v.ffmpeg}|${v.encoder}`);
   return h.digest('hex').slice(0, 16);
 }
@@ -225,7 +233,10 @@ export async function segmentPlan(job: VideoJob): Promise<SegmentPlanItem[]> {
   /** what of the words falls on a shot, in the shot's own frames */
   const over = (s: ShotRange): Overlay[] => (job.overlays ?? []).filter((v) => v.to > s.start && v.from < s.end).map((v) => ({ file: v.file, from: Math.max(v.from, s.start) - s.start, to: Math.min(v.to, s.end) - s.start }));
   const fonts = job.fonts ?? DEFAULT_FONTS;
-  const base = rendererKey(job.library, { browser: await renderHost().version(), ffmpeg: ffmpegVersion(), encoder });
+  const versions = { browser: await renderHost().version(), ffmpeg: ffmpegVersion(), encoder };
+  const base = rendererKey(job.library, versions);
+  const deps = job.keyLibrary ? libraryDeps(job.library, path.join(path.dirname(job.cacheDir), 'libdeps')) : null;
+  const bare = deps ? rendererKey(job.library, versions, undefined, false) : '';
   const covered = job.shots.reduce((s, x) => s + (x.end - x.start), 0);
   if (covered !== job.frames || job.shots.some((s, i) => i && s.start !== job.shots[i - 1].end)) throw new Error('планы не покрывают ролик подряд');
   return job.shots.map((s) => {
@@ -239,12 +250,22 @@ export async function segmentPlan(job: VideoJob): Promise<SegmentPlanItem[]> {
     // (keyAccept: the key by the gaps the page can raise, and the key of the whole list the segment may be kept under)
     const mine = typeof job.keyAccept === 'function' ? job.keyAccept(s) : job.keyAccept;
     const narrowed = mine !== undefined && accepted(mine) !== accepted(job.accept);
-    const [key, whole] = shotKeys(states(), base, narrowed ? [extra(mine), extra(job.accept)] : [extra(job.accept)]);
+    let key: string, whole: string | undefined;
+    if (deps) {
+      // the library by what the shot draws with: the names its states carry are gathered in the same pass, so the
+      // library's part closes the hash; the key of the whole manifest and the whole list beside it, to take over
+      const now = createHash('sha256').update(bare).update(extra(mine ?? job.accept)).update('|key 3');
+      const was = createHash('sha256').update(base).update(extra(job.accept)).update('|key 2');
+      const names = new Set<string>();
+      for (const st of states()) { const text = JSON.stringify(st, keyNumber); now.update(text); was.update(text); stateNames(st, names); }
+      key = now.update('|library ').update(deps.of(names)).digest('hex').slice(0, 20);
+      whole = was.digest('hex').slice(0, 20);
+    } else [key, whole] = shotKeys(states(), base, narrowed ? [extra(mine), extra(job.accept)] : [extra(job.accept)]);
     const file = path.join(job.cacheDir, `${key}.mp4`);
-    if (narrowed) adoptSegment(job.cacheDir, key, whole);
+    if (whole) adoptSegment(job.cacheDir, key, whole);
     let cached = false;
     if (fs.existsSync(file)) { try { cached = segmentFrames(file) === count; } catch { cached = false; } }
-    return { shot: s, states, count, file, key, cached, words, ...(narrowed ? { legacy: whole } : {}) };
+    return { shot: s, states, count, file, key, cached, words, ...(whole ? { legacy: whole } : {}) };
   });
 }
 
