@@ -1075,7 +1075,8 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       {
         const legLow = (b: Body, limb: R6Part): number => { const c = b.parts[limb], h: Vec3 = rig.half?.[limb] ?? [rig.k / 2, rig.k, rig.k / 2]; return c ? c[1] - Math.abs(c[6]) * h[0] - Math.abs(c[7]) * h[1] - Math.abs(c[8]) * h[2] : Infinity; };
         let turned = false;
-        for (const [limb, j] of [['Right Leg', 'rhip'], ['Left Leg', 'lhip']] as const) {
+        // (only who sits, his torso up: a body that lies or swims has its legs where its pose kicks them)
+        for (const [limb, j] of Math.abs(body.torso[7]) >= 0.5 ? ([['Right Leg', 'rhip'], ['Left Leg', 'lhip']] as const) : []) {
           const c = body.parts[limb];
           if (!c || Math.abs(c[7]) > 0.6) continue;
           const dip = groundY - legLow(body, limb);
