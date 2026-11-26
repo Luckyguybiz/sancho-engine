@@ -173,7 +173,11 @@ export function framesOf(file: string): number {
 
 /** numbers of a state in a key to five places: a shot computed at another place of the film (its seconds counted from
  *  another start) differs from itself in the last bits of its floats, and that is not a picture of its own */
-const keyNumber = (_k: string, v: unknown) => (typeof v === 'number' ? Math.round(v * 1e5) / 1e5 : v);
+/** ...and the number of the shot in the film is not a picture either: a state names its shot (`shot`), and the game's
+ *  particles of a shot are named after it (`game<number>`). With the number in the key a shot put in earlier in the film
+ *  (a fit to the takes gives a long line a second angle) drew every shot after it anew. */
+const keyNumber = (k: string, v: unknown) => (typeof v === 'number' ? Math.round(v * 1e5) / 1e5
+  : typeof v !== 'string' ? v : k === 'shot' ? undefined : k === 'id' && /^game\d+$/.test(v) ? 'game' : v);
 
 /** The frames of a cached segment: its count beside it (<key>.frames, written as the segment takes its name), else read
  *  from the file once and written beside it. A film of 690 segments asked ffprobe 690 times on every run (~65 ms each) */

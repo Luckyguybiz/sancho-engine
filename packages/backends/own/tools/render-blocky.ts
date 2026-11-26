@@ -42,7 +42,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { angles, at, chain, evaluate, fromAxisAngle, inv, lookVector, mul, point, position, rad, vector, resolveEpisode, rigMetricsOf, rotation, shotIndexAt, type EvalContext, type PoseLibrary, type RigMetrics, type Rules, type StepLook, type WarehouseProp } from '@sancho/core';
+import { angles, at, chain, evaluate, fromAxisAngle, inv, lookVector, mul, point, position, rad, vector, resolveEpisode, rigMetricsOf, rotation, shotIndexAt, shotTime, type EvalContext, type PoseLibrary, type RigMetrics, type Rules, type StepLook, type WarehouseProp } from '@sancho/core';
 import type { ActSpec, ActorInShot, CamSpec, CastEntry, CFrame, Episode, FxSpec, LightState, R6Part, SceneState, ShotSpec, Vec3 } from '@sancho/schema';
 import { decodePng, encodePng, toRgb } from '@sancho/assets/png';
 import { libraryKey } from '@sancho/assets/keys';
@@ -59,6 +59,7 @@ import { renderHost } from '@sancho/render/node/host';
 import { HeadlessRenderer } from '@sancho/render/node/headless';
 import { startServer } from '@sancho/render/node/server';
 import { framesOf as countFrames, pageGaps, renderVideo, segmentPlan, segmentsDir, type ShotRange } from '../src/video.ts';
+import { wholeFrames } from '../src/whole-frames.ts';
 import { ffmpegVersion } from '@sancho/render/node/encode';
 import { fileURLToPath } from 'node:url';
 import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@sancho/assets/blocky-solid';
@@ -163,10 +164,17 @@ const readLib = <T>(rel: string): T => JSON.parse(fs.readFileSync(path.join(libr
 const strip = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([k]) => !k.startsWith('_')));
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
 
-let t = 0;
-// a shot's length may be a whole count of frames (a third of a second has no end in decimals): the sum keeps nine places
-const starts = plan.shots.map((s) => { const t0 = t; t = Math.round((t + s.dur) * 1e9) / 1e9; return t0; });
-const total = t;
+// The plan is laid on the grid of frames (whole-frames.ts): every shot a whole count of frames, started on a frame, what
+// is timed kept at its place in its shot. A shot's start is then its first frame, and the time of a moment in its shot
+// (inShot) a whole count of frames on the grid: the same at the same frame of the shot wherever the shot stands in the
+// film, so a shot made longer earlier in the film leaves the segments of the later shots as they are.
+const grid = wholeFrames(plan);
+const starts = grid.first.slice(0, -1).map((f) => f / plan.fps);
+const total = grid.first[grid.first.length - 1] / plan.fps;
+const inShot = (time: number, si: number): number => shotTime(time, starts[si], plan.fps);
+/** the seed of the particles of a shot: of the shot's own record, not of its number in the film (a shot put in earlier
+ *  in the film leaves the particles of the later shots where they were) */
+const shotSeed = plan.shots.map((s) => parseInt(createHash('sha256').update(JSON.stringify(s)).digest('hex').slice(0, 5), 16) + 1);
 const shotAt = (time: number) => { let i = 0; while (i + 1 < starts.length && time >= starts[i + 1] - 1e-9) i++; return i; };
 
 // ---------------------------------------------------------------- lines: a caption and the speaker's mouth
@@ -349,6 +357,7 @@ const episode: Episode = {
 };
 const RULES = { hook: { seconds: 0, min_orbit: 0, physical_poses: [] }, crowd: { min_actors: 99 } } as unknown as Rules;
 const resolved = resolveEpisode(episode, RULES);
+for (const [i, sh] of resolved.shots.entries()) { sh.t0 = starts[i]; sh.t1 = i + 1 < starts.length ? starts[i + 1] : total; }
 if (resolved.errors.length) { console.error(`план ${plan.id} не сходится:\n  ${resolved.errors.join('\n  ')}`); process.exit(1); }
 const poses = Object.assign({}, ...['poses/poses.json', 'poses/engine-poses.json', 'poses/blocky-poses.json'].filter((f) => fs.existsSync(path.join(library, f))).map((f) => strip(readLib(f)))) as PoseLibrary;
 const ctx: EvalContext = {
@@ -383,7 +392,7 @@ function stillness(spec: ActorInShot, u: number, dur: number): number {
  *  something or are bent do not swing. */
 function alive(s: SceneState, time: number): SceneState {
   if (!life) return s;
-  const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], u = time - starts[si];
+  const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], u = inShot(time, si);
   const line = (plan.lines ?? []).find((l) => time >= l.t - 0.05 && time < l.t + lineDur(l) + 0.25 && shotAt(l.t) === si && shot.actors[l.who]);
   const byId = new Map(s.actors.map((a) => [a.id, a]));
   const carried = new Map<string, CFrame>();
@@ -576,7 +585,7 @@ function talked(s: SceneState, time: number): SceneState {
   const before = ramp < 1 ? talkLine(l.t - 1e-3) : -1, on = resolved.shots[si]?.cam?.on, eye = position(s.camera.cf);
   const actors = s.actors.map((a) => {
     // (who walks or runs looks where it goes: the talk turns the head of a body at rest, fading as it sets off)
-    const spec = plan.shots[si].actors[a.id], up = a.visible ? uprightness(a) * (spec ? stillness(spec, time - starts[si], plan.shots[si].dur) : 1) : 0;
+    const spec = plan.shots[si].actors[a.id], up = a.visible ? uprightness(a) * (spec ? stillness(spec, inShot(time, si), plan.shots[si].dur) : 1) : 0;
     if (up <= 0) return a;
     const lens = a.id === on ? eye : null, aimOf = (x: { p: Vec3; w: number } | null) => { const m = x ? headAim(a, x.p, lens, true) : null; return m ? { ...m, w: m.w * x!.w } : null; };
     const cur = aimOf(talkPoint(s, li, a, time)), was = before >= 0 && before !== li && ramp < 1 ? aimOf(talkPoint(s, before, a, time)) : null;
@@ -645,7 +654,7 @@ function framed(s: SceneState, time: number): SceneState {
  *  2026: «гарлик… он не в руке, на 24 секунде он просто внутри руки»): a thing whose middle the core put inside the fist
  *  goes out of it to the front of the palm. A thing held by its end (an umbrella, a sword) stays where its pose put it. */
 function held(s: SceneState, time: number): SceneState {
-  const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], u = time - starts[si];
+  const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], u = inShot(time, si);
   let props: SceneState['props'] | null = null;
   for (const a of s.actors) {
     const spec = shot.actors[a.id], half = a.visible && a.parts ? rigMetricsOf(ctx.rigs, plan.cast, a.id).half : undefined;
@@ -681,7 +690,7 @@ function faced(s: SceneState, time: number): SceneState {
 const lit = (s: SceneState, time: number): SceneState => {
   const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si];
   const light = shot.light ? { ...lightOf(shot.light), flash: s.light.flash } : s.light;
-  const beam = shot.beam ? beamAt(shot.beam, shot.at, time - starts[si]) : null;
+  const beam = shot.beam ? beamAt(shot.beam, shot.at, inShot(time, si)) : null;
   return beam ? { ...s, light: { ...light, beam } as LightState } : light === s.light ? s : { ...s, light };
 };
 /** What the actors of a shot wear (a bow tie, a veil, a rope round the chest): props of the library on a part of the
@@ -690,7 +699,7 @@ const lit = (s: SceneState, time: number): SceneState => {
  *  without `at` is worn where the game wears it (ADR 0014: a flat thing over the top of the head, a block round it). */
 interface Worn { kind: string; part: R6Part; at?: Vec3; scale?: number; turn?: Vec3; t0?: number; t1?: number }
 function worn(s: SceneState, time: number): SceneState {
-  const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], u = time - starts[si], extra: SceneState['props'] = [];
+  const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], u = inShot(time, si), extra: SceneState['props'] = [];
   for (const a of s.actors) {
     const wear = (shot.actors[a.id] as (ActorInShot & { wear?: Worn[] }) | undefined)?.wear;
     if (!wear || !a.visible || !a.parts) continue;
@@ -743,18 +752,18 @@ function sparksAt(time: number, lens?: CFrame): Particle[] {
   const si = shotIndexAt(resolved.shots, time), fx: readonly GameFx[] = shotFx[si];
   if (!fx.length) return [];
   const sat = plan.shots[si].at, origin = mul(at([sat[0], sat[1] ?? 0, sat[2]]), angles(0, rad(sat[3] ?? 0), 0)), end = starts[si] + plan.shots[si].dur - 1e-4;
-  return particles(fx, time - starts[si], { bodies: (w) => bodiesAt(Math.min(end, starts[si] + Math.round(w * 30) / 30)), world: (q) => point(origin, [q[0], q[1], q[2]]), seed: si + 1, ...(lens ? { right: [lens[3], lens[6], lens[9]] as Vec3, eye: [lens[0], lens[1], lens[2]] as Vec3 } : {}) });
+  return particles(fx, inShot(time, si), { bodies: (w) => bodiesAt(Math.min(end, starts[si] + Math.round(w * 30) / 30)), world: (q) => point(origin, [q[0], q[1], q[2]]), seed: shotSeed[si], ...(lens ? { right: [lens[3], lens[6], lens[9]] as Vec3, eye: [lens[0], lens[1], lens[2]] as Vec3 } : {}) });
 }
 /** the game's particles laid into the state (their age counts from the start of the shot: the page draws them from their
  *  instances and does not read it, and a film's clock in the state would change the shot's key with every edit before it) */
 function sparked(s: SceneState, time: number): SceneState {
   const ps = sparksAt(time, s.camera.cf);
-  return ps.length ? { ...s, fx: [...s.fx, { id: `game${s.shot}`, kind: 'sparks', cf: at([0, 0, 0]), age: Math.round((time - starts[shotIndexAt(resolved.shots, time)]) * 1e6) / 1e6, seed: 0, params: {}, instances: particleParts(ps, s.camera.cf) }] } : s;
+  return ps.length ? { ...s, fx: [...s.fx, { id: `game${s.shot}`, kind: 'sparks', cf: at([0, 0, 0]), age: Math.round((inShot(time, shotIndexAt(resolved.shots, time))) * 1e6) / 1e6, seed: 0, params: {}, instances: particleParts(ps, s.camera.cf) }] } : s;
 }
 /** the things the hands of each actor hold at a moment: their ids in a state and the hand (what an arm turned out of the
  *  torso carries with it, arms.ts) */
 const heldAt = (time: number) => {
-  const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], u = time - starts[si];
+  const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], u = inShot(time, si);
   return (id: string) => (shot.actors[id]?.props ?? []).flatMap((pr, i) => ((pr.t0 !== undefined && u < pr.t0) || (pr.t1 !== undefined && u >= pr.t1) ? [] : [{ id: `${id}${i + 1}${pr.kind}`, side: pr.hand === 'Left' ? ('Left' as const) : ('Right' as const) }]));
 };
 // (the arms are taken out of the torso before a hand takes its thing: the thing goes with the hand)
@@ -769,7 +778,7 @@ function grounded(s: SceneState, time: number): SceneState {
   // (the table of solids is read at the first prop that asks for the ground: a plan without one pays nothing)
   const solids = (groundSolids === undefined ? (groundSolids = solidsOf()) : groundSolids);
   if (!solids) return s;
-  const u = time - starts[si];
+  const u = inShot(time, si);
   const props = s.props.map((q) => {
     const i = /^set(\d+)/.exec(q.id), pr = i ? set[Number(i[1]) - 1] : undefined;
     if (!pr?.ground || q.id !== `set${i![1]}${pr.kind}`) return q;
@@ -1184,7 +1193,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
         for (const a of s.actors) {
           const spec = shot.actors[a.id], half = a.visible && a.parts ? halfOf(a.id) : undefined;
           if (!spec || !half || carried.has(a.id)) continue;
-          const u = time - starts[si], k = a.scale, acts = (spec.act ?? []) as (ActSpec & { lift?: number; dur?: number; do?: string; cycle?: string; cdur?: number; walk?: unknown; run?: boolean; grow?: unknown })[];
+          const u = inShot(time, si), k = a.scale, acts = (spec.act ?? []) as (ActSpec & { lift?: number; dur?: number; do?: string; cycle?: string; cdur?: number; walk?: unknown; run?: boolean; grow?: unknown })[];
           // (a flight the plan asks for: a lift, a knock, a pose over the floor, a grow)
           const flies = acts.some((x) => ((x.lift ?? 0) >= NFLOAT.lift && u >= (x.t ?? 0) && u <= (x.t ?? 0) + (x.dur ?? 0.22) + 0.1) || (x.do === 'knocked' && u >= (x.t ?? 0) && u <= (x.t ?? 0) + 0.75) || (x.grow !== undefined && Math.abs(u - (x.t ?? 0)) < 0.5))
             || ((poses[planPoseAt(spec, u).name] as { drop?: number } | undefined)?.drop ?? 0) < 0;
@@ -1223,7 +1232,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
         thingsWasFloat = new Map(things.map((th) => [th.id, th.cf]));
         // a thing that jumps over a stud between two frames of a shot (`flight`)
         const now = new Map(s.props.filter((q) => q.visible && /^set\d/.test(q.id)).map((q) => [q.id, position(q.cf)] as const));
-        if (!cut) for (const [id, p] of now) { const w = flightWas.get(id), kind = id.replace(/^set\d+/, ''); if (w && Math.hypot(p[0] - w[0], p[1] - w[1], p[2] - w[2]) > NFLIGHT.jump) { const j = flightJumps.get(kind) ?? { n: 0, first: time - starts[si] }; j.n++; flightJumps.set(kind, j); } }
+        if (!cut) for (const [id, p] of now) { const w = flightWas.get(id), kind = id.replace(/^set\d+/, ''); if (w && Math.hypot(p[0] - w[0], p[1] - w[1], p[2] - w[2]) > NFLIGHT.jump) { const j = flightJumps.get(kind) ?? { n: 0, first: inShot(time, si) }; j.n++; flightJumps.set(kind, j); } }
         flightWas = now;
       }
       // a frame all filled by a wall or a thing pressed to the lens (a black frame, the back of a mirror at 9:16)
@@ -1260,7 +1269,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
           if (b.id === l.who || !b.visible || !b.parts || (solids && sightOf(solids, s, b as never, W / H) !== 'seen')) continue;
           const away = headAngle(b as never, position(sp), true), bh = b.parts.Head ? position(b.parts.Head) : null, spp = position(sp);
           // (a hero that stands near the speaker turns its head to it; one far off, walking or lying only does not turn its back)
-          const goes = !!shot.actors[b.id] && stillness(shot.actors[b.id], time - starts[si], shot.dur) < 0.5;
+          const goes = !!shot.actors[b.id] && stillness(shot.actors[b.id], inShot(time, si), shot.dur) < 0.5;
           const near = !goes && !!bh && upright(b as never) && Math.hypot(bh[0] - spp[0], bh[2] - spp[2]) <= N53.gaze.near, lim = near ? N53.gaze.listen : N53.gaze.away;
           flag53(`gaze ${b.id}|${li}`, k53, away !== null && away > lim, N53.gaze.seconds, (len, from) => `gaze ${b.id}: план ${si + 1}, слушает «${l.text}» (${l.who}) и ${len.toFixed(2)} с смотрит в другую сторону (с ${from.toFixed(2)} с плана, отворот больше ${lim} градусов)`);
         }
@@ -1277,7 +1286,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
       for (const a of s.actors) {
         const spec = shot.actors[a.id], half = a.visible && a.parts ? halfOf(a.id) : undefined;
         if (!spec?.props?.length || !half) continue;
-        const u = time - starts[si], pose = planPoseAt(spec, u), poseDef = (poses[pose.name] ?? {}) as Record<string, unknown>;
+        const u = inShot(time, si), pose = planPoseAt(spec, u), poseDef = (poses[pose.name] ?? {}) as Record<string, unknown>;
         for (const [pi, pr] of spec.props.entries()) {
           const W = ctx.whProps?.[pr.kind], q = s.props.find((x) => x.id === `${a.id}${pi + 1}${pr.kind}`), th = q && W ? thingOf(q) : null;
           if (!th || !q || !W) continue;
@@ -1372,7 +1381,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
         let tr = jerkTracks.get(a.id);
         if (!spec || !a.visible || !T || !Hd) { if (tr) { tr.head[k53] = tr.height[k53] = tr.root[k53] = null; tr.yaw[k53] = null; } continue; }
         if (!tr) { tr = { k: a.scale, head: [], height: [], yaw: [], root: [], snapOk: [] }; jerkTracks.set(a.id, tr); }
-        const u = time - starts[si], k = a.scale, hp = position(Hd), lv = lookVector(Hd), tip: Vec3 = [hp[0] + lv[0] * k, hp[1] + lv[1] * k, hp[2] + lv[2] * k];
+        const u = inShot(time, si), k = a.scale, hp = position(Hd), lv = lookVector(Hd), tip: Vec3 = [hp[0] + lv[0] * k, hp[1] + lv[1] * k, hp[2] + lv[2] * k];
         // (the speaker's head nods with the loudness of its own line; a walk and a run move the body by their steps)
         const speaking = (plan.lines ?? []).some((l) => l.who === a.id && time >= l.t - 0.05 && time < l.t + lineDur(l) + 0.3);
         const still = stillness(spec, u, shot.dur) > 0.5 && !((spec.act ?? []) as { cycle?: string; t?: number; cdur?: number }[]).some((x) => x.cycle === 'run' && u >= (x.t ?? 0) && u < (x.t ?? 0) + (x.cdur ?? 99));
@@ -1387,7 +1396,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
       for (const a of s.actors) {
         const spec = shot.actors[a.id];
         if (!a.visible || !spec) continue;
-        const up = time - starts[si], pn = planPoseAt(spec, up).name;
+        const up = inShot(time, si), pn = planPoseAt(spec, up).name;
         // (the rule is of one who stands: a body the plan throws up or knocks is in its flight, and the engine spreads
         // its arms at the top of a high lift. The beach, x12 shot 13, 26 Nov 2026: Mikey 14 studs up, a T for 0.67 s)
         const inFlight = ((spec.act ?? []) as (ActSpec & { lift?: number; dur?: number; do?: string })[]).some((x) => ((x.lift ?? 0) >= NFLOAT.lift && up >= (x.t ?? 0) && up <= (x.t ?? 0) + (x.dur ?? 0.22) + 0.1) || (x.do === 'knocked' && up >= (x.t ?? 0) && up <= (x.t ?? 0) + 0.75));
@@ -1404,7 +1413,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
         const spec = shot.actors[a.id];
         if (!a.visible || !spec) continue;
         // (a dig is often two poses in turn, dig and a push: a pose that needs a tool holds the need for a second after it)
-        const u = time - starts[si], recent = [planPoseAt(spec, u).name, ...((spec.act ?? []) as ActSpec[]).filter((x) => typeof x.pose === 'string' && (x.t ?? 0) <= u + 1e-9 && (x.t ?? 0) > u - 1).map((x) => x.pose as string)];
+        const u = inShot(time, si), recent = [planPoseAt(spec, u).name, ...((spec.act ?? []) as ActSpec[]).filter((x) => typeof x.pose === 'string' && (x.t ?? 0) <= u + 1e-9 && (x.t ?? 0) > u - 1).map((x) => x.pose as string)];
         const pose = recent.find((n) => poseMark(n).tool), need = pose ? poseMark(pose).tool : undefined;
         // a pose of a dig with the shovel in the hand and no act `dig` in the shot: the blade is in the air (the rule
         // `dig`; a dig staged as two poses in turn is one dig, the need holds for a second after its pose)
@@ -1450,7 +1459,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
       const heroNow = s.actors.find((x) => x.id === shot.cam.on);
       {
         // (the first and the last half second of a hero that walks or moves are its way in and out of the frame)
-        const u = time - starts[si], goes = ((shot.actors[shot.cam.on]?.act ?? []) as { walk?: unknown; enter?: unknown; move?: unknown }[]).some((x) => x.walk || x.enter || x.move);
+        const u = inShot(time, si), goes = ((shot.actors[shot.cam.on]?.act ?? []) as { walk?: unknown; enter?: unknown; move?: unknown }[]).some((x) => x.walk || x.enter || x.move);
         if (!goes || (u >= NLOST.entry && u <= shot.dur - NLOST.entry)) away.push(!heroNow?.visible || !inFrame(s, heroNow as never, W / H).length);
       }
       backs.push(heroNow && headInFrame(s, heroNow as never, W / H, solids) ? !faceSeen(s, heroNow as never, W / H, solids) : null);
@@ -1557,7 +1566,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
         const turned = Math.abs(Math.atan2(a.parts.Torso[5], a.parts.Torso[11]) - Math.atan2(before.parts.Torso[5], before.parts.Torso[11]));
         if (went < 0.004 && turned < 0.002) { slid.set(a.id, x); continue; }
         // a turn too fast for steps is made on the feet (core turnSteps): its feet swivel under the body by design
-        if (swivels((plan.shots[si]?.actors[a.id]?.act ?? []) as never, time - starts[si])) { slid.set(a.id, x); continue; }
+        if (swivels((plan.shots[si]?.actors[a.id]?.act ?? []) as never, inShot(time, si))) { slid.set(a.id, x); continue; }
         for (const [k, q] of now.entries()) {
           const p = was[k], top = solids.floor(q.at), topWas = p ? solids.floor(p.at) : null;
           if (!p || top === null || topWas === null || q.low - top > GROUNDED || p.low - topWas > GROUNDED) continue;
@@ -2195,7 +2204,7 @@ const NUDGE = 1e-7;
 const videoState = (frame: number): SceneState => {
   const mark = frame / fps, si = shotIndexAt(resolved.shots, mark), t0 = resolved.shots[si].t0;
   const time = shotIndexAt(resolved.shots, mark + NUDGE) === si ? mark + NUDGE : mark, s = state(time);
-  return { ...s, t: Math.round((mark - t0) * 1e6) / 1e6, frame: frame - firstFrameOf(si) };
+  return { ...s, t: Math.round(shotTime(mark, t0, fps) * 1e6) / 1e6, frame: frame - firstFrameOf(si) };
 };
 let from = 0, to = Math.round(total * fps);
 const range = opt('--shots');
