@@ -652,10 +652,13 @@ function held(s: SceneState, time: number): SceneState {
   return props ? { ...s, props } : s;
 }
 /** A flat item of the game in a hand turns its face to the lens (item-face.ts): the items of the kind `generated` the
- *  actors of the shot hold at this moment, but for one the plan or the library turns itself (`turn`). */
+ *  actors of the shot hold at this moment, but for one the plan or the library turns itself (`turn`). A plan asks for
+ *  it by `"flat_items": "lens"` at its top (a film in the making changes its picture when it says so, not when the
+ *  engine does: 302 shots of two films hold such items, 26 Nov 2026); without the word they are held as the game
+ *  holds them, by their edge to who looks from the front. */
 function faced(s: SceneState, time: number): SceneState {
   const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si];
-  if (!shot) return s;
+  if (!shot || (plan as { flat_items?: string }).flat_items !== 'lens') return s;
   let flat: Set<string> | null = null;
   for (const [id, a] of Object.entries(shot.actors)) for (const [i, pr] of (a.props ?? []).entries()) {
     const W = ctx.whProps?.[pr.kind];
