@@ -65,6 +65,8 @@ import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@san
 import { ThingSolid, armPitch, blinks, boxTopUnder, flightIssues, jerkRuns, lensJumps, obbOverlap, postureOf, restPoints, supportGap, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
 import { DIG_EVERY, DIG_GRIP, LIE_GRIP, digAt, gameHead, gameHold, gripTurn, isTool, itemArm, swivels, toolTip } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
+import { keysMemo, openCheckMemo } from '../src/memo.ts';
+import { REPO_ROOT } from '@sancho/assets/library-dir';
 import { itemsToLens } from '../src/item-face.ts';
 import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, creatureOf, heldGaps, lineCaptions, longestRun, lowerHalf, mobTrack, pointInFrame, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
 import { isAdvisory, norm, standardTable, type Measured } from '../src/standard.ts';
@@ -132,6 +134,15 @@ if (!planFile || !out || !lib) { console.log('render-blocky.ts PLAN.json OUT.mp4
 const library = path.resolve(lib);
 const planText = fs.readFileSync(path.resolve(planFile), 'utf8');
 const plan = JSON.parse(planText) as BlockyPlan;
+// A check of the same plan by the same engine on the same library is told again, not made again (memo.ts). Not for a
+// check that writes something (--fix, --measures) and not when asked (--no-memo, SANCHO_NO_MEMO).
+const checkMemo = a.includes('--check') && !a.includes('--fix') && !a.includes('--measures') && !a.includes('--no-memo') && !process.env.SANCHO_NO_MEMO && !Object.keys(process.env).some((k) => /^SANCHO_.*(DUMP|DEBUG)/.test(k))
+  ? openCheckMemo({ repo: REPO_ROOT, dir: path.join(path.dirname(segmentsDir()), 'checks'), planText, plan, args: a.slice(2), library, also: [path.resolve(out)] }) : null;
+if (checkMemo?.hit) { process.stdout.write(checkMemo.hit.out); process.stderr.write(checkMemo.hit.err); process.exit(checkMemo.hit.code); }
+checkMemo?.record();
+// The keys of the shots of this plan counted before are not counted again (memo.ts, keysMemo): kept when the process ends
+const keysKept = !a.includes('--no-memo') && !process.env.SANCHO_NO_MEMO ? keysMemo({ repo: REPO_ROOT, dir: path.join(path.dirname(segmentsDir()), 'keys'), planText, plan, args: a.slice(2), library }) : undefined;
+process.on('exit', () => keysKept?.flush());
 if (plan.lighting !== undefined && plan.lighting !== 'cinema' && plan.lighting !== 'game') throw new Error(`план: lighting «${plan.lighting}», бывает cinema или game`);
 // a beam of sun through a window (decision 51): its field is checked before anything is drawn
 for (const [i, sh] of plan.shots.entries()) if (sh.beam !== undefined) { const e = beamErrors(sh.beam); if (e.length) throw new Error(`план ${i + 1}: ${e.join('; ')}`); }
@@ -1897,6 +1908,7 @@ if (a.includes('--check')) {
     // --measures: the same as data, for the registry of a series
     if (opt('--measures')) fs.writeFileSync(path.resolve(opt('--measures')!), JSON.stringify({ id: plan.id, plan: planHash, seconds: total, shots: plan.shots.length, gaps: gaps.length, norms: norms.length, measured: rows }, null, 1) + '\n');
   }
+  checkMemo?.save(gaps.length || norms.length ? 1 : 0);
   process.exit(gaps.length || norms.length ? 1 : 0);
 }
 
@@ -1909,6 +1921,15 @@ function solidsOf(): Solids | null {
 /** A sound for every moment a sole comes down onto the ground while its body goes: by the ground under it (planks in
  *  the rectangles the plan names, grass elsewhere), quieter the farther from the lens. */
 function footfalls(f0: number, f1: number, steps: Steps): Cue[] {
+  // (the footfalls of these frames counted before, by the print of the plan: memo.ts. Every frame of the range is
+  // evaluated to hear a sole come down: 9 s for 130 shots of the film, a dozen times a run)
+  const keptSteps = keysKept?.text(`steps ${f0}-${f1}`);
+  if (keptSteps !== undefined) return JSON.parse(keptSteps) as Cue[];
+  const out = footfallsNow(f0, f1, steps);
+  keysKept?.putText(`steps ${f0}-${f1}`, JSON.stringify(out));
+  return out;
+}
+function footfallsNow(f0: number, f1: number, steps: Steps): Cue[] {
   const solids = solidsOf(), out: Cue[] = [];
   if (!solids || !steps.grass.length) return out;
   const stands = (a: SceneState['actors'][number]) => {
@@ -2227,7 +2248,7 @@ if (a.includes('--cache-plan')) {
       if (f1 > f0) wordsOver.push({ file, from: f0, to: f1 });
     }
     const laid = await segmentPlan({
-      library, frames: to - from, fps, state: (i) => videoState(i + from), shots, out: path.resolve(out), cacheDir: segmentsDir(), quality: wantQuality, width: W, height: H, fonts: {}, accept: pageAccept, keyAccept, keyLibrary: true, tune: planTune,
+      library, frames: to - from, fps, state: (i) => videoState(i + from), shots, out: path.resolve(out), cacheDir: segmentsDir(), quality: wantQuality, width: W, height: H, fonts: {}, accept: pageAccept, keyAccept, keyLibrary: true, keysKept, tune: planTune,
       ...(a.includes('--master') ? { x264: { crf: 18, preset: 'slow' } } : {}), overlays: wordsOver,
     });
     lap('ключи');
@@ -2287,7 +2308,7 @@ if (picture && (!fs.existsSync(picture) || picture === outAbs)) throw new Error(
 const res = picture
   ? { frames: to - from, codec: 'copy', workers: 0, seconds: 0, msPerFrame: 0, shots: shots.map(() => ({ cached: true })) }
   : await renderVideo({
-    library, frames: to - from, fps, state: (i) => videoState(i + from), shots, out: clean, cacheDir: segmentsDir(), quality, width: W, height: H, fonts: {}, accept: pageAccept, keyAccept, keyLibrary: true, tune: planTune,
+    library, frames: to - from, fps, state: (i) => videoState(i + from), shots, out: clean, cacheDir: segmentsDir(), quality, width: W, height: H, fonts: {}, accept: pageAccept, keyAccept, keyLibrary: true, keysKept, tune: planTune,
     ...(master ? { x264: { crf: 18, preset: 'slow' } } : {}), overlays,
     workers: opt('--workers') ? Number(opt('--workers')) : undefined,
     onProgress: (p) => { if (p.done - last >= 30 || p.done === p.total) { last = p.done; process.stderr.write(`\r${p.done}/${p.total} кадров`); } },

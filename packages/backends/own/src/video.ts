@@ -66,6 +66,10 @@ export interface VideoJob {
    *  prop added to the library then leaves the segments without it as they are. A segment kept under the key of the
    *  whole manifest is taken over without a render. */
   keyLibrary?: boolean;
+  /** the keys of the shots of this very job counted before (memo.ts, keysMemo): a shot found there is not evaluated
+   *  frame by frame again to be keyed; a shot counted now is put there. The caller answers for the print: the same
+   *  plan, engine, library, size, tune and named files. */
+  keysKept?: { get(shot: string, count: number): { key: string; whole?: string; prior?: string } | undefined; set(shot: string, count: number, v: { key: string; whole?: string; prior?: string }): void };
   /** look constants over the library's own and the defaults */
   tune?: Partial<Tune>;
   onProgress?: (p: { done: number; total: number; shot: string; cached: boolean }) => void;
@@ -251,7 +255,9 @@ export async function segmentPlan(job: VideoJob): Promise<SegmentPlanItem[]> {
     const mine = typeof job.keyAccept === 'function' ? job.keyAccept(s) : job.keyAccept;
     const narrowed = mine !== undefined && accepted(mine) !== accepted(job.accept);
     let key: string, whole: string | undefined, prior: string | undefined;
-    if (deps) {
+    const kept = job.keysKept?.get(String(s.id), count);
+    if (kept) ({ key, whole, prior } = kept);
+    else if (deps) {
       // the library by what the shot draws with: the names its states carry are gathered in the same pass, so the
       // library's part closes the hash; the key of the whole manifest and the whole list beside it, to take over
       const now = createHash('sha256').update(bare).update(extra(mine ?? job.accept)).update('|key 3');
@@ -265,6 +271,7 @@ export async function segmentPlan(job: VideoJob): Promise<SegmentPlanItem[]> {
       key = now.update(lib).digest('hex').slice(0, 20);
       whole = was.digest('hex').slice(0, 20);
     } else [key, whole] = shotKeys(states(), base, narrowed ? [extra(mine), extra(job.accept)] : [extra(job.accept)]);
+    if (!kept) job.keysKept?.set(String(s.id), count, { key, ...(whole ? { whole } : {}), ...(prior ? { prior } : {}) });
     const file = path.join(job.cacheDir, `${key}.mp4`);
     for (const old of [prior, whole]) if (old) adoptSegment(job.cacheDir, key, old);
     let cached = false;
