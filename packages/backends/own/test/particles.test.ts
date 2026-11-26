@@ -116,3 +116,24 @@ test('the act dig: sand flies where the blade goes in, with the sound of sand du
   assert.ok(ht.at[2] < -0.9 && ht.at[2] > -1.3 && ht.dir[2] < -2 && Math.abs(ht.dir[0]) < 0.01 && Math.abs(ht.fall - 1.5) < 0.01, JSON.stringify(ht));
   assert.deepEqual(h.fx[2].at, [2, 0.5, -3.5]);
 });
+
+test('the petals of the air are not drawn near the lens: none nearer than AIR_NEAR, fainter up to AIR_FAR, the far ones as they were; an action\'s own particles are not touched (episode 1, the wedding, the sheets of 26 Nov 2026)', async () => {
+  const { AIR_NEAR, AIR_FAR } = await import('../src/particles.ts');
+  const air: FxSpec[] = [{ type: 'petals', on: 'B', t: 0, dur: 6, rate: 40 }];
+  const eye: [number, number, number] = [10, 3.5, 4];   // a close shot of B: the lens four studs before him, inside the petals' air
+  const dist = (p: { at: readonly number[] }) => Math.hypot(p.at[0] - eye[0], p.at[1] - eye[1], p.at[2] - eye[2]);
+  const free = particles(air, 3, scene), kept = particles(air, 3, { ...scene, eye });
+  assert.ok(free.some((p) => dist(p) < AIR_NEAR), 'без объектива лепестки есть и у самой точки');
+  assert.ok(kept.length > 0 && kept.every((p) => dist(p) >= AIR_NEAR), 'у объектива ни одного');
+  const alphaOf = (list: typeof free) => new Map(list.map((p) => [p.at.join(','), p.alpha]));
+  const was = alphaOf(free);
+  for (const p of kept) {
+    const a0 = was.get(p.at.join(','))!, d = dist(p);
+    if (d >= AIR_FAR) assert.equal(p.alpha, a0, 'дальний лепесток прежний');
+    else assert.ok(p.alpha < a0 + 1e-12 && Math.abs(p.alpha - a0 * (d - AIR_NEAR) / (AIR_FAR - AIR_NEAR)) < 1e-9, 'ближний бледнее по расстоянию');
+  }
+  assert.equal(kept.length, free.filter((p) => dist(p) >= AIR_NEAR).length);
+  // hearts over a head a stud from the lens stay: they are somebody's action
+  const hearts: FxSpec[] = [{ type: 'hearts', on: 'B', t: 0, dur: 2 }];
+  assert.deepEqual(particles(hearts, 1, { ...scene, eye: [10, 4.6, 1] }), particles(hearts, 1, scene));
+});

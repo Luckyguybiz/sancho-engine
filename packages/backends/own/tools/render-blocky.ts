@@ -62,7 +62,7 @@ import { framesOf as countFrames, pageGaps, renderVideo, segmentPlan, segmentsDi
 import { ffmpegVersion } from '@sancho/render/node/encode';
 import { fileURLToPath } from 'node:url';
 import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@sancho/assets/blocky-solid';
-import { ThingSolid, armPitch, blinks, boxTopUnder, flightIssues, jerkRuns, lensJumps, obbOverlap, postureOf, restPoints, supportGap, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
+import { ThingSolid, thingTouches, armPitch, blinks, boxTopUnder, flightIssues, jerkRuns, lensJumps, obbOverlap, postureOf, restPoints, supportGap, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
 import { DIG_EVERY, DIG_GRIP, LIE_GRIP, digAt, gameHead, gameHold, gripTurn, isTool, itemArm, swivels, toolTip } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
 import { keysMemo, openCheckMemo } from '../src/memo.ts';
@@ -743,7 +743,7 @@ function sparksAt(time: number, lens?: CFrame): Particle[] {
   const si = shotIndexAt(resolved.shots, time), fx: readonly GameFx[] = shotFx[si];
   if (!fx.length) return [];
   const sat = plan.shots[si].at, origin = mul(at([sat[0], sat[1] ?? 0, sat[2]]), angles(0, rad(sat[3] ?? 0), 0)), end = starts[si] + plan.shots[si].dur - 1e-4;
-  return particles(fx, time - starts[si], { bodies: (w) => bodiesAt(Math.min(end, starts[si] + Math.round(w * 30) / 30)), world: (q) => point(origin, [q[0], q[1], q[2]]), seed: si + 1, ...(lens ? { right: [lens[3], lens[6], lens[9]] as Vec3 } : {}) });
+  return particles(fx, time - starts[si], { bodies: (w) => bodiesAt(Math.min(end, starts[si] + Math.round(w * 30) / 30)), world: (q) => point(origin, [q[0], q[1], q[2]]), seed: si + 1, ...(lens ? { right: [lens[3], lens[6], lens[9]] as Vec3, eye: [lens[0], lens[1], lens[2]] as Vec3 } : {}) });
 }
 /** the game's particles laid into the state (their age counts from the start of the shot: the page draws them from their
  *  instances and does not read it, and a film's clock in the state would change the shot's key with every edit before it) */
@@ -1215,10 +1215,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
           const was = cut ? undefined : thingsWasFloat.get(th.id), moves = !was || th.cf.some((v, j) => Math.abs(v - was[j]) > 1e-3);
           if (heldOrWorn(th) || moves || (ctx.whProps?.[th.t.kind] as { flies?: boolean } | undefined)?.flies || FLYERS.test(th.t.kind)) { floatFlag(th.t.kind, k53, false, 0, '', true); continue; }
           // (the room of 0.1 and a hair: a thing the stage put 0.1 over its table touches it)
-          const g: Obb = { cf: th.t.box.cf, half: [th.t.box.half[0] + 0.11, th.t.box.half[1] + 0.11, th.t.box.half[2] + 0.11] };
           if (!sampled && floatLast.has(th.id)) { floatFlag(th.t.kind, k53, floatLast.get(th.id)!.on, 0, '', true); continue; }
-          const gc = position(g.cf), gr = Math.hypot(...g.half), near = (b: Obb) => { const c = position(b.cf); return Math.hypot(c[0] - gc[0], c[1] - gc[1], c[2] - gc[2]) < gr + Math.hypot(...b.half); };
-          const touches = solids.depth(g, STOPS_BODY) > 0 || bodyBoxesAll.some((b) => near(b.box) && obbOverlap(g, b.box)) || things.some((o) => o.id !== th.id && near(o.t.box) && solidOf(o.t.model).depth(g, o.t.at, o.t.k) > 0);
+          const touches = thingTouches(th.t.box, { blocks: (g) => solids.depth(g, STOPS_BODY), bodies: bodyBoxesAll.map((b) => b.box), others: things.filter((o) => o.id !== th.id).map((o) => ({ box: o.t.box, depth: (g: Obb) => solidOf(o.t.model).depth(g, o.t.at, o.t.k) })) });
           floatFlag(th.t.kind, k53, !touches, 0, '', true);
           floatLast.set(th.id, { on: !touches, gap: 0, over: '' });
         }

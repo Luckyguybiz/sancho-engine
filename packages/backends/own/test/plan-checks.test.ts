@@ -269,3 +269,25 @@ test('a thing of a hand gone for a shot and back is a gap; put down, given, or a
   // let go inside the first shot (t1): it was not in the hand at the cut
   assert.deepEqual(heldGaps([{ dur: 2, at: [0, 0, 0], actors: { JJ: { props: [{ kind: 'spade', t1: 1 }] } } }, shot([]), shot(['spade'])] as never), []);
 });
+
+test('a thing of the place that touches nothing hangs in the air: a slice beside a hand that moved away, at the end of its flight (#302); on the ground, in a hand, on another thing it does not', async () => {
+  const { thingTouches } = await import('../src/plan-checks.ts');
+  const I = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  const box = (x: number, y: number, z: number, h: [number, number, number]) => ({ cf: [x, y, z, ...I], half: h }) as never;
+  const slice = box(0, 4.4, 0, [0.3, 0.3, 0.05]);
+  // the ground is at 0: a box is in the blocks by how far its bottom is under it
+  const blocks = (g: { cf: number[]; half: number[] }) => Math.max(0, g.half[1] - g.cf[1]);
+  const arm = (x: number) => box(x, 4.4, 0, [0.3, 0.9, 0.3]);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const none: any = { blocks, bodies: [], others: [] };
+  assert.equal(thingTouches(slice, none), false, 'ломтик на высоте груди, рядом никого');
+  assert.equal(thingTouches(slice, { ...none, bodies: [arm(1.6)] }), false, 'рука ушла на стад в сторону: висит');
+  assert.equal(thingTouches(slice, { ...none, bodies: [arm(0.5)] }), true, 'в руке');
+  assert.equal(thingTouches(box(0, 0.3, 0, [0.3, 0.3, 0.05]), none), true, 'лежит на земле');
+  assert.equal(thingTouches(box(0, 0.5, 0, [0.3, 0.3, 0.05]), none), false, 'две десятых над землёй: уже висит');
+  assert.equal(thingTouches(box(0, 0.38, 0, [0.3, 0.3, 0.05]), none), true, 'восемь сотых над землёй: поставлен на неё');
+  // on a table: another thing whose model the box is in
+  const table = { box: box(0, 2, 0, [1, 2, 1]), depth: (g: { cf: number[]; half: number[] }) => Math.max(0, 4 - (g.cf[1] - g.half[1])) };
+  assert.equal(thingTouches(box(0, 4.35, 0, [0.3, 0.3, 0.05]), { ...none, others: [table as never] }), true, 'на столе');
+  assert.equal(thingTouches(box(0, 6, 0, [0.3, 0.3, 0.05]), { ...none, others: [table as never] }), false, 'над столом');
+});

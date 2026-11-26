@@ -25,7 +25,14 @@ export interface Scene {
   /** the lens's right hand at the moment (a unit vector): what is born at a head stands beside the face as the lens
    *  sees it, never over it */
   right?: Vec3;
+  /** where the lens is at the moment: what falls through the air of a place (the petals) is not drawn near it. A petal
+   *  is 0.42 studs; one that passes a stud before the lens of a close shot was a pink block over half the frame and
+   *  over the face of the shot's hero (episode 1, the wedding: s26b shots 7, 8, 11, s27b shot 4, s28 shot 10, s31, s34;
+   *  the sheets of 26 Nov 2026). Nearer than AIR_NEAR studs it is not there, from there to AIR_FAR it comes in. */
+  eye?: Vec3;
 }
+/** how near the lens a thing of the air is not drawn, and from how far it is whole (studs) */
+export const AIR_NEAR = 5, AIR_FAR = 9;
 
 const WHITE: RGB = [255, 255, 255];
 const img = (kind: 'particle' | 'crumb' | 'emote', name: string) => `blocky/${kind}/${name}`;
@@ -51,6 +58,8 @@ const rgb = (x: unknown, d: RGB): RGB => (Array.isArray(x) && x.length === 3 ? (
  *  (studs a second squared, down more than zero), stopped by the ground at `floor` (it bounces with a share of its
  *  speed), alive for `life` seconds, `size` studs wide, with pictures played through its life */
 interface Seed { born: number; from: Vec3; v: Vec3; weight: number; floor?: number; bounce?: number; life: number; size: number; grow?: number; images: readonly string[]; pick?: number; color: RGB; fade?: number; pop?: boolean;
+  /** of the air of the place, not of somebody's action: kept away from the lens (Scene.eye) */
+  air?: boolean;
   /** alive (an emote): it springs out past its size and settles, then breathes and bobs for as long as it hangs */
   wobble?: boolean }
 
@@ -264,7 +273,7 @@ export function particles(fx: readonly FxSpec[], u: number, sc: Scene): Particle
         const rate = num(e.rate, 6), life = 3.2, c = Array.isArray(e.at) ? sc.world(e.at) : bodyAt(0)?.chest, r = num(e.r, 9), top = num(e.top, 7);
         if (c) for (const i of born(t - life, Math.max(dur, 0.1) + life, rate, life, u)) {
           const at = t - life + i / rate;
-          seeds.push({ born: at, from: [c[0] + (rnd(key, i, 111) - 0.5) * 2 * r, c[1] - 2.5 + top * (0.4 + rnd(key, i, 112) * 0.6), c[2] + (rnd(key, i, 113) - 0.5) * 2 * r], v: [(rnd(key, i, 114) - 0.5) * 1.6 + 0.6, -(0.9 + rnd(key, i, 115) * 0.8), (rnd(key, i, 116) - 0.5) * 1.2], weight: 0, life, size: 0.42 * num(e.size, 1), images: CHERRY, pick: Math.floor(rnd(key, i, 117) * 12), color: color ?? WHITE, fade: 0.15 });
+          seeds.push({ born: at, from: [c[0] + (rnd(key, i, 111) - 0.5) * 2 * r, c[1] - 2.5 + top * (0.4 + rnd(key, i, 112) * 0.6), c[2] + (rnd(key, i, 113) - 0.5) * 2 * r], v: [(rnd(key, i, 114) - 0.5) * 1.6 + 0.6, -(0.9 + rnd(key, i, 115) * 0.8), (rnd(key, i, 116) - 0.5) * 1.2], weight: 0, life, size: 0.42 * num(e.size, 1), images: CHERRY, pick: Math.floor(rnd(key, i, 117) * 12), color: color ?? WHITE, fade: 0.15, air: true });
         }
         break;
       }
@@ -273,7 +282,16 @@ export function particles(fx: readonly FxSpec[], u: number, sc: Scene): Particle
     }
   }
   const out: Particle[] = [];
-  for (const s of seeds) { const p = particleOf(s, u); if (p) out.push(p); }
+  for (const s of seeds) {
+    const p = particleOf(s, u);
+    if (!p) continue;
+    if (s.air && sc.eye) {
+      const d = Math.hypot(p.at[0] - sc.eye[0], p.at[1] - sc.eye[1], p.at[2] - sc.eye[2]);
+      if (d < AIR_NEAR) continue;
+      if (d < AIR_FAR) p.alpha *= (d - AIR_NEAR) / (AIR_FAR - AIR_NEAR);
+    }
+    out.push(p);
+  }
   return out;
 }
 

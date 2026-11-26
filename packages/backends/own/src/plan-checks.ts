@@ -716,6 +716,16 @@ export function handTouches(actors: readonly Posed[], halfOf: (id: string) => Ha
   }
   return out;
 }
+/** Does a thing of the place that stands still touch anything: a block, a body, another thing (the rule `float`; the
+ *  owner's #302 «арбуз висит в воздухе»: a slice set beside a hand that then moved away, and left at the end of its
+ *  flight). `box`: the thing's own box; it is asked a little larger (`room`: a thing the stage put a tenth of a stud
+ *  over its table touches it). `blocks`: how deep a box is in the blocks of the place; `bodies`: the boxes of the bodies
+ *  of the shot; `others`: the other things, each with how deep a box is in its model. */
+export function thingTouches(box: Obb, o: { blocks: (g: Obb) => number; bodies: readonly Obb[]; others: readonly { box: Obb; depth: (g: Obb) => number }[]; room?: number }): boolean {
+  const room = o.room ?? 0.11, g: Obb = { cf: box.cf, half: [box.half[0] + room, box.half[1] + room, box.half[2] + room] };
+  const gc = position(g.cf), gr = Math.hypot(...g.half), near = (b: Obb) => { const c = position(b.cf); return Math.hypot(c[0] - gc[0], c[1] - gc[1], c[2] - gc[2]) < gr + Math.hypot(...b.half); };
+  return o.blocks(g) > 0 || o.bodies.some((b) => near(b) && obbOverlap(g, b)) || o.others.some((x) => near(x.box) && x.depth(g) > 0);
+}
 /** do two turned boxes meet (the separating axes of both and their crossings) */
 export function obbOverlap(p: Obb, q: Obb): boolean {
   const A: Vec3[] = [[p.cf[3], p.cf[6], p.cf[9]], [p.cf[4], p.cf[7], p.cf[10]], [p.cf[5], p.cf[8], p.cf[11]]], B: Vec3[] = [[q.cf[3], q.cf[6], q.cf[9]], [q.cf[4], q.cf[7], q.cf[10]], [q.cf[5], q.cf[8], q.cf[11]]];
