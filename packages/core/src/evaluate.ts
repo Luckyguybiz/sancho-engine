@@ -962,7 +962,9 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
             to[1] += wanted - edge;
             leg = legTo(h, to, fwd, legs.len);
           }
-          if (into < 1) {
+          // (only for the steps of a turn on the spot: the steps of a walk stay as they were, their feet measured in the
+          // films as not sliding)
+          if (stepNow.spot && into < 1) {
             const roll = soleUp(Math.hypot(to[0] - h[0], to[2] - h[2]), legs);
             to[1] = base + (to[1] - base) * into + roll * (1 - into);
             leg = legTo(h, to, fwd, legs.len);
