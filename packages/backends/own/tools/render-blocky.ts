@@ -2107,12 +2107,20 @@ for (let i = from; i < to; i++) {
 // and mastering it anew (a film of 680 takes spent minutes on its sound every run). --stems and --no-sound-cache mix anew
 const fileHashes = new Map<string, string>();
 const fileHash = (f: string) => { let h = fileHashes.get(f); if (h === undefined) { h = fs.existsSync(f) ? createHash('sha256').update(fs.readFileSync(f)).digest('hex').slice(0, 16) : 'нет'; fileHashes.set(f, h); } return h; };
+/** the way the sound of a roll is mixed (the code after `// sound:` below): raise it with every change of the mix, the
+ *  kept sounds of the rolls are then mixed again */
+const SOUND_MIX = 1;
 function soundKey(au: NonNullable<BlockyPlan['audio']>, voiced: Line[], stepCues: Cue[], master: boolean, t0s: number, t1s: number): { file: string; info: string } {
   const music = au.music ? (Array.isArray(au.music) ? au.music : [au.music]).map((m) => ({ ...m, bytes: m.file ? fileHash(m.file) : null })) : null;
-  const cues = [...(au.cues ?? []), ...stepCues].filter((x) => x.t >= t0s - 1e-6 && x.t < t1s).map((c) => ({ ...c, bytes: fileHash(c.file) }));
-  const lines = voiced.map((l) => ({ t: l.t, voice: l.voice, gain: l.gain, stop: l.stop, bytes: fileHash(l.voice!) }));
-  const h = createHash('sha256').update(JSON.stringify({ v: 1, t0: t0s.toFixed(4), t1: t1s.toFixed(4), master, lufs: LUFS, peak: norm('peak').max, level: au.level, duck: au.duck, fadeOut: au.fadeOut, music, cues, lines, ffmpeg: ffmpegVersion() }));
-  h.update(fs.readFileSync(fileURLToPath(import.meta.url)));
+  // The key is of the roll's own stretch (26 Nov 2026): the moments of its cues and lines are counted from its start,
+  // so a roll that only moved in the film (a shot before it grew longer) keeps its sound; music under it is laid by
+  // the film's clock, so with music the roll's place in the film stays in the key. The mix is named by SOUND_MIX, not
+  // by the bytes of this file: every edit of the tool (a check, a key) mixed the sound of every roll again and sent
+  // every piece of the film through the queue.
+  const rel = (t: number) => Number((t - t0s).toFixed(4));
+  const cues = [...(au.cues ?? []), ...stepCues].filter((x) => x.t >= t0s - 1e-6 && x.t < t1s).map((c) => ({ ...c, t: rel(c.t), bytes: fileHash(c.file) }));
+  const lines = voiced.map((l) => ({ t: rel(l.t), voice: l.voice, gain: l.gain, stop: l.stop, bytes: fileHash(l.voice!) }));
+  const h = createHash('sha256').update(JSON.stringify({ v: 2, mix: SOUND_MIX, len: (t1s - t0s).toFixed(4), ...(music ? { t0: t0s.toFixed(4), t1: t1s.toFixed(4) } : {}), master, lufs: LUFS, peak: norm('peak').max, level: au.level, duck: au.duck, fadeOut: au.fadeOut, music, cues, lines, ffmpeg: ffmpegVersion() }));
   const key = h.digest('hex').slice(0, 20), dir = path.join(path.dirname(segmentsDir()), 'sound');
   return { file: path.join(dir, `${key}.m4a`), info: path.join(dir, `${key}.json`) };
 }
