@@ -104,7 +104,7 @@ test('evaluate: an item of the game in the hand where the game holds it, and the
   assert.ok(Math.abs(down(arm2) - down(arm0)) < 1e-6);
 });
 
-test('a hand the pose tucks against the body: a bent arm before the chest, arms crossed; a hand held out, at the face, overhead is not', () => {
+test('a hand the pose tucks against the body: a bent arm before the chest (#255, #288), arms crossed (#263); a hand held out, at the face, overhead is not', () => {
   // (the owner, 26 Nov 2026, eight notes: «лопата в руке, а не в кисти»)
   assert.ok(tuckedHand([30, 0, 0], 90, 'Right') > 0.9, 'a run: the elbow bent, the fist before the chest');
   assert.ok(tuckedHand([80, 0, 62], 0, 'Right') > 0.9, 'arms crossed');
@@ -117,7 +117,7 @@ test('a hand the pose tucks against the body: a bent arm before the chest, arms 
   assert.equal(tuckedHand([0, 90, 0], 0, 'Right'), 0, 'out to a side');
 });
 
-test("evaluate: an arm the pose tucks takes the arm of the game with an item in its hand: straight, no turn; pose false and an empty hand keep the pose", () => {
+test("evaluate: an arm the pose tucks takes the arm of the game with an item in its hand (#255, #261-#263, #267, #288): straight, no turn; pose false and an empty hand keep the pose", () => {
   const plan = structuredClone(fx.plan) as ShotsJson;
   const s0 = plan.shots[0], who = (s0.cam as { on: string }).on;
   const shovel: WarehouseProp = { scale: 1, box_center: [0, 0, 0], box_size: [2.5, 2.5, 0.16], grip: null, hold: true, display: GAME_DISPLAY.handheld };
