@@ -426,7 +426,9 @@ function fxHeartShot(from: Vec3, to: Vec3, u: number, hh: number, right: Vec3, u
  *  each for `every` seconds (0.12), as one prop for its whole time, so it is there from its first moment to its last
  *  (the owner, 26 Nov 2026: «краб пропадает», «краб без анимации»). `ground`: it stands on what is under it (a backend
  *  that knows the ground puts it there: «краб левитирует»). */
-export interface SetProp { kind: string; at: number[]; yaw?: number; scale?: number; t0?: number; t1?: number; to?: number[]; tm?: number; dur?: number; ease?: string; arc?: number; spin?: number; frames?: string[]; every?: number; ground?: boolean }
+/** `from`, `into` (ADR 0018): the hand a thrown thing leaves and the hand that catches it, `"JJ"` (the right hand) or
+ *  `"JJ.Left"`: the thing is in the first hand until `tm`, flies its arc for `dur`, and is in the second hand after. */
+export interface SetProp { kind: string; at: number[]; yaw?: number; scale?: number; t0?: number; t1?: number; to?: number[]; tm?: number; dur?: number; ease?: string; arc?: number; spin?: number; frames?: string[]; every?: number; ground?: boolean; from?: string; into?: string }
 /** the kind a prop of frames shows at the moment `u` of its shot */
 export const propFrame = (pr: Pick<SetProp, 'kind' | 'frames' | 'every' | 't0'>, u: number): string =>
   (pr.frames?.length ? pr.frames[Math.floor(Math.max(0, u - (pr.t0 ?? 0)) / Math.max(pr.every ?? 0.12, 0.02) + 1e-9) % pr.frames.length] : pr.kind);
@@ -1111,10 +1113,17 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
   const place3 = mul(cf(sat[0], sat[1] ?? 0, sat[2]), angles(0, rad(sat[3] ?? 0), 0));
   ((s as { props?: SetProp[] }).props ?? []).forEach((pr, i) => {
     if ((pr.t0 !== undefined && u < pr.t0) || (pr.t1 !== undefined && u >= pr.t1)) return;
-    let p3: Vec3 = [pr.at[0], pr.at[1] ?? 0, pr.at[2]], turn = pr.yaw ?? 0;
-    if (pr.to && u >= (pr.tm ?? 0)) {
+    // (a throw from a hand into a hand, ADR 0018: the ends of the flight are where the hands are this frame, so the thing
+    // is in the thrower's hand before its flight and in the catcher's after it, whatever the bodies do meanwhile)
+    const handIn = (ref?: string): Vec3 | undefined => {
+      const [who, side] = (ref ?? '').split('.');
+      return who && bodies[who] ? point(inv(place3), handPoint(who, side === 'Left' ? 'Left' : 'Right')[0]) : undefined;
+    };
+    const at0 = pr.at ?? [0, 0, 0], end: readonly number[] | undefined = handIn(pr.into) ?? pr.to;
+    let p3: Vec3 = handIn(pr.from) ?? [at0[0], at0[1] ?? 0, at0[2]], turn = pr.yaw ?? 0;
+    if (end && u >= (pr.tm ?? 0)) {
       const w = ease((u - (pr.tm ?? 0)) / Math.max(pr.dur ?? 0.4, 0.01), pr.ease ?? 'linear');
-      p3 = [p3[0] + (pr.to[0] - p3[0]) * w, p3[1] + ((pr.to[1] ?? 0) - p3[1]) * w + (pr.arc ?? 0) * 4 * w * (1 - w), p3[2] + (pr.to[2] - p3[2]) * w];
+      p3 = [p3[0] + (end[0] - p3[0]) * w, p3[1] + ((end[1] ?? 0) - p3[1]) * w + (pr.arc ?? 0) * 4 * w * (1 - w), p3[2] + (end[2] - p3[2]) * w];
       turn += (pr.spin ?? 0) * w;
     }
     props.push({ id: `set${i + 1}${pr.kind}`, asset: `wh:${propFrame(pr, u)}`, cf: chain(place3, cf(p3[0], p3[1], p3[2]), angles(0, rad(turn), 0)), scale: pr.scale ?? 1, visible: true });

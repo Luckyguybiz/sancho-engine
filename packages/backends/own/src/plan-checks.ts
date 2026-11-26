@@ -654,7 +654,7 @@ export function boxTopUnder(p: Vec3, box: Obb, up = 0.6, down = 4): number | nul
 export function flightIssues(props: readonly { kind: string; at: number[]; to?: number[]; tm?: number; dur?: number; arc?: number; ease?: string }[], n: { air: number; hand: number; join: number }, fists?: (u: number) => Vec3[], ground?: (p: Vec3) => number | null, place?: (p: number[]) => Vec3): string[] {
   const out: string[] = [];
   for (const p of props) {
-    if (!p.to) continue;
+    if (!p.to || !p.at) continue;
     const rise = Math.abs((p.to[1] ?? 0) - (p.at[1] ?? 0)), flies = (p.arc ?? 0) !== 0 || rise > n.air;
     // (a thing that only rises or sinks on its spot, a heap that grows out of the sand, is not thrown)
     const across = Math.hypot((p.to[0] ?? 0) - (p.at[0] ?? 0), (p.to[2] ?? 0) - (p.at[2] ?? 0));

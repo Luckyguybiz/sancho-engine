@@ -76,3 +76,22 @@ test('a shot without set props and hearts is the frame it was', () => {
   assert.deepEqual(same, plain);
   assert.deepEqual(plain.props, []);
 });
+
+test('a thing thrown from a hand into a hand is in the first hand before its flight and in the second after it (ADR 0018; #253, #254)', () => {
+  const ctx = ctxOf({ props: [{ kind: 'ball', at: [0, 0, 0], from: 'A', into: 'B.Left', tm: 1, dur: 1, arc: 2 }] });
+  const ball = (t: number) => evaluate(ctx, t).props.find((p) => p.id === 'set1ball')!.cf;
+  const hand = (t: number, who: string, side: 'Right Arm' | 'Left Arm') => { const c = evaluate(ctx, t).actors.find((a) => a.id === who)!.parts![side]!; return [c[0] + c[4] * -1.15, c[1] + c[7] * -1.15, c[2] + c[10] * -1.15]; };
+  const dist = (a: readonly number[], b: readonly number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  // in the thrower's right hand until the throw (the end of the arm: half its length and the palm's 0.15)
+  assert.ok(dist(ball(0.5), hand(0.5, 'A', 'Right Arm')) < 1e-6, 'до броска в руке бросающего');
+  // in the catcher's left hand after the flight, and it stays there
+  assert.ok(dist(ball(2.0), hand(2.0, 'B', 'Left Arm')) < 1e-6, 'после полёта в руке ловящего');
+  assert.ok(dist(ball(3.0), hand(3.0, 'B', 'Left Arm')) < 1e-6);
+  // half way: over the straight line between the hands by the arc
+  const a = hand(1.5, 'A', 'Right Arm'), b = hand(1.5, 'B', 'Left Arm'), m = ball(1.5);
+  assert.ok(Math.abs(m[1] - ((a[1] + b[1]) / 2 + 2)) < 1e-6, `дуга: ${m[1]}`);
+  // a hand of somebody who is not in the shot: the plan's own `at` and `to`, as before
+  const lone = evaluate(ctxOf({ props: [{ kind: 'ball', at: [1, 2, 3], from: 'NOBODY' }] }), 0.5).props[0].cf;
+  const plain = evaluate(ctxOf({ props: [{ kind: 'ball', at: [1, 2, 3] }] }), 0.5).props[0].cf;
+  assert.deepEqual(lone, plain);
+});
