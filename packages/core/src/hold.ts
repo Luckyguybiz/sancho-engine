@@ -67,6 +67,11 @@ export const TOOL_TIP = 6.5;
  *  out of the fist, across the arm, and its blade never comes near the ground; a hand that digs holds it blade down,
  *  nearly along the arm (the owner, 25 Nov 2026: «если они копают, очевидно лопаты должны в песок вставляться»). */
 export const DIG_GRIP = 60;
+/** How far a body that lies turns a tool in its hand from the game's hold, degrees: the game holds a tool forward out
+ *  of the fist, and forward of a body on its back is the sky: a shovel in a sleeper's hand stood up over him and lay
+ *  across the whole frame of a shot from above (the owner, 26 Nov 2026, #271). Turned a quarter, the tool lies along
+ *  the arm, on the ground beside the body, its handle still in the fist. */
+export const LIE_GRIP = 90;
 /** The hold of the game turned by `grip` degrees in the picture's own plane about the point of the handle that is in
  *  the fist (the fist: the middle of the arm, a pixel above its end): the handle stays in the hand, the blade goes
  *  down. `foreArm` and `armSizeY` as in gameHold. */

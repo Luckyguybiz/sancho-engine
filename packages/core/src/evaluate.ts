@@ -6,7 +6,7 @@ import type { CFrame, Vec3, RGB, Episode, Resolved, ResolvedShot, SceneState, Ac
 import { IDENTITY, add, sub, scale, dot, cross, len, unit, UP, cf, at, mul, chain, inv, point, position, rotation, angles, rad, deg, lookAt, fromAxisAngle, vector } from './cframe.ts';
 import { actionOffsets, angleTo, beatPulse, bodyActions, cameraGrowth, ease, eyesAt, gaitOffsets, growKeys, growthAt, knockedAt, snoreZs, walkAt, walkKeys } from './motion.ts';
 import { DEFAULT_STEP_LOOK, REFERENCE_STEP_LOOK, legTo, soleUp, standing, stepsAt, turnOnSpot, turnSteps, type Legs, type Side, type StepLook, type StepState } from './steps.ts';
-import { DIG_GRIP, gameHold, gripTurn, isTool, itemArm, toolTip, type ItemDisplay } from './hold.ts';
+import { DIG_GRIP, LIE_GRIP, gameHold, gripTurn, isTool, itemArm, toolTip, type ItemDisplay } from './hold.ts';
 import { DIG, DIG_EVERY, digAt, digLean, digPath, digToss, digTurn, digUp, reachTo, reachWeight, toolTo, type ToolEnd } from './reach.ts';
 
 // ---------------------------------------------------------------- inputs
@@ -669,6 +669,8 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     const atWork = acts.reduce((m, a) => Math.max(m, reachOn(a, u), digOn(a, u).w), 0);
     for (const pr of spec.props ?? []) {
       if (!ctx.whProps?.[pr.kind]?.display || pr.pose === false) continue;
+      // (a body that lies keeps its arm on the ground beside it: the game's arm, raised forward, is raised to the sky)
+      if (Math.abs(((pose.torso as Joint3 | undefined) ?? [0, 0, 0])[0]) > 60) continue;
       const sm = (x: number) => { const v = clamp(x, 0, 1); return v * v * (3 - 2 * v); };
       const on = (pr.t0 === undefined ? 1 : sm((u - pr.t0) / 0.2)) * (pr.t1 === undefined ? 1 : sm((pr.t1 - u) / 0.2));
       const left = pr.hand === 'Left', sh = ((left ? pose.lshoulder : pose.rshoulder) as Joint3 | undefined) ?? [0, 0, 0], elbow = ((left ? pose.lelbow : pose.relbow) as number) || 0;
@@ -1084,7 +1086,9 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
         const side = pr.hand === 'Left' ? 'Left' : 'Right', k = grown[name] ?? ep.cast[name].scale ?? 1;
         const fa = foreArm(name, side), h = gameHold(fa, side, W.display, bodies[name].armSizeY, k, { turn: (pr.turn as number[] | undefined) ?? W.turn, size: ((pr.size as number | undefined) ?? 1) * (W.size ?? 1) });
         // (a tool that digs is held blade down for as long as it digs)
-        const dg = digGrip[name], held = dg && dg.side === side && isTool(W.display) ? gripTurn(h.cf, fa, bodies[name].armSizeY, dg.grip) : h.cf;
+        // (a body that lies holds its tool along its arm, on the ground: LIE_GRIP)
+        const dg = digGrip[name], lies = Math.abs(bodies[name].torso[7]) < 0.5;
+        const held = dg && dg.side === side && isTool(W.display) ? gripTurn(h.cf, fa, bodies[name].armSizeY, dg.grip) : lies && isTool(W.display) ? gripTurn(h.cf, fa, bodies[name].armSizeY, LIE_GRIP) : h.cf;
         props.push({ id: `${name}${i + 1}${pr.kind}`, asset: `wh:${pr.kind}`, cf: held, scale: h.scale, visible: true });
         return;
       }

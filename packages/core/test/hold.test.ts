@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { GAME_DISPLAY, ITEM_ARM, at, evaluate, gameHead, gameHold, gameSize, importShots, inv, itemArm, mul, point, resolveEpisode, tuckedHand, type PoseLibrary, type RigMetrics, type Rules, type ShotsJson, type WarehouseProp } from '@sancho/core';
+import { GAME_DISPLAY, ITEM_ARM, at, evaluate, gameHead, gameHold, gameSize, importShots, inv, itemArm, mul, point, resolveEpisode, toolTip, tuckedHand, type PoseLibrary, type RigMetrics, type Rules, type ShotsJson, type WarehouseProp } from '@sancho/core';
 import type { CFrame, Vec3, Word } from '@sancho/schema';
 
 /** a pixel of the player's skin, studs (assets blocky-player SKIN_PX) */
@@ -144,4 +144,27 @@ test("evaluate: an arm the pose tucks takes the arm of the game with an item in 
   assert.ok(Math.abs(held.across) < 0.02, `no turn across the body: ${held.across}`);
   assert.ok(Math.abs(held.forward - itemArm(80)) < 1, `the game's angle of the arm: ${held.forward}`);
   assert.deepEqual(kept, empty, 'pose false keeps the arm of the plan');
+});
+
+test('evaluate: a body that lies holds its tool along its arm on the ground, not up to the sky (#271)', () => {
+  const plan = structuredClone(fx.plan) as ShotsJson;
+  const s0 = plan.shots[0], who = (s0.cam as { on: string }).on;
+  const shovel: WarehouseProp = { scale: 1, box_center: [0, 0, 0], box_size: [2.5, 2.5, 0.16], grip: null, hold: true, display: GAME_DISPLAY.handheld };
+  const ep = importShots(plan, words, 't/lie');
+  const R = fx.rules as Rules, F = R.frame;
+  // the poses of the test: asleep on the back, the arms along the body; and the same body standing
+  const lib: PoseLibrary = { ...poses, lie_test: { torso: [-90, 0, 0], rshoulder: [0, 4, 0], lshoulder: [0, 4, 0], neck: [0, 0, 0] }, stand_test: { rshoulder: [0, 4, 0], lshoulder: [0, 4, 0] } } as PoseLibrary;
+  const tipOver = (pose: string) => {
+    const e = structuredClone(ep);
+    const sp = e.shots[0].actors[who] as { props?: unknown[]; pose?: string; act?: unknown[] };
+    sp.pose = pose; sp.act = []; sp.props = [{ kind: 'spade', hand: 'Right' }];
+    const c = { episode: e, resolved: resolveEpisode(e, R), poses: lib, rigs, whProps: { spade: shovel }, frame: { top: F.safe.top, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min } };
+    const st = evaluate(c, c.resolved.shots[0].t0 + 0.2), a = st.actors.find((x) => x.id === who)!, p = st.props.find((x) => x.asset === 'wh:spade')!;
+    const k = ep.cast[who].scale ?? 1, armY = rigs[`${ep.cast[who].role}__${ep.cast[who].outfit ?? 1}`].arm_size[1] * k, arm = a.parts!['Right Arm'] as CFrame;
+    // how far the blade's tip stands over the hand, in lengths of the arm
+    return (toolTip(p.cf, p.scale ?? 1, armY, k)[1] - point(arm, [0, -armY / 2, 0])[1]) / armY;
+  };
+  const lying = tipOver('lie_test'), standing = tipOver('stand_test');
+  assert.ok(Math.abs(lying) < 0.25, `the tool of a lying body lies level with its hand: ${lying.toFixed(2)} arm lengths over it`);
+  assert.ok(standing > 0.2, `a standing body holds it up and forward as the game does: ${standing.toFixed(2)}`);
 });
