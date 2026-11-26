@@ -912,14 +912,15 @@ export function bodiesMeet(a: Posed, b: Posed, halfA: Half, halfB: Half): { a: s
   return out.sort((p, q) => q.depth - p.depth);
 }
 
-/** Where a point of the world stands in a frame: -1..1 across (left to right) and up (bottom to top); null behind the lens. */
-export function spotInFrame(s: SceneState, p: Vec3, aspect: number): { x: number; y: number } | null {
+/** Where a point of the world stands in a frame: -1..1 across (left to right) and up (bottom to top), and `tall`: how
+ *  much of the frame's height a stud takes there; null behind the lens. */
+export function spotInFrame(s: SceneState, p: Vec3, aspect: number): { x: number; y: number; tall: number } | null {
   const k = 1 / Math.tan(rad(s.camera.fovY) / 2), q = point(inv(s.camera.cf), p);
-  return q[2] > -0.05 ? null : { x: ((q[0] / -q[2]) * k) / aspect, y: (q[1] / -q[2]) * k };
+  return q[2] > -0.05 ? null : { x: ((q[0] / -q[2]) * k) / aspect, y: (q[1] / -q[2]) * k, tall: k / (2 * -q[2]) };
 }
 
 /** Is the place where a body stood seen in a frame the body is not in (the rule `vanish`): the middle of its torso in
- *  the frame, the body tall enough in it to be missed (`tall`: a share of the frame's height), nobody standing in the
+ *  the frame with the middle of its head, the body tall enough in it to be missed (`tall`: a share of the frame's height), nobody standing in the
  *  place (`near` studs: the hero in another costume, or who took the place), and a free way from the lens to the torso
  *  or the head past the blocks, the things of the place (`hit`) and the other bodies. A place much nearer the lens than
  *  the hero of the shot (`front`: a share of the way to `subject`) is where the lens itself stands: the shot looks from
@@ -930,16 +931,35 @@ export function ghostSeen(solids: Solids | null, s: SceneState, ghost: Posed, ha
   const at = position(torso), eye = position(s.camera.cf), k = 1 / Math.tan(rad(s.camera.fovY) / 2), q = point(inv(s.camera.cf), at);
   if (q[2] > -0.05 || Math.abs(((q[0] / -q[2]) * k) / aspect) >= 1 || Math.abs((q[1] / -q[2]) * k) >= 1) return false;
   if ((5 * ghost.scale * k) / (2 * -q[2]) < n.tall) return false;
+  // (the head as well as the torso: a piece of a torso beside somebody's head is not a hero plain to miss)
+  const pts = [at, ...(ghost.parts?.Head ? [position(ghost.parts.Head)] : [])];
+  for (const p of pts.slice(1)) { const h = point(inv(s.camera.cf), p); if (h[2] > -0.05 || Math.abs(((h[0] / -h[2]) * k) / aspect) >= 1 || Math.abs((h[1] / -h[2]) * k) >= 1) return false; }
   const others = (s.actors as Posed[]).filter((a) => a.id !== ghost.id && a.visible && a.parts?.Torso);
   const on = n.front && subject ? others.find((a) => a.id === subject)?.parts?.Torso : undefined;
   if (on && Math.hypot(at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]) < n.front! * Math.hypot(on[0] - eye[0], on[1] - eye[1], on[2] - eye[2])) return false;
   for (const a of others) { const t = a.parts!.Torso!; if (Math.hypot(t[0] - at[0], t[2] - at[2]) < n.near) return false; }
   const boxes = others.flatMap((a) => { const half = halfOf(a.id); return half ? bodyBoxes(a, half) : []; });
-  for (const p of [at, ...(ghost.parts?.Head ? [position(ghost.parts.Head)] : [])]) {
+  for (const p of pts) {
     const len = Math.hypot(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]);
     const wall = solids ? solids.segment(eye, p, STOPS_SIGHT) : null, thing = hit ? hit(eye, p) : null;
-    if ((wall !== null && wall < len - 0.4) || (thing !== null && thing < len - 0.4)) continue;
-    if (!boxes.some(({ box }) => segmentBox(eye, p, box) !== null)) return true;
+    if ((wall !== null && wall < len - 0.4) || (thing !== null && thing < len - 0.4)) return false;
+    if (boxes.some(({ box }) => segmentBox(eye, p, box) !== null)) return false;
+  }
+  return true;
+}
+
+/** Is a point hidden from the lens by a body: the way from the lens to it goes through a part of somebody before it
+ *  gets there. `skip` names the parts the point belongs to (the two that meet at it). */
+export function hiddenByBody(s: SceneState, halfOf: (id: string) => Half | undefined, p: Vec3, skip: readonly { id: string; part: string }[] = []): boolean {
+  const eye = position(s.camera.cf);
+  for (const a of s.actors as Posed[]) {
+    const half = a.visible && a.parts ? halfOf(a.id) : undefined;
+    if (!half) continue;
+    for (const { part, box } of bodyBoxes(a, half)) {
+      if (skip.some((x) => x.id === a.id && x.part === part)) continue;
+      const t = segmentBox(eye, p, box);
+      if (t !== null && t < 0.98) return true;
+    }
   }
   return false;
 }

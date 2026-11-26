@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { CFrame, R6Part, SceneState, Vec3 } from '@sancho/schema';
 import { STOPS_BODY, STOPS_SIGHT, Solids } from '@sancho/assets/blocky-solid';
-import { bodiesMeet, ghostSeen, obbDepth } from '../src/plan-checks.ts';
+import { bodiesMeet, ghostSeen, hiddenByBody, obbDepth, spotInFrame } from '../src/plan-checks.ts';
 
 const at = (x: number, y: number, z: number): CFrame => [x, y, z, 1, 0, 0, 0, 1, 0, 0, 0, 1];
 /** a frame at a point whose long way (its own Y) lies along the world's Z: an arm stretched forward */
@@ -69,4 +69,23 @@ test('a hero gone from a place the frame holds (#308, #311): the place is seen, 
   const m = { ...n, front: 0.6 };
   assert.equal(ghostSeen(null, scene(eye, [body('SIS', 3, 0)]), body('JJ', 0.5, 8), half, 16 / 9, m, undefined, 'SIS'), false, 'объектив на месте героя');
   assert.equal(ghostSeen(null, scene(eye, [body('SIS', 3, 0)]), body('JJ', -2, 1), half, 16 / 9, m, undefined, 'SIS'), true, 'место рядом с героем плана');
+});
+
+test('the place of a hero is seen with its head: a piece of a torso beside another head is not missed', () => {
+  const eye = at(0, 3, 12), n = { tall: 0.12, near: 1.5 }, ghost = body('JJ', 0, 0);
+  // (a thing of the place that stops every look aimed above the shoulders: the head is covered, the torso is not)
+  assert.equal(ghostSeen(null, scene(eye, []), ghost, half, 16 / 9, n, (_from, to) => (to[1] > 3.5 ? 5 : null)), false, 'голова закрыта, торс виден');
+  assert.equal(ghostSeen(null, scene(eye, []), ghost, half, 16 / 9, n, (_from, to) => (to[1] > 9 ? 5 : null)), true, 'голова и торс видны');
+  // a low lens that cuts the head off by the top of the frame
+  assert.equal(ghostSeen(null, scene(at(0, 1.2, 3.2), []), ghost, half, 16 / 9, n), false, 'голова за верхним краем кадра');
+});
+
+test('a meeting of two bodies behind a third part is hidden from the lens', () => {
+  const eye = at(0, 3, 12), a = body('A', 0, 0), b = body('B', 0, 3);
+  assert.equal(hiddenByBody(scene(eye, [a]), half, [0, 2.7, -2]), true, 'точка за телом');
+  assert.equal(hiddenByBody(scene(eye, [a]), half, [3, 2.7, -2]), false, 'точка рядом с телом');
+  assert.equal(hiddenByBody(scene(eye, [a]), half, [0, 2.7, 0], [{ id: 'A', part: 'Torso' }]), false, 'точка в самой части: часть не закрывает себя');
+  assert.equal(hiddenByBody(scene(eye, [a, b]), half, [0, 2.7, 0], [{ id: 'A', part: 'Torso' }]), true, 'перед ней стоит другой');
+  const sp = spotInFrame(scene(eye, []), [0, 3, 0], 16 / 9)!;
+  assert.ok(Math.abs(sp.x) < 1e-9 && Math.abs(sp.y) < 1e-9 && Math.abs(5 * sp.tall - 5 / (2 * 12 * Math.tan((20 * Math.PI) / 180))) < 1e-9, 'рост тела в кадре: доля высоты кадра');
 });
