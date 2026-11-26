@@ -229,6 +229,26 @@ test('the line of the eyes behind a thing: asked over the middle of the head, in
   assert.equal(headVeiled({ camera: { cf: [0, 5, 20, ...I], fovY: 40 }, actors: [{ id: 'A', visible: true, scale: 1, parts: { Head: [60, 5, 0, ...I] } }] } as never, 'A', 16 / 9, () => 5, 0.25), false);
 });
 
+test('the head behind a thing of the place: two bars over the line of the eyes (#117, #124), an umbrella before one who lies (#235, #272)', async () => {
+  const { headVeiled } = await import('../src/plan-checks.ts');
+  const I = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  const one = (head: number[], eye: number[]) => ({ camera: { cf: eye, fovY: 40 }, actors: [{ id: 'MIK', visible: true, scale: 1, parts: { Head: head } }] }) as never;
+  // the arm rests of the judge's tower: two thin bars across the frame, ten studs before the one who sits, a hair over
+  // the middle of his head. The way to the middle of the head goes under them; the way to his eyes does not.
+  const bars = new ThingSolid([[[-2, 5.1, 0], [2, 5.2, 0]], [[-2, 5.6, 0], [2, 5.7, 0]]]);
+  const sits = one([0, 5, 0, ...I], [0, 5, 20, ...I]), toBars = (a: Vec3, b: Vec3) => bars.segment(a, b, at(0, 0, 10), 1);
+  assert.equal(headVeiled(sits, 'MIK', 16 / 9, toBars), false, 'до середины головы путь свободен: так правка и прошла мимо проверки');
+  assert.equal(headVeiled(sits, 'MIK', 16 / 9, toBars, 0.25), true, 'перекладина на линии глаз');
+  // turned to the court, the bars are behind him: nothing between the lens and his eyes
+  assert.equal(headVeiled(sits, 'MIK', 16 / 9, (a, b) => bars.segment(a, b, at(0, 0, -10), 1), 0.25), false);
+  // the night on the beach: Mikey sleeps on his towel, the umbrella stands between him and the lens
+  const umbrella = new ThingSolid([[[-3, 0.2, 0], [3, 3, 0]]]), toUmbrella = (a: Vec3, b: Vec3) => umbrella.segment(a, b, at(0, 0, 6), 1);
+  const lies = [0, 0.6, 0, ...I];
+  assert.equal(headVeiled(one(lies, [0, 1, 20, ...I]), 'MIK', 16 / 9, toUmbrella, 0.25), true, 'зонтик закрывает спящего');
+  // the same night from the side of the sea (the lens turned round): the umbrella is behind him
+  assert.equal(headVeiled(one(lies, [0, 1, -20, -1, 0, 0, 0, 1, 0, 0, 0, -1]), 'MIK', 16 / 9, toUmbrella, 0.25), false, 'со стороны моря он виден');
+});
+
 test('a thing of a hand gone for a shot and back is a gap; put down, given, or after another place it is not (the notes «пропал предмет»)', async () => {
   const { heldGaps } = await import('../src/plan-checks.ts');
   const A = (kinds: string[]) => ({ props: kinds.map((kind) => ({ kind })) });

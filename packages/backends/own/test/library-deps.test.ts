@@ -108,7 +108,7 @@ test('a library without a manifest of entries gives no dependencies: the caller 
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('the zone of a state named by its place stands for the chunks of the library: a change of the world changes the key (the beach, 26 Nov 2026)', () => {
+test('the zone of a state named by its place stands for the chunks of the library: a change of the world changes the key (the beach, 26 Nov 2026; #244: the rods of the tower mended in the world stayed in the picture)', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'libdeps-')), lib = path.join(dir, 'lib'), keep = path.join(dir, 'keep');
   try {
     const of = (files: Record<string, string | Uint8Array>, names: string[]) => { library(lib, files); return libraryDeps(lib, keep)!.of(names); };
