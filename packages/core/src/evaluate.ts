@@ -1067,6 +1067,29 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       // the floor under the feet: the placed surface for a standing actor (a bed, a pillow), the zone floor for a sitting
       // one (its ground point is the seat top and its legs hang below it)
       const groundY = (sat[1] ?? 0) + (drop > 0.01 ? 0 : (place[3] ?? 0));
+      // Who sits with his legs out before him has them on the ground. A torso that leans takes the legs with it (a
+      // pose is hips of 90 and a torso of 6): their far end went under the floor, the whole body was lifted by that
+      // much below, and its seat hung over the ground on its heels: 0.19 studs under a lean of 6 degrees, the lines
+      // of float «до 0.19 стада над блоком» of both films (26 Nov 2026). A leg that lies and dips is turned at its
+      // hip until it lies flat; what is deeper than a leg can dip by a lean (a fall, a sit that begins) is the lift's.
+      {
+        const legLow = (b: Body, limb: R6Part): number => { const c = b.parts[limb], h: Vec3 = rig.half?.[limb] ?? [rig.k / 2, rig.k, rig.k / 2]; return c ? c[1] - Math.abs(c[6]) * h[0] - Math.abs(c[7]) * h[1] - Math.abs(c[8]) * h[2] : Infinity; };
+        let turned = false;
+        for (const [limb, j] of [['Right Leg', 'rhip'], ['Left Leg', 'lhip']] as const) {
+          const c = body.parts[limb];
+          if (!c || Math.abs(c[7]) > 0.6) continue;
+          const dip = groundY - legLow(body, limb);
+          if (dip < 1e-4 || dip > 0.6 * rig.k) continue;
+          const was = (pose[j] as Joint3) ?? [0, 0, 0], d = deg(Math.asin(Math.min(1, dip / (2 * rig.k))));
+          let best: FullPose | null = null, bestLow = legLow(body, limb);
+          for (const sgn of [1, -1]) {
+            const p2 = { ...pose, [j]: [was[0] + sgn * d, was[1], was[2]] } as FullPose, l = legLow(applyPose(rig, p2, placeCF), limb);
+            if (l > bestLow + 1e-9) { best = p2; bestLow = l; }
+          }
+          if (best) { pose = best; turned = true; }
+        }
+        if (turned) body = applyPose(rig, pose, placeCF);
+      }
       let low = Infinity;
       for (const [pn, c] of Object.entries(body.parts)) {
         const half: Vec3 = rig.half?.[pn as R6Part] ?? (pn === 'Head' ? [rig.headSize[0] / 2, rig.headSize[1] / 2, rig.headSize[2] / 2] : pn === 'Torso' ? [rig.k, rig.k, rig.k / 2] : [rig.k / 2, rig.k, rig.k / 2]);
