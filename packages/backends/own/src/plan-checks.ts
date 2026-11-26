@@ -963,3 +963,15 @@ export function hiddenByBody(s: SceneState, halfOf: (id: string) => Half | undef
   }
   return false;
 }
+
+/** Whom a line is said to among the heroes near its speaker (`d`: how far each is, studs; `near`: the reach): the
+ *  nearest one. A hero the plan marks `aside` (a bystander: the tool that puts back a hero a shot lost writes it) is
+ *  chosen only when nobody else is near, so a bystander never takes the talk from whom the plan staged it with (the
+ *  beach, x05 shot 34: V1 waved to V2 put back next to it instead of to the sister it spoke to). */
+export function pickAddressee(cands: readonly { id: string; d: number; aside?: boolean }[], near: number): string | null {
+  let best: string | null = null, bd = near, side: string | null = null, sd = near;
+  for (const c of cands) {
+    if (c.aside) { if (c.d <= sd) { sd = c.d; side = c.id; } } else if (c.d <= bd) { bd = c.d; best = c.id; }
+  }
+  return best ?? side;
+}
