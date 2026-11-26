@@ -58,7 +58,7 @@ import '@sancho/render/node/chrome';
 import { renderHost } from '@sancho/render/node/host';
 import { HeadlessRenderer } from '@sancho/render/node/headless';
 import { startServer } from '@sancho/render/node/server';
-import { framesOf as countFrames, renderVideo, segmentPlan, segmentsDir, type ShotRange } from '../src/video.ts';
+import { framesOf as countFrames, pageGaps, renderVideo, segmentPlan, segmentsDir, type ShotRange } from '../src/video.ts';
 import { ffmpegVersion } from '@sancho/render/node/encode';
 import { fileURLToPath } from 'node:url';
 import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@sancho/assets/blocky-solid';
@@ -761,6 +761,12 @@ const accepted = (gap: string, shot: number) => accept.includes(gap) || accept.i
 /** the page that draws knows a gap by its name alone: one explained for a shot is let through there, the check of
  *  the plan before the picture has already held it to its shot */
 const pageAccept = [...new Set(accept.map((x) => x.replace(/@(\d+|step \S+)$/, '')))];
+/** the accepted gaps in the key of a shot's segment: those a page can raise (pageGaps) and that the plan accepts
+ *  everywhere or in this shot. The whole list in every key drew a whole part again for one new line of it. */
+const keyAccept = (s: ShotRange): string[] => {
+  const n = Number(s.id), step = stepAt(n);
+  return pageGaps([...new Set(accept.filter((x) => !/@(\d+|step \S+)$/.test(x) || x.endsWith(`@${n}`) || (step !== '' && x.endsWith(`@step ${step}`))).map((x) => x.replace(/@(\d+|step \S+)$/, '')))]);
+};
 
 // ---------------------------------------------------------------- the check before any picture
 /** What the frames of the plan would lack, found without a render: an actor over nothing (the same check the page
@@ -2078,7 +2084,7 @@ if (a.includes('--cache-plan')) {
       if (f1 > f0) wordsOver.push({ file, from: f0, to: f1 });
     }
     const laid = await segmentPlan({
-      library, frames: to - from, fps, state: (i) => videoState(i + from), shots, out: path.resolve(out), cacheDir: segmentsDir(), quality: wantQuality, width: W, height: H, fonts: {}, accept: pageAccept, tune: planTune,
+      library, frames: to - from, fps, state: (i) => videoState(i + from), shots, out: path.resolve(out), cacheDir: segmentsDir(), quality: wantQuality, width: W, height: H, fonts: {}, accept: pageAccept, keyAccept, tune: planTune,
       ...(a.includes('--master') ? { x264: { crf: 18, preset: 'slow' } } : {}), overlays: wordsOver,
     });
     lap('ключи');
@@ -2094,7 +2100,7 @@ if (a.includes('--cache-plan')) {
       id: plan.id, plan: planHash, size: `${W}x${H}`, fps, quality: wantQuality, frames: to - from, shots: laid.length,
       cached: laid.length - todo.length, todo: todo.length, todoFrames: todo.reduce((s, p) => s + p.count, 0),
       todoShots: todo.map((p) => Number(p.shot.id)), sound: soundC, from, to, phases,
-      ...(a.includes('--keys') ? { keys: laid.map((p) => `${p.shot.id}:${p.count}:${p.key}`) } : {}),
+      ...(a.includes('--keys') ? { keys: laid.map((p) => `${p.shot.id}:${p.count}:${p.key}`), legacy: laid.filter((p) => p.legacy).map((p) => `${p.shot.id}:${p.count}:${p.legacy}`) } : {}),
     }, null, 1));
   } finally { fs.rmSync(tmpWords, { recursive: true, force: true }); }
   process.exit(0);
@@ -2138,7 +2144,7 @@ if (picture && (!fs.existsSync(picture) || picture === outAbs)) throw new Error(
 const res = picture
   ? { frames: to - from, codec: 'copy', workers: 0, seconds: 0, msPerFrame: 0, shots: shots.map(() => ({ cached: true })) }
   : await renderVideo({
-    library, frames: to - from, fps, state: (i) => videoState(i + from), shots, out: clean, cacheDir: segmentsDir(), quality, width: W, height: H, fonts: {}, accept: pageAccept, tune: planTune,
+    library, frames: to - from, fps, state: (i) => videoState(i + from), shots, out: clean, cacheDir: segmentsDir(), quality, width: W, height: H, fonts: {}, accept: pageAccept, keyAccept, tune: planTune,
     ...(master ? { x264: { crf: 18, preset: 'slow' } } : {}), overlays,
     workers: opt('--workers') ? Number(opt('--workers')) : undefined,
     onProgress: (p) => { if (p.done - last >= 30 || p.done === p.total) { last = p.done; process.stderr.write(`\r${p.done}/${p.total} кадров`); } },
