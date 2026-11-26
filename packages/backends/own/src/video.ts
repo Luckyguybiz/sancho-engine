@@ -176,7 +176,9 @@ export function framesOf(file: string): number {
 /** ...and the number of the shot in the film is not a picture either: a state names its shot (`shot`), and the game's
  *  particles of a shot are named after it (`game<number>`). With the number in the key a shot put in earlier in the film
  *  (a fit to the takes gives a long line a second angle) drew every shot after it anew. */
-const keyNumber = (k: string, v: unknown) => (typeof v === 'number' ? Math.round(v * 1e5) / 1e5
+// (a number on the very edge of the fifth place, 4.746875, went up or down by the last bit of its float: it is taken to
+// nine places first, where the float's own noise ends, and from there to five)
+const keyNumber = (k: string, v: unknown) => (typeof v === 'number' ? (Math.abs(v) < 4e6 ? Math.round(Math.round(v * 1e9) / 1e4) / 1e5 : Math.round(v * 1e5) / 1e5)
   : typeof v !== 'string' ? v : k === 'shot' ? undefined : k === 'id' && /^game\d+$/.test(v) ? 'game' : v);
 
 /** The frames of a cached segment: its count beside it (<key>.frames, written as the segment takes its name), else read
