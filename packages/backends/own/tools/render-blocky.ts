@@ -1414,7 +1414,16 @@ function planCheck(f0: number, f1: number): PlanCheck {
       // and turns its head to who speaks): while another speaks, another body acts in sight or a thing of the place
       // moves, it is not asked to move (the owner's notes #150, #151, #169 of 25 Nov 2026: «дрожат колени», «просто
       // дёргаются»: the stagings filled this rest with hops and flips of two poses to pass idle, still and frozen)
-      const calm = !!life && shot.actors[a.id]?.life !== false && !acts && (speaks.some((l) => l.who !== a.id) || thing || [...actsNow].some(([id, x]) => id !== a.id && x.acts && x.seen));
+      // The rest of the engine is life (the coordinator, 26 Nov 2026, with the standard now holding a scene's delivery:
+      // still and frozen named bodies in every scene of the beach, x01 6 and 5 lines, x08 7 and 6, though each body
+      // breathes, blinks, looks and shifts its weight on its own beat; more than that the owner calls a tremble, #150,
+      // #258). A body that is not the hero of the shot is at rest whenever it does nothing itself. The hero of the
+      // shot in its own beat is still asked to act (#284, #286: «скучный кадр»): it rests only while another speaks,
+      // another body acts in sight or a thing of the place moves.
+      // (not `!acts`: a body that shifts its weight by three degrees «acts» by the measure of a frame and is «still» by
+      // the measure of half a second: it was asked to move and found not to. A line of the hero itself is its business
+      // too: whether it gestures with it is the rule hang's to say.)
+      const calm = !!life && shot.actors[a.id]?.life !== false && (shot.cam.on !== a.id || speaks.length > 0 || thing || [...actsNow].some(([id, x]) => id !== a.id && x.acts && x.seen));
       { const by = calmBy.get(a.id) ?? new Map<number, boolean[]>(), list = by.get(si) ?? []; list[shotFrames.get(si) ?? 0] = calm; by.set(si, list); calmBy.set(a.id, by); }
       const flags = idle.get(a.id) ?? [];
       flags[quiet.length] = seen && !acts && !calm;
@@ -1528,7 +1537,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
       // (the frames where the body listens or looks on are not its time to act: neither still nor seen)
       const calm = calmBy.get(id)?.get(si) ?? [];
       const flags = v.map((x, k) => x !== null && x < NS.energy && !calm[k]);
-      seenN += v.filter((x, k) => x !== null && !calm[k]).length; stillN += flags.filter(Boolean).length;
+      // (the share is of all its time on the screen: with the rest of the engine counted as life, the time a body is
+      // asked to act in is a few short pauses, and a share of those alone said nothing)
+      seenN += v.filter((x) => x !== null).length; stillN += flags.filter(Boolean).length;
       let from = -1;
       for (let k = 0; k <= flags.length; k++) {
         if (k < flags.length && flags[k]) { if (from < 0) from = k; continue; }
