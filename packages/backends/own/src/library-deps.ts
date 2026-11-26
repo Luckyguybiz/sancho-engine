@@ -56,7 +56,7 @@ export function meshCells(file: string, atlasSize: number): number[] {
     let j = i;
     while (j < buf.length) { const c = buf[j]; if (c === 44 || c === 93) break; j++; }
     if (j > i) {
-      const v = Number(buf.latin1Slice(i, j));
+      const v = Number(buf.toString('latin1', i, j));
       if (n % 2 === 0) u = v; else cells.add(Math.min(per - 1, Math.max(0, Math.floor((v * atlasSize) / CELL))) * per + Math.min(per - 1, Math.max(0, Math.floor((u * atlasSize) / CELL))));
       n++;
     }
