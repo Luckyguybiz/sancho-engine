@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { CFrame, R6Part, SceneState, Vec3 } from '@sancho/schema';
 import { STOPS_BODY, STOPS_SIGHT, Solids } from '@sancho/assets/blocky-solid';
-import { bodiesMeet, ghostSeen, hiddenByBody, obbDepth, spotInFrame } from '../src/plan-checks.ts';
+import { bodiesMeet, ghostSeen, hiddenByBody, obbDepth, pickAddressee, spotInFrame } from '../src/plan-checks.ts';
 
 const at = (x: number, y: number, z: number): CFrame => [x, y, z, 1, 0, 0, 0, 1, 0, 0, 0, 1];
 /** a frame at a point whose long way (its own Y) lies along the world's Z: an arm stretched forward */
@@ -88,4 +88,13 @@ test('a meeting of two bodies behind a third part is hidden from the lens', () =
   assert.equal(hiddenByBody(scene(eye, [a, b]), half, [0, 2.7, 0], [{ id: 'A', part: 'Torso' }]), true, 'перед ней стоит другой');
   const sp = spotInFrame(scene(eye, []), [0, 3, 0], 16 / 9)!;
   assert.ok(Math.abs(sp.x) < 1e-9 && Math.abs(sp.y) < 1e-9 && Math.abs(5 * sp.tall - 5 / (2 * 12 * Math.tan((20 * Math.PI) / 180))) < 1e-9, 'рост тела в кадре: доля высоты кадра');
+});
+
+test('whom a line is said to: a bystander never takes the talk from whom the plan staged it with', () => {
+  // (the beach, x05 shot 34: V1 speaks, the sister 7.1 studs away, V2 put back by the tool 3.4 studs away)
+  assert.equal(pickAddressee([{ id: 'SIS', d: 7.1 }, { id: 'V2', d: 3.4 }], 12), 'V2', 'without the mark the nearest one takes the talk');
+  assert.equal(pickAddressee([{ id: 'SIS', d: 7.1 }, { id: 'V2', d: 3.4, aside: true }], 12), 'SIS', 'who stands by is passed over');
+  assert.equal(pickAddressee([{ id: 'SIS', d: 14 }, { id: 'V2', d: 3.4, aside: true }], 12), 'V2', 'nobody else in reach: the speaker does not talk past who stands by');
+  assert.equal(pickAddressee([{ id: 'SIS', d: 14 }, { id: 'V2', d: 13, aside: true }], 12), null, 'nobody in reach');
+  assert.equal(pickAddressee([{ id: 'A', d: 4 }, { id: 'B', d: 4 }], 12), 'B', 'two at one distance: the later one, as before the mark');
 });
