@@ -3,6 +3,11 @@
 // A slot is a file created atomically; it holds the pid, the job and the memory it expects. It goes away when the
 // job releases it, when the process exits, and, after a crash, when the next taker finds its pid dead. The same
 // process may take a slot it already holds (a build whose render stage takes one again) without waiting for itself.
+//
+// SANCHO_HEAVY_SLOTS: how many heavy jobs the machine takes at once (1 when it is not set). A queue that starts the
+// jobs itself and watches the machine sets it to its own number of places: with one slot here, the second render the
+// queue had let through only waited for this lock and held the queue's place (26 Nov 2026: two places of the queue,
+// one render at a time, 630 frames a minute).
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -35,6 +40,9 @@ function ownLockDir(): string {
 }
 
 const SLOT = 'heavy.lock';
+/** the slot files of the machine: heavy.lock and, with more slots allowed, heavy.2.lock ... */
+export function heavySlots(): number { const n = Math.round(Number(process.env.SANCHO_HEAVY_SLOTS)); return n >= 1 && n <= 8 ? n : 1; }
+const slotFile = (i: number): string => (i === 0 ? SLOT : `heavy.${i + 1}.lock`);
 
 /** A holder is alive when its process exists and is ours to signal; a pid of another user (EPERM) is a reused number,
  *  not a holder of this user's folder. */
@@ -47,21 +55,24 @@ const GRACE_MS = 10_000; // a slot file that still cannot be read after this was
 
 /** Who holds the heavy slot now, or null (a dead holder counts as none). */
 export function slotHolder(): SlotHolder | null {
-  const f = path.join(lockDir(), SLOT);
-  try {
-    const h = JSON.parse(fs.readFileSync(f, 'utf8')) as SlotHolder;
-    return alive(h.pid) ? h : null;
-  } catch {
-    return null;
+  for (let i = 0; i < 8; i++) {
+    const f = path.join(lockDir(), slotFile(i));
+    try {
+      const h = JSON.parse(fs.readFileSync(f, 'utf8')) as SlotHolder;
+      if (alive(h.pid)) return h;
+    } catch { /* no such slot, or being written */ }
   }
+  return null;
 }
 
 let held = 0;          // nesting depth of this process's slot
 let exitHook = false;
 
 function removeOwn(): void {
-  const f = path.join(lockDir(), SLOT);
-  try { if ((JSON.parse(fs.readFileSync(f, 'utf8')) as SlotHolder).pid === process.pid) fs.rmSync(f, { force: true }); } catch { /* gone */ }
+  for (let i = 0; i < 8; i++) {
+    const f = path.join(lockDir(), slotFile(i));
+    try { if ((JSON.parse(fs.readFileSync(f, 'utf8')) as SlotHolder).pid === process.pid) fs.rmSync(f, { force: true }); } catch { /* gone */ }
+  }
 }
 
 /** the error a stopped wait ends with: the reason the signal was aborted with, when one was given (an abort without
@@ -76,7 +87,6 @@ function stopped(s: AbortSignal, name: string): Error {
 export async function heavySlot(name: string, o: { gb?: number; waitMs?: number; pollMs?: number; onWait?: (why: string) => void; signal?: AbortSignal } = {}): Promise<HeavySlot> {
   if (o.signal?.aborted) throw stopped(o.signal, name);
   const dir = ownLockDir();
-  const f = path.join(dir, SLOT);
   const gb = o.gb ?? 0;
   const deadline = Date.now() + (o.waitMs ?? 3600_000);
   if (!exitHook) { exitHook = true; process.once('exit', removeOwn); }
@@ -93,24 +103,31 @@ export async function heavySlot(name: string, o: { gb?: number; waitMs?: number;
     const free = gb > 0 ? availableGB() : Infinity;
     if (free < gb) why = `ждёт память: свободно ${free.toFixed(1)} ГБ, задаче ${name} нужно ${gb}`;
     else {
-      try {
-        const fd = fs.openSync(f, 'wx', 0o600);
-        fs.writeSync(fd, JSON.stringify({ pid: process.pid, name, gb, at: new Date().toISOString() } satisfies SlotHolder));
-        fs.closeSync(fd);
-        return handle();
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
-        let h: SlotHolder | null = null, raw = '';
-        try { raw = fs.readFileSync(f, 'utf8'); h = JSON.parse(raw) as SlotHolder; } catch { /* being written: try again */ }
-        const stale = !h && (() => { try { return Date.now() - fs.statSync(f).mtimeMs > GRACE_MS; } catch { return false; } })();
-        if ((h && !alive(h.pid)) || stale) {
-          // its process died without letting go: remove that very file, not one another taker wrote meanwhile
-          try { if (fs.readFileSync(f, 'utf8') === raw) fs.rmSync(f, { force: true }); } catch { /* gone */ }
-          continue;
+      // every slot the machine allows, in turn: the first free one is ours
+      let again = false;
+      for (let i = 0, n = heavySlots(); i < n; i++) {
+        const f = path.join(dir, slotFile(i));
+        try {
+          const fd = fs.openSync(f, 'wx', 0o600);
+          fs.writeSync(fd, JSON.stringify({ pid: process.pid, name, gb, at: new Date().toISOString() } satisfies SlotHolder));
+          fs.closeSync(fd);
+          return handle();
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+          let h: SlotHolder | null = null, raw = '';
+          try { raw = fs.readFileSync(f, 'utf8'); h = JSON.parse(raw) as SlotHolder; } catch { /* being written: try again */ }
+          const stale = !h && (() => { try { return Date.now() - fs.statSync(f).mtimeMs > GRACE_MS; } catch { return false; } })();
+          if ((h && !alive(h.pid)) || stale) {
+            // its process died without letting go: remove that very file, not one another taker wrote meanwhile
+            try { if (fs.readFileSync(f, 'utf8') === raw) fs.rmSync(f, { force: true }); } catch { /* gone */ }
+            again = true;
+            break;
+          }
+          // the time as the clock on the wall shows it (the record keeps it in UTC)
+          why = h ? `ждёт тяжёлую задачу «${h.name}» (процесс ${h.pid}, с ${new Date(h.at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })})` : 'ждёт освобождения';
         }
-        // the time as the clock on the wall shows it (the record keeps it in UTC)
-        why = h ? `ждёт тяжёлую задачу «${h.name}» (процесс ${h.pid}, с ${new Date(h.at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })})` : 'ждёт освобождения';
       }
+      if (again) continue;
     }
     if (Date.now() > deadline) throw new Error(`тяжёлая задача «${name}» не дождалась своей очереди: ${why}`);
     if (why !== told) { told = why; o.onWait?.(why); }

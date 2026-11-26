@@ -264,3 +264,35 @@ test('heavy slot: one at a time across processes, released on exit, a dead holde
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('heavy slots: SANCHO_HEAVY_SLOTS lets that many jobs at once, the next one waits; one slot when it is not set', async () => {
+  const { heavySlot, heavySlots, slotHolder } = await import('@sancho/platform');
+  const { spawnSync, spawn } = await import('node:child_process');
+  const dir = tmp();
+  const old = process.env.SANCHO_LOCK_DIR, oldN = process.env.SANCHO_HEAVY_SLOTS;
+  process.env.SANCHO_LOCK_DIR = dir;
+  try {
+    delete process.env.SANCHO_HEAVY_SLOTS;
+    assert.equal(heavySlots(), 1);
+    process.env.SANCHO_HEAVY_SLOTS = '2';
+    assert.equal(heavySlots(), 2);
+    const a = await heavySlot('первый рендер');
+    // a second process takes the second slot and holds it; a third one waits for either
+    const hold = "import('@sancho/platform').then(async (p) => { await p.heavySlot('второй рендер', { waitMs: 2000, pollMs: 20 }); console.log('GOT'); setTimeout(() => process.exit(0), 1500); })";
+    const second = spawn(process.execPath, ['-e', hold], { env: { ...process.env, SANCHO_LOCK_DIR: dir, SANCHO_HEAVY_SLOTS: '2' }, stdio: ['ignore', 'pipe', 'inherit'] });
+    await new Promise<void>((resolve, reject) => { let out = ''; second.stdout.on('data', (c) => { out += c; if (out.includes('GOT')) resolve(); }); second.on('exit', () => reject(new Error('the second job did not get its slot'))); setTimeout(() => reject(new Error('the second job waited')), 5000); });
+    const wait = "import('@sancho/platform').then(async (p) => { await p.heavySlot('третий', { waitMs: 200, pollMs: 20 }).catch((e) => { console.log('WAIT ' + e.message); process.exit(3); }); console.log('GOT'); process.exit(0); })";
+    const third = spawnSync(process.execPath, ['-e', wait], { encoding: 'utf8', env: { ...process.env, SANCHO_LOCK_DIR: dir, SANCHO_HEAVY_SLOTS: '2' } });
+    assert.equal(third.status, 3, third.stdout + third.stderr);
+    // a job that knows of one slot only waits for the first slot's holder, whatever the others allow
+    const one = spawnSync(process.execPath, ['-e', wait], { encoding: 'utf8', env: { ...process.env, SANCHO_LOCK_DIR: dir, SANCHO_HEAVY_SLOTS: '1' } });
+    assert.equal(one.status, 3, one.stdout + one.stderr);
+    a.release();
+    await new Promise((r) => second.on('exit', r));
+    assert.equal(slotHolder(), null, 'both slots are free again');
+  } finally {
+    if (old === undefined) delete process.env.SANCHO_LOCK_DIR; else process.env.SANCHO_LOCK_DIR = old;
+    if (oldN === undefined) delete process.env.SANCHO_HEAVY_SLOTS; else process.env.SANCHO_HEAVY_SLOTS = oldN;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
