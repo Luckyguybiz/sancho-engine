@@ -14,7 +14,14 @@ export interface Legs { len: number; hip: number; halfX: number; halfZ: number }
 
 /** How the upper body goes with the steps, a gait at a time: the swing of the arms (degrees a side at the full stride
  *  of a walk long enough; a shorter step swings less), the lean of the torso and the bend of the elbows, degrees. */
-export interface GaitLook { arms: number; lean: number; elbow: number }
+/** `dip` (a run): how far the hips go down in the middle of a stance, a share of the leg's length; RUN_DIP unless said.
+ *  The dip is the knee of the standing leg: 0.05 of the leg is a knee of 36 degrees, and a stance of a run is two or
+ *  three frames long, so the knee is thrown for one frame at every step (the owner, 26 Nov 2026: «дёргаются коленки»;
+ *  measured on eight scenes: every run). A look with `dip: 0` runs on a standing leg that is straight, as the cartoons
+ *  made from skins do; the leg in the air bends as before. What it does not take away: the knee of the leg that leaves
+ *  the ground, 40 to 50 degrees in the first frame of its swing and straight for the three frames of the flight after
+ *  (the foot is lifted half a leg at once while the hips are at their lowest): that is the swing's own curve. */
+export interface GaitLook { arms: number; lean: number; elbow: number; dip?: number }
 /** The look of the steps: a walk and a run. The engine's own (DEFAULT_STEP_LOOK) is a natural gait; the cartoons made
  *  from skins swing straight arms wide and keep the body upright (REFERENCE_STEP_LOOK). */
 export interface StepLook { walk: GaitLook; run: GaitLook }
@@ -232,7 +239,7 @@ export function stepsAt(x: number, from: readonly [number, number, number], key:
     hip = hipOver(xk, legs) - (xk < 0 ? WALK_DIP * Lg * Math.sin((Math.PI * -xk) / (w.step / 2)) ** 2 : 0);
   } else {
     // the first and the last stance are the standing start and stop: no dip there
-    const dip = k > 0 && k < w.count ? RUN_DIP * Lg : 0;
+    const dip = k > 0 && k < w.count ? (look.run.dip ?? RUN_DIP) * Lg : 0;
     const stance = (d: number) => hipOver(d, legs) - dip * (1 - Math.min(1, (d / w.a) ** 2)) ** 2;
     if (Math.abs(xk) <= w.a) hip = stance(xk);
     else {
