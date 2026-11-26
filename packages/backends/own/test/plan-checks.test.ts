@@ -291,3 +291,14 @@ test('a thing of the place that touches nothing hangs in the air: a slice beside
   assert.equal(thingTouches(box(0, 4.35, 0, [0.3, 0.3, 0.05]), { ...none, others: [table as never] }), true, 'на столе');
   assert.equal(thingTouches(box(0, 6, 0, [0.3, 0.3, 0.05]), { ...none, others: [table as never] }), false, 'над столом');
 });
+
+test('a knee thrown for one frame is a spike; a knee that bends and stays, a step of a walk, the first frames of a shot are not (#258, #264)', async () => {
+  const { kneeSpikes } = await import('../src/plan-checks.ts');
+  assert.deepEqual(kneeSpikes([0, 0, 0, 0, 38, 0, 0, 0], 4), [{ frame: 4, by: 38 }]);
+  assert.deepEqual(kneeSpikes([0, 0, 10, 20, 30, 30, 30, 20, 10, 0], 4), [], 'a bend that rises, holds and falls');
+  assert.deepEqual(kneeSpikes([35, 63, 84, 100, 112, 101, 42, 0, 18, 35], 4), [], 'the top of the cycle of a run: out of a rise, into a fall');
+  assert.deepEqual(kneeSpikes([0, 0, 0, 0, 0, 0, 0, 41, 0, 0, 0, 52, 115, 144, 96, 26, 0], 4), [{ frame: 7, by: 41 }], 'a knee thrown before the run begins');
+  assert.deepEqual(kneeSpikes([0, 0, 0, 3, 0, 3, 0], 4), [], 'under the norm');
+  assert.deepEqual(kneeSpikes([0, 40, 0, 0, 0], 4), [], 'the first frame after a cut is not asked');
+  assert.deepEqual(kneeSpikes([0, 0, 0, undefined, 30, 0, 0], 4), [{ frame: 4, by: 30 }].filter(() => false), 'a frame the body was not in sight');
+});

@@ -287,9 +287,12 @@ test('a turn on the spot bends the knees gently: no jump between two frames, a s
 test('a run whose look has no dip stands on a straight leg: the hips stay at the length of the leg through a stance (the knee thrown for a frame, 26 Nov 2026)', () => {
   const k = key([[0, -30]], { dur: 2, gait: 'run' }), from: [number, number, number] = [0, 0, 0];
   const flat = { walk: REFERENCE_STEP_LOOK.walk, run: { ...REFERENCE_STEP_LOOK.run, dip: 0 } };
+  // (the reference look itself has no dip since 30 Nov 2026: the dip of the engine's own run is asked by its number)
+  const dipped = { walk: REFERENCE_STEP_LOOK.walk, run: { ...REFERENCE_STEP_LOOK.run, dip: 0.05 } };
+  assert.equal(REFERENCE_STEP_LOOK.run.dip, 0);
   let lowDip = Infinity, lowFlat = Infinity;
   for (let i = 0; i <= 60; i++) {
-    const a = stepsAt(i / 30, from, k, 1, LEGS, REFERENCE_STEP_LOOK)!, b = stepsAt(i / 30, from, k, 1, LEGS, flat)!;
+    const a = stepsAt(i / 30, from, k, 1, LEGS, dipped)!, b = stepsAt(i / 30, from, k, 1, LEGS, flat)!;
     if (!a.active) continue;
     lowDip = Math.min(lowDip, a.lift); lowFlat = Math.min(lowFlat, b.lift);
     // the feet, the way and the swing of the arms are the same: only the height of the hips differs

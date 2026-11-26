@@ -29,7 +29,10 @@ export const DEFAULT_STEP_LOOK: StepLook = { walk: { arms: 20, lean: 4, elbow: 1
 /** measured on the reference cartoon (Takuto, «Dark JJ Sister Is Marrying JJ?!», 1:19.4-1:20.1, side view, 1080p): a
  *  step 0.27 s, the arms swing as far as the legs, about 34 degrees a side, straight, the body upright. A run is not in
  *  the measured frames: its arms swing wider and it leans a little, its elbows bend less than the engine's own. */
-export const REFERENCE_STEP_LOOK: StepLook = { walk: { arms: 34, lean: 0, elbow: 0 }, run: { arms: 50, lean: 8, elbow: 30 } };
+// (dip 0 since 30 Nov 2026: the run of the cartoons made from skins stands on a straight leg. With the engine's own
+// dip the knee of the standing leg was thrown for one frame at every step of every run: the owner, 26 Nov 2026,
+// «дёргаются коленки»; the rule knee named about twenty such frames on eight scenes, none a fault of the staging)
+export const REFERENCE_STEP_LOOK: StepLook = { walk: { arms: 34, lean: 0, elbow: 0 }, run: { arms: 50, lean: 8, elbow: 30, dip: 0 } };
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const smooth = (x: number) => { const v = clamp01(x); return v * v * (3 - 2 * v); };

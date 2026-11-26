@@ -69,7 +69,7 @@ import { armsOutOfTorso } from '../src/arms.ts';
 import { keysMemo, openCheckMemo } from '../src/memo.ts';
 import { REPO_ROOT } from '@sancho/assets/library-dir';
 import { itemsToLens } from '../src/item-face.ts';
-import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, creatureOf, heldGaps, lineCaptions, longestRun, lowerHalf, mobTrack, pointInFrame, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
+import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, creatureOf, heldGaps, kneeSpikes, lineCaptions, longestRun, lowerHalf, mobTrack, pointInFrame, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
 import { isAdvisory, norm, standardTable, type Measured } from '../src/standard.ts';
 import { sheetLines, type FilmSheet } from '../src/sheet.ts';
 import { heldStrides, strideSample, type StrideNorm, type StrideSample } from '../src/stride-held.ts';
@@ -909,6 +909,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
   let away: boolean[] = [], kindSeen = new Map<string, boolean[]>();
   // (the creatures of the game a shot shows, by their model: frame by frame of the shot, what is drawn and where)
   let mobTracks = new Map<string, ({ sig: string; inside: boolean } | null)[]>();
+  // (the bend of each knee of each body in sight, frame by frame of the shot: `knee`)
+  let kneeTracks = new Map<string, (number | undefined)[]>();
+  const NKNEE = norm('knee') as { deg: number };
   const NMOBSTILL = norm('mobstill') as { seconds: number }, NMOBPOP = norm('mobpop') as { edge: number };
   const NJERK = norm('jerk'), NFLOAT = norm('float'), NFLIGHT = norm('flight');
   // where each thing of the place stood the frame before (a jump over a stud in a frame, `flight`)
@@ -1066,6 +1069,11 @@ function planCheck(f0: number, f1: number): PlanCheck {
     const aw = longestRun(away), awn = away.filter(Boolean).length;
     if (hero && sh && cb?.back !== true && away.length && ((aw && aw.frames > NLOST.seconds * fps) || awn > NLOST.share * away.length) && !accepted(`lost ${hero}`, si + 1)) lines.push(`lost ${hero}: план ${si + 1}, герой плана вне кадра ${(awn / fps).toFixed(2)} с из ${(away.length / fps).toFixed(2)} (с ${at(aw?.from ?? 0)} с плана)`);
     for (const [kind, seen] of kindSeen) for (const b of blinks(seen, 2, Math.round(NLOST.blink * fps))) if (!accepted(`lost ${kind}`, si + 1)) lines.push(`lost ${kind}: план ${si + 1}, пропадает на ${(b.frames / fps).toFixed(2)} с и возвращается (с ${at(b.from)} с плана)`);
+    {
+      const byWho = new Map<string, { frame: number; by: number }[]>();
+      for (const [key, track] of kneeTracks) { const who = key.split('|')[0], sp = kneeSpikes(track, NKNEE.deg); if (sp.length) byWho.set(who, [...(byWho.get(who) ?? []), ...sp]); }
+      for (const [who, sp] of byWho) if (!accepted(`knee ${who}`, si + 1)) norms2.push(`knee ${who}: план ${si + 1}, колено дёргается на один кадр ${sp.length} раз, до ${Math.round(Math.max(...sp.map((x) => x.by)))}° (с ${at(Math.min(...sp.map((x) => x.frame)))} с плана), норма до ${NKNEE.deg}°`);
+    }
     for (const [mob, track] of mobTracks) {
       const m = mobTrack(track);
       if (m.still && m.still.frames > NMOBSTILL.seconds * fps + 1e-6 && !accepted(`mobstill ${mob}`, si + 1)) norms2.push(`mobstill ${mob}: план ${si + 1}, существо в кадре ${(m.still.frames / fps).toFixed(2)} с без смены кадра модели и без движения (с ${at(m.still.from)} с плана), норма до ${NMOBSTILL.seconds} с: запись существа с frames и every или путь to`);
@@ -1084,7 +1092,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
     }
     digLows = new Map();
     for (const [key, x] of flags53) { if (accepted(key.split('|')[0], si + 1)) continue; const r = longestRun(x.flags.map(Boolean)); if (r && r.frames > x.min * fps + 1e-6) norms53.push(x.text(r.frames / fps, r.from / fps)); }
-    quiet = []; idle = new Map(); slid = new Map(); hidden = []; backs = []; speakerBacks = new Map(); away = []; kindSeen = new Map(); screened = []; screenedBy = ''; faceTall = []; mobTracks = new Map(); jerkTracks = new Map(); floats = new Map(); wet = new Map(); flightWas = new Map(); flightJumps = new Map(); hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); camSteps = []; fore = []; foreBy = ''; foreMost = 0; foreLast = null; crowd = []; crowdBy = ''; crowdMost = 0; crowdLast = null; veiled = [];
+    quiet = []; idle = new Map(); slid = new Map(); hidden = []; backs = []; speakerBacks = new Map(); away = []; kindSeen = new Map(); screened = []; screenedBy = ''; faceTall = []; mobTracks = new Map(); kneeTracks = new Map(); jerkTracks = new Map(); floats = new Map(); wet = new Map(); flightWas = new Map(); flightJumps = new Map(); hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); camSteps = []; fore = []; foreBy = ''; foreMost = 0; foreLast = null; crowd = []; crowdBy = ''; crowdMost = 0; crowdLast = null; veiled = [];
   };
   // the standard (decision 38): how fast every body in sight goes, frame by frame of its shot; how large the hero is;
   // whether a face changes; how far a body walks
@@ -1510,6 +1518,10 @@ function planCheck(f0: number, f1: number): PlanCheck {
       // always seen; the chain blinks, not a frame of it)
       const stem = (k: string) => k.split('_')[0], chains = new Set([...kinds53].map(stem));
       for (const chain of chains) { const seen = kindSeen.get(chain) ?? []; seen[k53] = s.props.some((q) => q.visible && q.asset.startsWith('wh:') && stem(q.asset.slice(3)) === chain); kindSeen.set(chain, seen); }
+      for (const a of s.actors) {
+        if (!a.visible) continue;
+        for (const leg of ['Right Leg', 'Left Leg'] as const) { const key = `${a.id}|${leg}`, t = kneeTracks.get(key) ?? []; t[k53] = (a as { bend?: Partial<Record<string, number>> }).bend?.[leg] ?? 0; kneeTracks.set(key, t); }
+      }
       {
         // (creatures of the game among the props of the place: what of each model is drawn and where, this frame)
         // (carried: in a hand or on a body this frame; a creature that goes from the place into a hand has not vanished)

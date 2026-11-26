@@ -202,6 +202,26 @@ export function lensMotion(a: SceneState, b: SceneState): number {
 }
 
 /** The longest run of `true` in a row of frames: its first frame and its length; null when there is none. */
+/** The frames at which the bend of a knee is thrown for one frame: up and down, or down and up, within two frames, each
+ *  step over `deg` degrees, the knee calm before and after (each neighbouring step under a third of the throw). The
+ *  owner, 26 Nov 2026: «все дёргаются», #258, #264: a step of a turn on the spot threw the knee for one frame. The top
+ *  of a run's cycle goes up and down in two frames as well, but out of a rise and into a fall: that is the gait, not a
+ *  throw. The first frames after a cut are not asked: a body may start its shot in a step. */
+export function kneeSpikes(bend: readonly (number | undefined)[], deg: number): { frame: number; by: number }[] {
+  const out: { frame: number; by: number }[] = [];
+  for (let k = 2; k < bend.length - 1; k++) {
+    const a = bend[k - 1], b = bend[k], c = bend[k + 1];
+    if (a === undefined || b === undefined || c === undefined) continue;
+    const d0 = b - a, d1 = c - b, before = bend[k - 2], after = bend[k + 2];
+    if (!(Math.abs(d0) > deg && Math.abs(d1) > deg && d0 * d1 < 0)) continue;
+    const by = Math.min(Math.abs(d0), Math.abs(d1));
+    if (before !== undefined && Math.abs(a - before) > by / 3) continue;
+    if (after !== undefined && Math.abs(after - c) > by / 3) continue;
+    out.push({ frame: k, by });
+  }
+  return out;
+}
+
 /** Is a point of the world in the frame, in front of the lens, no nearer to an edge than `edge` of the half frame. */
 export function pointInFrame(s: SceneState, p: Vec3, aspect: number, edge = 1): boolean {
   const q = point(inv(s.camera.cf), p), k = 1 / Math.tan(rad(s.camera.fovY) / 2);
