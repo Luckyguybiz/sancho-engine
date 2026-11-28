@@ -46,6 +46,50 @@ test('a listener shifts its weight and answers the end of a line; nothing is add
   assert.deepEqual(merged.map((a) => a.t), [0.5, 1.2, 2, 3]);
 });
 
+test('the react manner: one short pose to the end of a heard line, then the body stands; in a silence it does nothing', () => {
+  const st = STYLES.commanding, kind = (a: { pose?: string; lift?: number }) => a.pose ?? 'lift';
+  const posed = (acts: { pose?: string }[]) => acts.filter((a) => a.pose !== undefined).length;
+  // ten seconds of a shot, the body silent all the time, two lines heard (they end at 2 s and at 6 s)
+  const loop = listenActs(10, st, { base: 'rest', seed: 3, ends: [2, 6] });
+  const react = listenActs(10, st, { base: 'rest', seed: 3, ends: [2, 6], mode: 'react' });
+  assert.ok(posed(loop) >= 12, `петля: поза каждые ${st.shift} с, всего ${posed(loop)}`);
+  assert.deepEqual(react.map((a) => a.t), [2.05, 2.1, 3, 6.05, 6.1, 7], 'ответ на конец каждой реплики: прыжок, поза, через 0,9 с своя поза');
+  assert.deepEqual([kind(react[0]), kind(react[2]), kind(react[3]), kind(react[5])], ['lift', 'rest', 'lift', 'rest']);
+  assert.ok(st.listen.includes(react[1].pose!) && st.listen.includes(react[4].pose!) && react[1].pose !== 'rest' && react[1].pose !== react[4].pose, 'позы реакции из манеры героя, не своя и не одна и та же подряд');
+  // while nothing is said the body does nothing: no act before the first line heard, none between the answers
+  assert.deepEqual(listenActs(6, st, { base: 'rest', seed: 3, mode: 'react' }), [], 'тишина без реплик: ничего');
+  assert.ok(react.every((a) => (a.t >= 2.05 && a.t <= 3) || (a.t >= 6.05 && a.t <= 7)));
+  // a body that cannot change its pose (it sits, it carries) answers with the small jump only
+  assert.deepEqual(listenActs(10, st, { base: 'sit_ground', seed: 3, ends: [2, 6], mode: 'react', poses: false }).map(kind), ['lift', 'lift']);
+  // the pose of a reaction is never one the lens would see over the face, never the body's own pose
+  const shy = listenActs(10, st, { base: 'hands_on_hips', seed: 3, ends: [2, 6], mode: 'react', avoid: (p) => p === 'arms_crossed' });
+  assert.ok(shy.every((a) => a.pose !== 'arms_crossed') && shy.filter((a) => a.pose === 'hands_on_hips').every((a) => a.t === 3 || a.t === 7));
+  // two lines close together: the first pose is not let go, the second answer takes it over; a line that ends while
+  // the body speaks itself is not answered
+  assert.deepEqual(listenActs(10, st, { base: 'rest', seed: 3, ends: [2, 2.6], mode: 'react' }).map((a) => a.t), [2.05, 2.1, 2.65, 2.7, 3.6]);
+  assert.deepEqual(listenActs(10, st, { base: 'rest', seed: 3, ends: [2, 6], busy: [[1.5, 3]], mode: 'react' }).map((a) => a.t), [6.05, 6.1, 7]);
+  // the default manner is the loop, as it was
+  assert.deepEqual(listenActs(10, st, { base: 'rest', seed: 3, ends: [2, 6], mode: 'loop' }), loop);
+});
+
+test('the stage with the react manner: a listener answers the line and stands; without the field the plan is as it was', () => {
+  const stage = (listen?: 'loop' | 'react') => {
+    const st = new Stage({ id: 't', cast: { A: { role: 'a', outfit: 1 }, B: { role: 'b', outfit: 1 } }, speakers: { A: { color: '#fff', voice: 'v1' }, B: { color: '#000' } }, voice: { model: 'm' },
+      take: () => null, gestures: { A: 'commanding', B: 'commanding' }, lineAt: 0.1, breath: 0.15, ...(listen ? { listen } : {}) });
+    st.scene([0, 0, 0, 0], { A: { place: [0, 0, 0], pose: 'rest' }, B: { place: [4, 0, 180], pose: 'rest' } });
+    st.beat({ lens: 'medium', on: 'A', say: { who: 'A', text: 'Listen to me, my friend.' } });
+    st.beat({ lens: 'medium', on: 'B', dur: 6 });   // six seconds of nothing: nobody speaks
+    return st.plan() as { shots: { dur: number; actors: Record<string, { act?: { t: number; pose?: string; lift?: number }[] }> }[] };
+  };
+  const was = stage(), loop = stage('loop'), react = stage('react');
+  assert.deepEqual(loop, was, 'без поля и с loop план тот же');
+  const poses = (p: typeof was, shot: number, who: string) => (p.shots[shot].actors[who].act ?? []).filter((x) => x.pose !== undefined).length;
+  assert.ok(poses(was, 1, 'B') >= 6 && poses(was, 1, 'A') >= 6, 'петля: в шести секундах тишины оба меняют позы');
+  assert.deepEqual([poses(react, 1, 'A'), poses(react, 1, 'B')], [0, 0], 'реакция и стоп: в тишине никто не машет руками');
+  assert.ok(poses(react, 0, 'B') <= 2, 'слушатель отвечает на реплику одной позой и отпускает её');
+  assert.deepEqual(react.shots.map((s) => s.dur), was.shots.map((s) => s.dur), 'длины планов те же');
+});
+
 test('the stage: gestures of the speaker by the take, a listener that answers, lines one after another and one over another', () => {
   const text = 'Stop RIGHT there!';
   const key = takeKey('v1', 'm', 0.5, 0.75, text), al = { characters: [...text], starts: [...text].map((_, i) => i * 0.1), ends: [...text].map((_, i) => (i + 1) * 0.1) };
