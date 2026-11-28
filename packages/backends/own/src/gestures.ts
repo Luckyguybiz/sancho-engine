@@ -77,10 +77,19 @@ export function speakActs(words: readonly Word[], style: Style, o: { base: strin
   return out;
 }
 
+/** how long a listener keeps its pose of reaction before it stands as it stood (the `react` manner), seconds */
+export const REACT_HOLD = 0.9;
+
 /** What a hero does while it does not speak: it shifts its weight from one listening pose to another every `shift`
  *  seconds, and answers the end of every line it hears (a small jump and a new pose). `busy` are the stretches it
- *  speaks itself or is moved by the plan: nothing is added there. */
-export function listenActs(dur: number, style: Style, o: { base: string; seed: number; ends?: readonly number[]; busy?: readonly [number, number][]; poses?: boolean; avoid?: (pose: string) => boolean }): GestureAct[] {
+ *  speaks itself or is moved by the plan: nothing is added there.
+ *
+ *  `mode: 'react'` (the owner on the wedding film, 27.11.2026: «куча моментов, где женщина в свадебном платье просто
+ *  махает руками, ничего не происходит, ничего не говорят... супер скучно»; the montage cut 159 silent stretches, 203 s):
+ *  no loop of listening poses. The body answers the end of a line it hears with a small jump and one short pose, lets
+ *  the pose go after REACT_HOLD seconds and stands. While nothing is said it does nothing: a silence that is too long
+ *  is then seen as it is (the checks `idle` and `frozen`) and is cut in the plan, not filled with waving. */
+export function listenActs(dur: number, style: Style, o: { base: string; seed: number; ends?: readonly number[]; busy?: readonly [number, number][]; poses?: boolean; avoid?: (pose: string) => boolean; mode?: 'loop' | 'react' }): GestureAct[] {
   const out: GestureAct[] = [], poses = o.poses !== false, len = Math.min(0.5, style.shift * 0.6), bad = o.avoid ?? (() => false);
   // the stretches the body is free: the shot without the times it speaks or is moved, each from its own start (a body
   // that has just said its line shifts its weight at once, it does not wait for a beat of a clock)
@@ -88,6 +97,25 @@ export function listenActs(dur: number, style: Style, o: { base: string; seed: n
   let from = 0;
   for (const [a, b] of busy) { if (a > from) free.push([from, a]); from = Math.max(from, b); }
   if (from < dur) free.push([from, dur]);
+  if (o.mode === 'react') {
+    const ends = [...(o.ends ?? [])].filter((e) => e > 0.1).sort((p, q) => p - q);
+    let pick = o.seed % style.listen.length;
+    for (const [i, e] of ends.entries()) {
+      const stretch = free.find(([a, b]) => e + 0.05 >= a && e + 0.05 < b - 0.25);
+      if (!stretch) continue;
+      out.push({ t: r2(e + 0.05), lift: style.spring * 1.4, dur: 0.28, ease: 'linear' });
+      if (!poses) continue;
+      let pose = '';
+      for (let tries = 0; tries < style.listen.length && !pose; tries++) { pick = (pick + 1) % style.listen.length; if (style.listen[pick] !== o.base && !bad(style.listen[pick])) pose = style.listen[pick]; }
+      if (!pose) continue;
+      out.push({ t: r2(e + 0.1), pose, dur: len, ease: 'smooth' });
+      // the pose is let go before the stretch ends and before the next line the body answers; else it is held: the
+      // body's own line, the next answer or the next shot takes it over
+      const back = e + 0.1 + REACT_HOLD, next = ends[i + 1];
+      if (back < stretch[1] - 0.22 && (next === undefined || back < next - 0.1)) out.push({ t: r2(back), pose: o.base, dur: len, ease: 'smooth' });
+    }
+    return out.sort((p, q) => p.t - q.t);
+  }
   let k = o.seed % style.listen.length, n = 0;
   for (const [a, b] of free) {
     for (let t = a + (a === 0 ? 0.08 + (o.seed % 4) * 0.05 : 0.04); t < b - 0.22; t += style.shift) {

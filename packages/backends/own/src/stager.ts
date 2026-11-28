@@ -137,6 +137,10 @@ export interface StageOptions {
   /** the manner of every hero (a name of gestures.ts STYLES): with it, who speaks moves with its words and who listens
    *  shifts its weight and answers the lines, by themselves (the standard: no body stands while a face talks) */
   gestures?: Record<string, string>;
+  /** how a hero listens: `loop` (the default) shifts its weight from pose to pose all the time it is silent; `react`
+   *  answers the end of a line it hears with one short pose and stands (gestures.ts listenActs). A plan staged without
+   *  the field is the same byte for byte. */
+  listen?: 'loop' | 'react';
   /** hold the standard's rules of the shots while building: a face asked for a shot with an action of a body, for the
    *  second face in a row with one of them silent, or past the share of faces, becomes a shot to the waist (`notes`) */
   rules?: boolean;
@@ -330,7 +334,7 @@ export class Stage {
         const azNow = (cam.az as number | undefined) ?? 0, turn = Math.abs((cam.orbit as number | undefined) ?? 0);
         const avoid = name === b.on ? (p: string) => coversFace(p, azNow) || coversFace(p, azNow - turn) || coversFace(p, azNow + turn) : undefined;
         for (const l of mine) auto.push(...speakActs(l.words, style, { base, seed: seedOf(l.text), from: l.t0, poses, avoid }));
-        auto.push(...listenActs(dur, style, { base, seed, ends: spoken.filter((l) => l.who !== name).map((l) => l.end), busy: [...mine.map((l) => [l.t0, l.end] as [number, number]), ...carried], poses: poses && !mine.length, avoid }));
+        auto.push(...listenActs(dur, style, { base, seed, ends: spoken.filter((l) => l.who !== name).map((l) => l.end), busy: [...mine.map((l) => [l.t0, l.end] as [number, number]), ...carried], poses: poses && !mine.length, avoid, mode: this.o.listen }));
         auto = auto.filter((g) => !inCarry(g.t));
       }
       let acts = (auto.length ? mergeActs(own, auto.filter((g) => g.t < dur - 0.05)) : own) as Act[];
