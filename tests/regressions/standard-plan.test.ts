@@ -65,11 +65,13 @@ test('the standard on a plan: talking heads miss the speech, the shots and the b
       .beat({ lens: 'wide', on: 'A', dur: 8 });
     const a = checkPlan(tmp, lib, 'dull', dull.plan({}, faceArt));
     assert.equal(a.code, 1);
+    // (frozen: since a05f9cb4 the hero of a shot is asked to act only in a silence. A speaks in shot 1, so its stillness
+    // is told for the silent wide shot 3; B is silent in its shot 2)
     const missed = (key: string) => new RegExp(`^  ${key}`, 'm').test(a.out);
-    for (const key of ['words: цвет надписи #123456', 'wpm:', 'speech:', 'silence:', 'late A:', 'empty: план 2', 'empty: план 3', 'face pair: планы 1 и 2', 'hang A: план 1', 'faces:', 'action:', 'still A:', 'still B:', 'frozen A: план 1', 'frozen B: план 2']) {
+    for (const key of ['words: цвет надписи #123456', 'wpm:', 'speech:', 'silence:', 'late A:', 'empty: план 2', 'empty: план 3', 'face pair: планы 1 и 2', 'hang A: план 1', 'faces:', 'action:', 'still A:', 'still B:', 'frozen A: план 3', 'frozen B: план 2']) {
       assert.ok(missed(key), `промах «${key}» найден\n${a.out}`);
     }
-    assert.match(a.out, /\| актёр в кадре неподвижен \| не больше 10% своего экранного времени \| {2}\| A 100%, B 100% \| НЕТ \|/);
+    assert.match(a.out, /\| актёр в кадре неподвижен \| [^|]*не больше 10% своего экранного времени[^|]*\| {2}\| A 71%, B 16% \| НЕТ \|/, a.out);
     assert.match(a.out, /\| крупных и по грудь планов \| не больше 35% планов \| {2}\| 67% \(2 из 3\) \| НЕТ \|/);
 
     // ---- the same heroes talk while they run and jump: every shot has a voice from its first moment and a body in motion
@@ -94,7 +96,7 @@ test('the standard on a plan: talking heads miss the speech, the shots and the b
     assert.match(b.out, /^стандарт: выполнен$/m, b.out);
     assert.match(b.out, /пропусков нет/, b.out);
     assert.equal(b.code, 0);
-    assert.match(b.out, /\| актёр в кадре неподвижен \| не больше 10% своего экранного времени \| {2}\| A 0%, B 0% \| да \|/);
+    assert.match(b.out, /\| актёр в кадре неподвижен \| [^|]*не больше 10% своего экранного времени[^|]*\| {2}\| A 0%, B 0% \| да \|/, b.out);
     assert.match(b.out, /\| средние и общие планы с телом в действии \| не меньше 45% планов \| {2}\| 80% \(4 из 5\) \| да \|/);
     assert.match(b.out, /\| у действия из карты есть эффект игры \|[^|]*\| {2}\| 0 действий без эффекта \| да \|/);
     assert.match(b.out, /\| музыке дан воздух \|/);
@@ -108,8 +110,11 @@ test('the standard on a plan: talking heads miss the speech, the shots and the b
     for (const l of calmPlan.lines) l.dur = 2.8;
     const cc = checkPlan(tmp, lib, 'calm', calmPlan);
     assert.doesNotMatch(cc.out, /^ {2}(idle|frozen|still) B/m, cc.out);
-    // (the same B with nobody talking and nothing happening is idle: the plan of talking heads above, shot 3)
-    assert.match(a.out, /^ {2}idle B: план 3/m);
+    // (the same B with nobody talking and nothing happening is idle where it is the hero of the shot: the plan of talking
+    // heads above, shot 2; in shot 3 the hero is A, and since a05f9cb4 a body that is not the hero of a shot is at rest)
+    assert.match(a.out, /^ {2}idle B: план 2/m, a.out);
+    assert.match(a.out, /^ {2}idle A: план 3/m, a.out);
+    assert.doesNotMatch(a.out, /^ {2}idle B: план 3/m, a.out);
 
     // ---- the same plan with what a staging by hand forgets: no effects of the game, a hand over the face, a jump that
     // takes the eyes out of the frame, a last line that runs to the end
