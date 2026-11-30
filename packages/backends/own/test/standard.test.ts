@@ -15,7 +15,7 @@ test('the standard: every rule has its key once, its numbers, its norm in words,
   }
   // the rules of 20 Nov 2026 (the owner's words about act 1) are there with their numbers
   assert.deepEqual([norm('wpm').min, norm('wpm minute').min, norm('speech').min, norm('silence').max, norm('silence').action], [55, 35, 0.4, 2.5, 6]);
-  assert.deepEqual([norm('late').cut, norm('late').line, norm('empty').reaction, norm('faces').max, norm('still').share, norm('frozen').max, norm('action').min], [0.2, 0.25, 1, 0.35, 0.1, 1, 0.45]);
+  assert.deepEqual([norm('late').cut, norm('late').line, norm('empty').reaction, norm('faces').max, norm('still').share, norm('frozen').max, norm('action').min], [0.2, 0.25, 1, 0.55, 0.1, 1, 0.45]);
   assert.throws(() => rule('no such rule'), /нет правила/);
   // the measure of motion of a finished file reads the same list
   assert.deepEqual(MOTION_GOALS, { cutsPerMin: norm('cuts').min, shotMedian: norm('shot median').max, shotP90: norm('shot p90').max, diffP50: norm('change').min, stillPerMin: 1, stillMax: 2 });
@@ -24,7 +24,7 @@ test('the standard: every rule has its key once, its numbers, its norm in words,
 test('the table of a report: a rule, its norm, the reference, what the episode shows', () => {
   const t = standardTable([{ id: 'wpm', value: '48', ok: false }, { id: 'faces', value: '30% (3 из 10)', ok: true }], { only: ['plan'] });
   assert.match(t, /\| слов в минуту по ролику \| от 55 \| 54-64 \| 48 \| НЕТ \|/);
-  assert.match(t, /\| крупных и по грудь планов \| не больше 35% планов \| {2}\| 30% \(3 из 10\) \| да \|/);
+  assert.match(t, /\| крупных и по грудь планов \| не больше 55% планов \| Takuto: около половины кадров крупные \| 30% \(3 из 10\) \| да \|/);
   assert.match(t, /\| пустой план, чёрный кадр \|.*\| не измерено \|/);
   assert.ok(!t.includes('склеек в минуту'), 'мерки готового файла в таблицу плана не идут');
 });
