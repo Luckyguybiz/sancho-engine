@@ -7,7 +7,7 @@ import { IDENTITY, add, sub, scale, dot, cross, len, unit, UP, cf, at, mul, chai
 import { actionOffsets, angleTo, beatPulse, bodyActions, cameraGrowth, ease, eyesAt, gaitOffsets, growKeys, growthAt, knockedAt, snoreZs, walkAt, walkKeys } from './motion.ts';
 import { DEFAULT_STEP_LOOK, REFERENCE_STEP_LOOK, legTo, soleUp, standing, stepsAt, turnOnSpot, turnSteps, type Legs, type Side, type StepLook, type StepState } from './steps.ts';
 import { DIG_GRIP, LIE_GRIP, gameHold, gripTurn, isTool, itemArm, toolTip, type ItemDisplay } from './hold.ts';
-import { DIG, DIG_EVERY, digAt, digLean, digPath, digToss, digTurn, digUp, reachTo, reachWeight, toolTo, type ToolEnd } from './reach.ts';
+import { DIG, DIG_EVERY, actDur, digAt, digLean, digPath, digToss, digTurn, digUp, reachTo, reachWeight, toolTo, type ToolEnd } from './reach.ts';
 
 // ---------------------------------------------------------------- inputs
 
@@ -662,7 +662,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       const at_ = (a.t ?? 0);
       const prevPose = pose;
       if (u >= at_) {
-        const w = ease((u - at_) / Math.max((a.dur as number) ?? 0.22, 0.01), (a.ease as string) ?? 'out');
+        const w = ease((u - at_) / Math.max(actDur(a), 0.01), (a.ease as string) ?? 'out');
         // Lua truth: only nil and false are false (0 and "" count), as in ShotRig
         if (lua(a.pose)) {
           pose = mix(pose, poseOf(a.pose), w);
@@ -689,7 +689,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
           if (ctx.steps && x < 1 && turnSteps(a.turn as number, (a.dur as number) ?? 0.22)) turning = { yaw: place[2] ?? 0, by: a.turn as number, f: x };
           place = [place[0], place[1], (place[2] ?? 0) + (a.turn as number) * w, place[3]];
         }
-        if (lua(a.lift)) lift = (a.lift as number) * 4 * w * (1 - w) * ((u - at_) < ((a.dur as number) ?? 0.22) ? 1 : 0);
+        if (lua(a.lift)) lift = (a.lift as number) * 4 * w * (1 - w) * ((u - at_) < actDur(a) ? 1 : 0);
         if (lua(a.tip)) tip = (a.tip as number) * w;
       }
     }

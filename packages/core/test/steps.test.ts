@@ -301,3 +301,14 @@ test('a run whose look has no dip stands on a straight leg: the hips stay at the
   assert.ok(lowDip < -0.04 * LEGS.len, `с провалом бёдра ниже длины ноги: ${lowDip}`);
   assert.ok(lowFlat > lowDip + 0.04 * LEGS.len, `без провала выше: ${lowFlat} против ${lowDip}`);
 });
+
+test('a hop alone with no length of its own lasts 0.3 s; an act with its length, a turn, a pose or a way keeps its own', async () => {
+  const { actDur, HOP_DUR } = await import('../src/reach.ts');
+  assert.equal(HOP_DUR, 0.3);
+  assert.equal(actDur({ t: 0.5, lift: 0.4 }), 0.3);
+  assert.equal(actDur({ t: 0.5, lift: 0.4, dur: 0.18 }), 0.18, 'a length the plan gives is kept');
+  assert.equal(actDur({ t: 0.5, turn: 30 }), 0.22);
+  assert.equal(actDur({ t: 0.5, lift: 0.4, turn: 30 }), 0.22, 'a hop with a turn in one act is that act');
+  assert.equal(actDur({ t: 0.5, pose: 'wave' }), 0.22);
+  assert.equal(actDur({ t: 0, lift: 1, move: [2, 0] }), 0.22, 'a jump along a way');
+});

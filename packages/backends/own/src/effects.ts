@@ -3,7 +3,7 @@
 // (it starts a run, runs, is dragged, lands, eats, digs, changes its face to anger, fear, tears, love) names the
 // effect of the game that goes with it and the game's sound. The stage adds them by itself; the check of a plan
 // reads the same map and misses an action left without its effect. Pure: the actions of a shot in, effects out.
-import { DIG, DIG_EVERY, digMoments } from '@sancho/core';
+import { DIG, DIG_EVERY, actDur, digMoments } from '@sancho/core';
 import type { FxSpec } from './particles.ts';
 
 type Act = Record<string, unknown> & { t?: number };
@@ -33,7 +33,7 @@ export function autoEffects(actors: Record<string, Acting>, dur: number, o: { gr
   const inShot = (t: number, d = 0) => t < dur - 0.02 && (d > 0 ? t + d > 0.02 : t >= -1e-6);
   for (const [on, a] of Object.entries(actors)) {
     const acts = [...(a.act ?? [])].filter((x) => x.talk !== true).sort((p, q) => num(p.t, 0) - num(q.t, 0));
-    const lifts = acts.filter((x) => typeof x.lift === 'number').map((x) => ({ t: num(x.t, 0), end: num(x.t, 0) + num(x.dur, 0.22), lift: x.lift as number }));
+    const lifts = acts.filter((x) => typeof x.lift === 'number').map((x) => ({ t: num(x.t, 0), end: num(x.t, 0) + actDur(x), lift: x.lift as number }));
     const food = FOOD[String((a.props ?? []).map((p) => p.kind).find((k) => typeof k === 'string' && FOOD[k]) ?? '')] ?? 'cake_side';
     let face = a.face, pose = a.pose, bites = 0, lastBite = -1;
     const bite = (t: number) => { if (!inShot(t)) return; fx.push({ type: 'eat', on, t: r2(t), tex: food, key: 'eat', auto: true }); snd.push([r2(t), `random/eat${(bites % 3) + 1}`, -9, on, 'eat']); bites++; lastBite = t; };
@@ -87,7 +87,7 @@ export function autoEffects(actors: Record<string, Acting>, dur: number, o: { gr
       }
       if (typeof x.lift === 'number' && x.lift >= LAND_FROM) {
         // a landing: the higher the jump, the more ground it raises; from a high one the game's sound of a fall
-        const land = t + num(x.dur, 0.22), power = Math.min(3, x.lift / 1.2);
+        const land = t + actDur(x), power = Math.min(3, x.lift / 1.2);
         if (inShot(land) && land > 0.02) {
           fx.push({ type: 'land', on, t: r2(land), power: r2(power), tex, key: 'land', auto: true });
           if (x.lift >= 1.5) snd.push([r2(land), x.lift >= 4 ? 'damage/fallbig' : 'damage/fallsmall', -8, on, 'land']);

@@ -112,6 +112,19 @@ export interface ToolEnd { tip: readonly [number, number]; elbow: number }
 export const DIG = { depth: 0.3, raise: 0.9, back: 0.5, push: 0.3, lift: 1.5, side: 1.1, plunge: 0.3, scoop: 0.46, toss: 0.72, squat: 0.24, far: 1.7, turn: 40 } as const;
 /** a stroke every so many seconds, when the plan does not say */
 export const DIG_EVERY = 0.9;
+
+/** how long a hop on the spot lasts when the plan gives it no length. An act of a plan lasts 0.22 s unless said; for a
+ *  hop that is three frames up and three down at 30 a second, and the legs read as twitching (the owner, 25 and 26 Nov
+ *  2026: «дрожат колени», «дёргаются»; on the beach the staging made such hops longer by hand, 96 of them; the film of
+ *  episode 1 has 165 hops without a length). */
+export const HOP_DUR = 0.3;
+/** The length of an act of a plan: its own, else 0.22 s; a hop alone (a lift with no way, no turn and no pose in the
+ *  same act) is never shorter than HOP_DUR by default. */
+export function actDur(act: object): number {
+  const a = act as { dur?: unknown; lift?: unknown; walk?: unknown; move?: unknown; turn?: unknown; pose?: unknown; enter?: unknown };
+  if (typeof a.dur === 'number') return a.dur;
+  return typeof a.lift === 'number' && a.walk === undefined && a.move === undefined && a.turn === undefined && a.pose === undefined && a.enter === undefined ? HOP_DUR : 0.22;
+}
 const DIG_KEYS: readonly (readonly [number, Vec3])[] = [
   [0, [0, DIG.raise, -DIG.back]], [DIG.plunge, [0, -DIG.depth, 0]], [DIG.scoop, [0, -DIG.depth, DIG.push]],
   [DIG.toss, [DIG.side, DIG.lift, 0]], [1, [0, DIG.raise, -DIG.back]],
