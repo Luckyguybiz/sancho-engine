@@ -25,7 +25,8 @@ function run(file: string, env: Record<string, string> = {}, killAfterMs = 30000
 const group = (out: string) => Number(/группа (\d+)/.exec(out)?.[1]);
 const killGroup = (pid: number) => { try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ } };
 
-test('a command whose child left a pipe open exits a moment after its last word, names the pipe and keeps its code', { timeout: 60000 }, async () => {
+// (the child is a line of /bin/sh that leaves its pipe to a background job: there is no such shell on Windows)
+test('a command whose child left a pipe open exits a moment after its last word, names the pipe and keeps its code', { skip: process.platform === 'win32' ? 'нет /bin/sh' : false, timeout: 60000 }, async () => {
   const r = await run('held-pipe.ts');
   killGroup(group(r.out));
   assert.equal(r.code, 3, r.err);

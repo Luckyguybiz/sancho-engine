@@ -317,10 +317,13 @@ test('a video goes to the page by byte ranges; nothing but the videos of the epi
     put(path.join(ws, 'episodes', 'secret.json'), '{}');
     put(path.join(ws, 'cache', 'x.mp4'), 'x');
     const outside = put(path.join(tmpCopy(ws), 'out.mp4'), 'outside');
-    fs.symlinkSync(outside, path.join(ws, 'episodes', 'link.mp4'));
-    for (const f of ['episodes/secret.json', 'cache/x.mp4', `episodes/../cache/x.mp4`, `../${path.basename(ws)}/${rel}`, path.join(ws, rel), 'episodes/link.mp4', 'episodes/none.mp4', ''])
+    // (Windows gives the right to make a link only to an administrator or in the developer mode: without it the
+    // case of a link is left out, the rest of the test stands)
+    let linked = true;
+    try { fs.symlinkSync(outside, path.join(ws, 'episodes', 'link.mp4')); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EPERM') throw e; linked = false; }
+    for (const f of ['episodes/secret.json', 'cache/x.mp4', `episodes/../cache/x.mp4`, `../${path.basename(ws)}/${rel}`, path.join(ws, rel), ...(linked ? ['episodes/link.mp4'] : []), 'episodes/none.mp4', ''])
       assert.equal((await call(ctx, `media?f=${encodeURIComponent(f)}`)).status, 404, f);
-    assert.equal(insideFile(ws, 'episodes/link.mp4'), null);
+    if (linked) assert.equal(insideFile(ws, 'episodes/link.mp4'), null);
     assert.equal((await call(ctx, 'media?ref=1')).status, 404, 'no reference in the library');
     const ref = put(path.join(ws, 'library', 'refs', 'reference.mp4'), 'reference');
     assert.equal(await (await call(context(ws, { reference: () => ref }), 'media?ref=1')).text(), 'reference');

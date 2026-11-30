@@ -25,6 +25,8 @@ test('lost frames become whole shots, merged, in one frame map', () => {
 });
 
 const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
+// (on Windows the program is `python`; `python3` there is the shop's stub that prints one word and fails)
+const PYTHON = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 test('splice puts the re-recorded frames in their places and keeps the rest', { skip: !hasFfmpeg && 'no ffmpeg' }, () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'splice-'));
   const W = 64, H = 64, size = W * H * 3 / 2;
@@ -36,7 +38,7 @@ test('splice puts the re-recorded frames in their places and keeps the rest', { 
   make(path.join(d, 'pic.mp4'), Array.from({ length: 20 }, (_, i) => 20 + i * 5));   // frame i: level 20 + 5 i
   make(path.join(d, 'rep.mp4'), [250, 240, 230, 220]);                              // re-recorded frames 6, 7, 8, 15
   fs.writeFileSync(path.join(d, 'map.json'), JSON.stringify({ frames: [6, 7, 8, 15], use: [0, 1, 3] })); // frame 8 was lost again
-  const r = JSON.parse(execFileSync('python3', [path.join(HERE, '../tools/splice.py'), path.join(d, 'pic.mp4'), path.join(d, 'rep.mp4'), path.join(d, 'map.json'), path.join(d, 'out.mp4'), '--crf', '0'], { encoding: 'utf8' }));
+  const r = JSON.parse(execFileSync(PYTHON, [path.join(HERE, '../tools/splice.py'), path.join(d, 'pic.mp4'), path.join(d, 'rep.mp4'), path.join(d, 'map.json'), path.join(d, 'out.mp4'), '--crf', '0'], { encoding: 'utf8' }));
   assert.equal(r.frames, 20);
   assert.deepEqual(r.replaced, [6, 7, 15]);
   const out = execFileSync('ffmpeg', ['-loglevel', 'error', '-i', path.join(d, 'out.mp4'), '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-'], { maxBuffer: 1 << 26 });

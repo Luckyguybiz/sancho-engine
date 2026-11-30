@@ -44,7 +44,7 @@ test('the episode look comes from the episode folder, else from the library luts
   const sha256 = crypto.createHash('sha256').update(cube).digest('hex');
   const L = (s = sha256) => ({ script: { look: { lut: 'engine/look/own-look-v2.cube', sha256: s } }, scriptPath: path.join(ep, 'script.json') }) as never;
   try {
-    assert.throws(() => episodeLook(L()), /вид эпизода: нет .*engine\/look\/own-look-v2\.cube.* ни .*luts\/own-look-v2\.cube/);
+    assert.throws(() => episodeLook(L()), /вид эпизода: нет .*engine[\\/]look[\\/]own-look-v2\.cube.* ни .*luts[\\/]own-look-v2\.cube/);
     fs.mkdirSync(path.join(lib, 'luts'), { recursive: true });
     fs.writeFileSync(path.join(lib, 'luts/own-look-v2.cube'), cube);
     assert.equal(episodeLook(L()), path.join(lib, 'luts/own-look-v2.cube'), 'the installed program: the library');
