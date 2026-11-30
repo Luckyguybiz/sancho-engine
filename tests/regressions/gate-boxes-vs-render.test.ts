@@ -24,6 +24,10 @@ const world = loadWorld(JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(REP
 const words: Word[] = fx.words.map((w: Word, i: number) => ({ ...w, i }));
 const R = fx.rules as Rules;
 const F = R.frame;
+// (the picture is drawn from the asset library of the first line; a machine without it has nothing to draw: the
+// tests are skipped there with the reason, as the tests of the library itself are)
+const LIB = path.join(REPO, '.cache/library');
+const noLib = fs.existsSync(path.join(LIB, 'fonts/Montserrat-Black.ttf')) ? false : 'нет библиотеки ассетов (.cache/library)';
 const TOL = 0.015; // 1.5% of the frame: the ID buffer is pixels, the gates are boxes of the parts
 
 type Miss = Record<'bare' | 'zone' | 'tag', string[]>;
@@ -34,7 +38,7 @@ function measureAll(): Promise<Miss> {
     const ep = importShots(fx.plan as ShotsJson, words, 'price-argon-009/full-70s');
     const ctx: EvalContext = { episode: ep, resolved: resolveEpisode(ep, R), poses, rigs, frame: { top: F.safe.top, right: F.safe.right, left: F.safe.left, head_target: F.head_target, hero_target: F.hero_target, head_min: F.head_min_auto ?? F.head_min, caption_band: (F as { caption_band?: number[] }).caption_band } };
     solvePlan(ctx, world, F as unknown as FrameRules);
-    const r = await HeadlessRenderer.start({ library: path.join(REPO, '.cache/library'), hide: ep.hide, mode: 'preview', fonts: { SanchoBlack: 'fonts/Montserrat-Black.ttf', SanchoBold: 'fonts/Montserrat-Bold.ttf' } });
+    const r = await HeadlessRenderer.start({ library: LIB, hide: ep.hide, mode: 'preview', fonts: { SanchoBlack: 'fonts/Montserrat-Black.ttf', SanchoBold: 'fonts/Montserrat-Bold.ttf' } });
     const miss: Miss = { bare: [], zone: [], tag: [] };
     const holds = (g: Box, b: { x0: number; y0: number; x1: number; y1: number }, sides = [true, true, true, true]) =>
       (!sides[0] || g[0] <= b.x0 + TOL) && (!sides[1] || g[1] <= b.y0 + TOL) && (!sides[2] || g[2] >= b.x1 - TOL) && (!sides[3] || g[3] >= b.y1 - TOL);
@@ -64,16 +68,16 @@ function measureAll(): Promise<Miss> {
   })());
 }
 
-test('the gates\' bare head box holds the drawn head (Price, every third shot)', async () => {
+test('the gates\' bare head box holds the drawn head (Price, every third shot)', { skip: noLib }, async () => {
   assert.deepEqual((await measureAll()).bare, []);
 });
 
 // the head zone comes from the head as drawn with all it wears (rigs data head_zone, from the asset library), the tag box
 // carries Studio's outline (0.068 studs a side): both now hold the drawn picture
-test('the gates\' head zone holds the drawn head with its hair and hat', async () => {
+test('the gates\' head zone holds the drawn head with its hair and hat', { skip: noLib }, async () => {
   assert.deepEqual((await measureAll()).zone, []);
 });
 
-test('the gates\' tag box holds the drawn price tag with its outline', async () => {
+test('the gates\' tag box holds the drawn price tag with its outline', { skip: noLib }, async () => {
   assert.deepEqual((await measureAll()).tag, []);
 });
