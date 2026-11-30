@@ -1820,10 +1820,12 @@ function planCheck(f0: number, f1: number): PlanCheck {
     const sh = plan.shots[si];
     for (const [id, spec] of Object.entries(sh.actors)) {
       if (accepted(`fidget ${id}`, si + 1)) continue;
-      for (const f of poseFlips(spec.act ?? [], sh.dur, NFID)) {
+      // (the loop of a listener, its base and another pose in turn, is looked for only while the body is silent)
+      const ownLines = said.filter((l) => l.who === id).map((l) => [l.t - starts[si], l.end - starts[si]] as [number, number]).filter(([a, b]) => b > 0 && a < sh.dur);
+      for (const f of poseFlips(spec.act ?? [], sh.dur, NFID, ownLines)) {
         const holdsTool = (spec.props ?? []).length > 0 || ((spec as { holds?: unknown[] }).holds ?? []).length > 0;
         if (worksOnSomething(id, spec.place ?? [0, 0], f, (sh.fx ?? []) as never, ((sh as { props?: unknown[] }).props ?? []) as never, NFID.reach, holdsTool)) continue;
-        norms.push(`fidget ${id}: план ${si + 1}, с ${f.from.toFixed(2)} по ${f.to.toFixed(2)} с только перебирает позы ${f.a} и ${f.b} (${f.flips} смен подряд), рядом ничего не меняется: герой должен делать дело (рука к предмету, предмет меняется, эффект и звук игры), а не дёргаться`);
+        norms.push(`fidget ${id}: план ${si + 1}, с ${f.from.toFixed(2)} по ${f.to.toFixed(2)} с ${f.others ? `только возвращается к позе ${f.a} между позами ${f.others.join(', ')}` : `только перебирает позы ${f.a} и ${f.b}`} (${f.flips} смен подряд), рядом ничего не меняется: герой должен делать дело (рука к предмету, предмет меняется, эффект и звук игры), а не дёргаться`);
       }
     }
   }

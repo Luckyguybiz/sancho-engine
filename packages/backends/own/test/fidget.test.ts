@@ -29,6 +29,27 @@ test('a fidget: the same two poses back and forth on the spot', () => {
   assert.deepEqual(late.map((f) => [f.from, f.a, f.b]), [[1.5, 'hands_up_small', 'stand_neutral']]);
 });
 
+test('the loop of a listener: the body keeps coming back to its base with other poses between', () => {
+  // gestures.ts listenActs, the manner `loop`: a pose, the base, another pose, the base... every 0.65 s
+  const loop = ['arms_crossed', 'stand_neutral', 'hands_on_hips', 'stand_neutral', 'head_tilt_curious', 'stand_neutral'].map((pose, k) => ({ t: Math.round((0.1 + k * 0.65) * 100) / 100, pose }));
+  assert.deepEqual(poseFlips(loop as never, 4.2, N), [], 'without the lines of the body the rule is as it was: A, B, A, C is not two poses');
+  const hit = poseFlips(loop as never, 4.2, N, []);
+  assert.equal(hit.length, 1);
+  assert.deepEqual([hit[0].from, hit[0].a, hit[0].flips, hit[0].others], [0.1, 'stand_neutral', 5, ['arms_crossed', 'hands_on_hips', 'head_tilt_curious']]);
+  // the body speaks through the shot: the gestures of its words with the base between them are acting
+  assert.deepEqual(poseFlips(loop as never, 4.2, N, [[0, 4.2]]), []);
+  // it speaks first and listens after: only the silent part is the loop
+  const half = poseFlips(loop as never, 4.2, N, [[0, 1.2]]);
+  assert.deepEqual(half.map((f) => [f.from, f.a, f.flips]), [[1.4, 'stand_neutral', 3]]);
+  // the manner `react`: one pose after a line and back to the base, then it stands
+  assert.deepEqual(poseFlips([{ t: 0.9, pose: 'head_tilt_curious' }, { t: 1.8, pose: 'stand_neutral' }] as never, 4, N, []), []);
+  // two poses back and forth are told as before, once, also with the lines given
+  const two = poseFlips(['dig', 'look_down', 'dig', 'look_down', 'dig'].map((pose, k) => ({ t: k * 0.45, pose })) as never, 2.5, N, []);
+  assert.deepEqual(two.map((f) => [f.a, f.b, f.flips, f.others]), [['dig', 'look_down', 4, undefined]]);
+  // three poses in turn are a sequence of an action, with the lines given too
+  assert.deepEqual(poseFlips([{ t: 0, pose: 'scoop' }, { t: 0.5, pose: 'carry' }, { t: 1, pose: 'pat' }, { t: 1.5, pose: 'scoop' }, { t: 2, pose: 'carry' }, { t: 2.5, pose: 'pat' }] as never, 3, N, []), []);
+});
+
 test('a work shown is not a fidget: a tool in the hand with its effect, or a thing that travels within reach', () => {
   const f = { from: 0, to: 2.6, a: 'dig', b: 'look_down', flips: 5 };
   const place = [48, 8];
