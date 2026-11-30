@@ -51,7 +51,7 @@ import { GAME_COLORS, gameFont, layOver, plateBox, smoothFont, wordsImage, type 
 import { fxImages, particleParts, particles, type Body, type FxSpec as GameFx, type Particle } from '../src/particles.ts';
 import { missingEffects } from '../src/effects.ts';
 import { beamAt, beamErrors, type Beam } from '../src/beam.ts';
-import { groundBoxes, standsOnNothing } from '@sancho/assets/ground';
+import { groundBoxes, onWater, standsOnNothing, type Water } from '@sancho/assets/ground';
 import type { PartRecord } from '@sancho/schema';
 import { runProgram, tryProgram } from '@sancho/platform';
 import '@sancho/render/node/chrome';
@@ -111,6 +111,9 @@ interface BlockyPlan {
     sources?: { catalogs?: string[]; game?: string; voice?: string };
   };
   accept?: { gap: string; why: string }[];
+  /** the water of the place: rectangles [x0, z0, x1, z1] with the height of the surface, in the studs of the place.
+   *  The engine draws water as solid blocks; with this a body on its surface is named (the rule `water`) */
+  water?: Water[];
   /** where each step of the script starts (a plan of the stager) */
   _steps?: { id: string; t: number }[];
   /** life in the pauses (the horizontal cartoon's profile; off by default): true, or the share of each motion */
@@ -922,6 +925,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
   let flightWas = new Map<string, Vec3>(), flightJumps = new Map<string, { n: number; first: number }>();
   // per shot: the frames each body and each standing thing hangs over what carries it, and the most it hangs (`float`)
   let floats = new Map<string, { flags: boolean[]; most: number; over: string; thing: boolean }>();
+  // per shot: the frames each body is on the surface of a water the plan names (`water`)
+  const NWATER = norm('water') as unknown as { seconds: number; deep: number; lift: number }, waters = plan.water ?? [];
+  let wet = new Map<string, { flags: boolean[]; name: string }>();
   const floatFlag = (id: string, k: number, on: boolean, gap: number, over: string, thing: boolean) => {
     let x = floats.get(id);
     if (!x) { if (!on) return; x = { flags: [], most: 0, over: '', thing }; floats.set(id, x); }
@@ -1033,6 +1039,11 @@ function planCheck(f0: number, f1: number): PlanCheck {
         if (!accepted(`flight ${why.split(':')[0]}`, si + 1)) norms2.push(`flight ${why.split(':')[0]}: план ${si + 1},${why.slice(why.indexOf(':') + 1)}`);
       for (const [kind, j] of flightJumps) if (!accepted(`flight ${kind}`, si + 1)) norms2.push(`flight ${kind}: план ${si + 1}, прыгает за кадр дальше ${NFLIGHT.jump} стада ${j.n} раз (с ${j.first.toFixed(2)} с плана)`);
     }
+    // a body on the surface of a water of the place (`water`)
+    for (const [id, x] of wet) {
+      const r = longestRun(x.flags.map(Boolean));
+      if (r && r.frames >= NWATER.seconds * fps - 1e-6 && !accepted(`water ${id}`, si + 1)) norms2.push(`water ${id}: план ${si + 1}, с ${at(r.from)} по ${at(r.from + r.frames)} с на поверхности воды${x.name ? ` (${x.name})` : ''}: тело в воде ставится глубиной (четвёртое число place, от ${NWATER.deep} стада вниз), плывёт или входит в воду склейкой`);
+    }
     // a body or a thing that hangs over what carries it (`float`)
     for (const [id, x] of floats) {
       const r = longestRun(x.flags.map(Boolean));
@@ -1081,7 +1092,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
     }
     digLows = new Map();
     for (const [key, x] of flags53) { if (accepted(key.split('|')[0], si + 1)) continue; const r = longestRun(x.flags.map(Boolean)); if (r && r.frames > x.min * fps + 1e-6) norms53.push(x.text(r.frames / fps, r.from / fps)); }
-    quiet = []; idle = new Map(); slid = new Map(); hidden = []; backs = []; speakerBacks = new Map(); away = []; kindSeen = new Map(); screened = []; screenedBy = ''; faceTall = []; mobTracks = new Map(); jerkTracks = new Map(); floats = new Map(); flightWas = new Map(); flightJumps = new Map(); hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); camSteps = []; fore = []; foreBy = ''; foreMost = 0; foreLast = null; crowd = []; crowdBy = ''; crowdMost = 0; crowdLast = null; veiled = [];
+    quiet = []; idle = new Map(); slid = new Map(); hidden = []; backs = []; speakerBacks = new Map(); away = []; kindSeen = new Map(); screened = []; screenedBy = ''; faceTall = []; mobTracks = new Map(); jerkTracks = new Map(); floats = new Map(); wet = new Map(); flightWas = new Map(); flightJumps = new Map(); hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); camSteps = []; fore = []; foreBy = ''; foreMost = 0; foreLast = null; crowd = []; crowdBy = ''; crowdMost = 0; crowdLast = null; veiled = [];
   };
   // the standard (decision 38): how fast every body in sight goes, frame by frame of its shot; how large the hero is;
   // whether a face changes; how far a body walks
@@ -1323,6 +1334,16 @@ function planCheck(f0: number, f1: number): PlanCheck {
         }
       }
       thingsWas = thingsNow;
+      // ---- `water`: a body on the surface of a water the plan names (not who is carried, not who is lifted by the plan)
+      if (waters.length) {
+        const held = new Set(Object.values(shot.actors).flatMap((x) => ((x as { holds?: string[] }).holds ?? [])));
+        const on = new Map(onWater(waters, s.actors as never, NWATER).filter((x) => !held.has(x.id)).map((x) => [x.id, x.water.name ?? '']));
+        for (const a of s.actors) {
+          let x = wet.get(a.id);
+          if (!x) { if (!on.has(a.id)) continue; x = { flags: [], name: on.get(a.id)! }; wet.set(a.id, x); }
+          x.flags[k53] = on.has(a.id);
+        }
+      }
       // ---- `float`: a body over what carries it (blocks, the things of the place, the tops of other bodies), by how it
       // rests; a thing of the place that stands and touches nothing
       if (solids) {

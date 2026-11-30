@@ -65,6 +65,12 @@ test('the standard on a plan: talking heads miss the speech, the shots and the b
       .beat({ lens: 'wide', on: 'A', dur: 8 });
     const a = checkPlan(tmp, lib, 'dull', dull.plan({}, faceArt));
     assert.equal(a.code, 1);
+    // (the rule water, on trial: the same plan with a pond named under A; B stands on its bank. A plan that names no
+    // water is asked nothing)
+    const wet = checkPlan(tmp, lib, 'wet', { ...dull.plan({}, faceArt), water: [{ area: [-2, -2, 2, 2], name: 'пруд' }] });
+    assert.match(wet.out, /water A: план 1, с [\d.]+ по [\d.]+ с на поверхности воды \(пруд\)/, wet.out);
+    assert.doesNotMatch(wet.out, /water B:/);
+    assert.doesNotMatch(a.out, /^\s*water /m);
     // (frozen: since a05f9cb4 the hero of a shot is asked to act only in a silence. A speaks in shot 1, so its stillness
     // is told for the silent wide shot 3; B is silent in its shot 2)
     const missed = (key: string) => new RegExp(`^  ${key}`, 'm').test(a.out);
