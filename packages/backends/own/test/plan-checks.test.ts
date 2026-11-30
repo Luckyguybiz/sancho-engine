@@ -302,3 +302,20 @@ test('a knee thrown for one frame is a spike; a knee that bends and stays, a ste
   assert.deepEqual(kneeSpikes([0, 40, 0, 0, 0], 4), [], 'the first frame after a cut is not asked');
   assert.deepEqual(kneeSpikes([0, 0, 0, undefined, 30, 0, 0], 4), [{ frame: 4, by: 30 }].filter(() => false), 'a frame the body was not in sight');
 });
+
+test('two who talk close are not shot over a shoulder; who hides is not seen by who looks for it', async () => {
+  const { overShoulder, seesHead } = await import('../src/plan-checks.ts');
+  const N = { near: 12.5, deg: 20 };
+  // the lens 8 studs before the hero, the listener 4 studs before the hero a little to the side: his head is in the way
+  assert.equal(overShoulder([0, 4.5, 8], [0, 4.5, 0], [{ id: 'B', head: [0.8, 4.5, 4] }], N), 'B');
+  // the listener beside the hero, no nearer to the lens: both faces are seen
+  assert.equal(overShoulder([0, 4.5, 8], [0, 4.5, 0], [{ id: 'B', head: [4, 4.5, 0] }], N), null);
+  // nearer to the lens but far off the line (the edge of a wide shot), or a passer-by 20 studs from the hero
+  assert.equal(overShoulder([0, 4.5, 8], [0, 4.5, 0], [{ id: 'B', head: [5, 4.5, 4] }], N), null);
+  assert.equal(overShoulder([0, 4.5, 30], [0, 4.5, 0], [{ id: 'B', head: [0.5, 4.5, 20] }], N), null);
+  const S = { far: 40, deg: 60 }, open = () => null, wall = () => 3;
+  assert.equal(seesHead([0, 4.5, 0], [0, 0, -1], [2, 4.5, -10], open, S), true, 'looks that way, nothing between');
+  assert.equal(seesHead([0, 4.5, 0], [0, 0, -1], [2, 4.5, -10], wall, S), false, 'a wall on the line');
+  assert.equal(seesHead([0, 4.5, 0], [0, 0, 1], [2, 4.5, -10], open, S), false, 'looks the other way');
+  assert.equal(seesHead([0, 4.5, 0], [0, 0, -1], [0, 4.5, -60], open, S), false, 'too far');
+});

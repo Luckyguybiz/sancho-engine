@@ -69,7 +69,7 @@ import { armsOutOfTorso } from '../src/arms.ts';
 import { keysMemo, openCheckMemo } from '../src/memo.ts';
 import { REPO_ROOT } from '@sancho/assets/library-dir';
 import { itemsToLens } from '../src/item-face.ts';
-import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, creatureOf, heldGaps, kneeSpikes, lineCaptions, longestRun, lowerHalf, mobTrack, pointInFrame, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
+import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, creatureOf, heldGaps, kneeSpikes, overShoulder, seesHead, lineCaptions, longestRun, lowerHalf, mobTrack, pointInFrame, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
 import { isAdvisory, norm, standardTable, type Measured } from '../src/standard.ts';
 import { sheetLines, type FilmSheet } from '../src/sheet.ts';
 import { heldStrides, strideSample, type StrideNorm, type StrideSample } from '../src/stride-held.ts';
@@ -585,6 +585,9 @@ function talked(s: SceneState, time: number): SceneState {
     // (who walks or runs looks where it goes: the talk turns the head of a body at rest, fading as it sets off)
     const spec = plan.shots[si].actors[a.id], up = a.visible ? uprightness(a) * (spec ? stillness(spec, time - starts[si], plan.shots[si].dur) : 1) : 0;
     if (up <= 0) return a;
+    // (who hides does not turn its head to who speaks: a head that follows the talk gives the hiding place away; the
+    // lessons audit of 28 Nov 2026, the scripts of videos 3-5 have hide_peek)
+    if (spec && HIDE_POSE.test(planPoseAt(spec, time - starts[si]).name)) return a;
     const lens = a.id === on ? eye : null, aimOf = (x: { p: Vec3; w: number } | null) => { const m = x ? headAim(a, x.p, lens, true) : null; return m ? { ...m, w: m.w * x!.w } : null; };
     const cur = aimOf(talkPoint(s, li, a, time)), was = before >= 0 && before !== li && ramp < 1 ? aimOf(talkPoint(s, before, a, time)) : null;
     // (the angles are blended, not the points: a line from one speaker to the other can pass by the head itself)
@@ -798,6 +801,8 @@ const TOOL_POSES: Record<string, string> = { hold_item_forward: 'any', hold_out_
 /** the things that fly by themselves (a bat with a letter, a bee, a gull): one that hangs in the air is not a float */
 /** poses a body hangs in the air in by its own will */
 const HOVER_POSE = /^(float|hover|fly|levitat)/;
+/** a body that hides: its pose says so (hide_peek and its kin) */
+const HIDE_POSE = /^hide/;
 const FLYERS = /^(bat|bee|parrot|phantom|ghast|allay|vex|gull|seagull|bird|butterfly|firefly|cloud|balloon)/;
 const poseMark = (name: string): { tool?: string; back?: boolean; wide?: boolean } => {
   const own = (BLOCKY_POSES as unknown as Record<string, { tool?: string; back?: boolean; wide?: boolean } | string>)[name], lib = poses[name] as { tool?: string; back?: boolean; wide?: boolean } | undefined;
@@ -923,6 +928,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
   // per shot: the frames each body is on the surface of a water the plan names (`water`)
   const NWATER = norm('water') as unknown as { seconds: number; deep: number; lift: number }, waters = plan.water ?? [];
   let wet = new Map<string, { flags: boolean[]; name: string }>();
+  // per shot: the frames a head stands between the lens and the hero (`shoulder`), the frames who hides is seen (`seek`)
+  const NSHOULDER = norm('shoulder') as unknown as { near: number; deg: number; seconds: number }, NSEEK = norm('seek') as unknown as { far: number; deg: number; seconds: number };
+  let shoulders = new Map<string, boolean[]>(), seeks = new Map<string, boolean[]>();
   const floatFlag = (id: string, k: number, on: boolean, gap: number, over: string, thing: boolean) => {
     let x = floats.get(id);
     if (!x) { if (!on) return; x = { flags: [], most: 0, over: '', thing }; floats.set(id, x); }
@@ -1034,6 +1042,15 @@ function planCheck(f0: number, f1: number): PlanCheck {
         if (!accepted(`flight ${why.split(':')[0]}`, si + 1)) norms2.push(`flight ${why.split(':')[0]}: план ${si + 1},${why.slice(why.indexOf(':') + 1)}`);
       for (const [kind, j] of flightJumps) if (!accepted(`flight ${kind}`, si + 1)) norms2.push(`flight ${kind}: план ${si + 1}, прыгает за кадр дальше ${NFLIGHT.jump} стада ${j.n} раз (с ${j.first.toFixed(2)} с плана)`);
     }
+    // a talk up close shot over a shoulder (`shoulder`); who hides seen by another (`seek`)
+    for (const [key, flags] of shoulders) {
+      const [hero, by] = key.split('|'), r = longestRun(flags.map(Boolean));
+      if (r && r.frames >= NSHOULDER.seconds * fps - 1e-6 && !accepted(`shoulder ${hero}`, si + 1)) norms2.push(`shoulder ${hero}: план ${si + 1}, с ${at(r.from)} по ${at(r.from + r.frames)} с голова ${by} стоит между объективом и героем плана (стоят ближе ${NSHOULDER.near} стада): объектив на другую сторону, шире или сбоку`);
+    }
+    for (const [key, flags] of seeks) {
+      const [who, hider] = key.split('|'), r = longestRun(flags.map(Boolean));
+      if (r && r.frames >= NSEEK.seconds * fps - 1e-6 && !accepted(`seek ${who}`, si + 1)) norms2.push(`seek ${who}: план ${si + 1}, с ${at(r.from)} по ${at(r.from + r.frames)} с смотрит на ${hider}, который прячется, и между ними нет преграды: прячущегося за укрытие или ищущего отвернуть`);
+    }
     // a body on the surface of a water of the place (`water`)
     for (const [id, x] of wet) {
       const r = longestRun(x.flags.map(Boolean));
@@ -1092,7 +1109,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
     }
     digLows = new Map();
     for (const [key, x] of flags53) { if (accepted(key.split('|')[0], si + 1)) continue; const r = longestRun(x.flags.map(Boolean)); if (r && r.frames > x.min * fps + 1e-6) norms53.push(x.text(r.frames / fps, r.from / fps)); }
-    quiet = []; idle = new Map(); slid = new Map(); hidden = []; backs = []; speakerBacks = new Map(); away = []; kindSeen = new Map(); screened = []; screenedBy = ''; faceTall = []; mobTracks = new Map(); kneeTracks = new Map(); jerkTracks = new Map(); floats = new Map(); wet = new Map(); flightWas = new Map(); flightJumps = new Map(); hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); camSteps = []; fore = []; foreBy = ''; foreMost = 0; foreLast = null; crowd = []; crowdBy = ''; crowdMost = 0; crowdLast = null; veiled = [];
+    quiet = []; idle = new Map(); slid = new Map(); hidden = []; backs = []; speakerBacks = new Map(); away = []; kindSeen = new Map(); screened = []; screenedBy = ''; faceTall = []; mobTracks = new Map(); kneeTracks = new Map(); jerkTracks = new Map(); floats = new Map(); wet = new Map(); shoulders = new Map(); seeks = new Map(); flightWas = new Map(); flightJumps = new Map(); hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); camSteps = []; fore = []; foreBy = ''; foreMost = 0; foreLast = null; crowd = []; crowdBy = ''; crowdMost = 0; crowdLast = null; veiled = [];
   };
   // the standard (decision 38): how fast every body in sight goes, frame by frame of its shot; how large the hero is;
   // whether a face changes; how far a body walks
@@ -1334,6 +1351,26 @@ function planCheck(f0: number, f1: number): PlanCheck {
         }
       }
       thingsWas = thingsNow;
+      // ---- `shoulder`: a head between the lens and the head of the hero of the shot, the two standing close
+      {
+        const heads = s.actors.filter((x) => x.visible && x.parts?.Head && shot.actors[x.id]).map((x) => ({ id: x.id, head: position(x.parts!.Head!) as [number, number, number] }));
+        const hero = heroId ? heads.find((x) => x.id === heroId) : undefined;
+        if (hero) {
+          const by = overShoulder(eye as [number, number, number], hero.head, heads.filter((x) => x !== hero), NSHOULDER);
+          for (const [key, flags] of shoulders) if (flags[k53] === undefined) flags[k53] = false;
+          if (by) { const key = `${hero.id}|${by}`, flags = shoulders.get(key) ?? []; flags[k53] = true; shoulders.set(key, flags); }
+        }
+        // ---- `seek`: who hides (its pose says so) is seen by another body that looks its way with nothing between
+        const hiders = heads.filter((x) => HIDE_POSE.test(planPoseAt(shot.actors[x.id], time - starts[si]).name));
+        if (hiders.length && solids) {
+          for (const [key, flags] of seeks) if (flags[k53] === undefined) flags[k53] = false;
+          for (const h of hiders) for (const o of s.actors) {
+            if (!o.visible || !o.parts?.Head || o.id === h.id || !shot.actors[o.id] || hiders.some((x) => x.id === o.id)) continue;
+            const from = position(o.parts.Head) as [number, number, number], look = lookVector(o.parts.Head) as [number, number, number];
+            if (seesHead(from, look, h.head, (p, q) => solids.segment(p as Vec3, q as Vec3, STOPS_SIGHT), NSEEK)) { const key = `${o.id}|${h.id}`, flags = seeks.get(key) ?? []; flags[k53] = true; seeks.set(key, flags); }
+          }
+        }
+      }
       // ---- `water`: a body on the surface of a water the plan names (not who is carried, not who is lifted by the plan)
       if (waters.length) {
         const held = new Set(Object.values(shot.actors).flatMap((x) => ((x as { holds?: string[] }).holds ?? [])));

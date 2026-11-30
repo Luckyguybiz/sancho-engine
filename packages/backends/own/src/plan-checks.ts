@@ -995,3 +995,31 @@ export function pickAddressee(cands: readonly { id: string; d: number; aside?: b
   }
   return best ?? side;
 }
+
+type P3 = readonly [number, number, number];
+/** Two who talk close are not shot over a shoulder: whose head stands between the lens and the head of the hero of
+ *  the shot. `near`: how close on the ground the other stands to the hero (the beach's staging, ext_lib.py
+ *  NEAR_LISTENER: a listener nearer than 12.5 studs is nearer to a lens 7.6 studs off than the speaker, and the back of
+ *  his head is in the frame); `deg`: how far from the line of the lens to the hero his head may be seen and still
+ *  count. The owner's notes of the beach: «лица не видно», «чужая голова у объектива». Returns who, or null. */
+export function overShoulder(eye: P3, hero: P3, others: readonly { id: string; head: P3 }[], n: { near: number; deg: number }): string | null {
+  const hx = hero[0] - eye[0], hy = hero[1] - eye[1], hz = hero[2] - eye[2], far = Math.hypot(hx, hy, hz);
+  if (far < 1e-6) return null;
+  for (const o of others) {
+    const ox = o.head[0] - eye[0], oy = o.head[1] - eye[1], oz = o.head[2] - eye[2], d = Math.hypot(ox, oy, oz);
+    if (d < 0.2 || d > far - 1 || Math.hypot(o.head[0] - hero[0], o.head[2] - hero[2]) > n.near) continue;
+    const cos = (hx * ox + hy * oy + hz * oz) / (far * d);
+    if (cos >= Math.cos((n.deg * Math.PI) / 180)) return o.id;
+  }
+  return null;
+}
+
+/** Who hides is not seen by who looks for it: a head `from` that looks along `look` (a unit vector) sees the head `to`
+ *  when it is within `far` studs, within `deg` degrees of where the head looks, and nothing of the place stands on
+ *  the line (`hit`: how far along the line a block or a thing stops the sight, null when nothing does). */
+export function seesHead(from: P3, look: P3, to: P3, hit: (from: P3, to: P3) => number | null, n: { far: number; deg: number }): boolean {
+  const dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2], d = Math.hypot(dx, dy, dz);
+  if (d < 0.5 || d > n.far) return false;
+  if ((dx * look[0] + dy * look[1] + dz * look[2]) / d < Math.cos((n.deg * Math.PI) / 180)) return false;
+  return hit(from, to) === null;
+}
