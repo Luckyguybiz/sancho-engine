@@ -32,7 +32,8 @@ test('closing a renderer leaves no pipe of Chrome open in node', { skip: haveChr
 
 // 15 Nov: a disk cleaner wiped the temporary folder under running renders, the profiles of their Chromes with it. A page
 // without its profile is not trusted: its next frame is refused with a clear error, so nothing of it reaches a cache.
-test('a Chrome whose profile was removed says so', { skip: haveChrome ? false : 'нет Chrome', timeout: 120000 }, async () => {
+// (the test takes the profile away by moving its folder; Windows does not let a folder in use be moved)
+test('a Chrome whose profile was removed says so', { skip: !haveChrome ? 'нет Chrome' : process.platform === 'win32' ? 'Windows не даёт убрать папку, которую держит Chrome' : false, timeout: 120000 }, async () => {
   const p = await launch({ width: 64, height: 64 });
   let gone = '';
   try {

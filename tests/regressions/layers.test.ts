@@ -39,7 +39,7 @@ test('imports go only down the layers', () => {
       else if (spec.startsWith('.')) target = ownerOf(path.resolve(path.dirname(f), spec));
       if (!target || target === pkg || !(target in RANK)) continue;
       if (RANK[target] < RANK[pkg]) continue;
-      const key = `${path.relative(ROOT, f)} -> ${target}`;
+      const key = `${path.relative(ROOT, f).split(path.sep).join('/')} -> ${target}`;   // (KNOWN names files with a slash on every system)
       if (KNOWN[key]) { seenKnown.add(key); continue; }
       found.push(`${key} (${pkg} ${RANK[pkg]} imports ${target} ${RANK[target]})`);
     }

@@ -11,7 +11,12 @@ import type { SpotsFile } from './types.ts';
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 export const SPOTS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../data');
 const libFile = (kind: 'world' | 'zones', place: string) => path.join(REPO, 'packages/backends/studio/data', kind === 'world' ? `world-${place}.json.gz` : `zones-${place}.json`);
-const sha = (p: string) => createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+/** the sum of a library file. A text file is summed by its lines: a checkout that rewrites the line ends (Windows,
+ *  core.autocrlf) is the same library, and its sum is the one the spots file was made with */
+const sha = (p: string) => {
+  const b = fs.readFileSync(p);
+  return createHash('sha256').update(p.endsWith('.json') ? Buffer.from(b.toString('latin1').replace(/\r\n/g, '\n'), 'latin1') : b).digest('hex');
+};
 
 /** the places of the first stage and how each is searched */
 export const SPOT_PLACES: Record<string, 'outdoor' | 'indoor'> = { city: 'outdoor', yard: 'outdoor', classroom: 'indoor', kitchen: 'indoor' };

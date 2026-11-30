@@ -31,7 +31,7 @@ test('the report reads by plan: stages with their time, the acceptance, the erro
       accept: { pass: false, checks: [{ key: 'camera_smooth', name: 'плавная камера, %/с', ref: 31.2, ours: 39.3, rule: 'от 80% до 130%', pass: true }, { key: 'cuts_per_min', name: 'склеек в минуту', ref: 63.8, ours: 76.6, rule: 'в пределах 20%', pass: false }] } } } as unknown as BuildResult;
   const text = buildReportText(r, '/root');
   assert.match(text, /^# Сборка целого эпизода · черновик/);
-  assert.match(text, /Файл: drafts\/granny-full-v1\.mp4/);
+  assert.match(text, /Файл: drafts[\\/]granny-full-v1\.mp4/);   // (the path as this system writes it)
   assert.match(text, /\| picture \| 812,4 с \| нарисовано планов 94 \|/);
   assert.match(text, /\| склеек в минуту \| 76\.6 \| 63\.8 \| в пределах 20% \| НЕТ \|/);
   assert.match(text, /## Ошибки ворот по планам \(2\)\n\n- 2b: 4\.5 масштаб не читается; 5\.1 голова вне зоны \(слева\) \(от 2,67 до 2,88 с, проб 7\) \(таких отрезков 2\)\n- 10: 5\.1 голова Max/);
