@@ -1940,6 +1940,10 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const seenPlaces = new Set<string>(), establishMiss: string[] = [];
   // a range of a plan (--shots) has the places of the shots before it shown already: its first shot is not a first one
   for (let si = 0; si < (inRange[0] ?? 0); si++) seenPlaces.add(placeOf(si));
+  // a scene of a film made of scenes (a plan a scene: the prison, 1 Dec 2026) has the places the scenes before it showed
+  // shown already: the plan names them (`shown`), else every scene asked a wide first shot of the prison the film opened in
+  const shown = (plan as { shown?: unknown }).shown;
+  for (const p of Array.isArray(shown) ? shown : []) if (typeof p === 'string') seenPlaces.add(p);
   for (const si of inRange) {
     const place = placeOf(si);
     if (seenPlaces.has(place)) continue;
