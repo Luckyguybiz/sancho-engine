@@ -78,7 +78,7 @@ test('the standard on a plan: talking heads miss the speech, the shots and the b
       assert.ok(missed(key), `промах «${key}» найден\n${a.out}`);
     }
     assert.match(a.out, /\| актёр в кадре неподвижен \| [^|]*не больше 10% своего экранного времени[^|]*\| {2}\| A 71%, B 16% \| НЕТ \|/, a.out);
-    assert.match(a.out, /\| крупных и по грудь планов \| не больше 35% планов \| {2}\| 67% \(2 из 3\) \| НЕТ \|/);
+    assert.match(a.out, /\| крупных и по грудь планов \| не больше 55% планов \| Takuto: около половины кадров крупные \| 67% \(2 из 3\) \| НЕТ \|/);
 
     // ---- the same heroes talk while they run and jump: every shot has a voice from its first moment and a body in motion
     // (on the face the hero turns from side to side as it jumps: the hops alone, small on a face, used to pass as a
