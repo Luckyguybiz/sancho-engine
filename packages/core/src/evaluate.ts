@@ -473,6 +473,9 @@ const TAG_BG: RGB = [250, 244, 222], TAG_FG: RGB = [28, 26, 24], SOLD_BG: RGB = 
  *  before it: one frame of the old picture after about a third of the cuts of a film on the grid of frames. A moment
  *  within the rounding of a start belongs to the shot that starts there. */
 const START_ROUNDING = 6e-5;
+/** the least bend of the knee of a foot in a step's swing, degrees a leg's length of the foot's height (a run lifts its
+ *  foot half a leg: a knee of at least 90; a walk a sixth: at least 29) */
+const SWING_FOLD = 180;
 export function shotIndexAt(shots: ResolvedShot[], t: number): number {
   for (let i = shots.length - 1; i >= 0; i--) if (t >= shots[i].t0 - START_ROUNDING) return i;
   return 0;
@@ -1034,6 +1037,18 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
             if (edge >= wanted) break;
             to[1] += wanted - edge;
             leg = legTo(h, to, fwd, legs.len);
+          }
+          // A foot in the swing of a walk or a run is never on a straight leg: the knee folds at least as far as the
+          // foot is up (SWING_FOLD degrees a leg's length of height). In a fast gait the foot that leaves the ground
+          // stays where it stood for the first tenth of its swing while the hips go on: it was out of the leg's reach,
+          // the leg straightened, and the knee went 0, 45, 0, 0, 100 degrees in five frames (the rule knee, 1 Dec 2026:
+          // all 136 lines of the films in a walk or a run). The fold lifts the heel behind, as a run does.
+          if (!stepNow.spot) {
+            const fold = Math.min(150, (SWING_FOLD * stepNow.feet[side].clear) / legs.len);
+            if (leg.bend < fold) {
+              const v = [to[0] - h[0], to[1] - h[1], to[2] - h[2]], d = Math.hypot(v[0], v[1], v[2]) || 1, k = (legs.len * Math.cos(rad(fold / 2))) / d;
+              leg = legTo(h, [h[0] + v[0] * k, h[1] + v[1] * k, h[2] + v[2] * k], fwd, legs.len);
+            }
           }
           // (only for the steps of a turn on the spot: the steps of a walk stay as they were, their feet measured in the
           // films as not sliding)
