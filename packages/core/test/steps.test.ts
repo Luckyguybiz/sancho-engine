@@ -312,3 +312,16 @@ test('a hop alone with no length of its own lasts 0.3 s; an act with its length,
   assert.equal(actDur({ t: 0.5, pose: 'wave' }), 0.22);
   assert.equal(actDur({ t: 0, lift: 1, move: [2, 0] }), 0.22, 'a jump along a way');
 });
+
+test('a fast walk or a run never throws a knee straight and back in its swing (the rule knee: 0, 45, 0, 0, 100)', () => {
+  // a knee that goes one way more than 8 degrees and back the next frame, the frames around it quiet
+  const throws = (b: number[]) => { let n = 0; for (let k = 2; k + 2 < b.length; k++) { const d0 = b[k] - b[k - 1], d1 = b[k + 1] - b[k], by = Math.min(Math.abs(d0), Math.abs(d1)); if (Math.abs(d0) > 8 && Math.abs(d1) > 8 && d0 * d1 < 0 && Math.abs(b[k - 1] - b[k - 2]) <= by / 3 && Math.abs(b[k + 2] - b[k + 1]) <= by / 3) n++; } return n; };
+  for (const act of [{ t: 0.2, walk: [[0, -16]], gait: 'run' }, { t: 0.2, walk: [[0, -16]], dur: 1.2 }, { t: 0.2, walk: [[0, -6]], gait: 'run' }]) {
+    const ctx = { ...ctxOf([act], true, undefined, blocky), stepLook: 'reference' as const };
+    const R: number[] = [], L: number[] = [];
+    for (let f = 0; f <= 90; f++) { const a = actor(ctx, f / 30 + 1e-7); R.push(a.bend?.['Right Leg'] ?? 0); L.push(a.bend?.['Left Leg'] ?? 0); }
+    assert.equal(throws(R) + throws(L), 0, `${JSON.stringify(act)}: R ${R.map(Math.round).join(' ')}`);
+    // the foot in the air is on a bent leg: a run lifts the heel behind
+    assert.ok(Math.max(...R, ...L) > 60);
+  }
+});
