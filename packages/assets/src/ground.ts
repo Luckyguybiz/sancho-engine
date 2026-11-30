@@ -32,6 +32,31 @@ function feet(a: Body): [number, number, number] {
   return [low[0], low[1] - Math.abs(low[7] ?? 1) * a.scale, low[2]];
 }
 
+/** A stretch of water of a place: its rectangle on the ground [x0, z0, x1, z1] and the height of its surface, in the
+ *  studs of the place (as the parts of its zone and the roots of its bodies). The engine draws water as solid blocks
+ *  and knows no names of blocks, so the plan names its water (`water` of a plan). */
+export interface Water { area: readonly [number, number, number, number]; top?: number; name?: string }
+
+/** another actor under these feet (a granny in a backpack, a child on a shoulder): inside its reach, above its feet */
+const carriedBy = (a: Body, actors: readonly Body[], x: number, y: number, z: number) => actors.some((o) => o !== a && o.visible && (Object.values(o.parts ?? {}).filter(Boolean) as unknown as number[][])
+  .some((p) => Math.hypot(x - p[0], z - p[2]) <= 1.5 * o.scale && p[1] <= y + 0.5 * o.scale && p[1] >= y - 3 * o.scale));
+
+/** Visible actors on the surface of a water: the lowest point of the body is over the water's rectangle, no deeper
+ *  than `deep` under its surface (deeper stands or swims in it) and no higher than `lift` over it (higher is a jump
+ *  or a flight across), and no other actor is under it. The owner on the beach, 26 Nov 2026 (#301-#304): «идут по
+ *  воде, когда должны были запрыгнуть в воду и плыть». */
+export function onWater(waters: readonly Water[], actors: readonly Body[], n: { deep: number; lift: number }): { id: string; water: Water }[] {
+  const out: { id: string; water: Water }[] = [];
+  if (!waters.length) return out;
+  for (const a of actors) {
+    if (!a.visible) continue;
+    const [x, y, z] = feet(a);
+    const w = waters.find((w) => { const [x0, z0, x1, z1] = w.area, top = w.top ?? 0; return x >= Math.min(x0, x1) && x <= Math.max(x0, x1) && z >= Math.min(z0, z1) && z <= Math.max(z0, z1) && y >= top - n.deep && y <= top + n.lift * Math.max(1, a.scale); });
+    if (w && !carriedBy(a, actors, x, y, z)) out.push({ id: a.id, water: w });
+  }
+  return out;
+}
+
 /** Visible actors with nothing under them: no part whose top lies from a little above their feet to three times their
  *  height scale below (a jump, a fall, a knock lift them that much at most), and no other actor under them (carried). */
 export function standsOnNothing(boxes: readonly GroundBox[], actors: readonly Body[]): string[] {
@@ -43,11 +68,8 @@ export function standsOnNothing(boxes: readonly GroundBox[], actors: readonly Bo
     // top of the ground are on it)
     const up = Math.max(0.15, 0.6 * a.scale), down = Math.max(3, 3 * a.scale);
     if (boxes.some((b) => x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1 && b.top <= y + up && b.top >= y - down)) continue;
-    // on another actor (a granny in a backpack, a child on a shoulder): inside its reach, above its feet
-    // (a part of the other body under the feet: a hand, a shoulder, a backpack on the back)
-    const carried = actors.some((o) => o !== a && o.visible && (Object.values(o.parts ?? {}).filter(Boolean) as unknown as number[][])
-      .some((p) => Math.hypot(x - p[0], z - p[2]) <= 1.5 * o.scale && p[1] <= y + 0.5 * o.scale && p[1] >= y - 3 * o.scale));
-    if (!carried) out.push(a.id);
+    // on another actor (a part of the other body under the feet: a hand, a shoulder, a backpack on the back)
+    if (!carriedBy(a, actors, x, y, z)) out.push(a.id);
   }
   return out;
 }
