@@ -63,6 +63,7 @@ import { framesOf as countFrames, pageGaps, renderVideo, segmentPlan, segmentsDi
 import { ffmpegVersion } from '@sancho/render/node/encode';
 import { fileURLToPath } from 'node:url';
 import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@sancho/assets/blocky-solid';
+import { hasTag, spokenText } from '../src/speech.ts';
 import { ThingSolid, thingTouches, bodiesMeet, pickAddressee, ghostSeen, hiddenByBody, spotInFrame, armPitch, blinks, boxTopUnder, flightIssues, jerkRuns, lensJumps, obbOverlap, postureOf, restPoints, supportGap, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
 import { DIG_EVERY, DIG_GRIP, LIE_GRIP, digAt, gameHead, gameHold, gripTurn, isTool, itemArm, swivels, toolTip } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
@@ -138,6 +139,10 @@ if (!planFile || !out || !lib) { console.log('render-blocky.ts PLAN.json OUT.mp4
 const library = path.resolve(lib);
 const planText = fs.readFileSync(path.resolve(planFile), 'utf8');
 const plan = JSON.parse(planText) as BlockyPlan;
+// The audio tags of a line ([laughs]) are directions to the voice: the plan's lines and captions are shown, counted and
+// checked without them (speech.ts; a plan staged before the stager took them out still has them)
+for (const l of (plan.lines ?? []) as { text: string; who?: string }[]) if (typeof l.text === 'string' && l.text.includes('[')) l.text = spokenText(l.text);
+for (const c of (plan.captions ?? []) as { text?: string }[]) if (typeof c.text === 'string' && hasTag(c.text)) c.text = spokenText(c.text);
 // A check of the same plan by the same engine on the same library is told again, not made again (memo.ts). Not for a
 // check that writes something (--fix, --measures) and not when asked (--no-memo, SANCHO_NO_MEMO).
 const checkMemo = a.includes('--check') && !a.includes('--fix') && !a.includes('--measures') && !a.includes('--no-memo') && !process.env.SANCHO_NO_MEMO && !Object.keys(process.env).some((k) => /^SANCHO_.*(DUMP|DEBUG)/.test(k))
@@ -1793,6 +1798,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
     if (q.t0 < p.t1 - 1e-6) over.push(`caption «${q.text}» поверх «${p.text}»: план ${shotAt(q.t0) + 1}, ${(p.t1 - q.t0).toFixed(2)} с вместе`);
     }
   }
+  // a word in square brackets on the screen: an audio tag of a voice printed as a word (speech.ts takes them out of the
+  // lines and captions; anything else that prints them is caught here)
+  for (const c of captions) if (c.t1 > f0 / fps && c.t0 < f1 / fps && hasTag(c.text)) over.push(`tag: план ${shotAt(c.t0) + 1}, в кадре тег голоса «${c.text}»: теги ([laughs]) не печатаются`);
   // (a grip that lasts less than the rule's seconds is a frame of a swing, not a thing held wrong)
   const kept = [...found, ...foundThings].map(([gap, list]) => [gap, list.filter((x) => !accepted(gap, x.shot) && (!gap.startsWith('grip ') || x.to - x.from + 1 / fps > NGRIP.seconds + 1e-6))] as const).filter(([, list]) => list.length);
   const gaps = [

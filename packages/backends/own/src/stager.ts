@@ -8,6 +8,7 @@ import type { StepLook } from '@sancho/core';
 import { norm } from './standard.ts';
 import { STYLES, boundPose, coversFace, listenActs, mergeActs, seedOf, speakActs, wordsOfTake, type Alignment, type GestureAct, type Word } from './gestures.ts';
 import { autoEffects, type Acting } from './effects.ts';
+import { spokenAlignment, spokenText } from './speech.ts';
 import { cutBreaks, splitShot, type PlanShot } from './split.ts';
 
 type Act = Record<string, unknown> & { t?: number };
@@ -254,15 +255,17 @@ export class Stage {
         take = this.o.take?.(key) ?? null;
         if (!take) this.wanted.push({ id: `${this.shots.length + 1}-${say.who}`, voice: sp.voice, text: say.text, label: say.who });
       }
-      const seconds = take?.seconds ?? Math.min(4.2, Math.max(1.0, 0.4 + 0.06 * say.text.length));
-      spoken.push({ who: say.who, t0, end: t0 + seconds, words: wordsOfTake(say.text, seconds, take?.alignment), text: say.text });
+      // (the audio tags of the take, [laughs], are played by the voice and never shown or spoken as words: speech.ts)
+      const heard = spokenText(say.text);
+      const seconds = take?.seconds ?? Math.min(4.2, Math.max(1.0, 0.4 + 0.06 * heard.length));
+      spoken.push({ who: say.who, t0, end: t0 + seconds, words: wordsOfTake(heard, seconds, spokenAlignment(say.text, take?.alignment)), text: heard });
       lineDur = Math.max(lineDur, t0 + seconds + (this.o.breath ?? 0.3));
       this.heard = Math.max(this.heard, this.t + t0 + seconds);
       // one voice never says two words at once: a line of a hero that starts while its own line before still sounds
       // breaks that line off there (a shout cut by a blow)
       const mine = this.lastLine.get(say.who), startAt = r3(this.t + t0);
       if (mine && mine.end > startAt + 0.02) mine.rec.stop = r3(startAt - (mine.rec.t as number));
-      const rec: Record<string, unknown> = { t: startAt, who: say.who, text: say.text, ...(take ? { voice: take.file } : {}), ...(say.sub === false ? { sub: false } : {}) };
+      const rec: Record<string, unknown> = { t: startAt, who: say.who, text: heard, ...(take ? { voice: take.file } : {}), ...(say.sub === false ? { sub: false } : {}) };
       this.lines.push(rec);
       this.lastLine.set(say.who, { rec, end: this.t + t0 + seconds });
     }
