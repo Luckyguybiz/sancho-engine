@@ -51,7 +51,8 @@ import { GAME_COLORS, gameFont, layOver, plateBox, smoothFont, wordsImage, type 
 import { fxImages, particleParts, particles, type Body, type FxSpec as GameFx, type Particle } from '../src/particles.ts';
 import { missingEffects } from '../src/effects.ts';
 import { beamAt, beamErrors, type Beam } from '../src/beam.ts';
-import { groundBoxes, onWater, standsOnNothing, type Water } from '@sancho/assets/ground';
+import { groundBoxes, standsOnNothing } from '@sancho/assets/ground';
+import { onWater, type Water } from '@sancho/assets/water';
 import type { PartRecord } from '@sancho/schema';
 import { runProgram, tryProgram } from '@sancho/platform';
 import '@sancho/render/node/chrome';
