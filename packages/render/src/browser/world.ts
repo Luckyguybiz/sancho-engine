@@ -3,7 +3,7 @@
 // One World renders one SceneState at a time; nothing here reads the clock or random state.
 
 import * as THREE from 'three/webgpu';
-import { Fn, acos, asin, cameraPosition, clamp, dot, float, instancedBufferAttribute, mix, mrt, normalWorld, output, pass, positionWorld, renderOutput, smoothstep, sRGBTransferOETF, texture, uniform, vec2, vec3, vec4 } from 'three/tsl';
+import { Fn, abs, acos, asin, attribute, cameraPosition, clamp, dot, float, instancedBufferAttribute, mix, mrt, normalView, normalWorld, output, pass, positionViewDirection, positionWorld, pow, renderOutput, screenUV, select, smoothstep, sRGBTransferOETF, texture, uniform, vec2, vec3, vec4 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
@@ -73,7 +73,39 @@ export interface Tune {
   /** in the game's light: the game's brightness setting (0 its 'Moody', 0.5 its default, 1 its 'Bright'): how far
    *  the dark is lifted. 1: a room lit by two lanterns read muddy at 0.5 on the probe of 21 Nov (prep/light-before-after) */
   gameBrightness: number;
+  /** Engine v2 shader extensions (all 0/unset in v1 so existing episodes stay byte-identical):
+   *  aoBoost: strengthens baked corner AO on indirect light (0 off, ~2.2 Blender/Cycles corner contact occlusion);
+   *  blockRoughness / floorRoughness: glossy specular sheen on tiled prison floors & blocks (unset = matte 0.98);
+   *  playerRoughness / rimLight: soft studio shading & gentle Fresnel rim highlight on heroes;
+   *  bloomBase / bloomThreshold / bloomRadius: soft halation on bright windows, lamps, lasers, doorways;
+   *  vignette / chroma: subtle cinema lens edge darkening & gentle radial chromatic aberration. */
+  aoBoost?: number;
+  blockRoughness?: number;
+  floorRoughness?: number;
+  floorSheen?: number;
+  playerRoughness?: number;
+  rimLight?: number;
+  bloomBase?: number;
+  bloomThreshold?: number;
+  bloomRadius?: number;
+  vignette?: number;
+  chroma?: number;
 }
+
+/** Switchable Engine Style Presets: v1 (classic Takuto / Mine-imator) vs v2 (Blender / Ligabka cinema shaders). */
+export const ENGINE_PRESETS: Record<'v1' | 'v2', Partial<Tune>> = {
+  v1: {
+    toneMapping: 'none', exposure: 1, sun: 3.0, ambient: 1.0, hemi: 0.85, shadowBias: 0.04, shadowNormalBias: 0.03,
+    dof: 2, bloomScale: 0, bloomBase: 0, aoBoost: 0, blockRoughness: 0.98, floorRoughness: 0.98, floorSheen: 0,
+    playerRoughness: 0.95, rimLight: 0, vignette: 0, chroma: 0,
+  },
+  v2: {
+    toneMapping: 'agx', exposure: 1.24, sun: 2.85, ambient: 1.22, hemi: 0.98, shadowBias: 0.04, shadowNormalBias: 0.03,
+    dof: 3.2, bloomScale: 0.70, bloomBase: 0.28, bloomThreshold: 0.78, bloomRadius: 0.66,
+    aoBoost: 2.5, blockRoughness: 0.50, floorRoughness: 0.20, floorSheen: 0.22,
+    playerRoughness: 0.70, rimLight: 0.18, vignette: 0.22, chroma: 0.0020,
+  },
+};
 
 /** Calibrated on hook-v18 (hub-v003 city, day) against Studio captures of the same states: start from the WebGL2 proof
  *  of sancho-engine-app, then coordinate descent on mean SSIM (packages/render/src/node/calibrate.ts). */
@@ -131,6 +163,9 @@ export class World {
     tint: uniform(new THREE.Color(1, 1, 1)), brightness: uniform(0), contrast: uniform(0), saturation: uniform(0), flash: uniform(0), exposure: uniform(0.725),
     // depth of field: the distance in focus, how far from it a thing is still sharp, the size of the blur (studs)
     focus: uniform(10), focal: uniform(6), bokeh: uniform(0),
+    // Engine v2 live shader uniforms (all neutral in v1 so existing episodes stay byte-identical)
+    aoBoost: uniform(0), blockRoughness: uniform(0.98), floorRoughness: uniform(0.98), floorSheen: uniform(0),
+    playerRoughness: uniform(0.95), rimLight: uniform(0), vignette: uniform(0), chroma: uniform(0),
   };
   private bloomNode: ReturnType<typeof bloom> | null = null;
   private chunks = new Map<string, { group: THREE.Group; bounds: ZoneChunk['bounds']; lights: ZoneLight[]; gaps: string[]; ground: GroundBox[]; levels?: { v: LightVolumeJson; bytes: Uint8Array } }>();
@@ -178,6 +213,7 @@ export class World {
     this.preview = !!opts.preview;
     this.askedTune = opts.tune ?? {};
     this.tune = { ...DEFAULT_TUNE, ...this.askedTune };
+    this.syncStyleUniforms();
     this.setHidden(opts.hide ?? []);
     this.lib = new Library(opts.library);
     this.renderer = new THREE.WebGPURenderer({ canvas: canvas as HTMLCanvasElement, antialias: false, alpha: false });
@@ -210,8 +246,17 @@ export class World {
     const color = scenePass.getTextureNode('output');
     const unlit = scenePass.getTextureNode('unlit');
     const fin = scenePass.getTextureNode('final') as unknown as ReturnType<typeof vec4>;
-    this.bloomNode = bloom(color, 0, 0, 1);
-    const lit = color.add(this.bloomNode);
+    // Engine v2: subtle radial chromatic aberration on scene pass when tune.chroma > 0 (skipped in v1)
+    let colorIn: typeof color = color;
+    if (t.chroma && t.chroma > 0) {
+      const dUv = screenUV.sub(vec2(0.5, 0.5));
+      const shift = dUv.mul(dUv.length()).mul(this.u.chroma);
+      const caR = (color.sample(screenUV.add(shift)) as unknown as ReturnType<typeof vec4>).r;
+      const caB = (color.sample(screenUV.sub(shift)) as unknown as ReturnType<typeof vec4>).b;
+      colorIn = vec4(caR, (color as unknown as ReturnType<typeof vec4>).g, caB, (color as unknown as ReturnType<typeof vec4>).a) as unknown as typeof color;
+    }
+    this.bloomNode = bloom(colorIn, 0, 0, 1);
+    const lit = colorIn.add(this.bloomNode);
     // depth of field over the lit picture (before the tone curve, as a lens does it), when the look asks for it
     const hdr = t.dof ? dof(lit, scenePass.getViewZNode(), this.u.focus, this.u.focal, this.u.bokeh) : lit;
     const tm: Record<Exclude<Tune['toneMapping'], 'roblox'>, THREE.ToneMapping> = {
@@ -250,6 +295,10 @@ export class World {
       if (tintLast) c = c.mul(u.tint) as V3;
       // 'final' holds finished colours premultiplied by their cover (opaque Neon and the sky 1, soft effects less)
       c = c.mul(float(1).sub(fin.a)).add(fin.rgb) as V3;
+      // Engine v2: gentle cinema edge vignette (vignette = 0 in v1 -> factor 1.0)
+      const vd = screenUV.sub(vec2(0.5, 0.5)).length();
+      const vig = float(1).sub(smoothstep(float(0.38), float(0.95), vd).mul(u.vignette));
+      c = c.mul(vig) as V3;
       c = mix(c, vec3(1), u.flash) as V3;
       return vec4(clamp(c, float(0), float(1)), 1);
     })();
@@ -259,14 +308,27 @@ export class World {
     const finished = t.aa === 'fxaa' ? fxaa(graded) : graded;
     this.pipeline = new THREE.RenderPipeline(this.renderer, t.debug === 'skymask' ? skyMask : finished);
     this.pipeline.outputColorTransform = false;
-    this.pipelineKey = `${t.samples}|${t.aa}|${t.toneMapping}|${t.ccOrder}|${t.debug}|${t.dof ? 'dof' : ''}`;
+    this.pipelineKey = `${t.samples}|${t.aa}|${t.toneMapping}|${t.ccOrder}|${t.debug}|${t.dof ? 'dof' : ''}|${t.chroma && t.chroma > 0 ? 'ca' : ''}`;
     this.dofFresh = !!t.dof;
+  }
+
+  private syncStyleUniforms(): void {
+    const t = this.tune;
+    this.u.aoBoost.value = t.aoBoost ?? 0;
+    this.u.blockRoughness.value = t.blockRoughness ?? 0.98;
+    this.u.floorRoughness.value = t.floorRoughness ?? t.blockRoughness ?? 0.98;
+    this.u.floorSheen.value = t.floorSheen ?? 0;
+    this.u.playerRoughness.value = t.playerRoughness ?? 0.95;
+    this.u.rimLight.value = t.rimLight ?? 0;
+    this.u.vignette.value = t.vignette ?? 0;
+    this.u.chroma.value = t.chroma ?? 0;
   }
 
   /** Change look constants; the post chain is rebuilt only when its structure changes. */
   setTune(t: Partial<Tune>): void {
     this.tune = { ...this.tune, ...t };
-    if (`${this.tune.samples}|${this.tune.aa}|${this.tune.toneMapping}|${this.tune.ccOrder}|${this.tune.debug}|${this.tune.dof ? 'dof' : ''}` !== this.pipelineKey) this.buildPipeline();
+    this.syncStyleUniforms();
+    if (`${this.tune.samples}|${this.tune.aa}|${this.tune.toneMapping}|${this.tune.ccOrder}|${this.tune.debug}|${this.tune.dof ? 'dof' : ''}|${this.tune.chroma && this.tune.chroma > 0 ? 'ca' : ''}` !== this.pipelineKey) this.buildPipeline();
     if (this.scene.background && 'backgroundIntensity' in this.scene) this.scene.backgroundIntensity = this.tune.bg;
   }
 
@@ -472,6 +534,14 @@ export class World {
       // a mesh of a Roblox place may be open or wound either way; the meshes of a block world are closed boxes and
       // planes that carry both of their sides (ADR 0012)
       const mat = makeMaterial({ material: p0.material, transparency: tb, map, detail, side: p0.shape === 'mesh' && !this.lib.pixel ? THREE.DoubleSide : THREE.FrontSide, vertexColors: !!geo.getAttribute('color') });
+      // Engine v2 live shaders on blocky world meshes (all uniforms neutral in v1 -> 100% identical to v1!)
+      if (this.lib.pixel && p0.shape === 'mesh' && geo.getAttribute('color') && !this.game && !mat.userData.neon) {
+        mat.roughnessNode = select(normalWorld.y.greaterThan(0.7), this.u.floorRoughness, this.u.blockRoughness);
+        const corner = attribute('color', 'vec3').r.max(0.05);
+        mat.aoNode = select(this.u.aoBoost.greaterThan(0.01), pow(corner, this.u.aoBoost), float(1));
+        const floorF = pow(float(1).sub(abs(dot(normalView, positionViewDirection))).max(0), float(3.0));
+        mat.emissiveNode = vec3(0.88, 0.93, 1.0).mul(floorF).mul(select(normalWorld.y.greaterThan(0.7), this.u.floorSheen, float(0)));
+      }
       const soft = style === 'soft' && p0.shape === 'ball';
       if (this.game && !mat.userData.neon && !soft) {
         // the game's light: a block of the place by its baked light, a thing by the light where it stands, any other
@@ -673,7 +743,7 @@ export class World {
     }
     let light: LightUniform | undefined;
     if (this.game) { light = uniform(new THREE.Color(1, 1, 1)); this.actorLight.set(key, light); }
-    v = isPlayerAsset(asset) ? await PlayerView.create(asset, this.lib, light ? { light } : undefined) : await CharacterView.create(asset, outfit, this.lib);
+    v = isPlayerAsset(asset) ? await PlayerView.create(asset, this.lib, light ? { light } : undefined, { roughness: this.u.playerRoughness, rim: this.u.rimLight }) : await CharacterView.create(asset, outfit, this.lib);
     v.group.userData.idKey = `actor:${id}`;
     v.tagIds(`actor:${id}`);
     this.actors.set(key, v);
@@ -987,9 +1057,19 @@ export class World {
     this.u.flash.value = L.flash ?? 0;
     if (this.bloomNode) {
       const b = L.bloom;
-      this.bloomNode.strength.value = b ? b.intensity * t.bloomScale : 0;
-      this.bloomNode.radius.value = b ? Math.min(1, b.size / 56) : 0;
-      this.bloomNode.threshold.value = b ? Math.min(0.99, b.threshold / 1.6) : 1;
+      if (b) {
+        this.bloomNode.strength.value = b.intensity * t.bloomScale;
+        this.bloomNode.radius.value = Math.min(1, b.size / 56);
+        this.bloomNode.threshold.value = Math.min(0.99, b.threshold / 1.6);
+      } else if (t.bloomBase && t.bloomBase > 0) {
+        this.bloomNode.strength.value = t.bloomBase;
+        this.bloomNode.radius.value = t.bloomRadius ?? 0.62;
+        this.bloomNode.threshold.value = t.bloomThreshold ?? 0.84;
+      } else {
+        this.bloomNode.strength.value = 0;
+        this.bloomNode.radius.value = 0;
+        this.bloomNode.threshold.value = 1;
+      }
     }
   }
 

@@ -46,7 +46,7 @@ import { angles, at, chain, evaluate, fromAxisAngle, inv, lookVector, mul, point
 import type { ActSpec, ActorInShot, CamSpec, CastEntry, CFrame, Episode, FxSpec, LightState, R6Part, SceneState, ShotSpec, Vec3 } from '@sancho/schema';
 import { decodePng, encodePng, toRgb } from '@sancho/assets/png';
 import { libraryKey } from '@sancho/assets/keys';
-import { BLOCKY_POSES, gameImage } from '@sancho/assets/blocky-library';
+import { BLOCKY_POSES, REFERENCE_TUNE, V2_SHADER_TUNE, gameImage } from '@sancho/assets/blocky-library';
 import { GAME_COLORS, gameFont, layOver, plateBox, smoothFont, wordsImage, type Box, type GameUi, type SmoothFont, type SmoothFontRecord, type Words } from '../src/game-text.ts';
 import { fxImages, particleParts, particles, type Body, type FxSpec as GameFx, type Particle } from '../src/particles.ts';
 import { missingEffects } from '../src/effects.ts';
@@ -155,8 +155,9 @@ process.on('exit', () => keysKept?.flush());
 if (plan.lighting !== undefined && plan.lighting !== 'cinema' && plan.lighting !== 'game') throw new Error(`план: lighting «${plan.lighting}», бывает cinema или game`);
 // a beam of sun through a window (decision 51): its field is checked before anything is drawn
 for (const [i, sh] of plan.shots.entries()) if (sh.beam !== undefined) { const e = beamErrors(sh.beam); if (e.length) throw new Error(`план ${i + 1}: ${e.join('; ')}`); }
-/** the look constants of the plan's frames: its way of lighting, then what --tune asks */
-const planTune0 = { ...(plan.lighting ? { lighting: plan.lighting } : {}), ...(opt('--tune') ? JSON.parse(opt('--tune')!) as Record<string, unknown> : {}) };
+/** the look constants of the plan's frames: --engine v1|v2 preset, plan lighting, then what --tune asks */
+const enginePreset = opt('--engine') === 'v2' ? V2_SHADER_TUNE : opt('--engine') === 'v1' ? REFERENCE_TUNE : {};
+const planTune0 = { ...enginePreset, ...(plan.lighting ? { lighting: plan.lighting } : {}), ...(opt('--tune') ? JSON.parse(opt('--tune')!) as Record<string, unknown> : {}) };
 const planTune = Object.keys(planTune0).length ? planTune0 : undefined;
 // --size WxH draws the plan in another frame (a draft to approve the animation by is drawn small: the plan, its timing and
 // its lenses are the same, the picture is scaled); the words of the frame are laid out for that frame

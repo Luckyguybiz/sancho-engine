@@ -6,6 +6,7 @@
 // knee backward); a straight joint is the limb's own box.
 
 import * as THREE from 'three/webgpu';
+import { abs, dot, float, normalView, positionViewDirection, pow, vec3 } from 'three/tsl';
 import { angles, mul, toMatrix, type CFrame } from '@sancho/assets/cframe';
 import type { ActorState, CharacterAsset, R6Part } from '@sancho/assets/contract';
 import { R6_PARTS } from '@sancho/assets/contract';
@@ -66,17 +67,19 @@ export class PlayerView {
   private stickerId = '';
   /** the game's own light (lighting 'game'): the light where the body stands, set by the world every frame */
   private readonly game: { light: LightUniform } | null;
+  /** live v2 studio shading uniforms (roughness + soft Blender-style rim light; 0 = v1 unchanged) */
+  private readonly style: { roughness?: unknown; rim?: unknown } | null;
   private faceId = '';
   private extras: { mesh: THREE.Mesh; attach: R6Part }[] = [];
   private gaps: string[] = [];
   private faceGap: string | null = null;
 
-  private constructor(asset: PlayerAsset, lib: Library, game: { light: LightUniform } | null) { this.asset = asset; this.lib = lib; this.game = game; }
+  private constructor(asset: PlayerAsset, lib: Library, game: { light: LightUniform } | null, style: { roughness?: unknown; rim?: unknown } | null) { this.asset = asset; this.lib = lib; this.game = game; this.style = style; }
 
   /** `game`: draw the body in the game's own light (its picture times the light where it stands and the game's two
    *  lamps of its creatures, no highlight) instead of the lamps of the scene */
-  static async create(asset: PlayerAsset, lib: Library, game?: { light: LightUniform }): Promise<PlayerView> {
-    const v = new PlayerView(asset, lib, game ?? null);
+  static async create(asset: PlayerAsset, lib: Library, game?: { light: LightUniform }, style?: { roughness?: unknown; rim?: unknown }): Promise<PlayerView> {
+    const v = new PlayerView(asset, lib, game ?? null, style ?? null);
     await v.build();
     return v;
   }
@@ -84,9 +87,16 @@ export class PlayerView {
   private async build(): Promise<void> {
     const skin = await this.lib.texture(this.asset.skin.image);
     if (!skin) this.gaps.push(`image ${this.asset.skin.image}`);
-    const make = (alphaTest = 0): THREE.Material & { map: THREE.Texture | null; color: THREE.Color } => this.game
-      ? entityMaterial(this.game.light, { alphaTest })
-      : new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0, ...(alphaTest ? { alphaTest } : {}) });
+    const make = (alphaTest = 0, withRim = true): THREE.Material & { map: THREE.Texture | null; color: THREE.Color } => {
+      if (this.game) return entityMaterial(this.game.light, { alphaTest });
+      const m = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0, ...(alphaTest ? { alphaTest } : {}) });
+      if (this.style?.roughness) m.roughnessNode = this.style.roughness as never;
+      if (withRim && this.style?.rim) {
+        const fresnel = pow(float(1).sub(abs(dot(normalView, positionViewDirection))).max(0), float(2.8));
+        m.emissiveNode = vec3(0.95, 0.97, 1.0).mul(fresnel).mul(this.style.rim as never);
+      }
+      return m;
+    };
     const mat = make(), overMat = make(0.5);
     const model = this.asset.skin.model ?? 'wide';
     if (skin) { mat.map = skin; overMat.map = skin; } else mat.color.setRGB(1, 0.84, 0);
@@ -123,12 +133,12 @@ export class PlayerView {
       g.translate(e.offset[0] * SKIN_PX, e.offset[1] * SKIN_PX, e.offset[2] * SKIN_PX);
       this.extras.push({ mesh: add(g, m, `${this.asset.id}.${e.name}`), attach: e.attach });
     }
-    this.faceMat = make(0.5);
+    this.faceMat = make(0.5, false);
     this.faceMat.polygonOffset = true; this.faceMat.polygonOffsetFactor = -2; this.faceMat.polygonOffsetUnits = -2;
     this.faceMesh = add(geometry(facePlane()), this.faceMat, `${this.asset.id}.face`);
     this.faceMesh.castShadow = false;
     this.faceMesh.visible = false;
-    this.stickerMat = make(0.5);
+    this.stickerMat = make(0.5, false);
     // a sign is drawn over its own head, never into it (a sweat drop at the head's edge cut by the hood)
     this.stickerMat.depthTest = false; this.stickerMat.depthWrite = false;
     this.stickerMesh = add(geometry(stickerPlane()), this.stickerMat, `${this.asset.id}.sticker`);

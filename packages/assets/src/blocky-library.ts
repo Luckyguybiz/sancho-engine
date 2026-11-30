@@ -82,26 +82,46 @@ export function unpackBlockTextures(jar: string, cacheDir: string): string {
   return out;
 }
 
-/** A 16x16 RGBA tile of a texture (the first frame of an animated strip), tinted when the key says so. */
-function tile(dir: string, tex: string, tint?: Tint): Uint8Array {
-  const f = path.join(dir, `${tex}.png`);
+/** A 16x16 RGBA tile of a texture (the first frame of an animated strip; 32x32/64x64 HD resource-pack tiles are
+ *  cleanly box-sampled to 16x16 so any standard Minecraft pack loads without error), tinted when the key says so. */
+function tile(dir: string, tex: string, tint?: Tint, fallbackDir?: string): Uint8Array {
+  let f = path.join(dir, `${tex}.png`);
+  if (!fs.existsSync(f) && fallbackDir) f = path.join(fallbackDir, `${tex}.png`);
   if (!fs.existsSync(f)) throw new Error(`текстуры блоков: нет ${tex}.png в ${dir}`);
   const img = decodePng(fs.readFileSync(f));
-  if (img.width !== 16 || img.height < 16) throw new Error(`текстура ${tex}: ${img.width}x${img.height}, ожидалась плитка 16 px`);
+  if (img.width < 16 || img.height < img.width || img.width % 16 !== 0) {
+    throw new Error(`текстура ${tex}: ${img.width}x${img.height}, ожидалась кратная 16 px плитка`);
+  }
+  const scale = img.width / 16;
   const out = new Uint8Array(16 * 16 * 4), t = tint ? TINTS[tint] : null;
-  for (let i = 0; i < 256; i++) {
-    for (let k = 0; k < 3; k++) out[i * 4 + k] = t ? Math.round((img.data[i * img.channels + k] * t[k]) / 255) : img.data[i * img.channels + k];
-    out[i * 4 + 3] = img.channels === 4 ? img.data[i * 4 + 3] : 255;
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      let r = 0, g = 0, b = 0, a = 0;
+      const n = scale * scale;
+      for (let sy = 0; sy < scale; sy++) {
+        for (let sx = 0; sx < scale; sx++) {
+          const idx = ((y * scale + sy) * img.width + (x * scale + sx)) * img.channels;
+          r += img.data[idx];
+          g += img.data[idx + 1];
+          b += img.data[idx + 2];
+          a += img.channels === 4 ? img.data[idx + 3] : 255;
+        }
+      }
+      const rgb = [r / n, g / n, b / n];
+      const o = (y * 16 + x) * 4;
+      for (let k = 0; k < 3; k++) out[o + k] = t ? Math.round((rgb[k] * t[k]) / 255) : Math.round(rgb[k]);
+      out[o + 3] = Math.round(a / n);
+    }
   }
   return out;
 }
 
 /** the 16 px picture of a tile of the atlas: its texture tinted, its overlay laid over */
-function tilePixels(texDir: string, key: string): Uint8Array {
+function tilePixels(texDir: string, key: string, fallbackDir?: string): Uint8Array {
   const k = parseTileKey(key);
-  const px = tile(texDir, k.tex, k.tint);
+  const px = tile(texDir, k.tex, k.tint, fallbackDir);
   if (k.overlay) {
-    const ov = tile(texDir, k.overlay, k.overlayTint);
+    const ov = tile(texDir, k.overlay, k.overlayTint, fallbackDir);
     for (let i = 0; i < 256; i++) {
       const a = ov[i * 4 + 3] / 255;
       for (let c = 0; c < 3; c++) px[i * 4 + c] = Math.round(px[i * 4 + c] * (1 - a) + ov[i * 4 + c] * a);
@@ -114,7 +134,7 @@ function tilePixels(texDir: string, key: string): Uint8Array {
  *  a tile is found by its 16 px picture among the atlas's cells, so no file beside the library has to remember the
  *  layout and a library of any age gives it. Two tiles of one picture take the cells in the order of their names, as
  *  the first layout gave them. A tile the old atlas does not hold is not in the answer. */
-export function atlasLayoutOf(atlas: Image, keys: readonly string[], texDir: string): AtlasLayout {
+export function atlasLayoutOf(atlas: Image, keys: readonly string[], texDir: string, fallbackDir?: string): AtlasLayout {
   const cell = 32, pad = 8, per = Math.floor(atlas.width / cell);
   const text = (px: Uint8Array) => Buffer.from(px.buffer, px.byteOffset, px.byteLength).toString('latin1');
   const cells = new Map<string, [number, number][]>();
@@ -127,7 +147,7 @@ export function atlasLayoutOf(atlas: Image, keys: readonly string[], texDir: str
   const tiles: Record<string, [number, number]> = {};
   for (const key of [...new Set(keys)].sort()) {
     let px: Uint8Array;
-    try { px = tilePixels(texDir, key); } catch { continue; }
+    try { px = tilePixels(texDir, key, fallbackDir); } catch { continue; }
     const at = cells.get(text(px))?.shift();
     if (at) tiles[key] = at;
   }
@@ -135,11 +155,11 @@ export function atlasLayoutOf(atlas: Image, keys: readonly string[], texDir: str
 }
 
 /** The atlas picture of a layout: every tile with its overlay and tints baked in, wrapped around itself in its cell. */
-export function atlasImage(layout: AtlasLayout, texDir: string): Image {
+export function atlasImage(layout: AtlasLayout, texDir: string, fallbackDir?: string): Image {
   const { size, cell, pad } = layout;
   const data = new Uint8Array(size * size * 4);
   for (const [key, [tx, ty]] of Object.entries(layout.tiles)) {
-    const px = tilePixels(texDir, key);
+    const px = tilePixels(texDir, key, fallbackDir);
     const cx = tx - pad, cy = ty - pad;
     for (let y = 0; y < cell; y++) for (let x = 0; x < cell; x++) {
       const s = ((((y - pad) % 16) + 16) % 16) * 16 + ((((x - pad) % 16) + 16) % 16);
@@ -277,7 +297,27 @@ export const BLOCKY_TUNE = { sun: 2.0, hemi: 1.0, ambient: 1.4, env: 0, bg: 1, e
  *  (a depth bias of 0.04 studs along the light: the engine's own, 0.36 studs, left the ground beside a foot lit), and
  *  the background of a close shot blurred by a depth of field focused on the hero (dof 4: a house behind a hero in a
  *  medium shot is soft, a wide shot nearly sharp, as in the reference). */
-export const REFERENCE_TUNE = { toneMapping: 'none', sun: 3.0, ambient: 1.0, hemi: 0.85, shadowBias: 0.04, shadowNormalBias: 0.03, dof: 2 } as const;
+export const REFERENCE_TUNE = {
+  toneMapping: 'none', exposure: 1, sun: 3.0, ambient: 1.0, hemi: 0.85, shadowBias: 0.04, shadowNormalBias: 0.03,
+  dof: 2, bloomScale: 0, bloomBase: 0, aoBoost: 0, blockRoughness: 0.98, floorRoughness: 0.98, floorSheen: 0,
+  playerRoughness: 0.95, rimLight: 0, vignette: 0, chroma: 0,
+} as const;
+
+/** Engine v2 shader look (measured on Ligabka 8PRytF9rUuQ, 28 Nov 2026): AgX filmic tone curve, strong corner AO,
+ *  semi-glossy tiled floors with grazing sheen, soft studio character rim light, gentle halation bloom, DOF, subtle
+ *  cinema vignette & radial chromatic aberration. Switchable with v1 (REFERENCE_TUNE) at any time! */
+export const V2_SHADER_TUNE = {
+  toneMapping: 'agx', exposure: 1.24, sun: 2.85, ambient: 1.22, hemi: 0.98, shadowBias: 0.04, shadowNormalBias: 0.03,
+  dof: 3.2, bloomScale: 0.70, bloomBase: 0.28, bloomThreshold: 0.78, bloomRadius: 0.66,
+  aoBoost: 2.5, blockRoughness: 0.50, floorRoughness: 0.20, floorSheen: 0.22,
+  playerRoughness: 0.70, rimLight: 0.18, vignette: 0.22, chroma: 0.0020,
+} as const;
+
+/** Crisp Ligabka / Blender-style daylight & interior lighting preset paired with V2_SHADER_TUNE. */
+export const BLOCKY_V2: Sky = {
+  ...BLOCKY_DAY, preset: 'blocky-v2', brightness: 2.9, ambient: [232, 236, 246], outdoorAmbient: [204, 218, 242],
+  colorCorrection: [{ brightness: 0.01, contrast: 0.05, saturation: 0.09, tint: [252, 253, 255] }],
+};
 
 export interface BlockyLibraryOptions {
   /** a library built before this one: the tiles of its atlas keep their cells (atlasLayout's `prior`), so the meshes
@@ -288,6 +328,8 @@ export interface BlockyLibraryOptions {
   /** folder with the block textures (unpackBlockTextures); the game's other pictures (particle, item, font,
    *  boss_bar) are looked for beside it and go into the library when they are there */
   textures: string;
+  /** optional vanilla fallback folder when `textures` is a custom resource pack overriding only block PNGs */
+  texturesFallback?: string;
   /** the things whose crumbs fly when they are eaten or broken (pictures of textures/item), besides every block of
    *  the scenes */
   crumbs?: string[];
@@ -360,7 +402,7 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
       itemSpecs[name] = spec; delete propSpecs[name]; delete entitySpecs[name];
     } else { propSpecs[name] = spec; delete entitySpecs[name]; delete itemSpecs[name]; }
   }
-  const gameDir = path.dirname(o.textures);
+  const gameDir = fs.existsSync(path.join(path.dirname(o.textures), 'items')) ? path.dirname(o.textures) : o.texturesFallback ? path.dirname(o.texturesFallback) : path.dirname(o.textures);
   const items: Record<string, GameItem> = Object.fromEntries(Object.entries(itemSpecs).map(([name, spec]) => [name, readGameItem(gameDir, spec.item, spec.display)]));
   const propGrids = Object.fromEntries(Object.entries(propSpecs).map(([name, spec]) => { const g = new BlockGrid(); for (const [x, y, z, b] of spec.cells) g.set(x, y, z, b); return [name, g]; }));
   // (an item that is a block is that block's cube on the atlas)
@@ -372,12 +414,12 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
   for (const dir of [o.atlasFrom, lib]) {
     const f = dir ? path.join(dir, 'images', `${libraryKey(atlasId)}.png`) : '';
     if (!f || !fs.existsSync(f)) continue;
-    try { prior = atlasLayoutOf(decodePng(fs.readFileSync(f)), tileKeys, o.textures); } catch { prior = undefined; }
+    try { prior = atlasLayoutOf(decodePng(fs.readFileSync(f)), tileKeys, o.textures, o.texturesFallback); } catch { prior = undefined; }
     break;
   }
   const layout = atlasLayout(tileKeys, prior);
-  write(`images/${libraryKey(atlasId)}.png`, encodePng(atlasImage(layout, o.textures)));
-  const grassTile = tile(o.textures, 'grass_block_top', 'grass');
+  write(`images/${libraryKey(atlasId)}.png`, encodePng(atlasImage(layout, o.textures, o.texturesFallback)));
+  const grassTile = tile(o.textures, 'grass_block_top', 'grass', o.texturesFallback);
   const grass = [0, 1, 2].map((c) => { let s = 0; for (let i = 0; i < 256; i++) s += grassTile[i * 4 + c]; return Math.round(s / 256); }) as [number, number, number];
 
   const zones: BlockyZoneSummary[] = [], index: unknown[] = [];
@@ -422,7 +464,7 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
   json('zones/index.json', index);
   json('lighting/blocky-day.json', BLOCKY_DAY);
   json('lighting/blocky-sunset.json', BLOCKY_SUNSET);
-  const skies = [BLOCKY_PLAIN, BLOCKY_LATE, BLOCKY_GOLDEN, BLOCKY_PINK, BLOCKY_DARK, BLOCKY_MOON, BLOCKY_NIGHT_HALL, BLOCKY_CAVE];
+  const skies = [BLOCKY_PLAIN, BLOCKY_V2, BLOCKY_LATE, BLOCKY_GOLDEN, BLOCKY_PINK, BLOCKY_DARK, BLOCKY_MOON, BLOCKY_NIGHT_HALL, BLOCKY_CAVE];
   for (const sky of skies) json(`lighting/${sky.preset}.json`, sky);
   const lighting = o.lighting ?? 'blocky-day';
   if (![BLOCKY_DAY, BLOCKY_SUNSET, ...skies].some((sky) => sky.preset === lighting)) throw new Error(`свет библиотеки «${lighting}»: такого нет`);
@@ -510,7 +552,11 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
   // things, the page of its font, the bars of a boss, the clock
   const notes: Record<string, { source: string; how: string }> = { [`images/${libraryKey(atlasId)}.png`]: { source: 'textures/block of the user\'s own copy of the game', how: 'blocky-atlas' } };
   const game: GamePictures = { particles: 0, crumbs: 0, ui: 0 };
-  const beside = (dir: string) => path.join(path.dirname(o.textures), dir);
+  const beside = (dir: string) => {
+    const p = path.join(path.dirname(o.textures), dir);
+    if (fs.existsSync(p)) return p;
+    return o.texturesFallback ? path.join(path.dirname(o.texturesFallback), dir) : p;
+  };
   const put = (kind: 'particle' | 'ui' | 'crumb', name: string, body: Uint8Array, source: string) => {
     const rel = `images/${libraryKey(gameImage(kind, name))}.png`;
     write(rel, body);
