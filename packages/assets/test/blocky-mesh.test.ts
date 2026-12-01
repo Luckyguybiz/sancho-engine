@@ -210,3 +210,11 @@ test('the blocks of the places of the videos of events have models: ores, a bog,
   assert.equal(c.length, 5);
   assert.deepEqual(c[0].from, [2, 3, 2]);
 });
+
+test('a rail east to west is drawn of bars along x and sleepers across (its picture would run north to south)', () => {
+  const m = blockModel(parseBlock('rail[shape=east_west]')).elements!;
+  const bars = m.filter((e) => e.to[0] - e.from[0] === 16), sleepers = m.filter((e) => e.to[2] - e.from[2] === 14);
+  assert.equal(bars.length, 2);
+  assert.equal(sleepers.length, 4);
+  assert.ok(m.every((e) => e.to[1] <= 1));
+});

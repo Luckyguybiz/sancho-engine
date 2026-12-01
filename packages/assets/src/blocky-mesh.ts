@@ -137,6 +137,14 @@ export function blockModel(s: BlockState): BlockModel {
   // flat on the ground: a lily pad on water, a rail (its picture runs north to south)
   if (name === 'lily_pad') return { elements: [{ from: [0, 0, 0], to: [16, 0.25, 16], faces: { up: { tex: 'lily_pad', tint: 'grass' }, down: { tex: 'lily_pad', tint: 'grass' } } }] };
   if (name === 'rail') {
+    // the picture of a rail runs north to south and a face's picture does not turn here: a rail east to west is drawn
+    // of boxes (two iron bars along x on sleepers of spruce across it; the tunnel of video 9 showed its sleepers along
+    // the way, 1 Dec 2026)
+    if (props.shape === 'east_west') {
+      const iron: FaceSpec = { tex: 'iron_block' }, wood: FaceSpec = { tex: 'spruce_planks' };
+      const sleepers = [1, 5, 9, 13].map((x): Element => ({ from: [x, 0, 1], to: [x + 2, 0.5, 15], faces: all(wood) }));
+      return { elements: [...sleepers, { from: [0, 0.5, 3], to: [16, 1, 4], faces: all(iron) }, { from: [0, 0.5, 12], to: [16, 1, 13], faces: all(iron) }] };
+    }
     const r: FaceSpec = { tex: 'rail' };
     return { elements: [{ from: [0, 0, 0], to: [16, 1, 16], faces: { up: r, down: r } }] };
   }
