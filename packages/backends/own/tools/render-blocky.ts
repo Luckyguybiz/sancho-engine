@@ -70,7 +70,7 @@ import { armsOutOfTorso } from '../src/arms.ts';
 import { keysMemo, openCheckMemo } from '../src/memo.ts';
 import { REPO_ROOT } from '@sancho/assets/library-dir';
 import { itemsToLens } from '../src/item-face.ts';
-import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, creatureOf, heldGaps, kneeSpikes, overShoulder, seesHead, lineCaptions, longestRun, lowerHalf, mobTrack, pointInFrame, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
+import { bodyBlocks, bodyBoxes, bodyHits, bodyMotion, faceCovered, foreground, headVeiled, headOverTop, lateLines, lensIssues, lensMotion, lettersOf, creatureOf, heldGaps, kneeSpikes, limbsAtLens, overShoulder, seesHead, lineCaptions, longestRun, lowerHalf, mobTrack, pointInFrame, musicGaps, musicIssues, sightOf, smoothed, soles, speechStats, type Said } from '../src/plan-checks.ts';
 import { isAdvisory, norm, standardTable, type Measured } from '../src/standard.ts';
 import { sheetLines, type FilmSheet } from '../src/sheet.ts';
 import { heldStrides, strideSample, type StrideNorm, type StrideSample } from '../src/stride-held.ts';
@@ -985,6 +985,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const NSCREEN = norm('screen') as { seconds: number; before: number; eyes: number };
   // (crowd: another body near the lens; measured on a finer grid than fore, bodies alone)
   let crowd: boolean[] = [], crowdBy = '', crowdMost = 0, crowdLast: { bodies: number; body: string } | null = null;
+  // (lens: an arm or a leg of anyone, the hero's own too, at the lens)
+  const NLENS = norm('lens') as unknown as { share: number; way: number; seconds: number; nx: number; ny: number };
+  let lensed: boolean[] = [], lensBy = '', lensMost = 0, lensLast: { share: number; by: string } | null = null;
   // (how tall the face of the shot's hero is in the frame, frame by frame: told with --crowd for the picker of lenses)
   let faceTall: number[] = [];
   const norms2: string[] = [];
@@ -1008,9 +1011,12 @@ function planCheck(f0: number, f1: number): PlanCheck {
     if (hero && cr && cr.frames > NHEAD.seconds * fps + 1e-6 && !accepted(`headroom ${hero}`, si + 1)) norms2.push(`headroom ${hero}: план ${si + 1}, глаза героя плана ${(cr.frames / fps).toFixed(2)} с за верхом кадра (с ${at(cr.from)} с плана): прыжок или поза выносят голову`);
     const vr = longestRun(veiled);
     if (hero && vr && vr.frames > NVEIL.seconds * fps + 1e-6 && !accepted(`veil ${hero}`, si + 1)) norms2.push(`veil ${hero}: план ${si + 1}, голова героя плана ${(vr.frames / fps).toFixed(2)} с за блоком (с ${at(vr.from)} с плана): объектив за столбом, стеной или деревом`);
+    const lr = longestRun(lensed);
+    if (hero && lr && lr.frames > NLENS.seconds * fps + 1e-6 && !accepted(`lens ${hero}`, si + 1)) norms2.push(`lens ${hero}: план ${si + 1}, ${lensBy} у объектива ${(lr.frames / fps).toFixed(2)} с закрывает до ${Math.round(lensMost * 100)}% кадра (с ${at(lr.from)} с плана), норма до ${Math.round(NLENS.share * 100)}%: руку ниже или в сторону, объектив дальше или с другой стороны`);
     const cw = longestRun(crowd);
     if (hero && cw && cw.frames > NCROWD.seconds * fps + 1e-6 && !accepted(`crowd ${hero}`, si + 1)) norms2.push(`crowd ${hero}: план ${si + 1}, тело ${crowdBy} у объектива ${(cw.frames / fps).toFixed(2)} с закрывает до ${Math.round(crowdMost * 100)}% кадра (с ${at(cw.from)} с плана), норма до ${Math.round(NCROWD.share * 100)}%: другой объектив (node series/tools/fix.mjs <сцена> --crowd подбирает его замером)`);
     if (hero) crowdShares.push(`crowd-share ${si + 1} ${hero} ${Math.round(crowdMost * 100)} ${crowdBy || '-'}`);
+    if (hero) crowdShares.push(`lens-share ${si + 1} ${hero} ${Math.round(lensMost * 100)} ${lensBy || '-'}`);
     // (the middle one of the shot's frames, thousandths of the frame's height; 0: the face is never in the frame)
     if (hero) crowdShares.push(`hero-face ${si + 1} ${hero} ${faceTall.length ? Math.round([...faceTall].sort((p, q) => p - q)[Math.floor(faceTall.length / 2)] * 1000) : 0}`);
     const sc = longestRun(screened);
@@ -1114,7 +1120,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
     }
     digLows = new Map();
     for (const [key, x] of flags53) { if (accepted(key.split('|')[0], si + 1)) continue; const r = longestRun(x.flags.map(Boolean)); if (r && r.frames > x.min * fps + 1e-6) norms53.push(x.text(r.frames / fps, r.from / fps)); }
-    quiet = []; idle = new Map(); slid = new Map(); hidden = []; backs = []; speakerBacks = new Map(); away = []; kindSeen = new Map(); screened = []; screenedBy = ''; faceTall = []; mobTracks = new Map(); kneeTracks = new Map(); jerkTracks = new Map(); floats = new Map(); wet = new Map(); shoulders = new Map(); seeks = new Map(); flightWas = new Map(); flightJumps = new Map(); hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); camSteps = []; fore = []; foreBy = ''; foreMost = 0; foreLast = null; crowd = []; crowdBy = ''; crowdMost = 0; crowdLast = null; veiled = [];
+    quiet = []; idle = new Map(); slid = new Map(); hidden = []; backs = []; speakerBacks = new Map(); away = []; kindSeen = new Map(); screened = []; screenedBy = ''; faceTall = []; mobTracks = new Map(); kneeTracks = new Map(); jerkTracks = new Map(); floats = new Map(); wet = new Map(); shoulders = new Map(); seeks = new Map(); flightWas = new Map(); flightJumps = new Map(); hiddenBy = ''; masked = []; maskedBy = ''; maskedMost = 0; cropped = []; flags53 = new Map(); camSteps = []; fore = []; foreBy = ''; foreMost = 0; foreLast = null; crowd = []; crowdBy = ''; crowdMost = 0; lensed = []; lensBy = ''; lensMost = 0; crowdLast = null; veiled = [];
   };
   // the standard (decision 38): how fast every body in sight goes, frame by frame of its shot; how large the hero is;
   // whether a face changes; how far a body walks
@@ -1694,6 +1700,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
       crowd.push(!!crowdLast && crowdLast.bodies > NCROWD.share);
       { const fb = heroNow?.parts ? faceBox(s, heroNow as never, halfOf(heroNow.id) ?? {}, W, H) : null; if (fb) faceTall.push(Math.max(0, Math.min(H, fb.y1) - Math.max(0, fb.y0)) / H); }
       if (crowdLast && crowdLast.bodies > crowdMost) { crowdMost = crowdLast.bodies; crowdBy = crowdLast.body; }
+      if ((i - f0) % 3 === 0 || lensLast === null) lensLast = limbsAtLens(s, halfOf, shot.cam.on, W / H, { share: NLENS.way, nx: NLENS.nx, ny: NLENS.ny });
+      lensed.push(!!lensLast && lensLast.share > NLENS.share);
+      if (lensLast && lensLast.share > lensMost) { lensMost = lensLast.share; lensBy = lensLast.by; }
     }
     // a step across a cut: who walked before the cut and stands where it stood is asked how fast it goes on
     const roots = new Map<string, Vec3>(raw.actors.filter((x) => x.visible).map((x) => [x.id, position(x.root)]));

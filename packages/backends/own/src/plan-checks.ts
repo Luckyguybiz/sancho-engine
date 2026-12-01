@@ -1023,3 +1023,31 @@ export function seesHead(from: P3, look: P3, to: P3, hit: (from: P3, to: P3) => 
   if ((dx * look[0] + dy * look[1] + dz * look[2]) / d < Math.cos((n.deg * Math.PI) / 180)) return false;
   return hit(from, to) === null;
 }
+
+/** An arm or a leg at the lens: the share of the frame filled by a limb of any body, the hero's own too, nearer to the
+ *  lens than `share` of the way to the hero's head (a hand raised to the camera in a close shot, a leg in the front of a
+ *  low shot: the coordinator, 1 Dec 2026, the vampires v01 and the prison m07, m10). `fore` and `crowd` count the other
+ *  bodies only; the hero's own arm before the lens was counted by nothing. */
+export function limbsAtLens(s: SceneState, halfOf: (id: string) => Half | undefined, subject: string, aspect: number, o: { share: number; nx: number; ny: number }): { share: number; by: string } | null {
+  const hero = (s.actors as Posed[]).find((a) => a.id === subject);
+  if (!hero || !hero.visible || !hero.parts?.Head) return null;
+  const eye = position(s.camera.cf), head = position(hero.parts.Head), dist = Math.hypot(head[0] - eye[0], head[1] - eye[1], head[2] - eye[2]);
+  if (dist < 0.5) return null;
+  const near = dist * o.share, k = Math.tan(rad(s.camera.fovY) / 2);
+  const limbs = (s.actors as Posed[]).filter((a) => a.visible && a.parts).flatMap((a) => {
+    const h = halfOf(a.id);
+    return h ? bodyBoxes(a, h).filter((b) => ARMS.includes(b.part as R6Part) || LEGS.includes(b.part as R6Part)).map((b) => ({ who: `${a.id} ${b.part}`, box: b.box })) : [];
+  });
+  if (!limbs.length) return null;
+  const by = new Map<string, number>();
+  let filled = 0;
+  for (let i = 0; i < o.nx; i++) for (let j = 0; j < o.ny; j++) {
+    const x = ((i + 0.5) / o.nx * 2 - 1) * k * aspect, y = ((j + 0.5) / o.ny * 2 - 1) * k, len = Math.hypot(x, y, 1);
+    const far = point(s.camera.cf, [x * near / len, y * near / len, -near / len]);
+    let who = '', best = Infinity;
+    for (const b of limbs) { const t = segmentBox(eye, far, b.box); if (t !== null && t < best) { best = t; who = b.who; } }
+    if (who) { filled++; by.set(who, (by.get(who) ?? 0) + 1); }
+  }
+  const top = [...by.entries()].sort((p, q) => q[1] - p[1])[0];
+  return { share: filled / (o.nx * o.ny), by: top ? top[0] : '' };
+}
