@@ -68,6 +68,8 @@ const PLANTS: Record<string, Cross> = {
   short_grass: { tex: 'short_grass', tint: 'grass' }, fern: { tex: 'fern', tint: 'grass' },
   cobweb: { tex: 'cobweb' }, dead_bush: { tex: 'dead_bush' }, red_mushroom: { tex: 'red_mushroom' }, brown_mushroom: { tex: 'brown_mushroom' }, wither_rose: { tex: 'wither_rose' },
   pink_tulip: { tex: 'pink_tulip' }, allium: { tex: 'allium' }, red_tulip: { tex: 'red_tulip' }, white_tulip: { tex: 'white_tulip' }, lily_of_the_valley: { tex: 'lily_of_the_valley' },
+  // the places of the videos of events (1 Dec 2026): a river's bank
+  sugar_cane: { tex: 'sugar_cane', tint: 'grass' },
 };
 const CUBES: Record<string, Record<Dir, FaceSpec>> = {
   dirt: all({ tex: 'dirt' }), stone: all({ tex: 'stone' }), cobblestone: all({ tex: 'cobblestone' }), oak_planks: all({ tex: 'oak_planks' }),
@@ -94,6 +96,9 @@ const CUBES: Record<string, Record<Dir, FaceSpec>> = {
   smoker: { ...all({ tex: 'smoker_side' }), up: { tex: 'smoker_top' }, down: { tex: 'smoker_bottom' }, south: { tex: 'smoker_front' } },
   ...Object.fromEntries(['tuff', 'polished_tuff', 'tuff_bricks', 'stone', 'dripstone_block', 'moss_block', 'mud', 'packed_mud', 'terracotta'].map((n) => [n, all({ tex: n })])),
   barrel: { ...all({ tex: 'barrel_side' }), up: { tex: 'barrel_top' }, down: { tex: 'barrel_bottom' } },
+  // the places of the videos of events (series/tools/make-town9.py, 1 Dec 2026): a mine's ores, a bog, a witch's hut
+  ...Object.fromEntries(['coal_ore', 'iron_ore', 'gold_ore', 'diamond_ore', 'redstone_ore', 'copper_ore', 'lapis_ore', 'emerald_ore', 'coarse_dirt', 'mangrove_planks'].map((n) => [n, all({ tex: n })])),
+  podzol: { ...all({ tex: 'podzol_side' }), up: { tex: 'podzol_top' }, down: { tex: 'dirt' } },
   crafting_table: { ...all({ tex: 'crafting_table_side' }), up: { tex: 'crafting_table_top' }, down: { tex: 'oak_planks' }, north: { tex: 'crafting_table_front' }, south: { tex: 'crafting_table_front' } },
   grass_block: {
     ...all({ tex: 'grass_block_side', overlay: 'grass_block_side_overlay', overlayTint: 'grass' }),
@@ -129,6 +134,27 @@ export function blockModel(s: BlockState): BlockModel {
   if (wall) { const t = wall[1] === 'stone_brick' ? 'stone_bricks' : wall[1] === 'brick' ? 'bricks' : wall[1]; return { stand: 16, elements: [{ from: [4, 0, 4], to: [12, 16, 12], faces: all({ tex: t }) }] }; }
   const fence = /^([a-z_]+)_fence$/.exec(name);
   if (fence && WOODS.test(fence[1])) return { elements: [{ from: [6, 0, 6], to: [10, 16, 10], faces: all({ tex: `${fence[1]}_planks` }) }] };
+  // flat on the ground: a lily pad on water, a rail (its picture runs north to south)
+  if (name === 'lily_pad') return { elements: [{ from: [0, 0, 0], to: [16, 0.25, 16], faces: { up: { tex: 'lily_pad', tint: 'grass' }, down: { tex: 'lily_pad', tint: 'grass' } } }] };
+  if (name === 'rail') {
+    const r: FaceSpec = { tex: 'rail' };
+    return { elements: [{ from: [0, 0, 0], to: [16, 1, 16], faces: { up: r, down: r } }] };
+  }
+  // a witch's things: a cauldron (four walls round a floor three sixteenths up), a brewing stand (a base and a rod)
+  if (name === 'cauldron') {
+    const side: FaceSpec = { tex: 'cauldron_side' }, top: FaceSpec = { tex: 'cauldron_top' }, inner: FaceSpec = { tex: 'cauldron_inner' };
+    const wall = (b: Box): Element => ({ from: [b[0], b[1], b[2]], to: [b[3], b[4], b[5]], faces: { ...all(side), up: top, down: { tex: 'cauldron_bottom' } } });
+    return { solid: false, elements: [
+      { from: [2, 3, 2], to: [14, 4, 14], faces: { ...all(inner), down: { tex: 'cauldron_bottom' } } },
+      wall([0, 0, 0, 2, 16, 16]), wall([14, 0, 0, 16, 16, 16]), wall([2, 0, 0, 14, 16, 2]), wall([2, 0, 14, 14, 16, 16]),
+    ] };
+  }
+  if (name === 'brewing_stand') {
+    return { elements: [
+      { from: [1, 0, 1], to: [15, 2, 15], faces: all({ tex: 'brewing_stand_base' }) },
+      { from: [7, 0, 7], to: [9, 14, 9], faces: all({ tex: 'brewing_stand', uv: [7, 2, 9, 16] }) },
+    ] };
+  }
   if (name === 'torch') {
     const side: FaceSpec = { tex: 'torch', uv: [7, 6, 9, 16] };
     return { elements: [{ from: [7, 0, 7], to: [9, 10, 9], faces: { north: side, south: side, west: side, east: side, up: { tex: 'torch', uv: [7, 6, 9, 8] }, down: { tex: 'torch', uv: [7, 14, 9, 16] } } }] };

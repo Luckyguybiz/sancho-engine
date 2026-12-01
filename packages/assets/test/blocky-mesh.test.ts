@@ -194,3 +194,19 @@ test('a letter without a block and an unknown step stop the scene', () => {
   assert.throws(() => buildScene({ id: 'x', steps: [{ layers: { at: [0, 0, 0], palette: {}, rows: [['Q']] } }] }), /буква «Q»/);
   assert.throws(() => buildScene({ id: 'x', steps: [{ spin: 1 } as never] }), /неизвестный шаг/);
 });
+
+test('the blocks of the places of the videos of events have models: ores, a bog, a witch, a mine, a river', () => {
+  for (const n of ['coal_ore', 'iron_ore', 'gold_ore', 'diamond_ore', 'redstone_ore', 'copper_ore', 'lapis_ore', 'emerald_ore', 'coarse_dirt', 'mangrove_planks', 'podzol']) {
+    assert.equal(blockModel(parseBlock(n)).solid, true, n);
+  }
+  assert.ok(blockModel(parseBlock('sugar_cane')).cross);
+  for (const n of ['lily_pad', 'rail[shape=north_south]', 'cauldron', 'brewing_stand']) {
+    const m = blockModel(parseBlock(n));
+    assert.ok(m.elements?.length && !m.solid, n);
+    for (const e of m.elements!) for (let k = 0; k < 3; k++) assert.ok(e.from[k] >= 0 && e.to[k] <= 16 && e.from[k] <= e.to[k], `${n}: ${e.from} ${e.to}`);
+  }
+  // the cauldron is hollow: its floor is three sixteenths up, inside four walls
+  const c = blockModel(parseBlock('cauldron')).elements!;
+  assert.equal(c.length, 5);
+  assert.deepEqual(c[0].from, [2, 3, 2]);
+});
