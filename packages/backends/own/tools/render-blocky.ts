@@ -1323,7 +1323,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
       for (const a of s.actors) {
         const half = a.visible && a.parts ? halfOf(a.id) : undefined;
         if (!half) continue;
-        const hits = bodyHits(solids, a, half, WALL_ALLOW);
+        // (a part in the water the plan names is wading, not in a wall: the engine draws water as solid blocks; videos
+        // 9 and 10, a hero waist-deep in the river, 1 Dec 2026)
+        const hits = bodyHits(solids, a, half, WALL_ALLOW).filter((h) => !(plan.water ?? []).some((w) => { const [x0, z0, x1, z1] = w.area; return h.at[0] >= Math.min(x0, x1) && h.at[0] <= Math.max(x0, x1) && h.at[2] >= Math.min(z0, z1) && h.at[2] <= Math.max(z0, z1) && h.at[1] <= (w.top ?? 0) + 0.1; }));
         if (hits.length) note(`wall ${a.id}`, time, (last) => {
           // the parts, the deepest of them and where its block stands (studs of the world)
           const was = /^(.*), до ([\d.]+) стада у блока (.*)$/.exec(last ?? ''), parts = new Set([...(was ? was[1].split(', ') : []), ...hits.map((h) => h.part)]);
