@@ -2105,6 +2105,21 @@ const planGaps = (f0: number, f1: number): string[] => planCheck(f0, f1).gaps;
 const whole = (f0: number, f1: number) => f0 === 0 && f1 >= Math.round(total * fps);
 if (a.includes('--check')) {
   const { gaps, norms, warns, measured, feet, turns } = planCheck(0, Math.round(total * fps));
+  // white clouds over a night sky (`sky`): the clouds of the library are glowing boxes the presets of light do not tint
+  {
+    const NSKY = norm('sky') as unknown as { bright: number };
+    const night = plan.shots.map((sh, i) => (/moon|night|dark/.test(String((sh as { light?: unknown }).light ?? '')) ? i + 1 : 0)).filter(Boolean);
+    if (night.length) {
+      let bright = 0;
+      for (const z of readLib<{ id: string }[]>('zones/index.json')) {
+        const file = path.join(library, 'zones', `${z.id}.json`);
+        if (!fs.existsSync(file)) continue;
+        const zone = JSON.parse(fs.readFileSync(file, 'utf8')) as { parts?: { path?: string; color?: number[]; transparency?: number }[] } | { path?: string; color?: number[]; transparency?: number }[];
+        for (const p of (Array.isArray(zone) ? zone : zone.parts ?? [])) if (/\.cloud\d+$/.test(p.path ?? '') && p.color) bright = Math.max(bright, Math.max(...p.color) * (1 - (p.transparency ?? 0)));
+      }
+      if (bright > NSKY.bright && !accepted('sky', night[0])) warns.push(`sky: облака библиотеки ${Math.round(bright)} из 255 на ночном небе в ${night.length} планах (${night.slice(0, 8).join(', ')}${night.length > 8 ? ', …' : ''}): белые коробки читаются как дыры; node series/tools/cloud-tone.mjs <библиотека>`);
+    }
+  }
   const slide = feet.reduce<PlanCheck['feet'][number] | null>((w, x) => (!w || x.slid > w.slid ? x : w), null);
   const kinds = new Map<string, number>();
   for (const g of gaps) { const k = g.split(/[ :]/)[0]; kinds.set(k, (kinds.get(k) ?? 0) + 1); }
