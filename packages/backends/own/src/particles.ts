@@ -217,7 +217,9 @@ export function particles(fx: readonly FxSpec[], u: number, sc: Scene): Particle
         }
         break;
       }
-      case 'sparkles': { const p = place(t, 'top'); if (p) rise(seeds, key, p, t, num(e.count, 6), [img('particle', 'glint')], { color, size: 0.75 * k, r: num(e.r, 1.2), up: 1.0, life: 0.9, ...(typeof e.on === 'string' ? { side: sc.right, k } : {}) }); break; }
+      // (the game's glint is green of its own: a colour of the plan multiplies its pixels, and pink on green came out a dark
+      // green, the aura of video 9 on 1 Dec 2026; a coloured star is the white star of the same shape, the glow)
+      case 'sparkles': { const p = place(t, 'top'); if (p) rise(seeds, key, p, t, num(e.count, 6), [img('particle', color ? 'glow' : 'glint')], { color, size: 0.75 * k, r: num(e.r, 1.2), up: 1.0, life: 0.9, ...(typeof e.on === 'string' ? { side: sc.right, k } : {}) }); break; }
       case 'angry': { const p = place(t, 'top'); if (p) rise(seeds, key, p, t, num(e.count, 2), [img('particle', 'angry')], { size: 0.75 * k, r: 0.5, up: 0.9, life: 1.1, side: sc.right, k }); break; }
       case 'note': { const p = place(t, 'top'); if (p) for (const i of born(t, Math.max(dur, 0.3), num(e.rate, 3), 1, u)) rise(seeds, key * 977 + i, p, t + i / num(e.rate, 3), 1, [img('particle', 'note')], { size: 0.85 * k, r: 0.9, up: 1.5, life: 0.9, side: sc.right, k, color: color ?? ([[255, 90, 90], [90, 220, 110], [110, 150, 255], [255, 220, 80]] as RGB[])[i % 4] }); break; }
       case 'sweat': { const p = place(t, 'top'); if (p) drops(seeds, key, add(p, sc.right ? [sc.right[0] * 0.9 * k, -0.3 * k, sc.right[2] * 0.9 * k] : [0, 0, 0]), t, num(e.count, 5), { color: color ?? [120, 190, 255], speed: 1.9, up: 2.6, size: 0.42 * k, floor: bodyAt(t)?.chest[1] }); break; }
@@ -305,7 +307,7 @@ export function fxImages(fx: readonly FxSpec[]): string[] {
     if (e.type === 'eat') crumb(typeof e.tex === 'string' ? e.tex : 'cake_side');
     if (e.type === 'hearts' || e.type === 'heart_shot') out.add(img('particle', 'heart'));
     if (e.type === 'heart_shot') { all(SPELL); out.add(img('particle', 'enchanted_hit')); }
-    if (e.type === 'sparkles') out.add(img('particle', 'glint'));
+    if (e.type === 'sparkles') out.add(img('particle', e.color === undefined ? 'glint' : 'glow'));
     if (e.type === 'angry' || e.type === 'note' || e.type === 'flash' || e.type === 'flame') out.add(img('particle', e.type));
     if (e.type === 'sweat' || e.type === 'tears' || e.type === 'splash') all(SPLASH);
     if (e.type === 'splash') out.add(img('particle', 'bubble'));

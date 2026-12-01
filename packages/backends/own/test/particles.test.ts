@@ -137,3 +137,41 @@ test('the petals of the air are not drawn near the lens: none nearer than AIR_NE
   const hearts: FxSpec[] = [{ type: 'hearts', on: 'B', t: 0, dur: 2 }];
   assert.deepEqual(particles(hearts, 1, { ...scene, eye: [10, 4.6, 1] }), particles(hearts, 1, scene));
 });
+
+test('a colour of the plan reaches the frame: an effect given a colour draws it on pictures of the game that are white or grey, so the colour is what is seen (video 9, 1 Dec 2026: the pink aura of JJ came out green, the glint of the game is green of its own and the colour only darkened it)', async () => {
+  const fs = await import('node:fs'), path = await import('node:path'), url = await import('node:url');
+  const { decodePng } = await import('../../../assets/src/png.ts');
+  const here = path.dirname(url.fileURLToPath(import.meta.url));
+  const dir = [path.join(here, '../../../../.cache/blocky/textures-26.3/particle'), path.join(here, '../../../../../sancho-engine/.cache/blocky/textures-26.3/particle')].find((d) => fs.existsSync(d));
+  // the colour a sparkle of a plan asks for is on every one of its particles
+  const pink: [number, number, number] = [255, 120, 200];
+  const sp = at([{ type: 'sparkles', on: 'B', t: 0, color: pink }], 0.3);
+  assert.ok(sp.length > 0 && sp.every((p) => p.image === 'blocky/particle/glow' && p.color.join() === pink.join()), 'розовые искры: белая звезда, цвет плана');
+  assert.ok(at([{ type: 'sparkles', on: 'B', t: 0 }], 0.3).every((p) => p.image === 'blocky/particle/glint'), 'без цвета прежняя искра игры');
+  if (!dir) return;   // the game's pictures are not on this machine: the saturation of the pictures is not checked
+  // the pictures a colour shades as it is (their own colour is the look: drops of water, a bubble, a heart, a petal)
+  const OWN = /^blocky\/particle\/(splash_\d|bubble|heart|cherry_\d+)$/;
+  const grey = new Map<string, boolean>();
+  const isGrey = (image: string): boolean => {
+    if (!grey.has(image)) {
+      const file = path.join(dir, image.replace(/^blocky\/particle\//, '') + '.png');
+      if (!fs.existsSync(file)) { grey.set(image, true); return true; }
+      const png = decodePng(fs.readFileSync(file)), c = png.channels;
+      let sat = 0;
+      for (let i = 0; i < png.width * png.height; i++) {
+        const px = png.data.subarray(i * c, i * c + c);
+        if (c === 4 && px[3] === 0) continue;
+        sat = Math.max(sat, Math.max(px[0], px[1], px[2]) - Math.min(px[0], px[1], px[2]));
+      }
+      grey.set(image, sat <= 40);
+    }
+    return grey.get(image)!;
+  };
+  for (const type of Object.keys(FX_KINDS)) {
+    const fx: FxSpec[] = [{ type, on: 'A', to: 'B', t: 0, dur: 1, tex: 'dirt', color: [255, 0, 0] }];
+    for (const p of [0.05, 0.3, 0.6, 0.9].flatMap((u) => at(fx, u))) {
+      if (p.color.join() !== '255,0,0' || !/^blocky\/particle\//.test(p.image) || OWN.test(p.image)) continue;
+      assert.ok(isGrey(p.image), `эффект ${type} красит цветом плана цветную картинку ${p.image}: цвет в кадре не тот`);
+    }
+  }
+});
