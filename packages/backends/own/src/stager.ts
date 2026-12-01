@@ -78,6 +78,8 @@ export interface Beat {
  *  step nearer or wider than the first), its hero (default: who speaks at that moment) */
 export interface Cut { at?: number; lens?: Lens; on?: string; az?: number; move?: Move; amount?: number; eye?: [number, number, number]; look?: [number, number, number]; fov?: number; cam?: Record<string, unknown> }
 /** the lens of a second angle by the lens of the first: a step nearer, or back from a face */
+/** the poses that throw the arms up or out toward the lens (the vampires' animator, 1 Dec 2026, by the rule lens) */
+export const ARMS_AT_LENS = /^(scared_hands_up|scream_arms_up|cheer_arms_up|power_spread|throw_up_r|hands_up_small|point_laugh|pull_back|push_hands|angry_fists|hug|open_palms_explain|cop_stop|eat_bite|hold_up_trophy|laugh_bend|jolt_startle|wave_hi)$/;
 const NEXT: Record<Lens, Lens> = { wide: 'full', full: 'medium', medium: 'close', close: 'medium', face: 'medium', low: 'medium', worm: 'medium', high: 'full', top: 'full', side: 'medium', behind: 'medium', point: 'medium' };
 
 /** where heroes look together: a point of the place (x, y, z; y is the height over the ground of the place) or a hero */
@@ -283,6 +285,14 @@ export class Stage {
       const why = decided ?? (bodyActs ? 'в плане действие тела' : this.lastFace && (!voiced || !this.lastFace.voiced) ? 'второе лицо подряд, одно из двух без реплики'
         : n >= 6 && (this.faces + 1) / (n + 1) > cap ? `лиц уже ${this.faces} из ${n}, больше доли стандарта` : !voiced && (b.dur ?? LENSES[lens as 'face'].dur) > norm('empty').reaction + 1e-6 ? 'лицо без реплики дольше секунды' : '');
       if (why) { this.notes.push(`план ${n + 1}: объектив ${lens} заменён на medium: ${why}`); lens = 'medium'; const { move: _m, amount: _a, ...rest } = b; beat = rest as Beat; }
+    }
+    // a face or close lens on a hero whose own pose of the beat throws the arms up or out: the arms come at the lens and
+    // cover a quarter to a half of the frame (the rule lens, 1 Dec 2026: 21 lines on the prison and the vampires; the
+    // vampires' animator opened such beats one step wider in his stage.mjs, the rule is the stager's own now)
+    if (this.o.rules && isFace(lens) && b.lensRule !== 'keep') {
+      const flung = (b.acts?.[b.on] ?? []).find((x) => typeof x.pose === 'string' && ARMS_AT_LENS.test(x.pose))?.pose
+        ?? (typeof b.set?.[b.on]?.pose === 'string' && ARMS_AT_LENS.test(b.set[b.on]!.pose as string) ? b.set[b.on]!.pose as string : undefined);
+      if (flung) { const wider: Lens = lens === 'face' ? 'close' : 'medium'; this.notes.push(`план ${this.shots.length + 1}: объектив ${lens} заменён на ${wider}: поза ${flung} кидает руки к объективу`); lens = wider; }
     }
     this.lastFace = isFace(lens) ? { voiced } : null;
     if (isFace(lens)) this.faces++;
