@@ -100,6 +100,9 @@ export interface Say { who: string; text: string; t?: number; over?: number; sub
  *  hearts): `count` things of a `kind` of the library, at `height` over the ground, of a `scale` */
 export interface Ambient { kind?: string; count?: number; scale?: number; height?: [number, number]; /** an effect of the game in every shot of the scene instead (`{ type: 'petals', rate: 7 }`) */ fx?: Record<string, unknown> & { type: string } }
 
+/** the most a standing lens comes nearer in a shot a beat pushes (a share of its distance): a slow push, not a fly-in */
+export const HOLD_PUSH = 0.08;
+
 interface LensRecipe { rig?: string; dist: number; aim?: number; az: number; move: Move; amount: number; dur: number }
 /** distance is in shares of the rig's own; the default motion is what keeps the frame alive */
 const LENSES: Record<Exclude<Lens, 'point'>, LensRecipe> = {
@@ -139,6 +142,13 @@ export interface StageOptions {
   /** degrees a lens that pushes or pulls also turns round what it looks at, to one side and the other by turns: the
    *  ground behind a hero slides, so a shot of a line does not stand (the measure of motion counts it) */
   swing?: number;
+  /** how the lens stands. `hold` (the default since 1 Dec 2026): the lens stands where its shot begins and the hero
+   *  moves in the frame; when the hero walks off, the lens turns after it slowly, a little late (render-blocky reads the
+   *  plan's `lens: 'hold'`); no orbit round the hero, no push of a recipe, no `swing`. A push or an orbit is drawn only
+   *  where a beat names it (`move`), a push slow and short. The owner of 1 Dec 2026 on the draft of video 9 (0:51, a
+   *  wide shot of the sister with a push and an orbit: she stood in the middle and the world swam round her): «Вот это
+   *  закрепление камеры мне вообще не нравится». `alive`: the lens of before (each recipe's push or orbit, the swing). */
+  lens?: 'hold' | 'alive';
   /** the manner of every hero (a name of gestures.ts STYLES): with it, who speaks moves with its words and who listens
    *  shifts its weight and answers the lines, by themselves (the standard: no body stands while a face talks) */
   gestures?: Record<string, string>;
@@ -516,13 +526,19 @@ export class Stage {
 
   /** The lens of a shot by its recipe: the rig round the hero, on the side the beat names or the recipe's own (mirrored
    *  every other shot, so two shots of one kind do not look the same), moving unless told to stand. */
+  /** the lens stands (StageOptions.lens) */
+  private get held(): boolean { return (this.o.lens ?? 'hold') === 'hold'; }
+
   private lensCam(lens: Lens, on: string, k: number, o: { az?: number; move?: Move; amount?: number; eye?: number[]; look?: number[]; fov?: number; cam?: Record<string, unknown> }): Record<string, unknown> {
     const rec = lens === 'point' ? null : LENSES[lens];
     const flip = k % 2 ? -1 : 1, move = o.move ?? rec?.move ?? 'push';
     // (a lens at a face comes nearer only a little: the head already fills the frame, a long push takes the eyes out of it)
     const amount = lens === 'face' && move !== 'orbit' ? Math.min(norm('headroom').push, (o.amount ?? rec?.amount ?? 0.12) * (this.o.motion ?? 1)) : (o.amount ?? rec?.amount ?? 0.12) * (this.o.motion ?? 1);
     const swing = this.o.swing ? { orbit: this.o.swing * flip } : {};
-    const motion = move === 'push' ? { push: amount, ...swing, ease: 'smooth' } : move === 'pull' ? { push: -amount, ...swing, ease: 'smooth' } : move === 'orbit' ? { orbit: amount * flip, push: 0.05 } : {};
+    const motion = this.held
+      // (a standing lens: only a move the beat names; a push of it is slow and short, an orbit carries its reason)
+      ? (o.move === 'push' || o.move === 'pull' ? { push: (o.move === 'pull' ? -1 : 1) * Math.min(HOLD_PUSH, Math.abs(amount)), ease: 'smooth' } : o.move === 'orbit' ? { orbit: amount * flip, why: 'beat' } : {})
+      : move === 'push' ? { push: amount, ...swing, ease: 'smooth' } : move === 'pull' ? { push: -amount, ...swing, ease: 'smooth' } : move === 'orbit' ? { orbit: amount * flip, push: 0.05 } : {};
     return rec
       ? { on, rig: rec.rig, auto: false, az: o.az ?? rec.az * flip, dist: rec.dist, ...(rec.aim !== undefined ? { aim: rec.aim } : {}), ...motion, ...(o.cam ?? {}) }
       : { on, eye: o.eye, look: o.look, fov: o.fov ?? 40, ...motion, ...(o.cam ?? {}) };
@@ -566,6 +582,7 @@ export class Stage {
       life: this.o.life ?? true, ...(this.o.steps ?? true ? { steps: typeof this.o.steps === 'object' ? this.o.steps : true } : {}),
       shots: this.shots, lines: this.lines, captions: this.captions,
       audio: { ...rest, cues: [...cues, ...this.cues].sort((p, q) => (p.t as number) - (q.t as number)) },
+      ...(this.held ? { lens: 'hold' } : {}),
       accept, _steps: this.stepOf, ...(this.notes.length ? { _notes: this.notes } : {}), ...(Object.keys(this.places).length ? { places: this.places } : {}),
     };
   }

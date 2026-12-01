@@ -42,7 +42,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { angles, at, chain, evaluate, fromAxisAngle, inv, lookVector, mul, point, position, rad, vector, resolveEpisode, rigMetricsOf, rotation, shotIndexAt, type EvalContext, type PoseLibrary, type RigMetrics, type Rules, type StepLook, type WarehouseProp } from '@sancho/core';
+import { angles, at, chain, evaluate, fromAxisAngle, inv, lookAt, lookVector, mul, point, position, rad, vector, resolveEpisode, rigMetricsOf, rotation, shotIndexAt, type EvalContext, type PoseLibrary, type RigMetrics, type Rules, type StepLook, type WarehouseProp } from '@sancho/core';
 import type { ActSpec, ActorInShot, CamSpec, CastEntry, CFrame, Episode, FxSpec, LightState, R6Part, SceneState, ShotSpec, Vec3 } from '@sancho/schema';
 import { decodePng, encodePng, toRgb } from '@sancho/assets/png';
 import { libraryKey } from '@sancho/assets/keys';
@@ -67,6 +67,7 @@ import { hasTag, spokenText } from '../src/speech.ts';
 import { ThingSolid, thingTouches, bodiesMeet, pickAddressee, ghostSeen, hiddenByBody, spotInFrame, armPitch, blinks, boxTopUnder, flightIssues, jerkRuns, lensJumps, obbOverlap, postureOf, restPoints, supportGap, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
 import { DIG_EVERY, DIG_GRIP, LIE_GRIP, digAt, gameHead, gameHold, gripTurn, isTool, itemArm, swivels, toolTip } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
+import { heldLens, holdTrack } from '../src/lens-hold.ts';
 import { keysMemo, openCheckMemo } from '../src/memo.ts';
 import { REPO_ROOT } from '@sancho/assets/library-dir';
 import { itemsToLens } from '../src/item-face.ts';
@@ -637,14 +638,45 @@ function tightNeed(s: SceneState, si: number): number {
  *  beach, shot 24: 42 degrees, 48.7 on the next frame; the rule `camera` told 139 such places on the plans of
  *  25 Nov 2026). The moves of the plan's own lens stay: the widening multiplies them. */
 const tightOf = new Map<number, number>();
+/** A standing lens (the plan's `lens: 'hold'`, lens-hold.ts; the owner of 1 Dec 2026 on video 9: «Вот это закрепление
+ *  камеры мне вообще не нравится»): a shot on a hero takes the lens of its first moment and keeps it; the hero moves in
+ *  the frame, and a hero who walks off is followed by a turn of the lens, smooth and late. A point lens (`eye`) stands
+ *  already; an orbit a beat names (`why`) moves as the core draws it. A plan without the word is drawn as before. */
+const LENS_HOLD = (plan as { lens?: string }).lens === 'hold';
+const holdOf = new Map<number, { eye: Vec3; look: Vec3; fovY: number; track: (u: number) => Vec3 } | null>();
+function holdShot(si: number): { eye: Vec3; look: Vec3; fovY: number; track: (u: number) => Vec3 } | null {
+  if (holdOf.has(si)) return holdOf.get(si)!;
+  const cam = resolved.shots[si]?.cam as (CamSpec & { why?: unknown; eye?: unknown; orbit?: number }) | undefined, on = cam?.on;
+  let out: { eye: Vec3; look: Vec3; fovY: number; track: (u: number) => Vec3 } | null = null;
+  if (LENS_HOLD && cam && typeof on === 'string' && !cam.eye && !(cam.orbit && cam.why)) {
+    const t0 = starts[si], s0 = evaluate(ctx, t0), eye = position(s0.camera.cf), look = (s0.camera.target as Vec3 | undefined) ?? (() => { const v = lookVector(s0.camera.cf); return [eye[0] + v[0] * 10, eye[1] + v[1] * 10, eye[2] + v[2] * 10] as Vec3; })();
+    const f0 = Math.round(t0 * fps), f1 = Math.max(f0 + 1, Math.round((t0 + plan.shots[si].dur) * fps)), samples: { u: number; at: Vec3 }[] = [];
+    for (let f = f0; f <= f1; f += 2) {
+      const a = evaluate(ctx, f / fps).actors.find((x) => x.id === on), T = a?.parts?.Torso;
+      if (T) samples.push({ u: f / fps - t0, at: position(T) });
+    }
+    out = { eye, look, fovY: s0.camera.fovY, track: holdTrack(samples) };
+  }
+  holdOf.set(si, out);
+  return out;
+}
+function lensHold(s: SceneState, time: number): SceneState {
+  if (!LENS_HOLD) return s;
+  const si = shotIndexAt(resolved.shots, time), h = si >= 0 ? holdShot(si) : null;
+  if (!h) return s;
+  const cam = resolved.shots[si].cam as CamSpec & { push?: number; ease?: string }, u = time - starts[si], dur = plan.shots[si].dur;
+  const x = Math.max(0, Math.min(1, u / Math.max(dur, 1e-6))), m = cam.ease === 'smooth' ? x * x * (3 - 2 * x) : x;
+  const { eye, look } = heldLens(h.eye, h.look, h.track(u), cam.push ?? 0, m);
+  return { ...s, camera: { ...s.camera, cf: lookAt(eye, look), fovY: h.fovY, target: look } };
+}
 function shotTight(si: number): number {
   let k = tightOf.get(si);
   if (k !== undefined) return k;
   k = 1;
   if (typeof resolved.shots[si]?.cam?.on === 'string') {
     const f0 = Math.round(starts[si] * fps), f1 = Math.max(f0 + 1, Math.round((starts[si] + plan.shots[si].dur) * fps));
-    for (let f = f0; f < f1; f += 3) k = Math.max(k, tightNeed(evaluate(ctx, f / fps), si));
-    k = Math.max(k, tightNeed(evaluate(ctx, (f1 - 1) / fps), si));
+    for (let f = f0; f < f1; f += 3) k = Math.max(k, tightNeed(lensHold(evaluate(ctx, f / fps), f / fps), si));
+    k = Math.max(k, tightNeed(lensHold(evaluate(ctx, (f1 - 1) / fps), (f1 - 1) / fps), si));
   }
   tightOf.set(si, k);
   return k;
@@ -800,7 +832,7 @@ function grounded(s: SceneState, time: number): SceneState {
   });
   return { ...s, props };
 }
-const state = (time: number): SceneState => sparked(lit(worn(faced(held(armsOutOfTorso(gazed(alive(framed(grounded(evaluate(ctx, time), time), time), time), time), (id) => rigMetricsOf(ctx.rigs, plan.cast, id).half, heldAt(time)), time), time), time), time), time);
+const state = (time: number): SceneState => sparked(lit(worn(faced(held(armsOutOfTorso(gazed(alive(framed(lensHold(grounded(evaluate(ctx, time), time), time), time), time), time), (id) => rigMetricsOf(ctx.rigs, plan.cast, id).half, heldAt(time)), time), time), time), time), time);
 /** what a pose of the plan says of a thing in the hand: the library's pose file, else the engine's own poses (a library
  *  built before the marks); the engine's hold poses need a thing too */
 const TOOL_POSES: Record<string, string> = { hold_item_forward: 'any', hold_out_r: 'any' };
@@ -1194,7 +1226,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const headDump: string[] | null = process.env.SANCHO_HEAD_DUMP ? [] : null;
   for (let i = f0; i < f1; i++) {
     // (the state the render draws: the arms out of the torso carry what they hold, then the palm and what is worn)
-    const time = i / fps, raw = framed(grounded(evaluate(ctx, time), time), time), s = lit(worn(faced(held(armsOutOfTorso(gazed(alive(raw, time), time), halfOf, heldAt(time)), time), time), time), time);
+    const time = i / fps, raw = framed(lensHold(grounded(evaluate(ctx, time), time), time), time), s = lit(worn(faced(held(armsOutOfTorso(gazed(alive(raw, time), time), halfOf, heldAt(time)), time), time), time), time);
     const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], cut = si !== prevShot;
     // (SANCHO_HEAD_DUMP=FILE: the yaw of every head and torso a frame, to find a head that jumps between frames)
     if (headDump) for (const a of s.actors) { const H = a.parts?.Head, T = a.parts?.Torso; if (a.visible && H && T) { const lh = lookVector(H), lt = lookVector(T); headDump.push(`${si + 1}	${time.toFixed(3)}	${a.id}	${(Math.atan2(lh[0], lh[2]) * 180 / Math.PI).toFixed(1)}	${(Math.atan2(lt[0], lt[2]) * 180 / Math.PI).toFixed(1)}	${T[7].toFixed(2)}`); } }
@@ -2117,6 +2149,13 @@ const planGaps = (f0: number, f1: number): string[] => planCheck(f0, f1).gaps;
 const whole = (f0: number, f1: number) => f0 === 0 && f1 >= Math.round(total * fps);
 if (a.includes('--check')) {
   const { gaps, norms, warns, measured, feet, turns } = planCheck(0, Math.round(total * fps));
+  // a lens that orbits round its hero with no reason (`cam.why`): the owner of 1 Dec 2026 on video 9, «Вот это
+  // закрепление камеры мне вообще не нравится» (the hero stood in the middle and the world swam round her). The stager's
+  // lens stands since (lens-hold.ts); an orbit is drawn only where a beat names it. A warning: it stops no render.
+  {
+    const orb = plan.shots.map((sh, i) => { const c = sh.cam as { on?: unknown; orbit?: number; why?: unknown }; return typeof c.on === 'string' && Math.abs(c.orbit ?? 0) >= 3 && !c.why && !accepted('orbit', i + 1) ? `${i + 1} (${Math.round(c.orbit!)}°)` : ''; }).filter(Boolean);
+    if (orb.length) warns.push(`orbit: камера облетает героя без причины (cam.why) в ${orb.length} планах: ${orb.slice(0, 10).join(', ')}${orb.length > 10 ? ', …' : ''}; камера стоит, герой двигается в кадре (lens: 'hold' постановщика)`);
+  }
   // white clouds over a night sky (`sky`): the clouds of the library are glowing boxes the presets of light do not tint
   {
     const NSKY = norm('sky') as unknown as { bright: number };

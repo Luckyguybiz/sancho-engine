@@ -12,7 +12,7 @@ import { loudnessSteps, readWavMono } from '../src/wav.ts';
 test('the stager: a lens from a recipe that moves, a stage that remembers, a line as long as its take', () => {
   const key = takeKey('voiceA', 'model', 0.5, 0.75, 'Hello there!');
   const st = new Stage({ id: 't', cast: { A: { role: 'a', outfit: 1 }, B: { role: 'b', outfit: 1 } }, speakers: { A: { color: '#fff', voice: 'voiceA' }, B: { color: '#000', voice: 'voiceB' } },
-    voice: { model: 'model' }, take: (k) => (k === key ? { file: '/takes/a.wav', seconds: 2.4 } : null) });
+    voice: { model: 'model' }, take: (k) => (k === key ? { file: '/takes/a.wav', seconds: 2.4 } : null), lens: 'alive' });
   st.scene([10, 0, 20, 0], { A: { place: [0, 0, 0], pose: 'rest', face: 'calm' }, B: { place: [4, 0, 180] } }, 'sunset');
   st.step('1').beat({ lens: 'wide', on: 'A', dur: 2, acts: { A: [{ t: 0.2, walk: [[0, -6], [5, -6]], gait: 'run' }, { t: 1.5, pose: 'cheer', dur: 0.2 }, { t: 1.6, face: 'joy' }] } })
     .beat({ lens: 'close', on: 'A', cast: [], say: { who: 'A', text: 'Hello there!' } })
@@ -70,7 +70,7 @@ test('the stager: a title over a black screen names the colour of the frame unde
 });
 
 test('the stager: a lively lens: every motion times a factor, a push that also turns round the hero by turns', () => {
-  const st = new Stage({ id: 't', cast: { A: { role: 'a', outfit: 1 } }, motion: 1.5, swing: 10 });
+  const st = new Stage({ id: 't', cast: { A: { role: 'a', outfit: 1 } }, motion: 1.5, swing: 10, lens: 'alive' });
   st.scene([0, 0, 0, 0], { A: { place: [0, 0, 0] } });
   st.beat({ lens: 'close', on: 'A', dur: 1 }).beat({ lens: 'close', on: 'A', dur: 1, amount: 0.2 }).beat({ lens: 'medium', on: 'A', dur: 1 }).beat({ lens: 'close', on: 'A', dur: 1, cam: { orbit: 0 } });
   const cams = (st.plan() as { shots: { cam: Record<string, number> }[] }).shots.map((s) => s.cam);
