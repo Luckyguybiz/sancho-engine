@@ -21,7 +21,10 @@ export interface Legs { len: number; hip: number; halfX: number; halfZ: number }
  *  made from skins do; the leg in the air bends as before. What it does not take away: the knee of the leg that leaves
  *  the ground, 40 to 50 degrees in the first frame of its swing and straight for the three frames of the flight after
  *  (the foot is lifted half a leg at once while the hips are at their lowest): that is the swing's own curve. */
-export interface GaitLook { arms: number; lean: number; elbow: number; dip?: number }
+/** `brake` (a run): degrees the body leans back over the last steps of its way, as a runner stops (the owner's test of
+ *  2 Dec 2026: «вбегают в кадр и тормозят с наклоном назад»); `lookBack`: degrees the head turns over the shoulder about
+ *  every six steps of a run (a chase: «оглядывается»). A look without them runs as before. */
+export interface GaitLook { arms: number; lean: number; elbow: number; dip?: number; brake?: number; lookBack?: number }
 /** The look of the steps: a walk and a run. The engine's own (DEFAULT_STEP_LOOK) is a natural gait; the cartoons made
  *  from skins swing straight arms wide and keep the body upright (REFERENCE_STEP_LOOK). */
 export interface StepLook { walk: GaitLook; run: GaitLook }
@@ -187,6 +190,8 @@ export interface StepState {
   /** what the walk adds to the pose: the swing of the arms (the shoulder forward, degrees a side), the lean of the
    *  torso, the bend of the elbows; `go` is how much of the gait is on (0 standing, 1 in full stride) */
   swing: Record<Side, number>; lean: number; elbow: number; go: number; run: boolean;
+  /** the turn of the head over the shoulder (degrees, GaitLook.lookBack) */
+  look?: number;
   /** the distance gone and the whole way, studs */
   dist: number; length: number;
 }
@@ -258,7 +263,10 @@ export function stepsAt(x: number, from: readonly [number, number, number], key:
   const g = w.run ? look.run : look.walk;
   const amp = w.run ? g.arms : g.arms * Math.min(1, w.step / (0.9 * Lg));
   const swing = { [w.first]: -amp * q, [second]: amp * q } as Record<Side, number>;
-  return { x: here.x, z: here.z, yaw, active: true, lift, feet, swing, lean: g.lean * go, elbow: g.elbow * go, go, run: w.run, dist: s, length: L };
+  // (a run that stops leans back over its last steps; one that goes on looks back now and then)
+  const xb = w.run && g.brake ? 1 - (L - s) / (3 * w.step) : -1, bs = xb > 0 ? Math.sin(Math.PI * Math.min(1, xb) * 0.9) : 0, brake = bs * (g.brake ?? 0);
+  const cyc = (s / (6 * w.step)) % 1, back = w.run && g.lookBack && L - s > 2 * w.step && cyc > 0.45 && cyc < 0.8 ? Math.sin((Math.PI * (cyc - 0.45)) / 0.35) * g.lookBack * go : 0;
+  return { x: here.x, z: here.z, yaw, active: true, lift, feet, swing, lean: g.lean * go * (1 - bs) - brake, elbow: g.elbow * go, go, run: w.run, dist: s, length: L, ...(back ? { look: back } : {}) };
 }
 
 /** A turn on the spot with two small steps: the foot of the side it turns to goes to its new place over the first half

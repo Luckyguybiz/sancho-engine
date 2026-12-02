@@ -6,7 +6,7 @@ import type { CFrame, Vec3, RGB, Episode, Resolved, ResolvedShot, SceneState, Ac
 import { IDENTITY, add, sub, scale, dot, cross, len, unit, UP, cf, at, mul, chain, inv, point, position, rotation, angles, rad, deg, lookAt, fromAxisAngle, vector } from './cframe.ts';
 import { actionOffsets, angleTo, beatPulse, bodyActions, cameraGrowth, ease, eyesAt, gaitOffsets, growKeys, growthAt, knockedAt, snoreZs, walkAt, walkKeys } from './motion.ts';
 import { DEFAULT_STEP_LOOK, REFERENCE_STEP_LOOK, legTo, soleUp, standing, stepsAt, turnOnSpot, turnSteps, type Legs, type Side, type StepLook, type StepState } from './steps.ts';
-import { flyAt, flyJoints, flyLean, type FlyPoint } from './fly.ts';
+import { flailJoints, flyAt, flyJoints, flyLean, type FlyPoint } from './fly.ts';
 import { DIG_GRIP, LIE_GRIP, gameHold, gripTurn, isTool, itemArm, toolTip, type ItemDisplay } from './hold.ts';
 import { DIG, DIG_EVERY, actDur, digAt, digLean, digPath, digToss, digTurn, digUp, reachTo, reachWeight, toolTo, type ToolEnd } from './reach.ts';
 
@@ -744,6 +744,9 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       const path = (fp as number[][]).map((q) => [q[0], q[1], q[2] ?? 0] as FlyPoint), t0 = a.t ?? 0, dur = typeof a.dur === 'number' ? a.dur : 1;
       const ez = typeof a.ease === 'string' ? a.ease : 'smooth', fs = flyAt(path, t0, dur, u, ez), heading = fs.yaw ?? flyAt(path, t0, dur, Math.min(u, t0 + dur - 0.02), ez).yaw ?? (place[2] ?? 0);
       place = [fs.x, fs.z, heading, fs.h];
+      // (`flail`: a fall, the arms and the legs thrown about fast, the body upright and turning a little: the owner's test
+      // of 2 Dec 2026, «JJ падает, машет руками и ногами»)
+      if ((a as { flail?: unknown }).flail) { tip = 0; pose = mix(pose, { ...pose, ...flailJoints(u - t0) }, fs.on); continue; }
       const lean = flyLean(fs.speed, fs.climb) * fs.on;
       tip = -lean;
       pose = mix(pose, { ...pose, ...flyJoints(lean) }, fs.on);
@@ -775,6 +778,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
         const fr = free(q.rshoulder, pose.relbow), fl = free(q.lshoulder, pose.lelbow);
         q.rshoulder[0] += st.swing.Right * fr; q.lshoulder[0] += st.swing.Left * fl;
         q.torso[0] += st.lean; q.neck[0] -= st.lean * 0.8;
+        if (st.look) { q.neck[1] += st.look; q.torso[1] += st.look * 0.25; }
         walkElbow.Right = st.elbow * fr; walkElbow.Left = st.elbow * fl;
         pose = { ...pose, ...q };
         continue;

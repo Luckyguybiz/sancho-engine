@@ -54,6 +54,16 @@ export function flyLean(speed: number, climb: number): number {
   return Math.max(0, Math.min(75, lean));
 }
 
+/** the joints of a falling body that flails (a moment `v` seconds into the fall): the arms up and wide, swinging fast
+ *  against each other, the legs kicking, the head back a little */
+export function flailJoints(v: number): { rshoulder: [number, number, number]; lshoulder: [number, number, number]; rhip: [number, number, number]; lhip: [number, number, number]; neck: [number, number, number] } {
+  const a = Math.sin(v * 2 * Math.PI * 3.2), b = Math.sin(v * 2 * Math.PI * 2.6 + 1.1);
+  return {
+    rshoulder: [150 + 30 * a, 45 + 15 * b, 0], lshoulder: [150 - 30 * a, 45 - 15 * b, 0],
+    rhip: [30 * b, 10, 0], lhip: [-30 * b, -10, 0], neck: [12, 0, 0],
+  };
+}
+
 /** the joints of a body in flight at a lean (degrees): the arms forward along the way, a little apart, the legs
  *  together and a little behind, the head up to see ahead; at no lean, a hover: arms out to the sides */
 export function flyJoints(lean: number): { rshoulder: [number, number, number]; lshoulder: [number, number, number]; rhip: [number, number, number]; lhip: [number, number, number]; neck: [number, number, number]; torso: [number, number, number] } {

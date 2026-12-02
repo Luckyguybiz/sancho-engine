@@ -114,7 +114,7 @@ export function flapping(p: Record<string, unknown>): Record<string, unknown> {
 /** the run of the reference look made lively: the reference's own walk (Takuto, measured), a run that leans forward
  *  a quarter (the chase of MSToons «LOVE CURSE», 0:07.5-0:08.9: the runner leans and looks back) and swings its arms
  *  wide with the elbows half bent; a straight standing leg as before (dip 0: «дёргаются коленки») */
-export const LIVELY_STEP_LOOK: StepLook = { walk: { arms: 34, lean: 0, elbow: 0 }, run: { arms: 70, lean: 24, elbow: 45, dip: 0 } };
+export const LIVELY_STEP_LOOK: StepLook = { walk: { arms: 34, lean: 0, elbow: 0 }, run: { arms: 70, lean: 24, elbow: 45, dip: 0, brake: 18, lookBack: 70 } };
 /** the poses of a strong reaction: they take a crouch before them and go past their mark (the references' «whole body»
  *  reaction: a wind-up, the move, an overshoot, then it stands) */
 export const STRONG_POSES = new Set(['scared_hands_up', 'scream_arms_up', 'cheer_arms_up', 'power_spread', 'fist_pump', 'jolt_startle', 'hands_to_face_shock', 'angry_shout_point', 'angry_fists', 'point_laugh', 'throw_up_r', 'pull_back', 'push_hands', 'hold_up_trophy', 'laugh_bend', 'cast_hearts']);

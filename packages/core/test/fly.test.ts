@@ -1,7 +1,8 @@
 // Flight without steps (the owner, 2 Dec 2026, video 10 at 8:27: «идёт по воздуху»).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { flyAt, flyJoints, flyLean } from '../src/fly.ts';
+import { flailJoints, flyAt, flyJoints, flyLean } from '../src/fly.ts';
+import { stepsAt, type StepLook } from '../src/steps.ts';
 
 test('a flight goes along its way at its height, faces its way, and lands where it ends', () => {
   const path: [number, number, number][] = [[0, 0, 12], [0, -20, 2]];
@@ -26,4 +27,23 @@ test('the body leans into its way by its speed, more diving, less climbing; slow
   assert.ok(hover.rshoulder[1] > 60, 'парит: руки в стороны');
   assert.ok(fast.rshoulder[0] > 140 && fast.rshoulder[1] < 20, 'летит: руки вперёд по ходу');
   assert.ok(fast.neck[0] < -30, 'голова поднята смотреть вперёд');
+});
+
+test('a fall flails: the arms up and swinging against each other, the legs kicking', () => {
+  const a = flailJoints(0.05), b = flailJoints(0.2);
+  assert.ok(a.rshoulder[0] > 110 && b.rshoulder[0] > 110, 'руки вверху');
+  assert.notDeepEqual(a.rshoulder, b.rshoulder, 'машут');
+  assert.ok(Math.sign(a.rhip[0]) === -Math.sign(a.lhip[0]) || a.rhip[0] === 0, 'ноги вразнобой');
+});
+
+test('a lively run leans back as it stops and looks back now and then; a look without them is as before', () => {
+  const legs = { len: 3, half: 0.5 } as never;
+  const lively: StepLook = { walk: { arms: 34, lean: 0, elbow: 0 }, run: { arms: 70, lean: 24, elbow: 45, dip: 0, brake: 18, lookBack: 70 } };
+  const plain: StepLook = { walk: { arms: 34, lean: 0, elbow: 0 }, run: { arms: 70, lean: 24, elbow: 45, dip: 0 } };
+  const key = { t: 0, path: [[0, 0], [0, -40]] as [number, number][], gait: 'run' as const, dur: 3 };
+  const leans = (look: StepLook) => Array.from({ length: 30 }, (_, i) => stepsAt((i / 30) * 3, [0, 0, 0], key, 1, legs, look)).filter((s): s is NonNullable<typeof s> => !!s && s.active);
+  const lv = leans(lively), pl = leans(plain);
+  assert.ok(Math.min(...lv.slice(-6).map((s) => s.lean)) < Math.min(...pl.slice(-6).map((s) => s.lean)) - 5, 'тормозит с наклоном назад');
+  assert.ok(lv.some((s) => (s.look ?? 0) > 30), 'оглядывается');
+  assert.ok(pl.every((s) => !s.look), 'без полей как было');
 });
