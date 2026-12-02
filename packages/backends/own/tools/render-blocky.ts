@@ -950,7 +950,8 @@ function planPoseAt(spec: ActorInShot, u: number): { name: string; blending: boo
 const accept = (plan.accept ?? []).map((x) => x.gap);
 // a body held by another (carry.ts, `held` of an actor in a shot) is off the ground on purpose: its ground and float
 // are the holder's business, told by the plan itself
-for (const [i, sh] of plan.shots.entries()) for (const [id, spec] of Object.entries(sh.actors ?? {})) if ((spec as { held?: unknown }).held) accept.push(`ground ${id}@${i + 1}`, `float ${id}@${i + 1}`);
+// (and a body that flies or falls, the act `fly`: off the ground on purpose)
+for (const [i, sh] of plan.shots.entries()) for (const [id, spec] of Object.entries(sh.actors ?? {})) if ((spec as { held?: unknown }).held || ((spec as { act?: { fly?: unknown }[] }).act ?? []).some((x) => Array.isArray(x.fly))) accept.push(`ground ${id}@${i + 1}`, `float ${id}@${i + 1}`);
 /** a gap the plan knows of and explains: by its name everywhere, or as `<name>@<shot>` in one shot */
 /** the step of the script a shot belongs to (the plan of a stager carries where each step starts) */
 const stepAt = (shot: number) => { let id = ''; for (const s of plan._steps ?? []) if (s.t <= starts[shot - 1] + 1e-6) id = s.id; return id; };
