@@ -675,7 +675,9 @@ function holdShot(si: number): { eye: Vec3; look: Vec3; fovY: number; track: (u:
       if (T) samples.push({ u: f / fps - t0, at: position(T) });
     }
     // (a piece of a run rides beside the runner: no dead zone, a short lag, the eye goes along)
-    const ride = cam.track === true, track = holdTrack(samples, ride ? { dead: 0, lag: RIDE_LAG } : {});
+    // (a hero that flies in the shot is ridden along as a runner is: the lens of a dive stayed on the sky)
+    const flies = ((plan.shots[si]?.actors?.[on] as { act?: { fly?: unknown }[] } | undefined)?.act ?? []).some((x) => Array.isArray(x.fly));
+    const ride = cam.track === true || flies, track = holdTrack(samples, ride ? { dead: 0, lag: RIDE_LAG } : {});
     // a piece of a run cut by the stager (`cam.action`) keeps the chase where its lens would stand in a wall or see the
     // hero through one (the mine of video 9, c13, 2 Dec 2026: the lenses from behind and the side went into the tunnel's
     // walls): it takes another side round the hero, then the same farther, the first whose line from the head to the

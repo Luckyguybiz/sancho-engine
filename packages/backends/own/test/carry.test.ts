@@ -79,8 +79,9 @@ test('the calm manner: a line of plain words is a pose or two and no jumps; a wo
   const lively = speakActs(words, STYLES.plain, { base: 'rest', seed: 3, from: 0 }), calm = speakActs(words, STYLES.plain, { base: 'rest', seed: 3, from: 0, calm: true });
   assert.ok(lively.filter((a) => a.lift !== undefined).length >= 5, 'прежняя манера: пружинка на словах');
   assert.equal(calm.filter((a) => a.lift !== undefined).length, 0, 'спокойная: ни одного подскока');
+  // (since the owner's test of 2 Dec 2026: one gesture a line, on its stressed word: «лишние поднятия рук»)
   const poses = calm.filter((a) => a.pose !== undefined && a.pose !== 'rest').map((a) => a.t);
-  assert.ok(poses.length >= 2 && poses.every((t, i) => i === 0 || t - poses[i - 1] >= 1.2 - 1e-9), `позы не чаще 1,2 с: ${poses}`);
+  assert.equal(poses.length, 1, `один жест на реплику: ${poses}`);
   assert.ok(speakActs([{ text: 'STOP', t0: 0, t1: 0.4 }], STYLES.plain, { base: 'rest', seed: 3, from: 0, calm: true }).some((a) => a.lift !== undefined), 'слово заглавными: прыжок');
   assert.ok(listenActs(10, STYLES.plain, { base: 'rest', seed: 3, ends: [2, 6], mode: 'react', calm: true }).every((a) => a.lift === undefined), 'слушатель отвечает позой');
 });

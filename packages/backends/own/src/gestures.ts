@@ -62,7 +62,7 @@ export function speakActs(words: readonly Word[], style: Style, o: { base: strin
   // and it is held. A new pose of the hands not more often than CALM_STEP, a jump only on a word in capitals; no spring
   // of the body on every word, in every pause of the line and on every «!» (the references: one move, then it stands;
   // the pause between moves 0.2-0.33 s at the median, 0.7 s the long ones)
-  if (o.calm) style = { ...style, step: Math.max(style.step, CALM_STEP) };
+  if (o.calm) return stressActs(words, style, o);
   const out: GestureAct[] = [], poses = o.poses !== false, bad = o.avoid ?? (() => false);
   let k = o.seed % style.talk.length, last = '', posed = -Infinity, moved = -Infinity;
   let jumped = false;
@@ -86,6 +86,27 @@ export function speakActs(words: readonly Word[], style: Style, o: { base: strin
   }
   const end = words.length ? words[words.length - 1].t1 : 0;
   if (poses && last && last !== o.base) out.push({ t: r2(o.from + end + 0.1), pose: o.base, dur: 0.25 });
+  return out;
+}
+
+/** The calm manner (the owner's test of 2 Dec 2026: «лишние поднятия рук», «лица закрываются»): one gesture a line, on
+ *  its stressed word, and between gestures the body stands. The stressed word: a shout in capitals (three letters and
+ *  more), else a word with «!», else one with «?», else the longest word of five letters and more; a line shorter than
+ *  CALM_STEP has none. A shout jumps once; the hands go back to the body's own pose after the line. */
+export function stressActs(words: readonly Word[], style: Style, o: { base: string; seed: number; from: number; poses?: boolean; avoid?: (pose: string) => boolean }): GestureAct[] {
+  const out: GestureAct[] = [], poses = o.poses !== false, bad = o.avoid ?? (() => false);
+  if (!words.length) return out;
+  const len = words[words.length - 1].t1 - words[0].t0, letters = (w: Word) => w.text.replace(/[^A-Za-z]/g, '');
+  const shout = words.findIndex((w) => loud(w.text) && letters(w).length >= 3), bang = words.findIndex((w) => w.text.includes('!')), ask = words.findIndex((w) => w.text.includes('?'));
+  let at = shout >= 0 ? shout : bang >= 0 ? bang : ask >= 0 ? ask : -1;
+  if (at < 0 && len >= CALM_STEP) { let best = -1; for (const [i, w] of words.entries()) if (letters(w).length >= 5 && (best < 0 || letters(w).length > letters(words[best]).length)) best = i; at = best; }
+  if (at < 0) return out;
+  const w = words[at], list = shout >= 0 || (at === bang && bang >= 0) ? style.strong : at === ask ? style.ask : style.talk;
+  let pose = '';
+  for (let k = 0; k < list.length && !pose; k++) { const p = list[(o.seed + at + k) % list.length]; if (p !== o.base && !bad(p)) pose = p; }
+  if (poses && pose) out.push({ t: r2(o.from + w.t0), pose, dur: list === style.strong ? 0.14 : 0.2, ...(list === style.strong ? { ease: 'pop' } : {}) });
+  if (shout >= 0) out.push({ t: r2(o.from + w.t0), lift: style.hop, dur: 0.3, ease: 'linear' });
+  if (poses && pose) out.push({ t: r2(o.from + words[words.length - 1].t1 + 0.1), pose: o.base, dur: 0.3 });
   return out;
 }
 
