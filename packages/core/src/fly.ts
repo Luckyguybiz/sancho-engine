@@ -15,6 +15,8 @@ export interface FlyState {
   on: number;
 }
 export const FLY_IN = 0.2, FLY_OUT = 0.3;
+/** the most a body that carries another in flight leans (degrees): its arms stay in their grip */
+export const FLY_CARRY_LEAN = 20;
 
 const smooth = (x: number) => { const v = Math.min(1, Math.max(0, x)); return v * v * (3 - 2 * v); };
 

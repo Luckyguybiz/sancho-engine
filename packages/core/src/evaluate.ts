@@ -6,7 +6,7 @@ import type { CFrame, Vec3, RGB, Episode, Resolved, ResolvedShot, SceneState, Ac
 import { IDENTITY, add, sub, scale, dot, cross, len, unit, UP, cf, at, mul, chain, inv, point, position, rotation, angles, rad, deg, lookAt, fromAxisAngle, vector } from './cframe.ts';
 import { actionOffsets, angleTo, beatPulse, bodyActions, cameraGrowth, ease, eyesAt, gaitOffsets, growKeys, growthAt, knockedAt, snoreZs, walkAt, walkKeys } from './motion.ts';
 import { DEFAULT_STEP_LOOK, REFERENCE_STEP_LOOK, legTo, soleUp, standing, stepsAt, turnOnSpot, turnSteps, type Legs, type Side, type StepLook, type StepState } from './steps.ts';
-import { flailJoints, flyAt, flyJoints, flyLean, type FlyPoint } from './fly.ts';
+import { FLY_CARRY_LEAN, flailJoints, flyAt, flyJoints, flyLean, type FlyPoint } from './fly.ts';
 import { DIG_GRIP, LIE_GRIP, gameHold, gripTurn, isTool, itemArm, toolTip, type ItemDisplay } from './hold.ts';
 import { DIG, DIG_EVERY, actDur, digAt, digLean, digPath, digToss, digTurn, digUp, reachTo, reachWeight, toolTo, type ToolEnd } from './reach.ts';
 
@@ -747,9 +747,12 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       // (`flail`: a fall, the arms and the legs thrown about fast, the body upright and turning a little: the owner's test
       // of 2 Dec 2026, «JJ падает, машет руками и ногами»)
       if ((a as { flail?: unknown }).flail) { tip = 0; pose = mix(pose, { ...pose, ...flailJoints(u - t0) }, fs.on); continue; }
-      const lean = flyLean(fs.speed, fs.climb) * fs.on;
+      // (who carries another in flight keeps the arms of its grip and leans little: the hover's arms out and the dive's
+      // arms forward took the hands off the held body, the test minute of 2 Dec 2026, carry gaps of 1.6 to 2 studs)
+      const holds = Object.entries(s.actors).some(([k, x]) => k !== name && (x as { held?: { by?: unknown } } | undefined)?.held?.by === name);
+      const lean = Math.min(holds ? FLY_CARRY_LEAN : 90, flyLean(fs.speed, fs.climb)) * fs.on, fj = flyJoints(lean);
       tip = -lean;
-      pose = mix(pose, { ...pose, ...flyJoints(lean) }, fs.on);
+      pose = mix(pose, holds ? { ...pose, rhip: fj.rhip, lhip: fj.lhip, neck: fj.neck } : { ...pose, ...fj }, fs.on);
     }
     // body actions of the phrase on their words (shout ...): joint offsets over the pose, nothing outside them
     // walking and entering the frame (ADR 0008): the place and the facing along the path, the steps with the distance
