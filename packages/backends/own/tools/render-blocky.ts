@@ -2259,10 +2259,37 @@ if (a.includes('--check')) {
   // a step in the air: a body whose place is lifted over the ground walks or enters, and the steps of its legs go on in
   // the air (the owner, 2 Dec 2026, video 10 at 8:27, b22: «идёт по воздуху»). A body in the air goes by `fly`
   // (core fly.ts): no steps, a lean into its way. A gap.
-  for (const [si, sh] of plan.shots.entries()) for (const [id, spec] of Object.entries(sh.actors ?? {})) {
-    const place = ((spec as { place?: number[] }).place ?? []) as number[], high = (place[3] ?? 0) > 0.3;
-    const walks = ((spec as { act?: Record<string, unknown>[] }).act ?? []).filter((x) => x.walk !== undefined || x.enter !== undefined);
-    if (high && walks.length && !accepted(`airstep ${id}`, si + 1)) gaps.push(`airstep ${id}: план ${si + 1}, герой на высоте ${place[3]} шагает по воздуху (walk/enter с t ${walks.map((x) => x.t ?? 0).join(', ')}): полёт ставь действием fly: [[x, z, высота], ...] с dur, ноги тогда не шагают`);
+  // (a lifted place is not the air by itself: a pier, a deck, a roof carry who walks on them, the beach's plans; the
+  // body's feet are asked over the ground at three moments of its walk, as the rule ground asks them)
+  {
+    // (the feet of a run are off the floor between its steps: the beach's runners on the pier, 0.65 over the planks)
+    const AIR_GAP = 1.5;
+    let solidsA: Solids | null | undefined;
+    for (const [si, sh] of plan.shots.entries()) for (const [id, spec] of Object.entries(sh.actors ?? {})) {
+      const place = ((spec as { place?: number[] }).place ?? []) as number[];
+      const walks = ((spec as { act?: Record<string, unknown>[] }).act ?? []).filter((x) => x.walk !== undefined || x.enter !== undefined);
+      if ((place[3] ?? 0) <= 0.3 || !walks.length || accepted(`airstep ${id}`, si + 1)) continue;
+      solidsA ??= solidsOf();
+      let air = 0, asked = 0;
+      for (const x of walks) {
+        const t0 = Number(x.t ?? 0), d = typeof x.dur === 'number' ? x.dur : sh.dur - t0;
+        for (const k of [0.25, 0.5, 0.75]) {
+          const u = Math.min(sh.dur - 0.02, t0 + d * k);
+          if (u < 0) continue;
+          asked++;
+          const st = state(starts[si] + u), body = st.actors.find((a) => a.id === id), half = body ? rigMetricsOf(ctx.rigs, plan.cast, id).half ?? {} : {}, foot = body ? feetY(body as never, half) : null, T = body?.parts?.Torso;
+          const top = foot !== null && T && solidsA ? solidsA.floor([T[0], foot + 0.3, T[2]], 0.6, 8) : null;
+          // (a thing of the place carries too: the beach's pier and boats are things, not blocks)
+          let onThing = false;
+          if (foot !== null && T && (top === null || foot - top > AIR_GAP)) {
+            const from: Vec3 = [T[0], foot + 0.3, T[2]], to: Vec3 = [T[0], foot - 0.9, T[2]];
+            for (const q of st.props) { if (!/^set\d/.test(q.id)) continue; const x = thingOf(q); if (x && solidOf(x.model).segment(from, to, x.at, x.k) !== null) { onThing = true; break; } }
+          }
+          if (foot !== null && !onThing && (top === null || foot - top > AIR_GAP)) air++;
+        }
+      }
+      if (asked && air * 2 > asked) gaps.push(`airstep ${id}: план ${si + 1}, герой на высоте ${place[3]} шагает по воздуху (walk/enter с t ${walks.map((x) => x.t ?? 0).join(', ')}): полёт ставь действием fly: [[x, z, высота], ...] с dur, ноги тогда не шагают`);
+    }
   }
   // a block of the world before the hero on the whole way to it, a quarter of the frame and more (blockBefore), and a
   // hero's head cut by the left or right edge (edgeCut): the coordinator, 2 Dec 2026, video 10, b08 and b21, a trunk
