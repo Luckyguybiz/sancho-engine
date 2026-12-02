@@ -351,6 +351,24 @@ for (const l of plan.lines ?? []) {
 // an emotion set while a line is spoken would otherwise wait for the next mouth: actions go in the order of time
 for (const s of plan.shots) for (const spec of Object.values(s.actors)) spec.act?.sort((p, q) => (p.t ?? 0) - (q.t ?? 0));
 
+// the cuts of a talk (the stager's talkCuts) stand on one side of the line between the two; where a lens of them stands
+// in a wall or sees its hero through one and every one of the other side is clear, all of them take the other side
+// (the animator of video 9 chose the side by hand, `_intercutSide`; the coordinator, 2 Dec 2026: «по проверке»)
+{
+  const solidsT = plan.shots.some((sh) => (sh.cam as { alt?: unknown }).alt) ? solidsOf() : null;
+  if (solidsT) {
+    const groups = new Map<number, number[]>();
+    for (const [i, sh] of plan.shots.entries()) { const g = (sh.cam as { talk?: number }).talk; if (typeof g === 'number') groups.set(g, [...(groups.get(g) ?? []), i]); }
+    const world = (sh: (typeof plan.shots)[number], p: number[]): Vec3 => { const a0 = (sh.at ?? [0, 0, 0, 0]) as number[], a = rad(a0[3] ?? 0), c = Math.cos(a), s = Math.sin(a); return [a0[0] + c * p[0] + s * p[2], (a0[1] ?? 0) + p[1], a0[2] - s * p[0] + c * p[2]]; };
+    const clear = (sh: (typeof plan.shots)[number], eye: number[], look: number[]) => solidsT.segment(world(sh, look), world(sh, eye), STOPS_SIGHT) === null;
+    for (const list of groups.values()) {
+      const cams = list.map((i) => ({ sh: plan.shots[i], cam: plan.shots[i].cam as { eye?: number[]; look?: number[]; alt?: { eye: number[]; look: number[] } } }));
+      if (cams.every((x) => x.cam.eye && x.cam.look && clear(x.sh, x.cam.eye, x.cam.look))) continue;
+      if (!cams.every((x) => x.cam.alt && clear(x.sh, x.cam.alt.eye, x.cam.alt.look))) continue;
+      for (const x of cams) { x.cam.eye = x.cam.alt!.eye; x.cam.look = x.cam.alt!.look; }
+    }
+  }
+}
 // ---------------------------------------------------------------- the episode
 const episode: Episode = {
   schema: 'sancho-episode/1', id: plan.id, fps: plan.fps, start: 0, end: total, lead: 0, hide: [], audio: {}, rules: false, hookCheck: false,

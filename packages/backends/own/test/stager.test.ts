@@ -11,7 +11,7 @@ import { loudnessSteps, readWavMono } from '../src/wav.ts';
 
 test('the stager: a lens from a recipe that moves, a stage that remembers, a line as long as its take', () => {
   const key = takeKey('voiceA', 'model', 0.5, 0.75, 'Hello there!');
-  const st = new Stage({ id: 't', action: false, cast: { A: { role: 'a', outfit: 1 }, B: { role: 'b', outfit: 1 } }, speakers: { A: { color: '#fff', voice: 'voiceA' }, B: { color: '#000', voice: 'voiceB' } },
+  const st = new Stage({ id: 't', action: false, intercut: false, cast: { A: { role: 'a', outfit: 1 }, B: { role: 'b', outfit: 1 } }, speakers: { A: { color: '#fff', voice: 'voiceA' }, B: { color: '#000', voice: 'voiceB' } },
     voice: { model: 'model' }, take: (k) => (k === key ? { file: '/takes/a.wav', seconds: 2.4 } : null), lens: 'alive' });
   st.scene([10, 0, 20, 0], { A: { place: [0, 0, 0], pose: 'rest', face: 'calm' }, B: { place: [4, 0, 180] } }, 'sunset');
   st.step('1').beat({ lens: 'wide', on: 'A', dur: 2, acts: { A: [{ t: 0.2, walk: [[0, -6], [5, -6]], gait: 'run' }, { t: 1.5, pose: 'cheer', dur: 0.2 }, { t: 1.6, face: 'joy' }] } })

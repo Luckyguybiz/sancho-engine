@@ -83,3 +83,21 @@ test('moves that mean something are fast; a body at rest stays at rest', () => {
   const heard = listenActs(6, STYLES.plain, { base: 'rest', seed: 3, ends: [2], mode: 'react', calm: true });
   assert.ok(heard.length >= 1 && heard.every((a) => a.lift === undefined) && heard.some((a) => a.dur === 0.18 && a.ease === 'pop'), JSON.stringify(heard));
 });
+
+test('a long line of one speaker is cut to the listener, a full shot of both and back; a villager without lines is no listener', async () => {
+  const { Stage: S } = await import('../src/stager.ts');
+  const make = (o: Record<string, unknown> = {}) => {
+    const st = new S({ id: 't', cast: { A: { role: 'a', outfit: 1 }, B: { role: 'b', outfit: 1 }, V: { role: 'v', outfit: 1 } }, speakers: { A: { color: '#fff', voice: 'va' }, B: { color: '#000', voice: 'vb' } }, voice: { model: 'm' }, take: () => ({ file: '/t.wav', seconds: 5.4 }), ...o } as never);
+    // the villager stands nearer than B, but has no voice of its own
+    st.scene([0, 0, 0, 0], { A: { place: [0, 0, 90] }, B: { place: [6, 0, -90] }, V: { place: [2, 3, 0] } });
+    st.beat({ lens: 'medium', on: 'A', say: { who: 'A', text: 'This is a very long line that goes on and on and on.' } } as never);
+    return st.plan() as { shots: { cam: Record<string, unknown> }[] };
+  };
+  const shots = make().shots;
+  assert.ok(shots.length >= 3, `разрезан: ${shots.length}`);
+  assert.equal(shots[1].cam.on, 'B', 'лицо слушателя B, не жителя');
+  assert.ok(shots[1].cam.eye && (shots[1].cam.alt as { eye?: unknown }).eye, 'с другой стороной про запас');
+  assert.equal(shots[2].cam.on, 'A', 'общий план');
+  assert.ok(shots.slice(1).every((s) => s.cam.talk === shots[1].cam.talk), 'одна группа');
+  assert.equal(make({ intercut: false }).shots.length, 1, 'выключено');
+});

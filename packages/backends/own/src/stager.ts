@@ -166,6 +166,35 @@ export function punchy<T extends { t?: number; pose?: unknown; lift?: unknown; w
   return out.sort((p, q) => (p.t ?? 0) - (q.t ?? 0));
 }
 
+/** a talk cut (StageOptions.intercut): a line longer than TALK_LONG, or the speaker in the frame in a row (all the shots
+ *  on it before, of action too) and with this line longer than TALK_RUN while the line itself is at least TALK_LEAST;
+ *  a piece about TALK_PIECE; the listener at most TALK_NEAR studs away */
+export const TALK_LONG = 3.6, TALK_RUN = 4.0, TALK_LEAST = 1.4, TALK_PIECE = 1.8, TALK_NEAR = 14, TALK_CLOSE = 4.5;
+/** The cuts of a talk (the animator of video 9, 2 Dec 2026, made them; the engine has them since): the listener's face
+ *  seen from the speaker's side a little aside, a full shot of both from aside of the line between them, far enough for
+ *  both whole, the speaker's face from the listener's side; by turns. All on one side of the line (`side` ±1); each
+ *  carries the same shot from the other side (`cam.alt`), and render-blocky takes the other side for all the cuts of a
+ *  talk (`cam.talk`) when this one stands in a wall or sees a hero through one. Lenses by where the two stand, not by a
+ *  recipe's side: a reaction from the back of the head is no reaction. */
+export function talkCuts(me: readonly number[], him: readonly number[], who: string, ear: string, n: number, group: number): Cut[] {
+  const dx = me[0] - him[0], dz = me[1] - him[1], d = Math.hypot(dx, dz) || 1, ux = dx / d, uz = dz / d;
+  const r3 = (x: number) => Math.round(x * 1000) / 1000;
+  const lens = (side: number) => {
+    // (a pair that stands close, under TALK_CLOSE: the lens of a face goes aside of the line, a three-quarter face, so
+    // the other one is beside it and not at the lens: b15 and b20 of video 10, the speaker's back filled the listener's face)
+    const px = -uz * side, pz = ux * side, close = d < TALK_CLOSE, near = close ? Math.min(0.8, d * 0.25) : Math.min(2.8, d * 0.6), aside = close ? 3.2 : 1.3;
+    const face = (A: readonly number[], B: readonly number[]) => ({ eye: [r3(A[0] + ((B[0] - A[0]) / d) * near + px * aside), 4.4, r3(A[1] + ((B[1] - A[1]) / d) * near + pz * aside)] as [number, number, number], look: [r3(A[0]), 4.0, r3(A[1])] as [number, number, number], fov: 40 });
+    const mid = [(me[0] + him[0]) / 2, (me[1] + him[1]) / 2], back = d * 1.1 + 6;
+    const full = { eye: [r3(mid[0] + px * back), 4.6, r3(mid[1] + pz * back)] as [number, number, number], look: [r3(mid[0]), 2.6, r3(mid[1])] as [number, number, number], fov: 50 };
+    return [{ on: ear, ...face(him, me) }, { on: who, ...full }, { on: who, ...face(me, him) }];
+  };
+  const one = lens(1), two = lens(-1);
+  return Array.from({ length: n - 1 }, (_, k) => {
+    const a = one[k % 3], b = two[k % 3];
+    return { lens: 'point' as Lens, on: a.on, eye: a.eye, look: a.look, fov: a.fov, cam: { talk: group, alt: { eye: b.eye, look: b.look } } };
+  });
+}
+
 /** a run cut into short shots (the reference's chase: a cut every 0.4-0.6 s): the length of a piece, the least run
  *  that is cut, and the lenses taken in turn: from behind, from the side, from the front as the hero comes on */
 export const ACTION_PIECE = 0.5, ACTION_LEAST = 1.0;
@@ -258,6 +287,11 @@ export interface StageOptions {
    *  reference look leans and swings wide (LIVELY_STEP_LOOK), a strong pose comes with a crouch before it and goes past
    *  its mark and back (`pop`). `plain`: as before. */
   body?: 'lively' | 'plain';
+  /** a talk cut like the references' (the coordinator, 2 Dec 2026, video 9 c04: «Майки один средним планом 12 с почти
+   *  одинаковых кадров»; the animator of video 9 made the rule in its stage.mjs, the engine has it since): a line held by
+   *  one speaker long (TALK_LONG) or the speaker's time in the frame in a row too long (TALK_RUN) is cut about every
+   *  TALK_PIECE seconds to the listener's face, a full shot of both and back to the speaker. On unless false. */
+  intercut?: boolean;
   /** the manner of every hero (a name of gestures.ts STYLES): with it, who speaks moves with its words and who listens
    *  shifts its weight and answers the lines, by themselves (the standard: no body stands while a face talks) */
   gestures?: Record<string, string>;
@@ -363,6 +397,8 @@ export class Stage {
     const hero = this.actors.get(b.on);
     if (!hero) throw new Error(`план ${this.shots.length + 1}: героя ${b.on} нет на сцене`);
     const k = this.n++;
+    // (the talks heard so far: who has a line of its own in this stage is a listener before a villager with none)
+    const talkers = new Set([...this.lines.map((l) => l.who as string), ...(b.say ? [b.say.who] : []), ...(b.more ?? []).map((m) => m.who)]);
     // the lines and their takes: the first at its moment, each next when the one before it ends (or over it)
     let lineDur = 0;
     const heardBefore = this.heard;
@@ -391,6 +427,23 @@ export class Stage {
       const rec: Record<string, unknown> = { t: startAt, who: say.who, text: heard, ...(take ? { voice: take.file } : {}), ...(say.sub === false ? { sub: false } : {}) };
       this.lines.push(rec);
       this.lastLine.set(say.who, { rec, end: this.t + t0 + seconds });
+    }
+    // a talk held by one speaker too long: cut to the listener, a full shot of both and back (StageOptions.intercut)
+    if (this.o.intercut !== false && b.say && !b.cut && b.lens !== 'point' && spoken.length) {
+      const who = b.say.who, len = spoken[0].end - spoken[0].t0, me = this.actors.get(who)?.place;
+      let run = 0;
+      for (let q = this.shots.length - 1; q >= 0 && (this.shots[q].cam as { on?: unknown }).on === who; q--) run += this.shots[q].dur as number;
+      if (me && (len > TALK_LONG || (run + len > TALK_RUN && len >= TALK_LEAST))) {
+        // (the listener is one the beat shows: a hero the beat leaves out of its shot stays out, the cuts do not bring it in)
+        const near = [...this.actors].filter(([id, a]) => id !== who && (!b.cast || b.cast.includes(id)) && a.place && Math.hypot(a.place[0] - me[0], a.place[1] - me[1]) <= TALK_NEAR && this.o.speakers?.[id])
+          .map(([id, a]) => ({ id, p: a.place, d: Math.hypot(a.place[0] - me[0], a.place[1] - me[1]), talks: talkers.has(id) }))
+          .sort((p, q) => Number(q.talks) - Number(p.talks) || p.d - q.d);
+        if (near.length) {
+          const ear = near[0], n = Math.max(2, Math.ceil(len / TALK_PIECE));
+          b = { ...b, cut: talkCuts(me as unknown as number[], ear.p as unknown as number[], who, ear.id, n, this.shots.length + 1) };
+          this.notes.push(`план ${this.shots.length + 1}: разговор ${who} ${len.toFixed(1)} с разрезан на ${n} планов: слушатель ${ear.id}, общий план, говорящий`);
+        }
+      }
     }
     // the rules of the shots (the standard): a face is for a line or for a short reaction, never for a body in action,
     // never twice in a row with one of the two silent, and not more often than the share of faces lets
