@@ -28,6 +28,19 @@ test('a held body lands in the grip of who holds it, with no air between the han
   assert.ok(carryGap(wide, half, shiftBody(held, d2), half, 'under_arms')! > 1, 'руки шире тела: воздух');
 });
 
+test('the big heads of the game stand clear of each other: the held body goes forward (or back, on the back) till they do', async () => {
+  const { HEAD_CLEAR } = await import('../src/carry.ts');
+  const H = { ...half, Head: [1.2, 1.2, 1.2] as Vec3 };
+  // both face -Z (look vector of an unturned part); a head 1.2 over the torso's top
+  const withHead = (x: number, y: number, z: number, arms = 1) => { const b = body(x, y, z, arms); return { ...b, parts: { ...b.parts, Head: cf(x, y + 2.2, z) } }; };
+  const holder = withHead(0, 3, 0), held = withHead(5, 3, 5);
+  for (const grip of ['under_arms', 'arms', 'back'] as const) {
+    const d = carryShift(holder, H, held, H, grip)!, hd = moved(held.parts.Head, d), hh = holder.parts.Head;
+    const along = grip === 'back' ? hd[2] - hh[2] : hh[2] - hd[2];
+    assert.ok(along >= 2.4 + HEAD_CLEAR - 1e-9 || Math.abs(hd[1] - hh[1]) >= 2.4 - 1e-9, `${grip}: головы врозь (${along.toFixed(2)})`);
+  }
+});
+
 test('a bat that flies beats its wings; a bat that hangs or has its own frames is left as it is', () => {
   assert.deepEqual(flapping({ kind: 'bat', at: [0, 2, 0] }).frames, FLAP_FRAMES.map((f) => `bat_${f}`));
   assert.deepEqual(flapping({ kind: 'bat_mail', at: [0, 2, 0], to: [5, 3, 0] }).frames, FLAP_FRAMES.map((f) => `bat_mail_${f}`));

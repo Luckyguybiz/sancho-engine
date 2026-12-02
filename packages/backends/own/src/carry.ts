@@ -60,8 +60,26 @@ export function carryShift(holder: Body, holderHalf: Half, held: Body, heldHalf:
   // ground): the hands then stay under its grip, and the check `carry` names the air, a pose that holds higher cures it
   const fh = feetOf(holder, holderHalf), fd = feetOf(held, heldHalf);
   if (fh !== null && fd !== null && fd + d[1] < fh) d[1] = fh - fd;
+  // the heads of the game are big (a head as wide as the torso, deeper than it): a grip by the hands or the torso put
+  // the held one's head into the holder's (the animator of video 10, 2 Dec 2026: «Head JJ в Head MIKV до 1.2-1.5»).
+  // The held body goes forward (in the arms, under the arms) or back (on the back) till the heads stand clear; where
+  // the hands then do not reach its body, the check `carry` names the air (a pose that reaches farther cures it)
+  if (grip !== 'hand') {
+    const Hh = holder.parts?.Head, Hd = held.parts?.Head, hh = holderHalf.Head, hd = heldHalf.Head, T = holder.parts?.Torso;
+    if (Hh && Hd && hh && hd && T) {
+      const lv = lookVector(T), f: Vec3 = (() => { const l = Math.hypot(lv[0], lv[2]) || 1; return [lv[0] / l, 0, lv[2] / l]; })();
+      const sign = grip === 'back' ? -1 : 1, rel = sub(add(position(Hd), d), position(Hh));
+      const clearY = (hh[1] * holder.scale + hd[1] * held.scale) - Math.abs(rel[1]);
+      // (a head turned to who speaks shows its corner: its reach on the ground is up to the half diagonal)
+      const need = Math.hypot(hh[0], hh[2]) * holder.scale + Math.hypot(hd[0], hd[2]) * held.scale + HEAD_CLEAR;
+      const sep = sign * (rel[0] * f[0] + rel[2] * f[2]);
+      if (clearY > 0 && sep < need) { d[0] += sign * f[0] * (need - sep); d[2] += sign * f[2] * (need - sep); }
+    }
+  }
   return d;
 }
+/** the room left between the two heads of a carry (studs) */
+export const HEAD_CLEAR = 0.1;
 /** the lowest point of a body's legs (the bottom of the lower leg box) */
 function feetOf(who: Body, half: Half): number | null {
   let low: number | null = null;
