@@ -39,6 +39,11 @@ export interface Beat {
   effects?: boolean;
   /** false: no gestures by themselves in this shot (a freeze, a pose held on purpose) */
   auto?: boolean;
+  /** who is carried by whom in this beat (the engine's carry, carry.ts): `{ JJ: { by: 'MIKV', grip: 'under_arms' } }`.
+   *  Written on the held hero's actor of the shot; neither the held one nor who holds it gets a gesture or a start by
+   *  itself, the arms of the grip stay (the test minute of 2 Dec 2026: a gesture on «EAT» and «BACK!» took the hands
+   *  0.7 to 1.1 studs off the held body) */
+  held?: Record<string, { by: string; grip?: string }>;
   /** what the actors do in the beat: actions with times from its start */
   acts?: Record<string, Act[]>;
   /** a change of standing at the start of the beat (a new pose, a face, a place, what is held) */
@@ -514,7 +519,8 @@ export class Stage {
       // A body the plan moves itself (a walk, a pose after a pose) keeps what the author wrote, with a spring at most
       const style = STYLES[this.o.gestures?.[name] ?? ''];
       let auto: GestureAct[] = [];
-      if (style && b.auto !== false && a.life !== false) {
+      const grips = !!b.held && (!!b.held[name] || Object.values(b.held).some((h) => h.by === name));
+      if (style && b.auto !== false && a.life !== false && !grips) {
         // while the plan itself carries the body (a walk, a slide) nothing is added; before and after it the body lives
         // (a hand held out to another, a hug: the pose is kept as long as the touch lasts)
         const carried = own.filter((x) => x.walk !== undefined || x.enter !== undefined || x.move !== undefined || typeof x.keep === 'number').map((x) => [x.t ?? 0, (x.t ?? 0) + (typeof x.keep === 'number' ? x.keep : typeof x.dur === 'number' ? x.dur : dur)] as [number, number]);
@@ -531,7 +537,7 @@ export class Stage {
         auto = auto.filter((g) => !inCarry(g.t));
       }
       let acts = (auto.length ? mergeActs(own, auto.filter((g) => g.t < dur - 0.05)) : own) as Act[];
-      if ((this.o.body ?? 'lively') === 'lively') {
+      if ((this.o.body ?? 'lively') === 'lively' && !grips) {
         // (a face the beat sets for the whole shot counts as a change at its start, when it was another before)
         const was = facesBefore.get(name), now = a.face as string | undefined, faced = now && was !== undefined && was !== now ? [{ t: 0.05, face: now } as Act, ...acts] : acts;
         const since = this.jolts.has(name) ? this.t - this.jolts.get(name)! : Infinity;
@@ -543,7 +549,7 @@ export class Stage {
       const cap = name === b.on && lens === 'face' ? norm('headroom').face : name === b.on && lens === 'close' ? norm('headroom').close : 0;
       if (cap) acts = acts.map((x) => (typeof x.lift === 'number' && x.lift > cap && x.lift < 1 ? { ...x, lift: cap } : x));
       const props = this.shotProps.get(name) ?? a.props;
-      actors[name] = { place: a.place[3] === undefined || a.place[3] === null ? a.place.slice(0, 3) : a.place, ...(a.pose ? { pose: a.pose } : {}), face: a.face ?? 'calm', ...(props?.length ? { props } : {}), ...(a.wear?.length ? { wear: a.wear } : {}), ...(a.life === false ? { life: false } : {}), ...(acts.length ? { act: acts } : {}) };
+      actors[name] = { place: a.place[3] === undefined || a.place[3] === null ? a.place.slice(0, 3) : a.place, ...(a.pose ? { pose: a.pose } : {}), face: a.face ?? 'calm', ...(props?.length ? { props } : {}), ...(a.wear?.length ? { wear: a.wear } : {}), ...(a.life === false ? { life: false } : {}), ...(acts.length ? { act: acts } : {}), ...(b.held?.[name] ? { held: { ...b.held[name] } } : {}) };
     }
     const props = [...(b.bare ? [] : this.base), ...(b.props ?? [])];
     // the air of the scene lives where the heroes do not fill the frame: a few small things fly about the hero
