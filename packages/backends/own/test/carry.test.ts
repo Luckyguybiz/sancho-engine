@@ -3,7 +3,7 @@
 // a pose instead of springing on every word.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { carryGap, carryShift, heldPoint, holdPoint, moved } from '../src/carry.ts';
+import { alignTurn, carryGap, carryShift, heldPoint, holdPoint, moved, turnedAbout } from '../src/carry.ts';
 import { flapping, FLAP_FRAMES } from '../src/stager.ts';
 import { STYLES, listenActs, speakActs } from '../src/gestures.ts';
 import type { CFrame, Vec3 } from '@sancho/schema';
@@ -51,6 +51,18 @@ test('lift: the held body hangs under the holder by both hands, fist in fist', (
   const d = carryShift(holder, half, held, half, 'lift')!, after = shiftBody(held as never, d);
   assert.ok(after.parts.Torso[1] < holder.parts.Torso[1], 'висит ниже');
   assert.equal(carryGap(holder, half, after, half, 'lift'), 0, 'ладонь в ладони');
+});
+
+test('the held body takes the heading of the holder first (b18 of video 10: JJ at -90 degrees, Mikey at -61)', () => {
+  const yaw = (deg: number, x = 0, y = 3, z = 0): CFrame => { const a = (deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a); return [x, y, z, c, 0, s, 0, 1, 0, -s, 0, c] as unknown as CFrame; };
+  const holder = { scale: 1, parts: { Torso: yaw(-61) } }, held = { scale: 1, parts: { Torso: yaw(-90, 4, 1, 4) } };
+  const t = alignTurn(holder, held, 'arms'), after = turnedAbout(held.parts.Torso, [4, 1, 4], t);
+  const look = (c: CFrame) => Math.atan2(-c[5], -c[11]);
+  assert.ok(Math.abs(look(after) - look(holder.parts.Torso)) < 1e-9, 'смотрит туда же');
+  assert.deepEqual([after[0], after[1], after[2]], [4, 1, 4], 'поворот на месте');
+  assert.equal(alignTurn(holder, held, 'hand'), 0, 'за руку: свой взгляд');
+  // lifted by the hands: the nearer of the same way and the opposite one
+  assert.ok(Math.abs(alignTurn({ scale: 1, parts: { Torso: yaw(0) } }, { scale: 1, parts: { Torso: yaw(170) } }, 'lift')) < Math.PI / 2);
 });
 
 test('a bat that flies beats its wings; a bat that hangs or has its own frames is left as it is', () => {

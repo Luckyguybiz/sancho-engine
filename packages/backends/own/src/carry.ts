@@ -118,6 +118,32 @@ function feetOf(who: Body, half: Half): number | null {
   return low;
 }
 
+/** The turn (radians, about the vertical) that sets the held body the holder's way before it is put in the grip: a
+ *  body held at another heading than its holder's had its fists across the holder's and an arm in its torso (b18 of
+ *  video 10, 2 Dec 2026: JJ at -90 degrees, Mikey at -61, «ладони MIKV в 0.80 стада»). In the arms, under the arms
+ *  and on the back the held one faces the holder's way; lifted by the hands, the nearer of the holder's way and the
+ *  opposite one; led by the hand, it keeps its own. */
+export function alignTurn(holder: Body, held: Body, grip: Grip): number {
+  const A = holder.parts?.Torso, B = held.parts?.Torso;
+  if (!A || !B || grip === 'hand') return 0;
+  const la = lookVector(A), lb = lookVector(B), ya = Math.atan2(la[0], la[2]), yb = Math.atan2(lb[0], lb[2]);
+  const wrap = (x: number) => Math.atan2(Math.sin(x), Math.cos(x));
+  const same = wrap(ya - yb);
+  if (grip !== 'lift') return same;
+  const opposite = wrap(ya + Math.PI - yb);
+  return Math.abs(same) <= Math.abs(opposite) ? same : opposite;
+}
+/** a CFrame turned about the vertical through a pivot by `a` radians (its place and its rotation) */
+export function turnedAbout(cf: CFrame, pivot: Vec3, a: number): CFrame {
+  if (!a) return cf;
+  const c = Math.cos(a), s = Math.sin(a), x = cf[0] - pivot[0], z = cf[2] - pivot[2];
+  const r = cf.slice(3) as number[];
+  // R' = Ry(a) R, rows of R are [r0 r1 r2], [r3 r4 r5], [r6 r7 r8]; Ry = [[c 0 s] [0 1 0] [-s 0 c]]
+  const row = (i: number) => [r[i * 3], r[i * 3 + 1], r[i * 3 + 2]];
+  const r0 = row(0), r1 = row(1), r2 = row(2);
+  const n0 = r0.map((v, k) => c * v + s * r2[k]), n2 = r2.map((v, k) => -s * r0[k] + c * v);
+  return [pivot[0] + c * x + s * z, cf[1], pivot[2] - s * x + c * z, ...n0, ...r1, ...n2] as unknown as CFrame;
+}
 /** a CFrame moved by a step */
 export const moved = (cf: CFrame, d: Vec3): CFrame => [cf[0] + d[0], cf[1] + d[1], cf[2] + d[2], ...cf.slice(3)] as unknown as CFrame;
 

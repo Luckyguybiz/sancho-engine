@@ -68,7 +68,7 @@ import { ThingSolid, thingTouches, bodiesMeet, pickAddressee, ghostSeen, hiddenB
 import { DIG_EVERY, DIG_GRIP, LIE_GRIP, digAt, gameHead, gameHold, gripTurn, isTool, itemArm, swivels, toolTip } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
 import { RIDE_LAG, heldLens, holdTrack } from '../src/lens-hold.ts';
-import { GRIPS, carryGap, carryShift, feetY, moved, type Grip } from '../src/carry.ts';
+import { GRIPS, alignTurn, carryGap, carryShift, feetY, moved, turnedAbout, type Grip } from '../src/carry.ts';
 import { keysMemo, openCheckMemo } from '../src/memo.ts';
 import { REPO_ROOT } from '@sancho/assets/library-dir';
 import { itemsToLens } from '../src/item-face.ts';
@@ -844,24 +844,36 @@ function heldSpec(si: number, id: string): { by: string; grip: Grip } | null {
   const grip = (GRIPS as readonly string[]).includes(String(h.grip)) ? (h.grip as Grip) : 'arms';
   return { by: h.by, grip };
 }
+// (twice: once over the bodies the plan poses, for the checks of the ground and the walls; once more after the life of
+// the pauses and the arms put out of the torso, which move the holder's hands a little: the animator of video 10, b18
+// plan 6, «ладони MIKV в 0.80 стада от тела JJ» from the moment the life began to sway them)
 function carried(s: SceneState, time: number): SceneState {
   const si = shotIndexAt(resolved.shots, time);
   if (si < 0 || !Object.values(plan.shots[si]?.actors ?? {}).some((x) => (x as { held?: unknown }).held)) return s;
   let actors = s.actors, props = s.props, labels = s.labels;
-  for (const a of s.actors) {
+  for (let a of s.actors) {
     const h = heldSpec(si, a.id), by = h ? actors.find((x) => x.id === h.by) : undefined;
     if (!h || !by || !a.parts || !by.parts) continue;
     const half = rigMetricsOf(ctx.rigs, plan.cast, a.id).half ?? {};
+    // (the held body first takes the holder's heading, turned about its own torso)
+    const turn = alignTurn(by as never, a as never, h.grip), pivot = a.parts.Torso ? position(a.parts.Torso) : null;
+    if (turn && pivot) {
+      const id = a.id, parts0 = Object.fromEntries(Object.entries(a.parts).map(([k, cf]) => [k, turnedAbout(cf as CFrame, pivot, turn)]));
+      const mine0 = (pid: string) => pid.startsWith(id) && /^\d/.test(pid.slice(id.length));
+      actors = actors.map((x) => (x.id === id ? { ...x, parts: parts0, root: turnedAbout(x.root, pivot, turn) } as typeof x : x));
+      props = props.map((p) => (mine0(p.id) ? { ...p, cf: turnedAbout(p.cf, pivot, turn) } : p));
+      a = actors.find((x) => x.id === id)!;
+    }
     const d0 = carryShift(by as never, rigMetricsOf(ctx.rigs, plan.cast, by.id).half ?? {}, a as never, half, h.grip);
     if (!d0) continue;
     // a held body never goes into the ground: it is set on it (a landing with someone hanging below, b19 of video 10)
-    const d: [number, number, number] = [d0[0], d0[1], d0[2]], foot = feetY(a as never, half), T = a.parts.Torso;
+    const d: [number, number, number] = [d0[0], d0[1], d0[2]], foot = feetY(a as never, half), T = a.parts?.Torso;
     const solids = foot !== null && T ? (groundSolids === undefined ? (groundSolids = solidsOf()) : groundSolids) : null;
     if (solids && foot !== null && T) {
       const top = solids.floor([T[0] + d[0], foot + d[1] + 1.5, T[2] + d[2]], 1.5, 6);
       if (top !== null && foot + d[1] < top) d[1] = top - foot;
     }
-    const parts = Object.fromEntries(Object.entries(a.parts).map(([k, cf]) => [k, moved(cf as CFrame, d)]));
+    const parts = Object.fromEntries(Object.entries(a.parts ?? {}).map(([k, cf]) => [k, moved(cf as CFrame, d)]));
     actors = actors.map((x) => (x.id === a.id ? { ...x, parts, root: moved(x.root, d) } as typeof x : x));
     const mine = (pid: string) => pid.startsWith(a.id) && /^\d/.test(pid.slice(a.id.length));
     props = props.map((p) => (mine(p.id) ? { ...p, cf: moved(p.cf, d) } : p));
@@ -890,7 +902,7 @@ function grounded(s: SceneState, time: number): SceneState {
   });
   return { ...s, props };
 }
-const state = (time: number): SceneState => sparked(lit(worn(faced(held(armsOutOfTorso(gazed(alive(framed(lensHold(carried(grounded(evaluate(ctx, time), time), time), time), time), time), time), (id) => rigMetricsOf(ctx.rigs, plan.cast, id).half, heldAt(time)), time), time), time), time), time);
+const state = (time: number): SceneState => sparked(lit(worn(faced(held(carried(armsOutOfTorso(gazed(alive(framed(lensHold(carried(grounded(evaluate(ctx, time), time), time), time), time), time), time), (id) => rigMetricsOf(ctx.rigs, plan.cast, id).half, heldAt(time)), time), time), time), time), time), time);
 /** what a pose of the plan says of a thing in the hand: the library's pose file, else the engine's own poses (a library
  *  built before the marks); the engine's hold poses need a thing too */
 const TOOL_POSES: Record<string, string> = { hold_item_forward: 'any', hold_out_r: 'any' };
@@ -1288,7 +1300,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const headDump: string[] | null = process.env.SANCHO_HEAD_DUMP ? [] : null;
   for (let i = f0; i < f1; i++) {
     // (the state the render draws: the arms out of the torso carry what they hold, then the palm and what is worn)
-    const time = i / fps, raw = framed(lensHold(carried(grounded(evaluate(ctx, time), time), time), time), time), s = lit(worn(faced(held(armsOutOfTorso(gazed(alive(raw, time), time), halfOf, heldAt(time)), time), time), time), time);
+    const time = i / fps, raw = framed(lensHold(carried(grounded(evaluate(ctx, time), time), time), time), time), s = lit(worn(faced(held(carried(armsOutOfTorso(gazed(alive(raw, time), time), halfOf, heldAt(time)), time), time), time), time), time);
     const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], cut = si !== prevShot;
     // (SANCHO_HEAD_DUMP=FILE: the yaw of every head and torso a frame, to find a head that jumps between frames)
     if (headDump) for (const a of s.actors) { const H = a.parts?.Head, T = a.parts?.Torso; if (a.visible && H && T) { const lh = lookVector(H), lt = lookVector(T); headDump.push(`${si + 1}	${time.toFixed(3)}	${a.id}	${(Math.atan2(lh[0], lh[2]) * 180 / Math.PI).toFixed(1)}	${(Math.atan2(lt[0], lt[2]) * 180 / Math.PI).toFixed(1)}	${T[7].toFixed(2)}`); } }
