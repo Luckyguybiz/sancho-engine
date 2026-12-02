@@ -63,6 +63,12 @@ export function carryShift(holder: Body, holderHalf: Half, held: Body, heldHalf:
   // the held body never goes lower than the feet of who holds it (hands at the waist would put its legs in the
   // ground): the hands then stay under its grip, and the check `carry` names the air, a pose that holds higher cures it
   const fh = feetOf(holder, holderHalf), fd = feetOf(held, heldHalf);
+  // a hand in a hand: the held fist under the holder's, touching, not in it (the check bodies named an arm in an arm,
+  // the animator of video 10, 2 Dec 2026)
+  if (grip === 'hand' || grip === 'lift') {
+    const a = fistBox(holder as never, holderHalf, 'Right'), b = fistBox(held as never, heldHalf, 'Left');
+    if (a && b) d[1] -= a.half[0] + b.half[0];
+  }
   if (grip !== 'lift' && fh !== null && fd !== null && fd + d[1] < fh) d[1] = fh - fd;
   // the heads of the game are big (a head as wide as the torso, deeper than it): a grip by the hands or the torso put
   // the held one's head into the holder's (the animator of video 10, 2 Dec 2026: «Head JJ в Head MIKV до 1.2-1.5»).

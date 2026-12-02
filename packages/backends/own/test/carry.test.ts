@@ -19,7 +19,9 @@ test('a held body lands in the grip of who holds it, with no air between the han
   for (const grip of ['under_arms', 'arms', 'back', 'hand'] as const) {
     const d = carryShift(holder, half, held, half, grip)!;
     const after = shiftBody(held, d);
-    assert.ok(near(heldPoint(after, half, grip)!, holdPoint(holder, half, grip)!), `${grip}: хват на месте`);
+    // (a hand in a hand: the held fist right under the holder's, a fist's height lower: 0.5 + 0.5 studs here)
+    const want = holdPoint(holder, half, grip)!, got = heldPoint(after, half, grip)!;
+    assert.ok(near(got, grip === 'hand' ? [want[0], want[1] - 1, want[2]] : want), `${grip}: хват на месте`);
   }
   const d = carryShift(holder, half, held, half, 'under_arms')!;
   assert.equal(carryGap(holder, half, shiftBody(held, d), half, 'under_arms'), 0, 'ладони на теле');
