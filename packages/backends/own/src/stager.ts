@@ -111,6 +111,28 @@ export function flapping(p: Record<string, unknown>): Record<string, unknown> {
   return { ...p, frames: FLAP_FRAMES.map((f) => `${kind}_${f}`), every: FLAP_EVERY };
 }
 
+/** the run of the reference look made lively: the reference's own walk (Takuto, measured), a run that leans forward
+ *  a quarter (the chase of MSToons «LOVE CURSE», 0:07.5-0:08.9: the runner leans and looks back) and swings its arms
+ *  wide with the elbows half bent; a straight standing leg as before (dip 0: «дёргаются коленки») */
+export const LIVELY_STEP_LOOK: StepLook = { walk: { arms: 34, lean: 0, elbow: 0 }, run: { arms: 70, lean: 24, elbow: 45, dip: 0 } };
+/** the poses of a strong reaction: they take a crouch before them and go past their mark (the references' «whole body»
+ *  reaction: a wind-up, the move, an overshoot, then it stands) */
+export const STRONG_POSES = new Set(['scared_hands_up', 'scream_arms_up', 'cheer_arms_up', 'power_spread', 'fist_pump', 'jolt_startle', 'hands_to_face_shock', 'angry_shout_point', 'angry_fists', 'point_laugh', 'throw_up_r', 'pull_back', 'push_hands', 'hold_up_trophy', 'laugh_bend', 'cast_hearts']);
+/** a crouch before a strong pose: how deep (blocks of lift, downward) and how long */
+export const WINDUP = { lift: -0.12, dur: 0.12 };
+/** The acts of a body with its strong poses made whole-body: a crouch WINDUP.dur before the pose (where no jump, step
+ *  or move of its own is near) and the pose eased `pop` (past the mark and back), at least 0.22 s long. */
+export function punchy<T extends { t?: number; pose?: unknown; lift?: unknown; walk?: unknown; move?: unknown; enter?: unknown; dur?: unknown; ease?: unknown }>(acts: readonly T[]): T[] {
+  const out: T[] = [];
+  for (const a of acts) {
+    if (typeof a.pose !== 'string' || !STRONG_POSES.has(a.pose) || a.ease !== undefined) { out.push(a); continue; }
+    const t = a.t ?? 0, busy = acts.some((b) => b !== a && (b.lift !== undefined || b.walk !== undefined || b.move !== undefined || b.enter !== undefined) && Math.abs((b.t ?? 0) - t) < 0.3);
+    if (!busy && t >= WINDUP.dur) out.push({ t: Math.round((t - WINDUP.dur) * 100) / 100, lift: WINDUP.lift, dur: WINDUP.dur, ease: 'linear' } as unknown as T);
+    out.push({ ...a, ease: 'pop', dur: Math.max(typeof a.dur === 'number' ? a.dur : 0.2, 0.22) });
+  }
+  return out.sort((p, q) => (p.t ?? 0) - (q.t ?? 0));
+}
+
 /** a run cut into short shots (the reference's chase: a cut every 0.4-0.6 s): the length of a piece, the least run
  *  that is cut, and the lenses taken in turn: from behind, from the side, from the front as the hero comes on */
 export const ACTION_PIECE = 0.5, ACTION_LEAST = 1.0;
@@ -195,6 +217,11 @@ export interface StageOptions {
    *  the runner (ACTION_PIECE; the owner after video 10, 2 Dec 2026: «намного хуже, чем в референсе»: the reference's
    *  chase cuts every 0.4-0.6 s, the hero half the frame; ours ran small in one wide shot of 1.5 s). On unless false. */
   action?: boolean;
+  /** how big the body moves: `lively` (the default since 2 Dec 2026; the owner after video 10: «намного хуже, чем в
+   *  референсе»; the fastest moves of our bodies were 4-9 %W/s against 17-21 of the references): the run of the
+   *  reference look leans and swings wide (LIVELY_STEP_LOOK), a strong pose comes with a crouch before it and goes past
+   *  its mark and back (`pop`). `plain`: as before. */
+  body?: 'lively' | 'plain';
   /** the manner of every hero (a name of gestures.ts STYLES): with it, who speaks moves with its words and who listens
    *  shifts its weight and answers the lines, by themselves (the standard: no body stands while a face talks) */
   gestures?: Record<string, string>;
@@ -410,6 +437,7 @@ export class Stage {
         auto = auto.filter((g) => !inCarry(g.t));
       }
       let acts = (auto.length ? mergeActs(own, auto.filter((g) => g.t < dur - 0.05)) : own) as Act[];
+      if ((this.o.body ?? 'lively') === 'lively') acts = punchy(acts);
       // in a shot of a face a jump of its hero is a low one: a high one takes the head out of the frame
       const cap = name === b.on && lens === 'face' ? norm('headroom').face : name === b.on && lens === 'close' ? norm('headroom').close : 0;
       if (cap) acts = acts.map((x) => (typeof x.lift === 'number' && x.lift > cap && x.lift < 1 ? { ...x, lift: cap } : x));
@@ -632,12 +660,16 @@ export class Stage {
     return {
       id: this.o.id, fps: this.o.fps ?? 30, width: this.o.width ?? 1920, height: this.o.height ?? 1080, cast: this.o.cast,
       speakers: Object.fromEntries(Object.entries(this.o.speakers ?? {}).map(([k, v]) => [k, { color: v.color }])),
-      life: this.o.life ?? true, ...(this.o.steps ?? true ? { steps: typeof this.o.steps === 'object' ? this.o.steps : true } : {}),
+      life: this.o.life ?? true, ...(this.o.steps ?? true ? { steps: typeof this.o.steps === 'object' ? this.livelySteps(this.o.steps) : true } : {}),
       shots: this.shots, lines: this.lines, captions: this.captions,
       audio: { ...rest, cues: [...cues, ...this.cues].sort((p, q) => (p.t as number) - (q.t as number)) },
       ...(this.held ? { lens: 'hold' } : {}),
       accept, _steps: this.stepOf, ...(this.notes.length ? { _notes: this.notes } : {}), ...(Object.keys(this.places).length ? { places: this.places } : {}),
     };
+  }
+  /** the reference look of the steps made lively (LIVELY_STEP_LOOK) unless the body is `plain` */
+  private livelySteps(steps: { look: 'reference' | StepLook }): { look: 'reference' | StepLook } {
+    return steps.look === 'reference' && (this.o.body ?? 'lively') === 'lively' ? { ...steps, look: LIVELY_STEP_LOOK } : steps;
   }
   get seconds(): number { return this.t; }
   get count(): number { return this.shots.length; }

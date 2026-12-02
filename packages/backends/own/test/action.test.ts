@@ -2,7 +2,7 @@
 // референсе»; the reference's chase cuts every 0.4-0.6 s from behind, the side and the front).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ACTION_LENSES, ACTION_PIECE, Stage } from '../src/stager.ts';
+import { ACTION_LENSES, ACTION_PIECE, LIVELY_STEP_LOOK, Stage, WINDUP, punchy } from '../src/stager.ts';
 import { heldLens, holdTrack, RIDE_LAG } from '../src/lens-hold.ts';
 
 const stage = (o: Record<string, unknown> = {}) => {
@@ -37,4 +37,19 @@ test('the riding lens: the eye goes with the runner at once, without a dead zone
   assert.ok(off[0] > 2, `едет: ${off[0]}`);
   const l = heldLens([0, 5, 10], [0, 4, 0], off, 0, 0, true);
   assert.ok(Math.abs(l.eye[0] - off[0]) < 1e-9 && Math.abs(l.look[0] - off[0]) < 1e-9);
+});
+
+test('a lively body: a strong pose takes a crouch before it and goes past its mark; the run of the reference look leans and swings wide', () => {
+  const acts = punchy([{ t: 1, pose: 'scared_hands_up', dur: 0.2 }, { t: 2, pose: 'shrug', dur: 0.2 }, { t: 3, pose: 'cheer_arms_up' }, { t: 3.1, lift: 0.5, dur: 0.3 }] as { t: number; pose?: string; lift?: number; dur?: number; ease?: string }[]);
+  assert.deepEqual(acts[0], { t: 1 - WINDUP.dur, lift: WINDUP.lift, dur: WINDUP.dur, ease: 'linear' }, 'замах перед испугом');
+  assert.equal(acts.find((a) => a.pose === 'scared_hands_up')!.ease, 'pop', 'перелёт');
+  assert.equal(acts.find((a) => a.pose === 'shrug')!.ease, undefined, 'обычная поза как была');
+  assert.equal(acts.filter((a) => a.lift === WINDUP.lift).length, 1, 'у ликования свой прыжок рядом: без приседа');
+  const st = stage({ steps: { look: 'reference' } });
+  st.beat({ lens: 'wide', on: 'A', dur: 1 } as never);
+  assert.deepEqual((st.plan() as { steps: unknown }).steps, { look: LIVELY_STEP_LOOK });
+  const plain = stage({ steps: { look: 'reference' }, body: 'plain' });
+  plain.beat({ lens: 'wide', on: 'A', dur: 1 } as never);
+  assert.deepEqual((plain.plan() as { steps: unknown }).steps, { look: 'reference' });
+  assert.ok(LIVELY_STEP_LOOK.run.lean >= 20 && LIVELY_STEP_LOOK.run.arms >= 60);
 });

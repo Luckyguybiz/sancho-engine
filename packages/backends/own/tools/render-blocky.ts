@@ -2227,6 +2227,13 @@ if (a.includes('--check')) {
     }
     if (fake.length) warns.push(`carry: два героя поднимаются вместе без переноски в ${fake.length} планах: ${fake.slice(0, 8).join(', ')}; если один несёт другого, у несомого held: { by, grip }, иначе между ними воздух`);
   }
+  // a run without a lean (the owner after video 10: «намного хуже, чем в референсе»; the reference's runner leans a
+  // quarter and swings wide): a plan that runs with the plain reference look is told. A warning.
+  {
+    const look = (plan as { steps?: { look?: unknown } }).steps?.look, lean = look === 'reference' ? 8 : typeof look === 'object' && look ? ((look as { run?: { lean?: number } }).run?.lean ?? 14) : 14;
+    const runs = plan.shots.filter((sh) => Object.values(sh.actors ?? {}).some((a) => ((a as { act?: { walk?: unknown; gait?: unknown }[] }).act ?? []).some((x) => x.walk !== undefined && /^(run|sprint|flee|chase)$/.test(String(x.gait ?? ''))))).length;
+    if (runs && lean < 15) warns.push(`run: бег в ${runs} планах без наклона (${lean}°): у референса бегущий наклонён на четверть и машет руками широко; поставь сцену заново (постановщик пишет живой бег)`);
+  }
   // a creature that flies across a shot in one frame (a bat with `to` and no `frames`): the owner after video 10, 2 Dec
   // 2026, «мышь летит без анимации». The stager flaps it (stager.ts flapping); a plan staged by hand is told. A warning.
   {
