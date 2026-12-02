@@ -54,7 +54,24 @@ export function heldPoint(who: Body, half: Half, grip: Grip): Vec3 | null {
 /** how far the held body is moved this frame so its grip lies in the holder's (null: a body without parts) */
 export function carryShift(holder: Body, holderHalf: Half, held: Body, heldHalf: Half, grip: Grip): Vec3 | null {
   const to = holdPoint(holder, holderHalf, grip), from = heldPoint(held, heldHalf, grip);
-  return to && from ? sub(to, from) : null;
+  if (!to || !from) return null;
+  const d = sub(to, from);
+  // the held body never goes lower than the feet of who holds it (hands at the waist would put its legs in the
+  // ground): the hands then stay under its grip, and the check `carry` names the air, a pose that holds higher cures it
+  const fh = feetOf(holder, holderHalf), fd = feetOf(held, heldHalf);
+  if (fh !== null && fd !== null && fd + d[1] < fh) d[1] = fh - fd;
+  return d;
+}
+/** the lowest point of a body's legs (the bottom of the lower leg box) */
+function feetOf(who: Body, half: Half): number | null {
+  let low: number | null = null;
+  for (const leg of ['Right Leg', 'Left Leg'] as const) {
+    const c = who.parts?.[leg], h = half[leg];
+    if (!c || !h) continue;
+    const k = who.scale, y = c[1] - (Math.abs(c[4]) * h[1] + Math.abs(c[3]) * h[0] + Math.abs(c[5]) * h[2]) * k;
+    low = low === null ? y : Math.min(low, y);
+  }
+  return low;
 }
 
 /** a CFrame moved by a step */
