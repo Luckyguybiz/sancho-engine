@@ -67,7 +67,7 @@ import { hasTag, spokenText } from '../src/speech.ts';
 import { ThingSolid, thingTouches, bodiesMeet, pickAddressee, ghostSeen, hiddenByBody, spotInFrame, armPitch, blinks, boxTopUnder, flightIssues, jerkRuns, lensJumps, obbOverlap, postureOf, restPoints, supportGap, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
 import { DIG_EVERY, DIG_GRIP, LIE_GRIP, digAt, gameHead, gameHold, gripTurn, isTool, itemArm, swivels, toolTip } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
-import { heldLens, holdTrack } from '../src/lens-hold.ts';
+import { RIDE_LAG, heldLens, holdTrack } from '../src/lens-hold.ts';
 import { GRIPS, carryGap, carryShift, feetY, moved, type Grip } from '../src/carry.ts';
 import { keysMemo, openCheckMemo } from '../src/memo.ts';
 import { REPO_ROOT } from '@sancho/assets/library-dir';
@@ -644,11 +644,11 @@ const tightOf = new Map<number, number>();
  *  the frame, and a hero who walks off is followed by a turn of the lens, smooth and late. A point lens (`eye`) stands
  *  already; an orbit a beat names (`why`) moves as the core draws it. A plan without the word is drawn as before. */
 const LENS_HOLD = (plan as { lens?: string }).lens === 'hold';
-const holdOf = new Map<number, { eye: Vec3; look: Vec3; fovY: number; track: (u: number) => Vec3 } | null>();
-function holdShot(si: number): { eye: Vec3; look: Vec3; fovY: number; track: (u: number) => Vec3 } | null {
+const holdOf = new Map<number, { eye: Vec3; look: Vec3; fovY: number; track: (u: number) => Vec3; ride: boolean } | null>();
+function holdShot(si: number): { eye: Vec3; look: Vec3; fovY: number; track: (u: number) => Vec3; ride: boolean } | null {
   if (holdOf.has(si)) return holdOf.get(si)!;
-  const cam = resolved.shots[si]?.cam as (CamSpec & { why?: unknown; eye?: unknown; orbit?: number }) | undefined, on = cam?.on;
-  let out: { eye: Vec3; look: Vec3; fovY: number; track: (u: number) => Vec3 } | null = null;
+  const cam = resolved.shots[si]?.cam as (CamSpec & { why?: unknown; eye?: unknown; orbit?: number; track?: unknown }) | undefined, on = cam?.on;
+  let out: { eye: Vec3; look: Vec3; fovY: number; track: (u: number) => Vec3; ride: boolean } | null = null;
   if (LENS_HOLD && cam && typeof on === 'string' && !cam.eye && !(cam.orbit && cam.why)) {
     const t0 = starts[si], s0 = evaluate(ctx, t0), eye = position(s0.camera.cf), look = (s0.camera.target as Vec3 | undefined) ?? (() => { const v = lookVector(s0.camera.cf); return [eye[0] + v[0] * 10, eye[1] + v[1] * 10, eye[2] + v[2] * 10] as Vec3; })();
     const f0 = Math.round(t0 * fps), f1 = Math.max(f0 + 1, Math.round((t0 + plan.shots[si].dur) * fps)), samples: { u: number; at: Vec3 }[] = [];
@@ -656,7 +656,9 @@ function holdShot(si: number): { eye: Vec3; look: Vec3; fovY: number; track: (u:
       const a = evaluate(ctx, f / fps).actors.find((x) => x.id === on), T = a?.parts?.Torso;
       if (T) samples.push({ u: f / fps - t0, at: position(T) });
     }
-    out = { eye, look, fovY: s0.camera.fovY, track: holdTrack(samples) };
+    // (a piece of a run rides beside the runner: no dead zone, a short lag, the eye goes along)
+    const ride = cam.track === true;
+    out = { eye, look, fovY: s0.camera.fovY, track: holdTrack(samples, ride ? { dead: 0, lag: RIDE_LAG } : {}), ride };
   }
   holdOf.set(si, out);
   return out;
@@ -667,7 +669,7 @@ function lensHold(s: SceneState, time: number): SceneState {
   if (!h) return s;
   const cam = resolved.shots[si].cam as CamSpec & { push?: number; ease?: string }, u = time - starts[si], dur = plan.shots[si].dur;
   const x = Math.max(0, Math.min(1, u / Math.max(dur, 1e-6))), m = cam.ease === 'smooth' ? x * x * (3 - 2 * x) : x;
-  const { eye, look } = heldLens(h.eye, h.look, h.track(u), cam.push ?? 0, m);
+  const { eye, look } = heldLens(h.eye, h.look, h.track(u), cam.push ?? 0, m, h.ride);
   return { ...s, camera: { ...s.camera, cf: lookAt(eye, look), fovY: h.fovY, target: look } };
 }
 function shotTight(si: number): number {

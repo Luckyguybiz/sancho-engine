@@ -42,7 +42,10 @@ export function holdTrack(samples: readonly { u: number; at: Vec3 }[], o: { dead
 
 /** The standing lens at a moment: its eye where the shot began (nearer by the share `push` of the way to its aim, eased
  *  over the shot), its aim the first one moved by the track's offset. */
-export function heldLens(eye0: Vec3, look0: Vec3, off: Vec3, push = 0, m = 0): { eye: Vec3; look: Vec3 } {
-  const k = push * Math.max(0, Math.min(1, m));
-  return { eye: [eye0[0] + (look0[0] - eye0[0]) * k, eye0[1] + (look0[1] - eye0[1]) * k, eye0[2] + (look0[2] - eye0[2]) * k], look: [look0[0] + off[0], look0[1] + off[1], look0[2] + off[2]] };
+export function heldLens(eye0: Vec3, look0: Vec3, off: Vec3, push = 0, m = 0, ride = false): { eye: Vec3; look: Vec3 } {
+  const k = push * Math.max(0, Math.min(1, m)), e = ride ? off : [0, 0, 0];
+  return { eye: [eye0[0] + (look0[0] - eye0[0]) * k + e[0], eye0[1] + (look0[1] - eye0[1]) * k, eye0[2] + (look0[2] - eye0[2]) * k + e[2]], look: [look0[0] + off[0], look0[1] + off[1], look0[2] + off[2]] };
 }
+/** a lens that rides beside a runner (`cam.track`, a piece of a run the stager cut): no dead zone, a short lag, and
+ *  the eye goes along with the aim */
+export const RIDE_LAG = 0.12;

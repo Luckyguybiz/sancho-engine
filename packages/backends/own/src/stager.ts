@@ -111,6 +111,32 @@ export function flapping(p: Record<string, unknown>): Record<string, unknown> {
   return { ...p, frames: FLAP_FRAMES.map((f) => `${kind}_${f}`), every: FLAP_EVERY };
 }
 
+/** a run cut into short shots (the reference's chase: a cut every 0.4-0.6 s): the length of a piece, the least run
+ *  that is cut, and the lenses taken in turn: from behind, from the side, from the front as the hero comes on */
+export const ACTION_PIECE = 0.5, ACTION_LEAST = 1.0;
+export const ACTION_LENSES: readonly Lens[] = ['behind', 'side', 'full'];
+const GAITS_FAST = new Set(['run', 'sprint', 'flee', 'chase']);
+/** The cuts of a beat whose hero runs (a walk of a fast gait, or `run`) for ACTION_LEAST seconds and more: one every
+ *  ACTION_PIECE seconds over the run, each a lens of ACTION_LENSES in turn riding beside the runner (`cam.track`,
+ *  render-blocky's standing lens moves with the hero instead of turning after it). Never where a cut would break an
+ *  entrance (cutBreaks), never leaving a piece under 0.4 s. */
+export function actionCuts(shot: PlanShot, on: string): (Cut & { at: number })[] {
+  const acts = ((shot.actors[on]?.act ?? []) as { t?: number; dur?: number; walk?: unknown; gait?: string; run?: unknown }[]);
+  const runs = acts.filter((x) => x.run !== undefined || (x.walk !== undefined && GAITS_FAST.has(String(x.gait ?? '')))).map((x) => [x.t ?? 0, Math.min(shot.dur, (x.t ?? 0) + (typeof x.dur === 'number' ? x.dur : shot.dur))] as [number, number]);
+  const out: (Cut & { at: number })[] = [];
+  let k = 0, last = 0;
+  for (const [r0, r1] of runs) {
+    if (r1 - r0 < ACTION_LEAST - 1e-6) continue;
+    for (let t = Math.max(r0 + ACTION_PIECE, last + 0.4); t < Math.min(r1, shot.dur - 0.4) + 1e-6; t += ACTION_PIECE) {
+      const at = Math.round(t * GRID) / GRID;
+      if (at - last < 0.4 - 1e-6 || shot.dur - at < 0.4 - 1e-6 || cutBreaks(shot, at)) continue;
+      out.push({ at, on, lens: ACTION_LENSES[k++ % ACTION_LENSES.length], cam: { track: true } });
+      last = at;
+    }
+  }
+  return out;
+}
+
 /** the most a standing lens comes nearer in a shot a beat pushes (a share of its distance): a slow push, not a fly-in */
 export const HOLD_PUSH = 0.08;
 
@@ -165,6 +191,10 @@ export interface StageOptions {
    *  listener answers a line with a pose, not a jump; between them the body breathes (the life of the render). `lively`:
    *  the manner of before (a spring on every word, a jump at every end of a line). */
   manner?: 'calm' | 'lively';
+  /** a run of the hero of a beat is cut into short shots from behind, the side and the front, the lens riding beside
+   *  the runner (ACTION_PIECE; the owner after video 10, 2 Dec 2026: «намного хуже, чем в референсе»: the reference's
+   *  chase cuts every 0.4-0.6 s, the hero half the frame; ours ran small in one wide shot of 1.5 s). On unless false. */
+  action?: boolean;
   /** the manner of every hero (a name of gestures.ts STYLES): with it, who speaks moves with its words and who listens
    *  shifts its weight and answers the lines, by themselves (the standard: no body stands while a face talks) */
   gestures?: Record<string, string>;
@@ -428,7 +458,7 @@ export class Stage {
       const cutAt = Math.round(c.at * GRID), was = Math.round(from * GRID);
       const [a, rest] = splitShot(pieces.pop()!, (cutAt - was) / GRID, this.lensCam(next, on, this.n++, { az: c.az, move: c.move, amount: c.amount, eye: c.eye, look: c.look, fov: c.fov, cam: c.cam }));
       pieces.push({ ...a, dur: (cutAt - was) / GRID }, { ...rest, dur: (count - cutAt) / GRID });
-      if (!b.cut) this.notes.push(`план ${this.shots.length + pieces.length - 1}: длинный план с репликой разрезан на ${c.at.toFixed(2)} с вторым ракурсом ${next}`);
+      if (!b.cut) this.notes.push(`план ${this.shots.length + pieces.length - 1}: ${c.cam?.track ? 'бег' : 'длинный план с репликой'} разрезан на ${c.at.toFixed(2)} с ракурсом ${next}`);
       if (isFace(next)) this.faces++;
       this.lastFace = isFace(next) ? { voiced: true } : null;
       from = c.at; lensNow = next;
@@ -568,6 +598,7 @@ export class Stage {
    *  never leaving a piece too short to read. */
   private cutsOf(b: Beat, shot: PlanShot, spoken: readonly { t0: number; end: number; words: Word[] }[]): (Cut & { at: number })[] {
     if (b.cut === false) return [];
+    if (!b.cut && this.o.action !== false) { const run = actionCuts(shot, b.on); if (run.length) return run; }
     const dur = shot.dur, least = norm('split').piece, grid = (x: number) => Math.round(x * GRID) / GRID;
     const named = b.cut ? (Array.isArray(b.cut) ? b.cut : [b.cut]) : null, limit = this.o.split ?? (this.o.rules ? norm('split').max : 0);
     const n = named ? named.length + 1 : limit > 0 && spoken.length && dur > limit + 1e-6 ? Math.ceil(dur / limit - 1e-6) : 1;
