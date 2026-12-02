@@ -1084,6 +1084,25 @@ export function blockBefore(s: SceneState, subject: string, aspect: number, soli
 
 /** How much of the hero's head the left or right edge of the frame cuts off (a share of the head's width on the screen,
  *  0 when it is whole or wholly out): a hero «cut by the edge at close range», the coordinator, 2 Dec 2026. */
+/** The head of the hero cut by the top or the bottom of the frame (the coordinator, 3 Dec 2026, the test minute m01:
+ *  JJ's crown cut off in a close shot, and shots of legs and bodies with no heads while the lens stood under a flying
+ *  hero; `edge` looked at the left and the right only). `cut`: the share of the head's height out of the frame over the
+ *  top or under the bottom (1: all of it, while the body is in the frame); `big`: a medium shot or closer (the torso a
+ *  sixth of the frame's height and more on the screen, or the head a twelfth). Nothing of a hero out of the frame. */
+export function headCut(s: SceneState, halfOf: (id: string) => Half | undefined, subject: string, width: number, height: number): { cut: number; big: boolean } {
+  const none = { cut: 0, big: false }, hero = (s.actors as Posed[]).find((a) => a.id === subject), h = hero ? halfOf(hero.id) : undefined;
+  if (!hero || !hero.visible || !hero.parts?.Head || !hero.parts.Torso || !h?.Head || !h.Torso) return none;
+  const k = hero.scale ?? 1, head = screenBox(s, { cf: hero.parts.Head, half: [h.Head[0] * k, h.Head[1] * k, h.Head[2] * k] }, width, height);
+  const torso = screenBox(s, { cf: hero.parts.Torso, half: [h.Torso[0] * k, h.Torso[1] * k, h.Torso[2] * k] }, width, height);
+  if (!head || !torso) return none;
+  const seen = (b: ScreenBox) => b.x1 > 0 && b.x0 < width && b.y1 > 0 && b.y0 < height;
+  if (!seen(torso) && !seen(head)) return none;
+  if (head.x1 <= 0 || head.x0 >= width) return none;
+  const hh = head.y1 - head.y0;
+  if (hh <= 0) return none;
+  const cut = Math.min(1, (Math.max(0, -head.y0) + Math.max(0, head.y1 - height)) / hh);
+  return { cut, big: torso.y1 - torso.y0 >= height / 6 || hh >= height / 12 };
+}
 export function edgeCut(s: SceneState, halfOf: (id: string) => Half | undefined, subject: string, width: number, height: number): number {
   const hero = (s.actors as Posed[]).find((a) => a.id === subject), h = hero ? halfOf(hero.id) : undefined;
   if (!hero || !hero.visible || !hero.parts?.Head || !h?.Head) return 0;

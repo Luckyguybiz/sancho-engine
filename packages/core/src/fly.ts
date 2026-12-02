@@ -16,7 +16,7 @@ export interface FlyState {
 }
 export const FLY_IN = 0.2, FLY_OUT = 0.3;
 /** the most a body that carries another in flight leans (degrees): its arms stay in their grip */
-export const FLY_CARRY_LEAN = 20;
+export const FLY_CARRY_LEAN = 12;
 
 const smooth = (x: number) => { const v = Math.min(1, Math.max(0, x)); return v * v * (3 - 2 * v); };
 
@@ -50,9 +50,16 @@ export function flyAt(path: readonly FlyPoint[], t: number, dur: number, u: numb
   return { x: p[0], z: p[1], h: p[2], yaw, speed: Math.hypot(hs, vy), climb: vy, on };
 }
 
-/** how far the body leans into its way (degrees forward): by its speed, more diving, less climbing, at most 75 */
+/** how far the body leans into its way (degrees forward): by its speed along the ground, more diving, less climbing,
+ *  at most 75. A body that goes along leans at least FLY_LEAST, one that dives as it goes at least FLY_DIVE (the
+ *  coordinator, 3 Dec 2026, the test minute: a slow dive came down standing with the arms half up); one that only goes
+ *  up or down, or hangs, stays upright */
+export const FLY_LEAST = 30, FLY_DIVE = 45;
 export function flyLean(speed: number, climb: number): number {
-  const lean = Math.min(60, (speed / 10) * 55) + Math.max(-20, Math.min(25, (-climb / 8) * 25));
+  const along = Math.sqrt(Math.max(0, speed * speed - climb * climb));
+  if (along < 1) return 0;
+  let lean = Math.min(60, (along / 10) * 55) + Math.max(-20, Math.min(25, (-climb / 8) * 25));
+  if (along >= 1.5) lean = Math.max(lean, climb < -0.5 ? FLY_DIVE : FLY_LEAST);
   return Math.max(0, Math.min(75, lean));
 }
 
@@ -67,10 +74,11 @@ export function flailJoints(v: number): { rshoulder: [number, number, number]; l
 }
 
 /** the joints of a body in flight at a lean (degrees): the arms forward along the way, a little apart, the legs
- *  together and a little behind, the head up to see ahead; at no lean, a hover: arms out to the sides */
+ *  together and a little behind, the head up to see ahead; at no lean, a hover: the arms down and a little out (not
+ *  out to the sides: a T in a close shot, the coordinator, 3 Dec 2026) */
 export function flyJoints(lean: number): { rshoulder: [number, number, number]; lshoulder: [number, number, number]; rhip: [number, number, number]; lhip: [number, number, number]; neck: [number, number, number]; torso: [number, number, number] } {
-  const k = Math.min(1, lean / 30);
-  const arm = 100 + lean * 0.9, out = 78 * (1 - k) + 8 * k, up = 6 * (1 - k) + arm * k;
+  const k = smooth((lean - 12) / 22);
+  const arm = 100 + lean * 0.9, out = 16 * (1 - k) + 8 * k, up = 10 * (1 - k) + arm * k;
   return {
     rshoulder: [up, out, 0], lshoulder: [up, out, 0],
     rhip: [-6 - lean * 0.12, 0, 0], lhip: [-6 - lean * 0.12, 0, 0],

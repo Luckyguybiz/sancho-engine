@@ -18,13 +18,16 @@ test('a flight goes along its way at its height, faces its way, and lands where 
   assert.ok(flyAt(path, 1, 2, 1.02, 'out').speed > 5 && flyAt(path, 1, 2, 1.02).speed < 2);
 });
 
-test('the body leans into its way by its speed, more diving, less climbing; slow it hovers with the arms out', () => {
+test('the body leans into its way by its speed, more diving, less climbing; slow it hovers upright, the arms down', () => {
   assert.equal(flyLean(0, 0), 0);
   assert.ok(flyLean(12, 0) > 50, 'быстро: почти лёжа');
-  assert.ok(flyLean(8, -8) > flyLean(8, 0) && flyLean(8, 8) < flyLean(8, 0), 'пикирует сильнее, взлетает меньше');
-  assert.ok(flyLean(100, -100) <= 75);
+  assert.ok(flyLean(10, -6) > flyLean(8, 0) && flyLean(10, 6) < flyLean(8, 0), 'пикирует сильнее, взлетает меньше');
+  assert.ok(flyLean(100, -99) <= 75);
+  assert.equal(flyLean(6, -6), 0, 'только вниз: стоймя');
+  assert.ok(flyLean(Math.hypot(2, 3), -3) >= 45, 'медленное пике: головой вперёд, не стоя');
+  assert.ok(flyLean(2, 0) >= 30, 'медленный полёт вдоль: наклон');
   const hover = flyJoints(0), fast = flyJoints(60);
-  assert.ok(hover.rshoulder[1] > 60, 'парит: руки в стороны');
+  assert.ok(hover.rshoulder[1] < 30 && hover.rshoulder[0] < 30, 'парит: руки вниз, не в стороны');
   assert.ok(fast.rshoulder[0] > 140 && fast.rshoulder[1] < 20, 'летит: руки вперёд по ходу');
   assert.ok(fast.neck[0] < -30, 'голова поднята смотреть вперёд');
 });
