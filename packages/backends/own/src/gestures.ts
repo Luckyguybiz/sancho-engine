@@ -76,7 +76,8 @@ export function speakActs(words: readonly Word[], style: Style, o: { base: strin
     if (loud(w.text)) { pose(w.t0, other(style.strong, o.seed + i), 0.16); hop(w.t0, style.hop); continue; }
     if (w.text.includes('?')) { pose(w.t0, other(style.ask, o.seed + i)); if (!poses && !o.calm) hop(w.t0, style.spring, 0.25); continue; }
     if (i === 0 || w.t0 - posed >= style.step) { for (let tries = 0; tries < style.talk.length; tries++) { k = (k + 1) % style.talk.length; if (!bad(style.talk[k])) break; } pose(w.t0, style.talk[k]); }
-    if (o.calm) continue;
+    // (calm: a word with «!» is a blow of the line: a strong pose, fast, when the hands have not moved for a while)
+    if (o.calm) { if (w.text.includes('!') && w.t0 - posed >= CALM_STEP) pose(w.t0, other(style.strong, o.seed + i), 0.14); continue; }
     if (w.text.includes('!')) hop(Math.max(w.t0, w.t1 - 0.2), style.hop * 0.7);
     else if (w.t0 - moved >= 0.3) hop(w.t0, style.spring, 0.25);
   }
@@ -117,7 +118,8 @@ export function listenActs(dur: number, style: Style, o: { base: string; seed: n
       let pose = '';
       for (let tries = 0; tries < style.listen.length && !pose; tries++) { pick = (pick + 1) % style.listen.length; if (style.listen[pick] !== o.base && !bad(style.listen[pick])) pose = style.listen[pick]; }
       if (!pose) continue;
-      out.push({ t: r2(e + 0.1), pose, dur: len, ease: 'smooth' });
+      // (calm: the answer is quick and goes past its mark, then the body holds it: one clear move, not a sway)
+      out.push(o.calm ? { t: r2(e + 0.1), pose, dur: 0.18, ease: 'pop' } : { t: r2(e + 0.1), pose, dur: len, ease: 'smooth' });
       // the pose is let go before the stretch ends and before the next line the body answers; else it is held: the
       // body's own line, the next answer or the next shot takes it over
       const back = e + 0.1 + REACT_HOLD, next = ends[i + 1];

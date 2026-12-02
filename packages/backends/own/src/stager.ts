@@ -120,6 +120,28 @@ export const LIVELY_STEP_LOOK: StepLook = { walk: { arms: 34, lean: 0, elbow: 0 
 export const STRONG_POSES = new Set(['scared_hands_up', 'scream_arms_up', 'cheer_arms_up', 'power_spread', 'fist_pump', 'jolt_startle', 'hands_to_face_shock', 'angry_shout_point', 'angry_fists', 'point_laugh', 'throw_up_r', 'pull_back', 'push_hands', 'hold_up_trophy', 'laugh_bend', 'cast_hearts']);
 /** a crouch before a strong pose: how deep (blocks of lift, downward) and how long */
 export const WINDUP = { lift: -0.12, dur: 0.12 };
+/** how fast a strong pose comes (seconds): the references' moves are 0.13-0.17 s with the peak in 0.03-0.07 s; ours took
+ *  0.2-0.3 s with a small angle (the measure of 2 Dec 2026: the fastest moves of videos 9 and 10 were half the
+ *  references'). Only the moves that mean something are this fast: a strong pose, a fright, the answer to a line */
+export const STRONG_DUR = 0.14;
+/** the faces of a fright or a surprise: the whole body jolts with them (a pose of its own, then back) */
+export const FRIGHT_FACES = new Set(['fear', 'surprise', 'shock', 'scared']);
+/** how long a body holds the jolt of a fright before it stands as it stood */
+export const STARTLE_HOLD = 0.6;
+/** A face that turns to a fright or a surprise with no pose of the body near (0.4 s) jolts the whole body: the pose
+ *  jolt_startle, fast and past its mark, held STARTLE_HOLD, then the body's own pose again (the references: the
+ *  reaction is of the whole body, not the face alone). Nothing else is added: a body at rest stays at rest. */
+export function startle<T extends { t?: number; pose?: unknown; face?: unknown; walk?: unknown; move?: unknown; enter?: unknown; lift?: unknown }>(acts: readonly T[], base: string, dur: number): T[] {
+  const out = [...acts];
+  for (const a of acts) {
+    if (typeof a.face !== 'string' || !FRIGHT_FACES.has(a.face)) continue;
+    const t = a.t ?? 0;
+    if (t > dur - 0.3 || acts.some((b) => (b.pose !== undefined || b.walk !== undefined || b.move !== undefined || b.enter !== undefined) && Math.abs((b.t ?? 0) - t) < 0.4)) continue;
+    out.push({ t: Math.round(t * 100) / 100, pose: 'jolt_startle', dur: STRONG_DUR, ease: 'pop' } as unknown as T);
+    if (t + STARTLE_HOLD < dur - 0.2) out.push({ t: Math.round((t + STARTLE_HOLD) * 100) / 100, pose: base, dur: 0.3 } as unknown as T);
+  }
+  return out.sort((p, q) => (p.t ?? 0) - (q.t ?? 0));
+}
 /** The acts of a body with its strong poses made whole-body: a crouch WINDUP.dur before the pose (where no jump, step
  *  or move of its own is near) and the pose eased `pop` (past the mark and back), at least 0.22 s long. */
 export function punchy<T extends { t?: number; pose?: unknown; lift?: unknown; walk?: unknown; move?: unknown; enter?: unknown; dur?: unknown; ease?: unknown }>(acts: readonly T[]): T[] {
@@ -128,7 +150,7 @@ export function punchy<T extends { t?: number; pose?: unknown; lift?: unknown; w
     if (typeof a.pose !== 'string' || !STRONG_POSES.has(a.pose) || a.ease !== undefined) { out.push(a); continue; }
     const t = a.t ?? 0, busy = acts.some((b) => b !== a && (b.lift !== undefined || b.walk !== undefined || b.move !== undefined || b.enter !== undefined) && Math.abs((b.t ?? 0) - t) < 0.3);
     if (!busy && t >= WINDUP.dur) out.push({ t: Math.round((t - WINDUP.dur) * 100) / 100, lift: WINDUP.lift, dur: WINDUP.dur, ease: 'linear' } as unknown as T);
-    out.push({ ...a, ease: 'pop', dur: Math.max(typeof a.dur === 'number' ? a.dur : 0.2, 0.22) });
+    out.push({ ...a, ease: 'pop', dur: STRONG_DUR });
   }
   return out.sort((p, q) => (p.t ?? 0) - (q.t ?? 0));
 }
@@ -440,7 +462,12 @@ export class Stage {
         auto = auto.filter((g) => !inCarry(g.t));
       }
       let acts = (auto.length ? mergeActs(own, auto.filter((g) => g.t < dur - 0.05)) : own) as Act[];
-      if ((this.o.body ?? 'lively') === 'lively') acts = punchy(acts);
+      if ((this.o.body ?? 'lively') === 'lively') {
+        // (a face the beat sets for the whole shot counts as a change at its start, when it was another before)
+        const was = facesBefore.get(name), now = a.face as string | undefined, faced = now && was !== undefined && was !== now ? [{ t: 0.05, face: now } as Act, ...acts] : acts;
+        const jolted = startle(faced, (a.pose as string | undefined) ?? 'rest', dur);
+        acts = punchy(faced === acts ? jolted : jolted.filter((x) => !(x.t === 0.05 && x.face === now && Object.keys(x).length === 2)));
+      }
       // in a shot of a face a jump of its hero is a low one: a high one takes the head out of the frame
       const cap = name === b.on && lens === 'face' ? norm('headroom').face : name === b.on && lens === 'close' ? norm('headroom').close : 0;
       if (cap) acts = acts.map((x) => (typeof x.lift === 'number' && x.lift > cap && x.lift < 1 ? { ...x, lift: cap } : x));

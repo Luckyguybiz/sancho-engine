@@ -2,7 +2,8 @@
 // референсе»; the reference's chase cuts every 0.4-0.6 s from behind, the side and the front).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ACTION_LENSES, ACTION_PIECE, LIVELY_STEP_LOOK, Stage, WINDUP, punchy } from '../src/stager.ts';
+import { ACTION_LENSES, ACTION_PIECE, LIVELY_STEP_LOOK, STRONG_DUR, Stage, WINDUP, punchy, startle } from '../src/stager.ts';
+import { STYLES, listenActs, speakActs } from '../src/gestures.ts';
 import { heldLens, holdTrack, RIDE_LAG } from '../src/lens-hold.ts';
 
 const stage = (o: Record<string, unknown> = {}) => {
@@ -52,4 +53,24 @@ test('a lively body: a strong pose takes a crouch before it and goes past its ma
   plain.beat({ lens: 'wide', on: 'A', dur: 1 } as never);
   assert.deepEqual((plain.plan() as { steps: unknown }).steps, { look: 'reference' });
   assert.ok(LIVELY_STEP_LOOK.run.lean >= 20 && LIVELY_STEP_LOOK.run.arms >= 60);
+});
+
+test('moves that mean something are fast; a body at rest stays at rest', () => {
+  // a fright jolts the whole body fast and past its mark, then it stands as it stood
+  const j = startle([{ t: 1, face: 'fear' }, { t: 2, face: 'joy' }] as { t: number; face?: string; pose?: string; dur?: number; ease?: string }[], 'rest', 3);
+  const jolt = j.find((x) => x.pose === 'jolt_startle')!;
+  assert.ok(jolt && jolt.t === 1 && jolt.dur === STRONG_DUR && jolt.ease === 'pop');
+  assert.ok(j.some((x) => x.pose === 'rest' && Math.abs(x.t - 1.6) < 1e-9), 'потом стоит как стоял');
+  assert.equal(j.filter((x) => x.pose).length, 2, 'радость без вздрога');
+  // a pose of its own near the fright: no jolt over it
+  assert.ok(!startle([{ t: 1, face: 'fear' }, { t: 1.1, pose: 'scared_hands_up' }] as { t: number; face?: string; pose?: string }[], 'rest', 3).some((x) => x.pose === 'jolt_startle'));
+  // a strong pose comes in STRONG_DUR
+  assert.equal(punchy([{ t: 1, pose: 'scream_arms_up', dur: 0.3 }] as { t: number; pose?: string; dur?: number }[]).find((x) => x.pose)!.dur, STRONG_DUR);
+  // the calm manner: a «!» is a strong pose when the hands have rested, never a hop; a listener answers fast
+  const words = [{ text: 'Hello', t0: 0, t1: 0.3 }, { text: 'there', t0: 0.4, t1: 0.7 }, { text: 'RUN!', t0: 1.6, t1: 2 }, { text: 'now!', t0: 2.1, t1: 2.4 }];
+  const acts = speakActs(words, STYLES.plain, { base: 'rest', seed: 1, from: 0, calm: true });
+  assert.ok(acts.some((a) => STYLES.plain.strong.includes(a.pose ?? '') && a.t === 1.6), 'удар слова');
+  assert.ok(!acts.some((a) => a.lift !== undefined && a.t > 2), 'на «now!» без прыжка');
+  const heard = listenActs(6, STYLES.plain, { base: 'rest', seed: 3, ends: [2], mode: 'react', calm: true });
+  assert.ok(heard.length >= 1 && heard.every((a) => a.lift === undefined) && heard.some((a) => a.dur === 0.18 && a.ease === 'pop'), JSON.stringify(heard));
 });
