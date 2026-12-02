@@ -401,7 +401,7 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
       // a creature that flies (a frame of its flight) brings the frames of a beat of its wings beside it, `<name>_up`,
       // `_mid`, `_down`, `_rise` (a name the scene gives itself stays its own): the stager flaps a moving bat with them
       // (the owner after video 10, 2 Dec 2026: «мышь летит без анимации»; the scene named only the frame `spread`)
-      if (FLAP.every((f) => m.frames[f]) && (spec.frame === 'spread' || FLAP.includes(spec.frame))) {
+      if (FLAP.every((f) => m.frames[f]) && (spec.frame === 'spread' || FLAP.includes(spec.frame)) && !/_(up|mid|down|rise|hang|spread)$/.test(name)) {
         for (const f of FLAP) if (!(o.scenes.some((sc) => (sc.props ?? {})[`${name}_${f}`]))) entitySpecs[`${name}_${f}`] = { entity: spec.entity, frame: f };
       }
     } else if (isItemProp(spec)) {
