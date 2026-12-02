@@ -237,7 +237,7 @@ test('a library with a slim skin, an old skin and the white day: the body goes w
     assert.equal(lib.lighting, 'lighting/blocky-plain.json'); assert.equal(lib.look.tune.toneMapping, 'none'); assert.equal(lib.look.tune.sun, 2);
     assert.deepEqual(read('lighting/blocky-plain.json').ambient, [255, 255, 255]);
     assert.deepEqual(BLOCKY_PLAIN.sunDirection, BLOCKY_DAY.sunDirection); assert.deepEqual(BLOCKY_DAY.ambient, [216, 222, 232]);
-    assert.throws(() => writeBlockyLibrary({ out, textures: tex, scenes, lighting: 'blocky-noon' }), /такого нет/);
+    assert.throws(() => writeBlockyLibrary({ out, textures: tex, scenes, lighting: 'blocky-nowhere' }), /такого нет/);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 

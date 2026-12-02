@@ -46,9 +46,14 @@ test('a lively body: a strong pose takes a crouch before it and goes past its ma
   assert.equal(acts.find((a) => a.pose === 'scared_hands_up')!.ease, 'pop', 'перелёт');
   assert.equal(acts.find((a) => a.pose === 'shrug')!.ease, undefined, 'обычная поза как была');
   assert.equal(acts.filter((a) => a.lift === WINDUP.lift).length, 1, 'у ликования свой прыжок рядом: без приседа');
-  const st = stage({ steps: { look: 'reference' } });
+  const st = stage({ steps: { look: 'reference' }, manner: 'calm' });
   st.beat({ lens: 'wide', on: 'A', dur: 1 } as never);
   assert.deepEqual((st.plan() as { steps: unknown }).steps, { look: LIVELY_STEP_LOOK });
+  // purpose (the default since 3 Dec 2026): the same run without the look back
+  const still = stage({ steps: { look: 'reference' } });
+  still.beat({ lens: 'wide', on: 'A', dur: 1 } as never);
+  const { lookBack: _, ...run } = LIVELY_STEP_LOOK.run!;
+  assert.deepEqual((still.plan() as { steps: unknown }).steps, { look: { ...LIVELY_STEP_LOOK, run } });
   const plain = stage({ steps: { look: 'reference' }, body: 'plain' });
   plain.beat({ lens: 'wide', on: 'A', dur: 1 } as never);
   assert.deepEqual((plain.plan() as { steps: unknown }).steps, { look: 'reference' });

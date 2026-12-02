@@ -6,7 +6,7 @@
 /** the times of the letters of a take, as the voice service gives them */
 export interface Alignment { characters: string[]; starts: number[]; ends: number[] }
 export interface Word { text: string; t0: number; t1: number }
-export interface GestureAct { t: number; pose?: string; lift?: number; dur?: number; ease?: string }
+export interface GestureAct { t: number; pose?: string; lift?: number; dur?: number; ease?: string; /** the reason of a move (purpose.ts) */ why?: string }
 
 /** The words of a line with their moments: by the letters of the take, or spread evenly by their length when the take
  *  has no times (or is not recorded yet). */
@@ -89,6 +89,27 @@ export function speakActs(words: readonly Word[], style: Style, o: { base: strin
   return out;
 }
 
+/** The stressed word of a line (stressActs): a shout in capitals of three letters and more, else a word with «!», else
+ *  one with «?», else the longest word of five letters and more when the line lasts CALM_STEP or longer; -1: none. */
+export function stressOf(words: readonly Word[]): { at: number; shout: number; bang: number; ask: number } {
+  if (!words.length) return { at: -1, shout: -1, bang: -1, ask: -1 };
+  const len = words[words.length - 1].t1 - words[0].t0, letters = (w: Word) => w.text.replace(/[^A-Za-z]/g, '');
+  const shout = words.findIndex((w) => loud(w.text) && letters(w).length >= 3), bang = words.findIndex((w) => w.text.includes('!')), ask = words.findIndex((w) => w.text.includes('?'));
+  let at = shout >= 0 ? shout : bang >= 0 ? bang : ask >= 0 ? ask : -1;
+  if (at < 0 && len >= CALM_STEP) { let best = -1; for (const [i, w] of words.entries()) if (letters(w).length >= 5 && (best < 0 || letters(w).length > letters(words[best]).length)) best = i; at = best; }
+  return { at, shout, bang, ask };
+}
+
+/** The manner of the reference (the owner, 3 Dec 2026, after compare.mp4: «слишком много рандомных движений… в рефе всё
+ *  по существу»): a line gets a gesture only when its beat names one (`gesture`, a pose that means something: shows,
+ *  gives, pushes away). The pose comes on the stressed word (the first word when the line has none), fast, and the
+ *  hands go back to the body's own pose after the line. No jump. */
+export function namedActs(words: readonly Word[], pose: string, o: { base: string; from: number; strong?: boolean }): GestureAct[] {
+  if (!words.length || pose === o.base) return [];
+  const at = Math.max(0, stressOf(words).at), w = words[at];
+  return [{ t: r2(o.from + w.t0), pose, dur: o.strong ? 0.14 : 0.2, ...(o.strong ? { ease: 'pop' } : {}), why: 'gesture' }, { t: r2(o.from + words[words.length - 1].t1 + 0.1), pose: o.base, dur: 0.3, why: 'gesture' }];
+}
+
 /** The calm manner (the owner's test of 2 Dec 2026: «лишние поднятия рук», «лица закрываются»): one gesture a line, on
  *  its stressed word, and between gestures the body stands. The stressed word: a shout in capitals (three letters and
  *  more), else a word with «!», else one with «?», else the longest word of five letters and more; a line shorter than
@@ -96,10 +117,7 @@ export function speakActs(words: readonly Word[], style: Style, o: { base: strin
 export function stressActs(words: readonly Word[], style: Style, o: { base: string; seed: number; from: number; poses?: boolean; avoid?: (pose: string) => boolean }): GestureAct[] {
   const out: GestureAct[] = [], poses = o.poses !== false, bad = o.avoid ?? (() => false);
   if (!words.length) return out;
-  const len = words[words.length - 1].t1 - words[0].t0, letters = (w: Word) => w.text.replace(/[^A-Za-z]/g, '');
-  const shout = words.findIndex((w) => loud(w.text) && letters(w).length >= 3), bang = words.findIndex((w) => w.text.includes('!')), ask = words.findIndex((w) => w.text.includes('?'));
-  let at = shout >= 0 ? shout : bang >= 0 ? bang : ask >= 0 ? ask : -1;
-  if (at < 0 && len >= CALM_STEP) { let best = -1; for (const [i, w] of words.entries()) if (letters(w).length >= 5 && (best < 0 || letters(w).length > letters(words[best]).length)) best = i; at = best; }
+  const { at, shout, bang, ask } = stressOf(words);
   if (at < 0) return out;
   const w = words[at], list = shout >= 0 || (at === bang && bang >= 0) ? style.strong : at === ask ? style.ask : style.talk;
   let pose = '';

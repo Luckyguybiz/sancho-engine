@@ -74,7 +74,7 @@ test('the react manner: one short pose to the end of a heard line, then the body
 
 test('the stage with the react manner: a listener answers the line and stands; without the field the plan is as it was', () => {
   const stage = (listen?: 'loop' | 'react') => {
-    const st = new Stage({ id: 't', cast: { A: { role: 'a', outfit: 1 }, B: { role: 'b', outfit: 1 } }, speakers: { A: { color: '#fff', voice: 'v1' }, B: { color: '#000' } }, voice: { model: 'm' },
+    const st = new Stage({ id: 't', cast: { A: { role: 'a', outfit: 1 }, B: { role: 'b', outfit: 1 } }, manner: 'calm', speakers: { A: { color: '#fff', voice: 'v1' }, B: { color: '#000' } }, voice: { model: 'm' },
       take: () => null, gestures: { A: 'commanding', B: 'commanding' }, lineAt: 0.1, breath: 0.15, ...(listen ? { listen } : {}) });
     st.scene([0, 0, 0, 0], { A: { place: [0, 0, 0], pose: 'rest' }, B: { place: [4, 0, 180], pose: 'rest' } });
     st.beat({ lens: 'medium', on: 'A', say: { who: 'A', text: 'Listen to me, my friend.' } });
@@ -93,7 +93,7 @@ test('the stage with the react manner: a listener answers the line and stands; w
 test('the stage: gestures of the speaker by the take, a listener that answers, lines one after another and one over another', () => {
   const text = 'Stop RIGHT there!';
   const key = takeKey('v1', 'm', 0.5, 0.75, text), al = { characters: [...text], starts: [...text].map((_, i) => i * 0.1), ends: [...text].map((_, i) => (i + 1) * 0.1) };
-  const st = new Stage({ id: 't', cast: { A: { role: 'a', outfit: 1 }, B: { role: 'b', outfit: 1 } }, speakers: { A: { color: '#fff', voice: 'v1' }, B: { color: '#000' } }, voice: { model: 'm' },
+  const st = new Stage({ id: 't', cast: { A: { role: 'a', outfit: 1 }, B: { role: 'b', outfit: 1 } }, manner: 'calm', speakers: { A: { color: '#fff', voice: 'v1' }, B: { color: '#000' } }, voice: { model: 'm' },
     take: (k) => (k === key ? { file: '/a.wav', seconds: 1.7, alignment: al } : null), gestures: { A: 'commanding', B: 'fidgety' }, lineAt: 0.1, breath: 0.15 });
   st.scene([0, 0, 0, 0], { A: { place: [0, 0, 0], pose: 'rest' }, B: { place: [4, 0, 180], pose: 'sit_ground' } });
   st.beat({ lens: 'medium', on: 'A', say: { who: 'A', text }, more: [{ who: 'B', text: 'Okay.' }, { who: 'A', text: 'Now!', over: 0.2 }] });

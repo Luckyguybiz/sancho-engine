@@ -7,7 +7,7 @@ import { Stage } from '../src/stager.ts';
 type Actor = { act?: Record<string, unknown>[]; held?: { by: string; grip?: string } };
 const shotOf = (held?: Record<string, { by: string; grip?: string }>) => {
   const st = new Stage({
-    id: 't', cast: { A: { role: 'a', outfit: 1 }, B: { role: 'b', outfit: 1 } },
+    id: 't', manner: 'calm', cast: { A: { role: 'a', outfit: 1 }, B: { role: 'b', outfit: 1 } },
     speakers: { A: { color: '#fff', voice: 'va' }, B: { color: '#000', voice: 'vb' } }, voice: { model: 'm' },
     take: () => ({ file: '/t.wav', seconds: 3 }), gestures: { A: 'fidgety', B: 'fidgety' },
   } as never);

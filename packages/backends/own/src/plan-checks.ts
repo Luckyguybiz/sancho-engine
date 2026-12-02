@@ -1082,6 +1082,17 @@ export function blockBefore(s: SceneState, subject: string, aspect: number, soli
   return { share: hits / (nx * ny), side: hits ? sx / hits : 0, up: hits ? sy / hits : 0, body: byBody / (nx * ny) };
 }
 
+/** A shot over the shoulder (the owner, 3 Dec 2026, after compare.mp4: half the talks of the reference are filmed so,
+ *  a dark shoulder or back of the partner before the lens and the speaker's face open): the screen `blockBefore` found
+ *  is mostly another body, it stands at a side of the frame, and the hero's face looks to the lens with no body over it.
+ *  Such a shot is not a `block`. */
+export function shoulderShot(s: SceneState, subject: string, halfOf: (id: string) => Half | undefined, aspect: number, b: { share: number; side: number; body: number } | null): boolean {
+  if (!b || b.body <= b.share / 2 || Math.abs(b.side) < 0.3) return false;
+  const hero = (s.actors as Posed[]).find((a) => a.id === subject);
+  if (!hero?.visible || !hero.parts?.Head || !faceSeen(s, hero, aspect)) return false;
+  return !hiddenByBody(s, halfOf, position(hero.parts.Head), [{ id: subject, part: 'Head' }]);
+}
+
 /** How much of the hero's head the left or right edge of the frame cuts off (a share of the head's width on the screen,
  *  0 when it is whole or wholly out): a hero «cut by the edge at close range», the coordinator, 2 Dec 2026. */
 /** The head of the hero cut by the top or the bottom of the frame (the coordinator, 3 Dec 2026, the test minute m01:

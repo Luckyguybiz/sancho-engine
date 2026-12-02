@@ -17,7 +17,7 @@ test('the stager: a lens from a recipe that moves, a stage that remembers, a lin
   st.step('1').beat({ lens: 'wide', on: 'A', dur: 2, acts: { A: [{ t: 0.2, walk: [[0, -6], [5, -6]], gait: 'run' }, { t: 1.5, pose: 'cheer', dur: 0.2 }, { t: 1.6, face: 'joy' }] } })
     .beat({ lens: 'close', on: 'A', cast: [], say: { who: 'A', text: 'Hello there!' } })
     .beat({ lens: 'face', on: 'B', cast: [], say: { who: 'B', text: 'No.' }, move: 'still' });
-  const plan = st.plan({ music: [] }) as { shots: { dur: number; at: number[]; light?: string; cam: Record<string, unknown>; actors: Record<string, { place: number[]; pose?: string; face?: string; act?: unknown[] }> }[]; lines: { t: number; who: string; voice?: string }[]; steps?: boolean; life?: boolean };
+  const plan = st.plan({ music: [] }) as { shots: { dur: number; at: number[]; light?: string; cam: Record<string, unknown>; actors: Record<string, { place: number[]; pose?: string; face?: string; act?: unknown[] }> }[]; lines: { t: number; who: string; voice?: string }[]; steps?: boolean; life?: unknown };
   assert.equal(plan.shots.length, 3);
   // a recipe's lens: a rig round the hero, never the engine's own framing, moving by default
   assert.deepEqual([plan.shots[0].cam.rig, plan.shots[0].cam.auto, plan.shots[0].cam.on], ['wide', false, 'A']);
@@ -34,7 +34,8 @@ test('the stager: a lens from a recipe that moves, a stage that remembers, a lin
   for (const s of plan.shots) assert.ok(Math.abs(s.dur * 30 - Math.round(s.dur * 30)) < 1e-9, `длина плана ${s.dur} не по сетке кадров`);
   assert.equal(plan.lines[1].voice, undefined);
   assert.deepEqual(st.wanted.map((w) => [w.voice, w.text]), [['voiceB', 'No.']]);
-  assert.ok(plan.steps === true && plan.life === true);
+  assert.ok(plan.steps === true);
+  assert.deepEqual(plan.life, { breath: 0, sway: 0, look: 0 }, 'purpose: the eyes blink and the mouth speaks, nothing else');
   assert.throws(() => st.beat({ lens: 'close', on: 'Nobody' }), /нет на сцене/);
 });
 

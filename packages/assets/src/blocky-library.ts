@@ -313,6 +313,18 @@ export const V2_SHADER_TUNE = {
   playerRoughness: 0.70, rimLight: 0.18, vignette: 0.22, chroma: 0.0020,
 } as const;
 
+/** The clear noon of the reference (the owner, 3 Dec 2026, after compare.mp4: «освещение хорошее»; Takuto's Vd2wj48og08
+ *  measured by studio/tools/light-ref.py over its day frames: brightness 114, saturation 0.51, 4% of the frame dark):
+ *  a deep blue sky (the reference's 121, 178, 246) under white clouds, an even light with lifted shadows, no dark
+ *  corners, saturated colours. Fitted on the test minute m01: its frames of the ground in the band, its frames of the
+ *  sky brighter (the reference seldom fills a frame with sky). The clouds of the library must be white
+ *  (series/tools/cloud-tone.mjs <lib> --color 255,255,255) after a library toned for the night. */
+export const BLOCKY_NOON: Sky = {
+  ...BLOCKY_DAY, preset: 'blocky-noon', brightness: 2.6, ambient: [236, 238, 244], outdoorAmbient: [200, 214, 236],
+  colorCorrection: [{ brightness: -0.1, contrast: -0.04, saturation: 0.55, tint: [255, 255, 255] }],
+  skyGradient: [[-10, 128, 178, 250], [0, 128, 178, 250], [8, 116, 170, 248], [25, 106, 160, 244], [55, 96, 150, 240], [90, 90, 144, 236]],
+};
+
 /** Crisp Ligabka / Blender-style daylight & interior lighting preset paired with V2_SHADER_TUNE. */
 export const BLOCKY_V2: Sky = {
   ...BLOCKY_DAY, preset: 'blocky-v2', brightness: 2.9, ambient: [232, 236, 246], outdoorAmbient: [204, 218, 242],
@@ -472,7 +484,7 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
   json('zones/index.json', index);
   json('lighting/blocky-day.json', BLOCKY_DAY);
   json('lighting/blocky-sunset.json', BLOCKY_SUNSET);
-  const skies = [BLOCKY_PLAIN, BLOCKY_V2, BLOCKY_LATE, BLOCKY_GOLDEN, BLOCKY_PINK, BLOCKY_DARK, BLOCKY_MOON, BLOCKY_NIGHT_HALL, BLOCKY_CAVE];
+  const skies = [BLOCKY_PLAIN, BLOCKY_NOON, BLOCKY_V2, BLOCKY_LATE, BLOCKY_GOLDEN, BLOCKY_PINK, BLOCKY_DARK, BLOCKY_MOON, BLOCKY_NIGHT_HALL, BLOCKY_CAVE];
   for (const sky of skies) json(`lighting/${sky.preset}.json`, sky);
   const lighting = o.lighting ?? 'blocky-day';
   if (![BLOCKY_DAY, BLOCKY_SUNSET, ...skies].some((sky) => sky.preset === lighting)) throw new Error(`свет библиотеки «${lighting}»: такого нет`);

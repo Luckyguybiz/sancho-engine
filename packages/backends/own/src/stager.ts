@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import type { StepLook } from '@sancho/core';
 import { norm } from './standard.ts';
-import { STYLES, boundPose, coversFace, listenActs, mergeActs, seedOf, speakActs, wordsOfTake, type Alignment, type GestureAct, type Word } from './gestures.ts';
+import { STYLES, boundPose, coversFace, listenActs, mergeActs, namedActs, seedOf, speakActs, wordsOfTake, type Alignment, type GestureAct, type Word } from './gestures.ts';
 import { autoEffects, type Acting } from './effects.ts';
 import { spokenAlignment, spokenText } from './speech.ts';
 import { cutBreaks, splitShot, type PlanShot } from './split.ts';
@@ -44,6 +44,10 @@ export interface Beat {
    *  itself, the arms of the grip stay (the test minute of 2 Dec 2026: a gesture on «EAT» and «BACK!» took the hands
    *  0.7 to 1.1 studs off the held body) */
   held?: Record<string, { by: string; grip?: string }>;
+  /** the one gesture of a line in the manner `purpose` (the default since 3 Dec 2026): a pose that means something
+   *  (shows, gives, pushes away), on the stressed word of the line, the hands back after it. A name: for who says the
+   *  beat's first line; a record: by who says it. Without it a line is said with the mouth alone */
+  gesture?: string | Record<string, string>;
   /** what the actors do in the beat: actions with times from its start */
   acts?: Record<string, Act[]>;
   /** a change of standing at the start of the beat (a new pose, a face, a place, what is held) */
@@ -262,7 +266,7 @@ export interface StageOptions {
   take?: (key: string) => Take | null;
   /** where a sound of the game lies, by its name in the game (`random/eat1`): the effects of the map bring their sounds */
   sound?: (name: string) => string | null | undefined;
-  life?: boolean;
+  life?: boolean | { breath?: number; sway?: number; look?: number };
   /** planted steps (on unless false); `{ look: 'reference' }` swings straight arms wide with an upright body (the
    *  cartoons made from skins, core StepLook) */
   steps?: boolean | { look: 'reference' | StepLook };
@@ -281,8 +285,13 @@ export interface StageOptions {
   /** how the heroes move with their words (gestures.ts): `calm` (the default since 2 Dec 2026, the owner after video 10:
    *  «персонажи балуются»): a pose of the hands not oftener than every 1.2 s, a jump only on a word in capitals, a
    *  listener answers a line with a pose, not a jump; between them the body breathes (the life of the render). `lively`:
-   *  the manner of before (a spring on every word, a jump at every end of a line). */
-  manner?: 'calm' | 'lively';
+   *  the manner of before (a spring on every word, a jump at every end of a line). `purpose` (the default since 3 Dec
+   *  2026; the owner after compare.mp4 of the test minute: «слишком много рандомных движений… в рефе всё по существу»):
+   *  a body moves only by what its beat asks. No gesture by itself (a line is said with the mouth; a gesture only where
+   *  the beat names it, `gesture`), no listening poses, no start of the whole body at a change of the face, no look
+   *  back in a run; in the render no nod of the head with the words, no turn of it to who speaks, no breath and no sway
+   *  (the plan's `life` is { breath: 0, sway: 0, look: 0 }: the eyes blink and the mouth speaks, nothing else) */
+  manner?: 'purpose' | 'calm' | 'lively';
   /** a run of the hero of a beat is cut into short shots from behind, the side and the front, the lens riding beside
    *  the runner (ACTION_PIECE; the owner after video 10, 2 Dec 2026: «намного хуже, чем в референсе»: the reference's
    *  chase cuts every 0.4-0.6 s, the hero half the frame; ours ran small in one wide shot of 1.5 s). On unless false. */
@@ -520,7 +529,13 @@ export class Stage {
       const style = STYLES[this.o.gestures?.[name] ?? ''];
       let auto: GestureAct[] = [];
       const grips = !!b.held && (!!b.held[name] || Object.values(b.held).some((h) => h.by === name));
-      if (style && b.auto !== false && a.life !== false && !grips) {
+      const purpose = (this.o.manner ?? 'purpose') === 'purpose';
+      const named = typeof b.gesture === 'string' ? (spoken[0]?.who === name ? b.gesture : undefined) : b.gesture?.[name];
+      if (purpose && named && a.life !== false && !grips) {
+        const base = a.pose ?? 'rest';
+        for (const l of spoken.filter((x) => x.who === name)) auto.push(...namedActs(l.words, named, { base, from: l.t0, strong: STRONG_POSES.has(named) }));
+      }
+      if (!purpose && style && b.auto !== false && a.life !== false && !grips) {
         // while the plan itself carries the body (a walk, a slide) nothing is added; before and after it the body lives
         // (a hand held out to another, a hug: the pose is kept as long as the touch lasts)
         const carried = own.filter((x) => x.walk !== undefined || x.enter !== undefined || x.move !== undefined || typeof x.keep === 'number').map((x) => [x.t ?? 0, (x.t ?? 0) + (typeof x.keep === 'number' ? x.keep : typeof x.dur === 'number' ? x.dur : dur)] as [number, number]);
@@ -537,7 +552,8 @@ export class Stage {
         auto = auto.filter((g) => !inCarry(g.t));
       }
       let acts = (auto.length ? mergeActs(own, auto.filter((g) => g.t < dur - 0.05)) : own) as Act[];
-      if ((this.o.body ?? 'lively') === 'lively' && !grips) {
+      if ((this.o.body ?? 'lively') === 'lively' && !grips && purpose) acts = punchy(acts);
+      else if ((this.o.body ?? 'lively') === 'lively' && !grips) {
         // (a face the beat sets for the whole shot counts as a change at its start, when it was another before)
         const was = facesBefore.get(name), now = a.face as string | undefined, faced = now && was !== undefined && was !== now ? [{ t: 0.05, face: now } as Act, ...acts] : acts;
         const since = this.jolts.has(name) ? this.t - this.jolts.get(name)! : Infinity;
@@ -767,7 +783,7 @@ export class Stage {
     return {
       id: this.o.id, fps: this.o.fps ?? 30, width: this.o.width ?? 1920, height: this.o.height ?? 1080, cast: this.o.cast,
       speakers: Object.fromEntries(Object.entries(this.o.speakers ?? {}).map(([k, v]) => [k, { color: v.color }])),
-      life: this.o.life ?? true, ...(this.o.steps ?? true ? { steps: typeof this.o.steps === 'object' ? this.livelySteps(this.o.steps) : true } : {}),
+      life: this.o.life ?? ((this.o.manner ?? 'purpose') === 'purpose' ? { breath: 0, sway: 0, look: 0 } : true), ...(this.o.steps ?? true ? { steps: typeof this.o.steps === 'object' ? this.livelySteps(this.o.steps) : true } : {}),
       shots: this.shots, lines: this.lines, captions: this.captions,
       audio: { ...rest, cues: [...cues, ...this.cues].sort((p, q) => (p.t as number) - (q.t as number)) },
       ...(this.held ? { lens: 'hold' } : {}),
@@ -776,7 +792,10 @@ export class Stage {
   }
   /** the reference look of the steps made lively (LIVELY_STEP_LOOK) unless the body is `plain` */
   private livelySteps(steps: { look: 'reference' | StepLook }): { look: 'reference' | StepLook } {
-    return steps.look === 'reference' && (this.o.body ?? 'lively') === 'lively' ? { ...steps, look: LIVELY_STEP_LOOK } : steps;
+    if (steps.look !== 'reference' || (this.o.body ?? 'lively') !== 'lively') return steps;
+    // (purpose: the runner looks back only where its beat says so; the reference's runners look ahead)
+    if ((this.o.manner ?? 'purpose') === 'purpose') { const { lookBack: _, ...run } = LIVELY_STEP_LOOK.run!; return { ...steps, look: { ...LIVELY_STEP_LOOK, run } }; }
+    return { ...steps, look: LIVELY_STEP_LOOK };
   }
   get seconds(): number { return this.t; }
   get count(): number { return this.shots.length; }

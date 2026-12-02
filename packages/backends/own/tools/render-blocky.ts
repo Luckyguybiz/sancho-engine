@@ -64,7 +64,7 @@ import { ffmpegVersion } from '@sancho/render/node/encode';
 import { fileURLToPath } from 'node:url';
 import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@sancho/assets/blocky-solid';
 import { hasTag, spokenText } from '../src/speech.ts';
-import { blockBefore, edgeCut, headCut, ThingSolid, thingTouches, bodiesMeet, pickAddressee, ghostSeen, hiddenByBody, spotInFrame, armPitch, blinks, boxTopUnder, flightIssues, jerkRuns, lensJumps, obbOverlap, postureOf, restPoints, supportGap, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
+import { blockBefore, edgeCut, headCut, shoulderShot, ThingSolid, thingTouches, bodiesMeet, pickAddressee, ghostSeen, hiddenByBody, spotInFrame, armPitch, blinks, boxTopUnder, flightIssues, jerkRuns, lensJumps, obbOverlap, postureOf, restPoints, supportGap, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
 import { DIG_EVERY, DIG_GRIP, LIE_GRIP, digAt, gameHead, gameHold, gripTurn, isTool, itemArm, swivels, toolTip } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
 import { RIDE_LAG, heldLens, holdTrack } from '../src/lens-hold.ts';
@@ -77,6 +77,7 @@ import { isAdvisory, norm, standardTable, type Measured } from '../src/standard.
 import { sheetLines, type FilmSheet } from '../src/sheet.ts';
 import { heldStrides, strideSample, type StrideNorm, type StrideSample } from '../src/stride-held.ts';
 import { poseFlips, worksOnSomething, type FidgetNorm } from '../src/fidget.ts';
+import { extraMoves, lifeExtras } from '../src/purpose.ts';
 import { motionMisses, motionOf } from '../src/motion-metric.ts';
 import { loudnessSteps, readWavMono } from '../src/wav.ts';
 import { mouthSteps, mouthWindows, type Mouth } from '../src/mouth.ts';
@@ -2330,7 +2331,8 @@ if (a.includes('--check')) {
         // (the things of the place count too: a barrel at the lens is a block on the screen, b08 of video 10)
         const s = state(fr / fps), list = s.props.filter((q) => /^set\d/.test(q.id)).map((q) => thingOf(q)).filter((x): x is NonNullable<ReturnType<typeof thingOf>> => !!x), things = (from: Vec3, to: Vec3): number | null => { let best: number | null = null; for (const x of list) { const d = solidOf(x.model).segment(from, to, x.at, x.k); if (d !== null && (best === null || d < best)) best = d; } return best; }, hit = (from: Vec3, to: Vec3) => { const a = solidsB ? solidsB.segment(from, to, STOPS_SIGHT) : null, b2 = things(from, to); return a === null ? b2 : b2 === null ? a : Math.min(a, b2); };
         const b = blockBefore(s, on, W / H, hit, { halfOf: (id) => rigMetricsOf(ctx.rigs, plan.cast, id).half });
-        if (b && b.share >= NB.share) { runB += 3; if (runB > bestB) { bestB = runB; sideB = b.side; bodyB = b.body > b.share / 2; atB = fr / fps - starts[si] - (runB - 3) / fps; } } else runB = 0;
+        // (a shot over the partner's shoulder with the speaker's face open is the reference's own: not a block)
+        if (b && b.share >= NB.share && !shoulderShot(s, on, (id) => rigMetricsOf(ctx.rigs, plan.cast, id).half, W / H, b)) { runB += 3; if (runB > bestB) { bestB = runB; sideB = b.side; bodyB = b.body > b.share / 2; atB = fr / fps - starts[si] - (runB - 3) / fps; } } else runB = 0;
         if (edgeCut(s, (id) => rigMetricsOf(ctx.rigs, plan.cast, id).half, on, W, H) >= NB.cut) { runE += 3; if (runE > bestE) { bestE = runE; atE = fr / fps - starts[si] - (runE - 3) / fps; } } else runE = 0;
         const hc = headCut(s, (id) => rigMetricsOf(ctx.rigs, plan.cast, id).half, on, W, H);
         for (const a of s.actors) {
@@ -2354,6 +2356,25 @@ if (a.includes('--check')) {
     // (a head cut over the top or under the bottom in a medium shot or closer is a gap: the coordinator, 3 Dec 2026)
     gaps.push(...tops);
     if (topsLow.length) warns.push(`topcut: ${topsLow.slice(0, 8).map((x) => x.replace(/^topcut /, '')).join('; ')}`);
+    // moves without a purpose (`extra`, purpose.ts): the owner, 3 Dec 2026, «слишком много рандомных движений… в рефе
+    // всё по существу». A change of pose, a hop, a turn that no action of the beat explains, and the moves the render
+    // adds to every body. Target 0; a warning
+    {
+      const found: string[] = [];
+      let count = 0, runs = false;
+      for (const [si, sh] of plan.shots.entries()) for (const [id, spec] of Object.entries(sh.actors ?? {})) {
+        const sp = spec as { act?: { gait?: string; walk?: unknown; enter?: unknown }[] };
+        if ((sp.act ?? []).some((x) => x.gait === 'run' && (x.walk !== undefined || x.enter !== undefined))) runs = true;
+        if (accepted(`extra ${id}`, si + 1)) continue;
+        // (the events of the shot: its effects, a thing of the place that flies, comes or goes: a throw, a bouquet)
+        const events = [...((sh.fx ?? []) as { t?: number }[]), ...(((sh as { props?: { tm?: number; t0?: number; t1?: number }[] }).props ?? []).flatMap((q) => [q.tm, q.t0, q.t1].filter((t): t is number => typeof t === 'number' && t > 0.05).map((t) => ({ t }))))];
+        const ex = extraMoves(spec as never, events);
+        count += ex.length;
+        if (ex.length) found.push(`${id} план ${si + 1}: ${ex.slice(0, 3).map((e) => `${e.what} на ${e.t.toFixed(2)} с`).join(', ')}${ex.length > 3 ? ` и ещё ${ex.length - 3}` : ''}`);
+      }
+      const life = accepted('extra life', 1) ? [] : lifeExtras(plan as never, runs);
+      if (count || life.length) warns.push(`extra: движения без действия бита ${count} (цель 0)${found.length ? `: ${found.slice(0, 8).join('; ')}${found.length > 8 ? `; ещё ${found.length - 8} планов` : ''}` : ''}${life.length ? `${found.length ? '; ' : ': '}сам рендер: ${life.join('; ')}` : ''}. Без события бита герой стоит: моргает и говорит ртом; жест только по смыслу (gesture бита) или с причиной (why)`);
+    }
     if (arms.length) warns.push(`arms: руки в стороны (Т) дольше ${ARMS_FOR} с без действия бита: ${arms.slice(0, 8).join('; ')}; опусти руки в позе или дай им дело`);
     if (edges.length) warns.push(`edge: голова героя срезана краем кадра: план ${edges.slice(0, 8).join('; план ')}; отведи объектив или поверни на героя`);
   }
