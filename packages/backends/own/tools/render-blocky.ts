@@ -2253,6 +2253,14 @@ if (a.includes('--check')) {
     const orb = plan.shots.map((sh, i) => { const c = sh.cam as { on?: unknown; orbit?: number; why?: unknown }; return typeof c.on === 'string' && Math.abs(c.orbit ?? 0) >= 3 && !c.why && !accepted('orbit', i + 1) ? `${i + 1} (${Math.round(c.orbit!)}°)` : ''; }).filter(Boolean);
     if (orb.length) warns.push(`orbit: камера облетает героя без причины (cam.why) в ${orb.length} планах: ${orb.slice(0, 10).join(', ')}${orb.length > 10 ? ', …' : ''}; камера стоит, герой двигается в кадре (lens: 'hold' постановщика)`);
   }
+  // a step in the air: a body whose place is lifted over the ground walks or enters, and the steps of its legs go on in
+  // the air (the owner, 2 Dec 2026, video 10 at 8:27, b22: «идёт по воздуху»). A body in the air goes by `fly`
+  // (core fly.ts): no steps, a lean into its way. A gap.
+  for (const [si, sh] of plan.shots.entries()) for (const [id, spec] of Object.entries(sh.actors ?? {})) {
+    const place = ((spec as { place?: number[] }).place ?? []) as number[], high = (place[3] ?? 0) > 0.3;
+    const walks = ((spec as { act?: Record<string, unknown>[] }).act ?? []).filter((x) => x.walk !== undefined || x.enter !== undefined);
+    if (high && walks.length && !accepted(`airstep ${id}`, si + 1)) gaps.push(`airstep ${id}: план ${si + 1}, герой на высоте ${place[3]} шагает по воздуху (walk/enter с t ${walks.map((x) => x.t ?? 0).join(', ')}): полёт ставь действием fly: [[x, z, высота], ...] с dur, ноги тогда не шагают`);
+  }
   // a block of the world before the hero on the whole way to it, a quarter of the frame and more (blockBefore), and a
   // hero's head cut by the left or right edge (edgeCut): the coordinator, 2 Dec 2026, video 10, b08 and b21, a trunk
   // of a tree over half the frame that the checks did not name. Warnings, with the side to move the lens to.

@@ -17,17 +17,19 @@ export function holdTrack(samples: readonly { u: number; at: Vec3 }[], o: { dead
   const dead = o.dead ?? HOLD_DEAD, lag = Math.max(1e-3, o.lag ?? HOLD_LAG);
   if (samples.length < 2) return () => [0, 0, 0];
   const a0 = samples[0].at;
+  // (up and down too, past the same dead zone: a hop or a step stays under it, a flight that dives or climbs is followed;
+  // the owner's test of 2 Dec 2026, a vampire diving 12 studs left a lens on the sky)
   const want = samples.map(({ at }) => {
-    const dx = at[0] - a0[0], dz = at[2] - a0[2], d = Math.hypot(dx, dz);
-    const k = d > dead ? (d - dead) / d : 0;
-    return [dx * k, 0, dz * k] as Vec3;
+    const dx = at[0] - a0[0], dz = at[2] - a0[2], dy = at[1] - a0[1], d = Math.hypot(dx, dz);
+    const k = d > dead ? (d - dead) / d : 0, y = Math.abs(dy) > dead ? dy - Math.sign(dy) * dead : 0;
+    return [dx * k, y, dz * k] as Vec3;
   });
   const one: Vec3[] = [[0, 0, 0]], two: Vec3[] = [[0, 0, 0]];
   for (let i = 1; i < samples.length; i++) {
     const g = 1 - Math.exp(-(samples[i].u - samples[i - 1].u) / lag);
     const p = one[i - 1], q = two[i - 1];
-    one.push([p[0] + (want[i][0] - p[0]) * g, 0, p[2] + (want[i][2] - p[2]) * g]);
-    two.push([q[0] + (one[i][0] - q[0]) * g, 0, q[2] + (one[i][2] - q[2]) * g]);
+    one.push([p[0] + (want[i][0] - p[0]) * g, p[1] + (want[i][1] - p[1]) * g, p[2] + (want[i][2] - p[2]) * g]);
+    two.push([q[0] + (one[i][0] - q[0]) * g, q[1] + (one[i][1] - q[1]) * g, q[2] + (one[i][2] - q[2]) * g]);
   }
   return (u: number) => {
     if (u <= samples[0].u) return two[0];
@@ -36,7 +38,7 @@ export function holdTrack(samples: readonly { u: number; at: Vec3 }[], o: { dead
     let i = 0;
     while (samples[i + 1].u < u) i++;
     const w = (u - samples[i].u) / Math.max(1e-9, samples[i + 1].u - samples[i].u), p = two[i], q = two[i + 1];
-    return [p[0] + (q[0] - p[0]) * w, 0, p[2] + (q[2] - p[2]) * w];
+    return [p[0] + (q[0] - p[0]) * w, p[1] + (q[1] - p[1]) * w, p[2] + (q[2] - p[2]) * w];
   };
 }
 
@@ -44,7 +46,9 @@ export function holdTrack(samples: readonly { u: number; at: Vec3 }[], o: { dead
  *  over the shot), its aim the first one moved by the track's offset. */
 export function heldLens(eye0: Vec3, look0: Vec3, off: Vec3, push = 0, m = 0, ride = false): { eye: Vec3; look: Vec3 } {
   const k = push * Math.max(0, Math.min(1, m)), e = ride ? off : [0, 0, 0];
-  return { eye: [eye0[0] + (look0[0] - eye0[0]) * k + e[0], eye0[1] + (look0[1] - eye0[1]) * k, eye0[2] + (look0[2] - eye0[2]) * k + e[2]], look: [look0[0] + off[0], look0[1] + off[1], look0[2] + off[2]] };
+  // (the eye goes up and down with a body that flies, as it goes along with a runner: the look alone tilting up to a
+  // body high over it looked at it from under its feet)
+  return { eye: [eye0[0] + (look0[0] - eye0[0]) * k + e[0], eye0[1] + (look0[1] - eye0[1]) * k + off[1], eye0[2] + (look0[2] - eye0[2]) * k + e[2]], look: [look0[0] + off[0], look0[1] + off[1], look0[2] + off[2]] };
 }
 /** a lens that rides beside a runner (`cam.track`, a piece of a run the stager cut): no dead zone, a short lag, and
  *  the eye goes along with the aim */

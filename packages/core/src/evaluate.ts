@@ -6,6 +6,7 @@ import type { CFrame, Vec3, RGB, Episode, Resolved, ResolvedShot, SceneState, Ac
 import { IDENTITY, add, sub, scale, dot, cross, len, unit, UP, cf, at, mul, chain, inv, point, position, rotation, angles, rad, deg, lookAt, fromAxisAngle, vector } from './cframe.ts';
 import { actionOffsets, angleTo, beatPulse, bodyActions, cameraGrowth, ease, eyesAt, gaitOffsets, growKeys, growthAt, knockedAt, snoreZs, walkAt, walkKeys } from './motion.ts';
 import { DEFAULT_STEP_LOOK, REFERENCE_STEP_LOOK, legTo, soleUp, standing, stepsAt, turnOnSpot, turnSteps, type Legs, type Side, type StepLook, type StepState } from './steps.ts';
+import { flyAt, flyJoints, flyLean, type FlyPoint } from './fly.ts';
 import { DIG_GRIP, LIE_GRIP, gameHold, gripTurn, isTool, itemArm, toolTip, type ItemDisplay } from './hold.ts';
 import { DIG, DIG_EVERY, actDur, digAt, digLean, digPath, digToss, digTurn, digUp, reachTo, reachWeight, toolTo, type ToolEnd } from './reach.ts';
 
@@ -733,6 +734,19 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
         }
         pose = q;
       }
+    }
+    // flight (fly.ts; the owner, 2 Dec 2026: «идёт по воздуху»): the body along its way at its height, no steps, leaning
+    // into the way by its speed (a negative tip leans forward: a positive one lays the body on its back), the arms
+    // forward, the legs together; it hovers upright when slow, and lands in FLY_OUT after the end
+    for (const a of acts) {
+      const fp = (a as { fly?: unknown }).fly;
+      if (!Array.isArray(fp) || !fp.length || u < (a.t ?? 0)) continue;
+      const path = (fp as number[][]).map((q) => [q[0], q[1], q[2] ?? 0] as FlyPoint), t0 = a.t ?? 0, dur = typeof a.dur === 'number' ? a.dur : 1;
+      const ez = typeof a.ease === 'string' ? a.ease : 'smooth', fs = flyAt(path, t0, dur, u, ez), heading = fs.yaw ?? flyAt(path, t0, dur, Math.min(u, t0 + dur - 0.02), ez).yaw ?? (place[2] ?? 0);
+      place = [fs.x, fs.z, heading, fs.h];
+      const lean = flyLean(fs.speed, fs.climb) * fs.on;
+      tip = -lean;
+      pose = mix(pose, { ...pose, ...flyJoints(lean) }, fs.on);
     }
     // body actions of the phrase on their words (shout ...): joint offsets over the pose, nothing outside them
     // walking and entering the frame (ADR 0008): the place and the facing along the path, the steps with the distance

@@ -9,6 +9,7 @@ export * from './autoplan.ts';
 export * from './hero.ts';
 export * from './compose.ts';
 export * from './motion.ts';
+export * from './fly.ts';
 export * from './steps.ts';
 export * from './captions.ts';
 export * from './hold.ts';
