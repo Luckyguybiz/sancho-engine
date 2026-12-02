@@ -68,7 +68,7 @@ import { ThingSolid, thingTouches, bodiesMeet, pickAddressee, ghostSeen, hiddenB
 import { DIG_EVERY, DIG_GRIP, LIE_GRIP, digAt, gameHead, gameHold, gripTurn, isTool, itemArm, swivels, toolTip } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
 import { heldLens, holdTrack } from '../src/lens-hold.ts';
-import { GRIPS, carryGap, carryShift, moved, type Grip } from '../src/carry.ts';
+import { GRIPS, carryGap, carryShift, feetY, moved, type Grip } from '../src/carry.ts';
 import { keysMemo, openCheckMemo } from '../src/memo.ts';
 import { REPO_ROOT } from '@sancho/assets/library-dir';
 import { itemsToLens } from '../src/item-face.ts';
@@ -828,8 +828,16 @@ function carried(s: SceneState, time: number): SceneState {
   for (const a of s.actors) {
     const h = heldSpec(si, a.id), by = h ? actors.find((x) => x.id === h.by) : undefined;
     if (!h || !by || !a.parts || !by.parts) continue;
-    const d = carryShift(by as never, rigMetricsOf(ctx.rigs, plan.cast, by.id).half ?? {}, a as never, rigMetricsOf(ctx.rigs, plan.cast, a.id).half ?? {}, h.grip);
-    if (!d) continue;
+    const half = rigMetricsOf(ctx.rigs, plan.cast, a.id).half ?? {};
+    const d0 = carryShift(by as never, rigMetricsOf(ctx.rigs, plan.cast, by.id).half ?? {}, a as never, half, h.grip);
+    if (!d0) continue;
+    // a held body never goes into the ground: it is set on it (a landing with someone hanging below, b19 of video 10)
+    const d: [number, number, number] = [d0[0], d0[1], d0[2]], foot = feetY(a as never, half), T = a.parts.Torso;
+    const solids = foot !== null && T ? (groundSolids === undefined ? (groundSolids = solidsOf()) : groundSolids) : null;
+    if (solids && foot !== null && T) {
+      const top = solids.floor([T[0] + d[0], foot + d[1] + 1.5, T[2] + d[2]], 1.5, 6);
+      if (top !== null && foot + d[1] < top) d[1] = top - foot;
+    }
     const parts = Object.fromEntries(Object.entries(a.parts).map(([k, cf]) => [k, moved(cf as CFrame, d)]));
     actors = actors.map((x) => (x.id === a.id ? { ...x, parts, root: moved(x.root, d) } as typeof x : x));
     const mine = (pid: string) => pid.startsWith(a.id) && /^\d/.test(pid.slice(a.id.length));

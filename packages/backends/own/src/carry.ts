@@ -80,8 +80,24 @@ export function carryShift(holder: Body, holderHalf: Half, held: Body, heldHalf:
       if (clearY > 0 && sep < need) { d[0] += sign * f[0] * (need - sep); d[2] += sign * f[2] * (need - sep); }
     }
   }
+  // lift: the held one hangs under the hands, and with the holder's arms down its head went into the holder's torso
+  // or legs (the animator of video 10, 2 Dec 2026, b18, b19: «голова JJ в торсе Майки до 1,05 стада»). It hangs in
+  // front of the holder's body, its head clear of the torso by its half diagonal; a pose that holds the arms down and
+  // forward reaches it there, one with the arms down at the sides leaves the air the check `carry` names
+  if (grip === 'lift') {
+    const Hd = held.parts?.Head, hd = heldHalf.Head, T = holder.parts?.Torso, ht = holderHalf.Torso;
+    if (Hd && hd && T && ht) {
+      const lv = lookVector(T), l = Math.hypot(lv[0], lv[2]) || 1, f: Vec3 = [lv[0] / l, 0, lv[2] / l];
+      const rel = sub(add(position(Hd), d), position(T));
+      const need = ht[2] * holder.scale + Math.hypot(hd[0], hd[2]) * held.scale + HEAD_CLEAR;
+      const sep = rel[0] * f[0] + rel[2] * f[2];
+      if (sep < need) { d[0] += f[0] * (need - sep); d[2] += f[2] * (need - sep); }
+    }
+  }
   return d;
 }
+/** the lowest point of the legs of a body (its feet), for a held body set on the ground */
+export const feetY = (who: Body, half: Half): number | null => feetOf(who, half);
 /** the room left between the two heads of a carry (studs) */
 export const HEAD_CLEAR = 0.1;
 /** the lowest point of a body's legs (the bottom of the lower leg box) */
