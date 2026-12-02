@@ -7,13 +7,16 @@
 //   under_arms  lifted from behind under the arms (a flight up with someone): the held body's armpits at the fists
 //   back        on the back (piggyback): the held body's chest against the holder's back
 //   hand        by the hand (led, dragged): the held body's left fist in the holder's right fist
+//   lift        lifted by both hands from above (a flight with someone below, a pull out of a pit): the held body's
+//               two fists in the holder's two fists, it hangs under them (the held pose has its arms up). The big
+//               heads of the game stand clear by themselves: the held one is lower
 import { lookVector, position } from '@sancho/core';
 import type { CFrame, R6Part, Vec3 } from '@sancho/schema';
 import { fistBox } from './plan-checks.ts';
 import type { Obb } from '@sancho/assets/blocky-solid';
 
-export type Grip = 'arms' | 'under_arms' | 'back' | 'hand';
-export const GRIPS: readonly Grip[] = ['arms', 'under_arms', 'back', 'hand'];
+export type Grip = 'arms' | 'under_arms' | 'back' | 'hand' | 'lift';
+export const GRIPS: readonly Grip[] = ['arms', 'under_arms', 'back', 'hand', 'lift'];
 type Half = Partial<Record<R6Part, Vec3>>;
 type Body = { scale: number; parts?: Partial<Record<R6Part, CFrame>>; bend?: Partial<Record<R6Part, number>> } & Record<string, unknown>;
 
@@ -46,6 +49,7 @@ export function heldPoint(who: Body, half: Half, grip: Grip): Vec3 | null {
   const k = who.scale, up = upOf(T);
   if (grip === 'under_arms') return add(position(T), mulv(up, h[1] * k * 0.55));
   if (grip === 'arms') return add(position(T), mulv(up, -h[1] * k * 0.9));
+  if (grip === 'lift') { const r = fistBox(who as never, half, 'Right'), l = fistBox(who as never, half, 'Left'); return r && l ? mid(position(r.cf), position(l.cf)) : r ? position(r.cf) : null; }
   if (grip === 'back') return add(position(T), mulv(lookVector(T), h[2] * k));
   const l = fistBox(who as never, half, 'Left');
   return l ? position(l.cf) : null;
@@ -55,16 +59,16 @@ export function heldPoint(who: Body, half: Half, grip: Grip): Vec3 | null {
 export function carryShift(holder: Body, holderHalf: Half, held: Body, heldHalf: Half, grip: Grip): Vec3 | null {
   const to = holdPoint(holder, holderHalf, grip), from = heldPoint(held, heldHalf, grip);
   if (!to || !from) return null;
-  const d = sub(to, from);
+  const d: [number, number, number] = [...sub(to, from)] as [number, number, number];
   // the held body never goes lower than the feet of who holds it (hands at the waist would put its legs in the
   // ground): the hands then stay under its grip, and the check `carry` names the air, a pose that holds higher cures it
   const fh = feetOf(holder, holderHalf), fd = feetOf(held, heldHalf);
-  if (fh !== null && fd !== null && fd + d[1] < fh) d[1] = fh - fd;
+  if (grip !== 'lift' && fh !== null && fd !== null && fd + d[1] < fh) d[1] = fh - fd;
   // the heads of the game are big (a head as wide as the torso, deeper than it): a grip by the hands or the torso put
   // the held one's head into the holder's (the animator of video 10, 2 Dec 2026: «Head JJ в Head MIKV до 1.2-1.5»).
   // The held body goes forward (in the arms, under the arms) or back (on the back) till the heads stand clear; where
   // the hands then do not reach its body, the check `carry` names the air (a pose that reaches farther cures it)
-  if (grip !== 'hand') {
+  if (grip !== 'hand' && grip !== 'lift') {
     const Hh = holder.parts?.Head, Hd = held.parts?.Head, hh = holderHalf.Head, hd = heldHalf.Head, T = holder.parts?.Torso;
     if (Hh && Hd && hh && hd && T) {
       const lv = lookVector(T), f: Vec3 = (() => { const l = Math.hypot(lv[0], lv[2]) || 1; return [lv[0] / l, 0, lv[2] / l]; })();
@@ -109,6 +113,18 @@ export function boxGap(p: Vec3, box: Obb): number {
  *  (studs), for the grips that hold with both hands; 0 for back and hand (the body itself is put there) */
 export function carryGap(holder: Body, holderHalf: Half, held: Body, heldHalf: Half, grip: Grip): number | null {
   if (grip === 'back' || grip === 'hand') return 0;
+  if (grip === 'lift') {
+    // fist to fist: the held body's two fists in the holder's (it faces the holder's way or toward it: the nearer pairing)
+    const gapOf = (cross: boolean) => {
+      let worst = 0;
+      for (const side of ['Right', 'Left'] as const) {
+        const a = fistBox(holder as never, holderHalf, side), b = fistBox(held as never, heldHalf, cross === (side === 'Right') ? 'Left' : 'Right');
+        if (a && b) { const p = position(a.cf), q = position(b.cf); worst = Math.max(worst, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) - a.half[0] - b.half[0]); }
+      }
+      return worst;
+    };
+    return Math.max(0, Math.min(gapOf(true), gapOf(false)));
+  }
   const T = held.parts?.Torso, h = heldHalf.Torso;
   if (!T || !h) return null;
   const torso: Obb = { cf: T, half: mulv(h, held.scale) };

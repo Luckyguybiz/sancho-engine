@@ -41,6 +41,16 @@ test('the big heads of the game stand clear of each other: the held body goes fo
   }
 });
 
+test('lift: the held body hangs under the holder by both hands, fist in fist', () => {
+  // the holder's arms hang down (its fists under its shoulders), the held one's arms up (fists over its head)
+  const down = (x: number, y: number, z: number) => ({ scale: 1, parts: { Torso: cf(x, y, z), 'Right Arm': cf(x + 1.5, y - 0.5, z), 'Left Arm': cf(x - 1.5, y - 0.5, z) } });
+  const up = (x: number, y: number, z: number) => ({ scale: 1, parts: { Torso: cf(x, y, z), 'Right Arm': cf(x + 1.5, y + 2, z), 'Left Arm': cf(x - 1.5, y + 2, z) } });
+  const holder = down(0, 10, 0), held = up(4, 1, 4);
+  const d = carryShift(holder, half, held, half, 'lift')!, after = shiftBody(held as never, d);
+  assert.ok(after.parts.Torso[1] < holder.parts.Torso[1], 'висит ниже');
+  assert.equal(carryGap(holder, half, after, half, 'lift'), 0, 'ладонь в ладони');
+});
+
 test('a bat that flies beats its wings; a bat that hangs or has its own frames is left as it is', () => {
   assert.deepEqual(flapping({ kind: 'bat', at: [0, 2, 0] }).frames, FLAP_FRAMES.map((f) => `bat_${f}`));
   assert.deepEqual(flapping({ kind: 'bat_mail', at: [0, 2, 0], to: [5, 3, 0] }).frames, FLAP_FRAMES.map((f) => `bat_mail_${f}`));

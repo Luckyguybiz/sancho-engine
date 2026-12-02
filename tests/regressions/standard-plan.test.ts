@@ -74,10 +74,15 @@ test('the standard on a plan: talking heads miss the speech, the shots and the b
     // (frozen: since a05f9cb4 the hero of a shot is asked to act only in a silence. A speaks in shot 1, so its stillness
     // is told for the silent wide shot 3; B is silent in its shot 2)
     const missed = (key: string) => new RegExp(`^  ${key}`, 'm').test(a.out);
-    for (const key of ['words: цвет надписи #123456', 'wpm:', 'speech:', 'silence:', 'late A:', 'empty: план 2', 'empty: план 3', 'face pair: планы 1 и 2', 'hang A: план 1', 'faces:', 'action:', 'still A:', 'still B:', 'frozen A: план 3', 'frozen B: план 2']) {
+    for (const key of ['words: цвет надписи #123456', 'wpm:', 'speech:', 'silence:', 'late A:', 'empty: план 2', 'empty: план 3', 'face pair: планы 1 и 2', 'hang A: план 1', 'faces:', 'action:']) {
       assert.ok(missed(key), `промах «${key}» найден\n${a.out}`);
     }
-    assert.match(a.out, /\| актёр в кадре неподвижен \| [^|]*не больше 10% своего экранного времени[^|]*\| {2}\| A 71%, B 16% \| НЕТ \|/, a.out);
+    // (2 Dec 2026, the owner after video 10: «персонажи балуются». A body at rest breathes by the life of the render and
+    // is calm to still, frozen and idle, the hero of the shot too: the fixers answered those rules with hops. A shot where
+    // nothing happens is the rule pause's: the talking heads are caught by pause, empty and action, not by a hop asked)
+    assert.match(a.out, /^ {2}pause: план 2/m, a.out);
+    assert.match(a.out, /^ {2}pause: план 3/m, a.out);
+    assert.doesNotMatch(a.out, /^ {2}(still|frozen|idle) [AB]/m, a.out);
     assert.match(a.out, /\| крупных и по грудь планов \| не больше 55% планов \| Takuto: около половины кадров крупные \| 67% \(2 из 3\) \| НЕТ \|/);
 
     // ---- the same heroes talk while they run and jump: every shot has a voice from its first moment and a body in motion
@@ -118,11 +123,6 @@ test('the standard on a plan: talking heads miss the speech, the shots and the b
     for (const l of calmPlan.lines) l.dur = 2.8;
     const cc = checkPlan(tmp, lib, 'calm', calmPlan);
     assert.doesNotMatch(cc.out, /^ {2}(idle|frozen|still) B/m, cc.out);
-    // (the same B with nobody talking and nothing happening is idle where it is the hero of the shot: the plan of talking
-    // heads above, shot 2; in shot 3 the hero is A, and since a05f9cb4 a body that is not the hero of a shot is at rest)
-    assert.match(a.out, /^ {2}idle B: план 2/m, a.out);
-    assert.match(a.out, /^ {2}idle A: план 3/m, a.out);
-    assert.doesNotMatch(a.out, /^ {2}idle B: план 3/m, a.out);
 
     // ---- the same plan with what a staging by hand forgets: no effects of the game, a hand over the face, a jump that
     // takes the eyes out of the frame, a last line that runs to the end
