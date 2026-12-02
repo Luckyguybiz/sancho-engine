@@ -765,6 +765,11 @@ export const BLOCKY_POSES = {
   hug_side_r: { rshoulder: [0, 76, 90], relbow: 74, lshoulder: [34, 72, 0], torso: [4, 0, -4], neck: [4, 0, -12], use: 'обнимает стоящего слева от него: правая рука спереди согнута, левая за его спиной' },
   hug_side_l: { lshoulder: [0, 76, 90], lelbow: 74, rshoulder: [34, 72, 0], torso: [4, 0, 4], neck: [4, 0, 12], use: 'обнимает стоящего справа от него: левая рука спереди согнута, правая за его спиной' },
   hold_high: { rshoulder: [172, 0, 0], lshoulder: [14, 8, 0], tool: 'any', use: 'держит добычу в поднятой руке' },
+  // a carry by both hands from above (the grip `lift` of carry.ts; the animator of video 10, 2 Dec 2026: with the arms
+  // down at the sides the hands did not reach the one held, whose big head hangs in front of the holder's torso): the
+  // arms held forward and a little down, straight, so the fists stand two studs before the chest
+  lift_carry: { rshoulder: [78, 0, 0], lshoulder: [78, 0, 0], relbow: 0, lelbow: 0, use: 'держит другого героя за руки, руки вперёд и чуть вниз (полёт, вытащить из ямы)' },
+  hang_arms_up: { rshoulder: [170, 0, 0], lshoulder: [170, 0, 0], relbow: 0, lelbow: 0, use: 'висит на поднятых руках (его несут хватом lift)' },
   // an umbrella over the head (decision 51): a thing held on the palm stands 70 degrees off the forearm, so the forearm
   // goes nearly level, forward and out from the side; the handle rises beside the face, leaning in by about 28 degrees,
   // and the canopy comes over the middle of the head (found by a search over the shoulder and the elbow, the hand check
