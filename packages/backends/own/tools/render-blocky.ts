@@ -668,10 +668,11 @@ function holdShot(si: number): { eye: Vec3; look: Vec3; fovY: number; track: (u:
   const cam = resolved.shots[si]?.cam as (CamSpec & { why?: unknown; eye?: unknown; orbit?: number; track?: unknown }) | undefined, on = cam?.on;
   let out: { eye: Vec3; look: Vec3; fovY: number; track: (u: number) => Vec3; ride: boolean } | null = null;
   if (LENS_HOLD && cam && typeof on === 'string' && !cam.eye && !(cam.orbit && cam.why)) {
-    const t0 = starts[si], s0 = evaluate(ctx, t0), eye = position(s0.camera.cf), look = (s0.camera.target as Vec3 | undefined) ?? (() => { const v = lookVector(s0.camera.cf); return [eye[0] + v[0] * 10, eye[1] + v[1] * 10, eye[2] + v[2] * 10] as Vec3; })();
+    // (the held one in the hands of who holds it: the lens holds the body where it is carried, carried())
+    const t0 = starts[si], s0 = carried(grounded(evaluate(ctx, t0), t0), t0), eye = position(s0.camera.cf), look = (s0.camera.target as Vec3 | undefined) ?? (() => { const v = lookVector(s0.camera.cf); return [eye[0] + v[0] * 10, eye[1] + v[1] * 10, eye[2] + v[2] * 10] as Vec3; })();
     const f0 = Math.round(t0 * fps), f1 = Math.max(f0 + 1, Math.round((t0 + plan.shots[si].dur) * fps)), samples: { u: number; at: Vec3 }[] = [];
     for (let f = f0; f <= f1; f += 2) {
-      const a = evaluate(ctx, f / fps).actors.find((x) => x.id === on), T = a?.parts?.Torso;
+      const a = carried(grounded(evaluate(ctx, f / fps), f / fps), f / fps).actors.find((x) => x.id === on), T = a?.parts?.Torso;
       if (T) samples.push({ u: f / fps - t0, at: position(T) });
     }
     // (a piece of a run rides beside the runner: no dead zone, a short lag, the eye goes along)
@@ -870,7 +871,8 @@ function heldSpec(si: number, id: string): { by: string; grip: Grip } | null {
 function carried(s: SceneState, time: number): SceneState {
   const si = shotIndexAt(resolved.shots, time);
   if (si < 0 || !Object.values(plan.shots[si]?.actors ?? {}).some((x) => (x as { held?: unknown }).held)) return s;
-  let actors = s.actors, props = s.props, labels = s.labels;
+  let actors = s.actors, props = s.props, labels = s.labels, camera = s.camera;
+  const on = (resolved.shots[si]?.cam as { on?: unknown } | undefined)?.on;
   for (let a of s.actors) {
     const h = heldSpec(si, a.id), by = h ? actors.find((x) => x.id === h.by) : undefined;
     if (!h || !by || !a.parts || !by.parts) continue;
@@ -898,8 +900,14 @@ function carried(s: SceneState, time: number): SceneState {
     const mine = (pid: string) => pid.startsWith(a.id) && /^\d/.test(pid.slice(a.id.length));
     props = props.map((p) => (mine(p.id) ? { ...p, cf: moved(p.cf, d) } : p));
     labels = labels.map((l) => (l.id === `Tag_${a.id}` ? { ...l, cf: moved(l.cf, d) } : l));
+    // (a shot of the held one goes with its body: the lens was set round its place on the ground, and a face cut of its
+    // line showed an empty street while it talked in the holder's hands, the test minute of 2 Dec 2026, plan 8)
+    if (on === a.id) {
+      const tg = camera.target as Vec3 | undefined;
+      camera = { ...camera, cf: moved(camera.cf, d), ...(tg ? { target: [tg[0] + d[0], tg[1] + d[1], tg[2] + d[2]] as Vec3 } : {}) };
+    }
   }
-  return { ...s, actors, props, labels };
+  return { ...s, actors, props, labels, camera };
 }
 function grounded(s: SceneState, time: number): SceneState {
   const si = shotIndexAt(resolved.shots, time), set = ((plan.shots[si] as { props?: { kind: string; ground?: boolean; frames?: string[]; every?: number; t0?: number; to?: number[]; tm?: number; dur?: number; arc?: number }[] }).props ?? []);
