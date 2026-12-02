@@ -100,6 +100,17 @@ export interface Say { who: string; text: string; t?: number; over?: number; sub
  *  hearts): `count` things of a `kind` of the library, at `height` over the ground, of a `scale` */
 export interface Ambient { kind?: string; count?: number; scale?: number; height?: [number, number]; /** an effect of the game in every shot of the scene instead (`{ type: 'petals', rate: 7 }`) */ fx?: Record<string, unknown> & { type: string } }
 
+/** the frames of a beat of a bat's wings and how long each is shown (the owner after video 10, 2 Dec 2026: «мышь летит
+ *  без анимации»): a bat of the plan with no frames of its own that flies to a point, or is the plain flying `bat`,
+ *  shows them in turn; a frame named by the plan (`bat_hang`, `bat_up`) stays as it is */
+export const FLAP_FRAMES = ['up', 'mid', 'down', 'rise'], FLAP_EVERY = 0.06;
+export function flapping(p: Record<string, unknown>): Record<string, unknown> {
+  const kind = String(p.kind ?? '');
+  if (p.frames !== undefined || !/^bat(_[a-z0-9]+)*$/.test(kind) || /_(up|mid|down|rise|hang|spread)$/.test(kind)) return p;
+  if (kind !== 'bat' && p.to === undefined) return p;
+  return { ...p, frames: FLAP_FRAMES.map((f) => `${kind}_${f}`), every: FLAP_EVERY };
+}
+
 /** the most a standing lens comes nearer in a shot a beat pushes (a share of its distance): a slow push, not a fly-in */
 export const HOLD_PUSH = 0.08;
 
@@ -149,6 +160,11 @@ export interface StageOptions {
    *  wide shot of the sister with a push and an orbit: she stood in the middle and the world swam round her): «Вот это
    *  закрепление камеры мне вообще не нравится». `alive`: the lens of before (each recipe's push or orbit, the swing). */
   lens?: 'hold' | 'alive';
+  /** how the heroes move with their words (gestures.ts): `calm` (the default since 2 Dec 2026, the owner after video 10:
+   *  «персонажи балуются»): a pose of the hands not oftener than every 1.2 s, a jump only on a word in capitals, a
+   *  listener answers a line with a pose, not a jump; between them the body breathes (the life of the render). `lively`:
+   *  the manner of before (a spring on every word, a jump at every end of a line). */
+  manner?: 'calm' | 'lively';
   /** the manner of every hero (a name of gestures.ts STYLES): with it, who speaks moves with its words and who listens
    *  shifts its weight and answers the lines, by themselves (the standard: no body stands while a face talks) */
   gestures?: Record<string, string>;
@@ -358,8 +374,9 @@ export class Stage {
         // turn the lens makes round it during the shot)
         const azNow = (cam.az as number | undefined) ?? 0, turn = Math.abs((cam.orbit as number | undefined) ?? 0);
         const avoid = name === b.on ? (p: string) => coversFace(p, azNow) || coversFace(p, azNow - turn) || coversFace(p, azNow + turn) : undefined;
-        for (const l of mine) auto.push(...speakActs(l.words, style, { base, seed: seedOf(l.text), from: l.t0, poses, avoid }));
-        auto.push(...listenActs(dur, style, { base, seed, ends: spoken.filter((l) => l.who !== name).map((l) => l.end), busy: [...mine.map((l) => [l.t0, l.end] as [number, number]), ...carried], poses: poses && !mine.length, avoid, mode: this.o.listen }));
+        const calm = (this.o.manner ?? 'calm') === 'calm';
+        for (const l of mine) auto.push(...speakActs(l.words, style, { base, seed: seedOf(l.text), from: l.t0, poses, avoid, calm }));
+        auto.push(...listenActs(dur, style, { base, seed, ends: spoken.filter((l) => l.who !== name).map((l) => l.end), busy: [...mine.map((l) => [l.t0, l.end] as [number, number]), ...carried], poses: poses && !mine.length, avoid, mode: this.o.listen, calm }));
         auto = auto.filter((g) => !inCarry(g.t));
       }
       let acts = (auto.length ? mergeActs(own, auto.filter((g) => g.t < dur - 0.05)) : own) as Act[];
@@ -396,6 +413,8 @@ export class Stage {
     const fx = ([...(b.fx ?? []), ...air, ...auto.fx.filter((f) => !((f.type === 'hearts' || f.type === 'eat') && own(f.type, f.on)))] as Record<string, unknown>[])
       .map((f, i) => ({ ...(GROUNDED.has(f.type as string) && f.tex === undefined ? { tex: this.ground } : {}), ...f, seed: (this.shots.length + 1) * 131 + i }));
     for (const [u, name, gain, on, key] of auto.snd) { const file = key === 'eat' && own('eat', on) ? null : this.o.sound?.(name); if (file) this.cues.push({ t: r3(this.t + u), file, gain }); }
+    // a bat that flies beats its wings (the frames the library makes beside a flying creature, blocky-library.ts)
+    for (const [i, p] of props.entries()) props[i] = flapping(p);
     const whole = { dur, at: this.at, actors, cam, ...(fx.length ? { fx } : {}), ...(props.length ? { props } : {}), ...(b.light ?? this.light ? { light: b.light ?? this.light } : {}), ...(b.beam ? { beam: b.beam } : {}), ...(gaze ? { gaze } : {}), ...(this.place ? { place: this.place } : {}) } as PlanShot;
     // a second angle inside the shot: the ones the beat names, or the stage's own where a shot with a line is long
     const pieces: PlanShot[] = [whole];

@@ -47,6 +47,8 @@ export const STYLES: Record<string, Style> = {
 };
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
+/** the calm manner (the stager's default since 2 Dec 2026): a pose of the hands at most this often while a line goes on */
+export const CALM_STEP = 1.2;
 /** a number of a text that does not change from run to run */
 export function seedOf(text: string): number { let h = 2166136261; for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619); return h >>> 0; }
 const loud = (w: string) => { const letters = w.replace(/[^A-Za-z]/g, ''); return letters.length >= 2 && letters === letters.toUpperCase(); };
@@ -55,7 +57,12 @@ const loud = (w: string) => { const letters = w.replace(/[^A-Za-z]/g, ''); retur
  *  a word, a jump and a strong pose on a word in capitals, the pose of a question on a word with «?», a jump on a word
  *  with «!», a small spring of the body on the other words, and its own pose back when the line ends. `from` is where
  *  the line starts in its shot. */
-export function speakActs(words: readonly Word[], style: Style, o: { base: string; seed: number; from: number; poses?: boolean; avoid?: (pose: string) => boolean }): GestureAct[] {
+export function speakActs(words: readonly Word[], style: Style, o: { base: string; seed: number; from: number; poses?: boolean; avoid?: (pose: string) => boolean; calm?: boolean }): GestureAct[] {
+  // `calm` (the owner after video 10, 2 Dec 2026: «персонажи балуются», the bodies jerk with no reason): one clear pose
+  // and it is held. A new pose of the hands not more often than CALM_STEP, a jump only on a word in capitals; no spring
+  // of the body on every word, in every pause of the line and on every «!» (the references: one move, then it stands;
+  // the pause between moves 0.2-0.33 s at the median, 0.7 s the long ones)
+  if (o.calm) style = { ...style, step: Math.max(style.step, CALM_STEP) };
   const out: GestureAct[] = [], poses = o.poses !== false, bad = o.avoid ?? (() => false);
   let k = o.seed % style.talk.length, last = '', posed = -Infinity, moved = -Infinity;
   // (a pose that would put a hand over the face for this lens is not taken: the body springs on that word instead)
@@ -65,10 +72,11 @@ export function speakActs(words: readonly Word[], style: Style, o: { base: strin
   const other = (list: readonly string[], n: number) => { for (let k = 0; k < list.length; k++) { const p = list[(n + k) % list.length]; if (p !== last && !bad(p)) return p; } return list[n % list.length]; };
   for (const [i, w] of words.entries()) {
     // a pause inside the line (a comma, three dots) is not a pause of the body
-    while (i > 0 && Number.isFinite(moved) && w.t0 - moved > 0.55) hop(moved + 0.4, style.spring, 0.25);
+    while (!o.calm && i > 0 && Number.isFinite(moved) && w.t0 - moved > 0.55) hop(moved + 0.4, style.spring, 0.25);
     if (loud(w.text)) { pose(w.t0, other(style.strong, o.seed + i), 0.16); hop(w.t0, style.hop); continue; }
-    if (w.text.includes('?')) { pose(w.t0, other(style.ask, o.seed + i)); if (!poses) hop(w.t0, style.spring, 0.25); continue; }
+    if (w.text.includes('?')) { pose(w.t0, other(style.ask, o.seed + i)); if (!poses && !o.calm) hop(w.t0, style.spring, 0.25); continue; }
     if (i === 0 || w.t0 - posed >= style.step) { for (let tries = 0; tries < style.talk.length; tries++) { k = (k + 1) % style.talk.length; if (!bad(style.talk[k])) break; } pose(w.t0, style.talk[k]); }
+    if (o.calm) continue;
     if (w.text.includes('!')) hop(Math.max(w.t0, w.t1 - 0.2), style.hop * 0.7);
     else if (w.t0 - moved >= 0.3) hop(w.t0, style.spring, 0.25);
   }
@@ -89,7 +97,7 @@ export const REACT_HOLD = 0.9;
  *  no loop of listening poses. The body answers the end of a line it hears with a small jump and one short pose, lets
  *  the pose go after REACT_HOLD seconds and stands. While nothing is said it does nothing: a silence that is too long
  *  is then seen as it is (the checks `idle` and `frozen`) and is cut in the plan, not filled with waving. */
-export function listenActs(dur: number, style: Style, o: { base: string; seed: number; ends?: readonly number[]; busy?: readonly [number, number][]; poses?: boolean; avoid?: (pose: string) => boolean; mode?: 'loop' | 'react' }): GestureAct[] {
+export function listenActs(dur: number, style: Style, o: { base: string; seed: number; ends?: readonly number[]; busy?: readonly [number, number][]; poses?: boolean; avoid?: (pose: string) => boolean; mode?: 'loop' | 'react'; calm?: boolean }): GestureAct[] {
   const out: GestureAct[] = [], poses = o.poses !== false, len = Math.min(0.5, style.shift * 0.6), bad = o.avoid ?? (() => false);
   // the stretches the body is free: the shot without the times it speaks or is moved, each from its own start (a body
   // that has just said its line shifts its weight at once, it does not wait for a beat of a clock)
@@ -103,7 +111,8 @@ export function listenActs(dur: number, style: Style, o: { base: string; seed: n
     for (const [i, e] of ends.entries()) {
       const stretch = free.find(([a, b]) => e + 0.05 >= a && e + 0.05 < b - 0.25);
       if (!stretch) continue;
-      out.push({ t: r2(e + 0.05), lift: style.spring * 1.4, dur: 0.28, ease: 'linear' });
+      // (calm: the answer is the pose alone, the body does not jump at the end of every line it hears)
+      if (!o.calm) out.push({ t: r2(e + 0.05), lift: style.spring * 1.4, dur: 0.28, ease: 'linear' });
       if (!poses) continue;
       let pose = '';
       for (let tries = 0; tries < style.listen.length && !pose; tries++) { pick = (pick + 1) % style.listen.length; if (style.listen[pick] !== o.base && !bad(style.listen[pick])) pose = style.listen[pick]; }

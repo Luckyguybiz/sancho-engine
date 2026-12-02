@@ -1,0 +1,86 @@
+// One hero holds another (the owner after video 10, 2 Dec 2026: «переноска с воздухом между героями»). The plans made a
+// carry of two bodies lifted each on its own (JJ carries Mikey in the air: both rose by `lift`), with air between the
+// hands and the body. The plan names it now on the held one, `held: { by: 'JJ', grip: 'under_arms' }`: every frame the
+// held body is moved whole so that its point of the grip lies in the hands of who holds it; it goes, rises and flies
+// with them. The poses stay the plan's (who holds: carry_front, carry_box, hold_item_forward; who is held: its own).
+//   arms        on the forearms in front (a bride's carry, a child): the held body's hips on the middle of the fists
+//   under_arms  lifted from behind under the arms (a flight up with someone): the held body's armpits at the fists
+//   back        on the back (piggyback): the held body's chest against the holder's back
+//   hand        by the hand (led, dragged): the held body's left fist in the holder's right fist
+import { lookVector, position } from '@sancho/core';
+import type { CFrame, R6Part, Vec3 } from '@sancho/schema';
+import { fistBox } from './plan-checks.ts';
+import type { Obb } from '@sancho/assets/blocky-solid';
+
+export type Grip = 'arms' | 'under_arms' | 'back' | 'hand';
+export const GRIPS: readonly Grip[] = ['arms', 'under_arms', 'back', 'hand'];
+type Half = Partial<Record<R6Part, Vec3>>;
+type Body = { scale: number; parts?: Partial<Record<R6Part, CFrame>>; bend?: Partial<Record<R6Part, number>> } & Record<string, unknown>;
+
+const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const mulv = (a: Vec3, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k];
+const mid = (a: Vec3, b: Vec3): Vec3 => mulv(add(a, b), 0.5);
+/** the up axis of a turned part (the second column of its rotation) */
+const upOf = (cf: CFrame): Vec3 => [cf[4], cf[7], cf[10]];
+
+/** where the grip of `who` (the hands that hold) is in the world */
+export function holdPoint(who: Body, half: Half, grip: Grip): Vec3 | null {
+  const T = who.parts?.Torso, h = half.Torso;
+  if (!T || !h) return null;
+  if (grip === 'back') {
+    // a stud of the held one's chest behind the holder's back, a little over the middle of its torso
+    const back = mulv(lookVector(T), -1);
+    return add(add(position(T), mulv(back, h[2] * who.scale)), mulv(upOf(T), h[1] * who.scale * 0.25));
+  }
+  const r = fistBox(who as never, half, 'Right'), l = fistBox(who as never, half, 'Left');
+  if (!r) return null;
+  if (grip === 'hand' || !l) return position(r.cf);
+  return mid(position(r.cf), position(l.cf));
+}
+
+/** where the held body is gripped, in the world */
+export function heldPoint(who: Body, half: Half, grip: Grip): Vec3 | null {
+  const T = who.parts?.Torso, h = half.Torso;
+  if (!T || !h) return null;
+  const k = who.scale, up = upOf(T);
+  if (grip === 'under_arms') return add(position(T), mulv(up, h[1] * k * 0.55));
+  if (grip === 'arms') return add(position(T), mulv(up, -h[1] * k * 0.9));
+  if (grip === 'back') return add(position(T), mulv(lookVector(T), h[2] * k));
+  const l = fistBox(who as never, half, 'Left');
+  return l ? position(l.cf) : null;
+}
+
+/** how far the held body is moved this frame so its grip lies in the holder's (null: a body without parts) */
+export function carryShift(holder: Body, holderHalf: Half, held: Body, heldHalf: Half, grip: Grip): Vec3 | null {
+  const to = holdPoint(holder, holderHalf, grip), from = heldPoint(held, heldHalf, grip);
+  return to && from ? sub(to, from) : null;
+}
+
+/** a CFrame moved by a step */
+export const moved = (cf: CFrame, d: Vec3): CFrame => [cf[0] + d[0], cf[1] + d[1], cf[2] + d[2], ...cf.slice(3)] as unknown as CFrame;
+
+/** the distance of a point from a turned box (0 inside) */
+export function boxGap(p: Vec3, box: Obb): number {
+  const c = box.cf, d = sub(p, [c[0], c[1], c[2]]);
+  // the box's axes are the columns of its rotation
+  const ax: Vec3[] = [[c[3], c[6], c[9]], [c[4], c[7], c[10]], [c[5], c[8], c[11]]];
+  let s = 0;
+  for (let i = 0; i < 3; i++) { const q = d[0] * ax[i][0] + d[1] * ax[i][1] + d[2] * ax[i][2], o = Math.max(0, Math.abs(q) - box.half[i]); s += o * o; }
+  return Math.sqrt(s);
+}
+
+/** the air between the hands that hold and the held body: the larger of the two fists' gaps to the held body's torso
+ *  (studs), for the grips that hold with both hands; 0 for back and hand (the body itself is put there) */
+export function carryGap(holder: Body, holderHalf: Half, held: Body, heldHalf: Half, grip: Grip): number | null {
+  if (grip === 'back' || grip === 'hand') return 0;
+  const T = held.parts?.Torso, h = heldHalf.Torso;
+  if (!T || !h) return null;
+  const torso: Obb = { cf: T, half: mulv(h, held.scale) };
+  let worst = 0;
+  for (const side of ['Right', 'Left'] as const) {
+    const f = fistBox(holder as never, holderHalf, side);
+    if (f) worst = Math.max(worst, boxGap(position(f.cf), torso) - Math.max(f.half[0], f.half[2]));
+  }
+  return Math.max(0, worst);
+}

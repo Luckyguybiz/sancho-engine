@@ -68,6 +68,7 @@ import { ThingSolid, thingTouches, bodiesMeet, pickAddressee, ghostSeen, hiddenB
 import { DIG_EVERY, DIG_GRIP, LIE_GRIP, digAt, gameHead, gameHold, gripTurn, isTool, itemArm, swivels, toolTip } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
 import { heldLens, holdTrack } from '../src/lens-hold.ts';
+import { GRIPS, carryGap, carryShift, moved, type Grip } from '../src/carry.ts';
 import { keysMemo, openCheckMemo } from '../src/memo.ts';
 import { REPO_ROOT } from '@sancho/assets/library-dir';
 import { itemsToLens } from '../src/item-face.ts';
@@ -811,6 +812,32 @@ const heldAt = (time: number) => {
  *  from a stud and a half over the plan's height to six under it; the lowest point of the prop's model comes onto it.
  *  A prop in the air of a throw (`to` with an arc, on its way) is left to its arc. */
 let groundSolids: Solids | null | undefined;
+/** The held body in the hands of who holds it (carry.ts; the owner after video 10, 2 Dec 2026: «переноска с воздухом
+ *  между героями»): moved whole every frame, with the things in its hands and its tag, so that its grip lies in the
+ *  holder's. */
+function heldSpec(si: number, id: string): { by: string; grip: Grip } | null {
+  const h = (plan.shots[si]?.actors?.[id] as { held?: { by?: unknown; grip?: unknown } } | undefined)?.held;
+  if (!h || typeof h.by !== 'string') return null;
+  const grip = (GRIPS as readonly string[]).includes(String(h.grip)) ? (h.grip as Grip) : 'arms';
+  return { by: h.by, grip };
+}
+function carried(s: SceneState, time: number): SceneState {
+  const si = shotIndexAt(resolved.shots, time);
+  if (si < 0 || !Object.values(plan.shots[si]?.actors ?? {}).some((x) => (x as { held?: unknown }).held)) return s;
+  let actors = s.actors, props = s.props, labels = s.labels;
+  for (const a of s.actors) {
+    const h = heldSpec(si, a.id), by = h ? actors.find((x) => x.id === h.by) : undefined;
+    if (!h || !by || !a.parts || !by.parts) continue;
+    const d = carryShift(by as never, rigMetricsOf(ctx.rigs, plan.cast, by.id).half ?? {}, a as never, rigMetricsOf(ctx.rigs, plan.cast, a.id).half ?? {}, h.grip);
+    if (!d) continue;
+    const parts = Object.fromEntries(Object.entries(a.parts).map(([k, cf]) => [k, moved(cf as CFrame, d)]));
+    actors = actors.map((x) => (x.id === a.id ? { ...x, parts, root: moved(x.root, d) } as typeof x : x));
+    const mine = (pid: string) => pid.startsWith(a.id) && /^\d/.test(pid.slice(a.id.length));
+    props = props.map((p) => (mine(p.id) ? { ...p, cf: moved(p.cf, d) } : p));
+    labels = labels.map((l) => (l.id === `Tag_${a.id}` ? { ...l, cf: moved(l.cf, d) } : l));
+  }
+  return { ...s, actors, props, labels };
+}
 function grounded(s: SceneState, time: number): SceneState {
   const si = shotIndexAt(resolved.shots, time), set = ((plan.shots[si] as { props?: { kind: string; ground?: boolean; frames?: string[]; every?: number; t0?: number; to?: number[]; tm?: number; dur?: number; arc?: number }[] }).props ?? []);
   if (!set.some((p) => p.ground)) return s;
@@ -832,7 +859,7 @@ function grounded(s: SceneState, time: number): SceneState {
   });
   return { ...s, props };
 }
-const state = (time: number): SceneState => sparked(lit(worn(faced(held(armsOutOfTorso(gazed(alive(framed(lensHold(grounded(evaluate(ctx, time), time), time), time), time), time), (id) => rigMetricsOf(ctx.rigs, plan.cast, id).half, heldAt(time)), time), time), time), time), time);
+const state = (time: number): SceneState => sparked(lit(worn(faced(held(armsOutOfTorso(gazed(alive(framed(lensHold(carried(grounded(evaluate(ctx, time), time), time), time), time), time), time), (id) => rigMetricsOf(ctx.rigs, plan.cast, id).half, heldAt(time)), time), time), time), time), time);
 /** what a pose of the plan says of a thing in the hand: the library's pose file, else the engine's own poses (a library
  *  built before the marks); the engine's hold poses need a thing too */
 const TOOL_POSES: Record<string, string> = { hold_item_forward: 'any', hold_out_r: 'any' };
@@ -858,6 +885,9 @@ function planPoseAt(spec: ActorInShot, u: number): { name: string; blending: boo
   return { name, blending };
 }
 const accept = (plan.accept ?? []).map((x) => x.gap);
+// a body held by another (carry.ts, `held` of an actor in a shot) is off the ground on purpose: its ground and float
+// are the holder's business, told by the plan itself
+for (const [i, sh] of plan.shots.entries()) for (const [id, spec] of Object.entries(sh.actors ?? {})) if ((spec as { held?: unknown }).held) accept.push(`ground ${id}@${i + 1}`, `float ${id}@${i + 1}`);
 /** a gap the plan knows of and explains: by its name everywhere, or as `<name>@<shot>` in one shot */
 /** the step of the script a shot belongs to (the plan of a stager carries where each step starts) */
 const stepAt = (shot: number) => { let id = ''; for (const s of plan._steps ?? []) if (s.t <= starts[shot - 1] + 1e-6) id = s.id; return id; };
@@ -1226,7 +1256,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const headDump: string[] | null = process.env.SANCHO_HEAD_DUMP ? [] : null;
   for (let i = f0; i < f1; i++) {
     // (the state the render draws: the arms out of the torso carry what they hold, then the palm and what is worn)
-    const time = i / fps, raw = framed(lensHold(grounded(evaluate(ctx, time), time), time), time), s = lit(worn(faced(held(armsOutOfTorso(gazed(alive(raw, time), time), halfOf, heldAt(time)), time), time), time), time);
+    const time = i / fps, raw = framed(lensHold(carried(grounded(evaluate(ctx, time), time), time), time), time), s = lit(worn(faced(held(armsOutOfTorso(gazed(alive(raw, time), time), halfOf, heldAt(time)), time), time), time), time);
     const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], cut = si !== prevShot;
     // (SANCHO_HEAD_DUMP=FILE: the yaw of every head and torso a frame, to find a head that jumps between frames)
     if (headDump) for (const a of s.actors) { const H = a.parts?.Head, T = a.parts?.Torso; if (a.visible && H && T) { const lh = lookVector(H), lt = lookVector(T); headDump.push(`${si + 1}	${time.toFixed(3)}	${a.id}	${(Math.atan2(lh[0], lh[2]) * 180 / Math.PI).toFixed(1)}	${(Math.atan2(lt[0], lt[2]) * 180 / Math.PI).toFixed(1)}	${T[7].toFixed(2)}`); } }
@@ -1783,7 +1813,11 @@ function planCheck(f0: number, f1: number): PlanCheck {
       // (not `!acts`: a body that shifts its weight by three degrees «acts» by the measure of a frame and is «still» by
       // the measure of half a second: it was asked to move and found not to. A line of the hero itself is its business
       // too: whether it gestures with it is the rule hang's to say.)
-      const calm = !!life && shot.actors[a.id]?.life !== false && (shot.cam.on !== a.id || speaks.length > 0 || thing || [...actsNow].some(([id, x]) => id !== a.id && x.acts && x.seen));
+      // (2 Dec 2026: the hero of the shot too. The fixers of the films answered idle and frozen of a hero that only stood
+      // and breathed with hops of 0.16 blocks, 20 of them in 14 scenes of video 9: the owner's «персонажи балуются». A
+      // body at rest breathes, sways and shifts its weight by the life of the render; a shot where nothing happens at
+      // all is the rule pause's to name, and the cure is an action of the scene, not a hop of one body.)
+      const calm = !!life && shot.actors[a.id]?.life !== false;
       { const by = calmBy.get(a.id) ?? new Map<number, boolean[]>(), list = by.get(si) ?? []; list[shotFrames.get(si) ?? 0] = calm; by.set(si, list); calmBy.set(a.id, by); }
       const flags = idle.get(a.id) ?? [];
       flags[quiet.length] = seen && !acts && !calm;
@@ -2155,6 +2189,50 @@ if (a.includes('--check')) {
   {
     const orb = plan.shots.map((sh, i) => { const c = sh.cam as { on?: unknown; orbit?: number; why?: unknown }; return typeof c.on === 'string' && Math.abs(c.orbit ?? 0) >= 3 && !c.why && !accepted('orbit', i + 1) ? `${i + 1} (${Math.round(c.orbit!)}°)` : ''; }).filter(Boolean);
     if (orb.length) warns.push(`orbit: камера облетает героя без причины (cam.why) в ${orb.length} планах: ${orb.slice(0, 10).join(', ')}${orb.length > 10 ? ', …' : ''}; камера стоит, герой двигается в кадре (lens: 'hold' постановщика)`);
+  }
+  // a carry: the hands of who holds on the held body, no air between (carry.ts; the owner after video 10, 2 Dec 2026:
+  // «переноска с воздухом между героями»). A gap: the hands farther than CARRY_AIR studs from the held torso.
+  {
+    const CARRY_AIR = 0.35;
+    for (const [si, sh] of plan.shots.entries()) for (const id of Object.keys(sh.actors ?? {})) {
+      const h = heldSpec(si, id);
+      if (!h || accepted(`carry ${id}`, si + 1)) continue;
+      let worst = 0, when = 0;
+      const f0 = Math.round(starts[si] * fps), f1 = Math.max(f0 + 1, Math.round((starts[si] + sh.dur) * fps));
+      for (let fr = f0; fr < f1; fr += 3) {
+        const s = state(fr / fps), held = s.actors.find((x) => x.id === id), by = s.actors.find((x) => x.id === h.by);
+        if (!held || !by) continue;
+        const g = carryGap(by as never, rigMetricsOf(ctx.rigs, plan.cast, by.id).half ?? {}, held as never, rigMetricsOf(ctx.rigs, plan.cast, id).half ?? {}, h.grip) ?? 0;
+        if (g > worst) { worst = g; when = fr / fps - starts[si]; }
+      }
+      if (worst > CARRY_AIR) gaps.push(`carry ${id}: план ${si + 1}, ладони ${h.by} в ${worst.toFixed(2)} стада от тела ${id} (с ${when.toFixed(2)} с плана, хват ${h.grip}): поза держащего не обнимает тело, возьми carry_front, carry_box или hold_item_forward`);
+    }
+    // two bodies that rise together with no carry between them (b18 of video 10: «JJ несёт Майки» staged as two lifts)
+    const fake: string[] = [];
+    for (const [si, sh] of plan.shots.entries()) {
+      const ups = Object.entries(sh.actors ?? {}).filter(([id, spec]) => !heldSpec(si, id) && ((spec as { act?: { lift?: number }[] }).act ?? []).some((x) => typeof x.lift === 'number' && x.lift >= 0.5)).map(([id]) => id);
+      if (ups.length >= 2 && !Object.keys(sh.actors ?? {}).some((id) => heldSpec(si, id)) && !accepted('carry', si + 1)) fake.push(`${si + 1} (${ups.join(', ')})`);
+    }
+    if (fake.length) warns.push(`carry: два героя поднимаются вместе без переноски в ${fake.length} планах: ${fake.slice(0, 8).join(', ')}; если один несёт другого, у несомого held: { by, grip }, иначе между ними воздух`);
+  }
+  // a creature that flies across a shot in one frame (a bat with `to` and no `frames`): the owner after video 10, 2 Dec
+  // 2026, «мышь летит без анимации». The stager flaps it (stager.ts flapping); a plan staged by hand is told. A warning.
+  {
+    const still = plan.shots.flatMap((sh, i) => (((sh as { props?: { kind: string; to?: unknown; frames?: unknown }[] }).props ?? []).filter((p) => /^bat(_|$)/.test(p.kind) && p.to !== undefined && !p.frames).map((p) => `${p.kind} ${i + 1}`)));
+    if (still.length) warns.push(`mob: летучая мышь летит одним кадром, без взмахов, в ${still.length} местах: ${[...new Set(still)].slice(0, 10).join(', ')}; frames: [<имя>_up, _mid, _down, _rise], every 0.06 (постановщик ставит их сам)`);
+  }
+  // a body that stands on its spot and hops: two and more small lifts in a shot with no step, run or move of its own
+  // (the fixers' «wake» hops of 0.16 blocks against idle and frozen, the old manner's spring on every word): the owner
+  // after video 10, 2 Dec 2026, «персонажи балуются». A body at rest breathes by the life of the render. A warning.
+  {
+    const bob: string[] = [];
+    for (const [i, sh] of plan.shots.entries()) for (const [id, spec] of Object.entries(sh.actors ?? {})) {
+      const acts = ((spec as { act?: Record<string, unknown>[] }).act ?? []);
+      if (acts.some((x) => x.walk !== undefined || x.enter !== undefined || x.move !== undefined || x.run !== undefined)) continue;
+      const hops = acts.filter((x) => typeof x.lift === 'number' && (x.lift as number) > 0 && (x.lift as number) <= 0.4).length;
+      if (hops >= 2 && !accepted(`bob ${id}`, i + 1)) bob.push(`${id} ${i + 1} (${hops})`);
+    }
+    if (bob.length) warns.push(`bob: герой подпрыгивает на месте без шага и действия в ${bob.length} планах: ${bob.slice(0, 10).join(', ')}${bob.length > 10 ? ', …' : ''}; стоящий герой дышит сам (жизнь рендера), подскоки wake и пружинка на словах не нужны`);
   }
   // white clouds over a night sky (`sky`): the clouds of the library are glowing boxes the presets of light do not tint
   {

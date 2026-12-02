@@ -1,0 +1,49 @@
+// The owner after video 10, 2 Dec 2026: «переноска с воздухом между героями», «мышь летит без анимации», «персонажи
+// балуются». A held body is put into the holder's grip with no air; a flying bat beats its wings; the calm manner holds
+// a pose instead of springing on every word.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { carryGap, carryShift, heldPoint, holdPoint, moved } from '../src/carry.ts';
+import { flapping, FLAP_FRAMES } from '../src/stager.ts';
+import { STYLES, listenActs, speakActs } from '../src/gestures.ts';
+import type { CFrame, Vec3 } from '@sancho/schema';
+
+const cf = (x: number, y: number, z: number): CFrame => [x, y, z, 1, 0, 0, 0, 1, 0, 0, 0, 1] as unknown as CFrame;
+const half = { Torso: [1, 1, 0.5] as Vec3, 'Right Arm': [0.5, 1, 0.5] as Vec3, 'Left Arm': [0.5, 1, 0.5] as Vec3 };
+const body = (x: number, y: number, z: number, arms = 1.5) => ({ scale: 1, parts: { Torso: cf(x, y, z), 'Right Arm': cf(x + arms, y, z - 1), 'Left Arm': cf(x - arms, y, z - 1) } });
+const near = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 1e-9;
+const shiftBody = (b: ReturnType<typeof body>, d: Vec3) => ({ ...b, parts: Object.fromEntries(Object.entries(b.parts).map(([k, c]) => [k, moved(c, d)])) as typeof b.parts });
+
+test('a held body lands in the grip of who holds it, with no air between the hands and its torso', () => {
+  const holder = body(0, 3, 0), held = body(5, 3, 5);
+  for (const grip of ['under_arms', 'arms', 'back', 'hand'] as const) {
+    const d = carryShift(holder, half, held, half, grip)!;
+    const after = shiftBody(held, d);
+    assert.ok(near(heldPoint(after, half, grip)!, holdPoint(holder, half, grip)!), `${grip}: хват на месте`);
+  }
+  const d = carryShift(holder, half, held, half, 'under_arms')!;
+  assert.equal(carryGap(holder, half, shiftBody(held, d), half, 'under_arms'), 0, 'ладони на теле');
+  // hands held wide apart: air on both sides, the check names it
+  const wide = body(0, 3, 0, 3), d2 = carryShift(wide, half, held, half, 'under_arms')!;
+  assert.ok(carryGap(wide, half, shiftBody(held, d2), half, 'under_arms')! > 1, 'руки шире тела: воздух');
+});
+
+test('a bat that flies beats its wings; a bat that hangs or has its own frames is left as it is', () => {
+  assert.deepEqual(flapping({ kind: 'bat', at: [0, 2, 0] }).frames, FLAP_FRAMES.map((f) => `bat_${f}`));
+  assert.deepEqual(flapping({ kind: 'bat_mail', at: [0, 2, 0], to: [5, 3, 0] }).frames, FLAP_FRAMES.map((f) => `bat_mail_${f}`));
+  assert.equal(flapping({ kind: 'bat_mail', at: [0, 2, 0] }).frames, undefined, 'стоит на месте: свой кадр');
+  assert.equal(flapping({ kind: 'bat_hang', at: [0, 2, 0], to: [1, 2, 0] }).frames, undefined, 'висит');
+  assert.deepEqual(flapping({ kind: 'bat', at: [0, 2, 0], frames: ['bat_up'] }).frames, ['bat_up']);
+  assert.equal(flapping({ kind: 'cake', at: [0, 0, 0], to: [1, 0, 0] }).frames, undefined);
+});
+
+test('the calm manner: a line of plain words is a pose or two and no jumps; a word in capitals still jumps; a listener answers with a pose, not a jump', () => {
+  const words = ['We', 'have', 'to', 'go', 'to', 'the', 'old', 'mine', 'right', 'now,', 'before', 'the', 'sun', 'goes', 'down'].map((text, i) => ({ text, t0: i * 0.3, t1: i * 0.3 + 0.25 }));
+  const lively = speakActs(words, STYLES.plain, { base: 'rest', seed: 3, from: 0 }), calm = speakActs(words, STYLES.plain, { base: 'rest', seed: 3, from: 0, calm: true });
+  assert.ok(lively.filter((a) => a.lift !== undefined).length >= 5, 'прежняя манера: пружинка на словах');
+  assert.equal(calm.filter((a) => a.lift !== undefined).length, 0, 'спокойная: ни одного подскока');
+  const poses = calm.filter((a) => a.pose !== undefined && a.pose !== 'rest').map((a) => a.t);
+  assert.ok(poses.length >= 2 && poses.every((t, i) => i === 0 || t - poses[i - 1] >= 1.2 - 1e-9), `позы не чаще 1,2 с: ${poses}`);
+  assert.ok(speakActs([{ text: 'STOP', t0: 0, t1: 0.4 }], STYLES.plain, { base: 'rest', seed: 3, from: 0, calm: true }).some((a) => a.lift !== undefined), 'слово заглавными: прыжок');
+  assert.ok(listenActs(10, STYLES.plain, { base: 'rest', seed: 3, ends: [2, 6], mode: 'react', calm: true }).every((a) => a.lift === undefined), 'слушатель отвечает позой');
+});

@@ -385,6 +385,8 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
   // every scene and every prop on one atlas
   const grids = o.scenes.map((s) => buildScene(s));
   const propSpecs: Record<string, BlockPropSpec> = { cake: { cells: [[0, 0, 0, 'cake']], origin: [0.5, 0.25, 0.5], carry: CARRY_ARM } };
+  // the frames of a beat of the wings, in their order (blocky-entity.ts BAT_FRAMES)
+  const FLAP = ['up', 'mid', 'down', 'rise'];
   // creatures of the game (decision 52): a model of blocky-entity.ts in a frame, not blocks
   const entitySpecs: Record<string, EntityPropSpec> = {};
   // items of the game (ADR 0014): a picture pressed out as the game presses it, or the block it is
@@ -396,6 +398,12 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
       if (!m) throw new Error(`предмет ${name}: нет модели существа «${spec.entity}» (есть: ${Object.keys(ENTITY_MODELS).join(', ')})`);
       if (!m.frames[spec.frame]) throw new Error(`предмет ${name}: у модели ${spec.entity} нет кадра «${spec.frame}» (есть: ${Object.keys(m.frames).join(', ')})`);
       entitySpecs[name] = spec; delete propSpecs[name]; delete itemSpecs[name];
+      // a creature that flies (a frame of its flight) brings the frames of a beat of its wings beside it, `<name>_up`,
+      // `_mid`, `_down`, `_rise` (a name the scene gives itself stays its own): the stager flaps a moving bat with them
+      // (the owner after video 10, 2 Dec 2026: «мышь летит без анимации»; the scene named only the frame `spread`)
+      if (FLAP.every((f) => m.frames[f]) && (spec.frame === 'spread' || FLAP.includes(spec.frame))) {
+        for (const f of FLAP) if (!(o.scenes.some((sc) => (sc.props ?? {})[`${name}_${f}`]))) entitySpecs[`${name}_${f}`] = { entity: spec.entity, frame: f };
+      }
     } else if (isItemProp(spec)) {
       if (!/^[a-z0-9_]+$/.test(spec.item)) throw new Error(`предмет ${name}: item «${spec.item}» должен быть именем предмета игры (iron_shovel)`);
       if (spec.size !== undefined && !(spec.size > 0 && spec.size <= 4)) throw new Error(`предмет ${name}: size ${spec.size}, от 0 до 4`);
