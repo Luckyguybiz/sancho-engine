@@ -64,7 +64,7 @@ import { ffmpegVersion } from '@sancho/render/node/encode';
 import { fileURLToPath } from 'node:url';
 import { STOPS_BODY, STOPS_SIGHT, Solids, type Obb, type ZoneSolids } from '@sancho/assets/blocky-solid';
 import { hasTag, spokenText } from '../src/speech.ts';
-import { ThingSolid, thingTouches, bodiesMeet, pickAddressee, ghostSeen, hiddenByBody, spotInFrame, armPitch, blinks, boxTopUnder, flightIssues, jerkRuns, lensJumps, obbOverlap, postureOf, restPoints, supportGap, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
+import { blockBefore, edgeCut, ThingSolid, thingTouches, bodiesMeet, pickAddressee, ghostSeen, hiddenByBody, spotInFrame, armPitch, blinks, boxTopUnder, flightIssues, jerkRuns, lensJumps, obbOverlap, postureOf, restPoints, supportGap, boxCover, faceBox, faceSeen, headInFrame, inFrame, lensStep, tPose, fistBox, frameFilled, gripIssues, handTouches, headAngle, heldIssues, longAxis, palmShift, screenBox, type GripIssue, type ScreenBox } from '../src/plan-checks.ts';
 import { DIG_EVERY, DIG_GRIP, LIE_GRIP, digAt, gameHead, gameHold, gripTurn, isTool, itemArm, swivels, toolTip } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
 import { RIDE_LAG, heldLens, holdTrack } from '../src/lens-hold.ts';
@@ -2234,6 +2234,33 @@ if (a.includes('--check')) {
   {
     const orb = plan.shots.map((sh, i) => { const c = sh.cam as { on?: unknown; orbit?: number; why?: unknown }; return typeof c.on === 'string' && Math.abs(c.orbit ?? 0) >= 3 && !c.why && !accepted('orbit', i + 1) ? `${i + 1} (${Math.round(c.orbit!)}°)` : ''; }).filter(Boolean);
     if (orb.length) warns.push(`orbit: камера облетает героя без причины (cam.why) в ${orb.length} планах: ${orb.slice(0, 10).join(', ')}${orb.length > 10 ? ', …' : ''}; камера стоит, герой двигается в кадре (lens: 'hold' постановщика)`);
+  }
+  // a block of the world before the hero on the whole way to it, a quarter of the frame and more (blockBefore), and a
+  // hero's head cut by the left or right edge (edgeCut): the coordinator, 2 Dec 2026, video 10, b08 and b21, a trunk
+  // of a tree over half the frame that the checks did not name. Warnings, with the side to move the lens to.
+  {
+    const NB = { share: 0.25, cut: 0.2, seconds: 0.4 }, solidsB = groundSolids === undefined ? (groundSolids = solidsOf()) : groundSolids;
+    const blocks: string[] = [], edges: string[] = [];
+    for (const [si, sh] of plan.shots.entries()) {
+      const on = (sh.cam as { on?: unknown }).on;
+      if (typeof on !== 'string') continue;
+      const f0 = Math.round(starts[si] * fps), f1 = Math.max(f0 + 1, Math.round((starts[si] + sh.dur) * fps));
+      let runB = 0, bestB = 0, sideB = 0, bodyB = false, atB = 0, runE = 0, bestE = 0, atE = 0;
+      for (let fr = f0; fr < f1; fr += 3) {
+        // (the things of the place count too: a barrel at the lens is a block on the screen, b08 of video 10)
+        const s = state(fr / fps), list = s.props.filter((q) => /^set\d/.test(q.id)).map((q) => thingOf(q)).filter((x): x is NonNullable<ReturnType<typeof thingOf>> => !!x), things = (from: Vec3, to: Vec3): number | null => { let best: number | null = null; for (const x of list) { const d = solidOf(x.model).segment(from, to, x.at, x.k); if (d !== null && (best === null || d < best)) best = d; } return best; }, hit = (from: Vec3, to: Vec3) => { const a = solidsB ? solidsB.segment(from, to, STOPS_SIGHT) : null, b2 = things(from, to); return a === null ? b2 : b2 === null ? a : Math.min(a, b2); };
+        const b = blockBefore(s, on, W / H, hit, { halfOf: (id) => rigMetricsOf(ctx.rigs, plan.cast, id).half });
+        if (b && b.share >= NB.share) { runB += 3; if (runB > bestB) { bestB = runB; sideB = b.side; bodyB = b.body > b.share / 2; atB = fr / fps - starts[si] - (runB - 3) / fps; } } else runB = 0;
+        if (edgeCut(s, (id) => rigMetricsOf(ctx.rigs, plan.cast, id).half, on, W, H) >= NB.cut) { runE += 3; if (runE > bestE) { bestE = runE; atE = fr / fps - starts[si] - (runE - 3) / fps; } } else runE = 0;
+      }
+      if (bestB / fps >= NB.seconds && !accepted(`block ${on}`, si + 1)) {
+        const where = sideB > 0.3 ? 'справа' : sideB < -0.3 ? 'слева' : 'посередине', move = sideB > 0.3 ? 'левее' : sideB < -0.3 ? 'правее' : 'сбоку или выше';
+        blocks.push(`${si + 1} с ${atB.toFixed(2)} с, ${(bestB / fps).toFixed(1)} с, ${bodyB ? 'чужое тело' : 'блок'} ${where}: объектив ${move}`);
+      }
+      if (bestE / fps >= NB.seconds && !accepted(`edge ${on}`, si + 1)) edges.push(`${si + 1} с ${atE.toFixed(2)} с, ${(bestE / fps).toFixed(1)} с`);
+    }
+    if (blocks.length) warns.push(`block: блок, предмет или чужое тело между объективом и героем закрывает четверть кадра и больше: план ${blocks.slice(0, 8).join('; план ')}`);
+    if (edges.length) warns.push(`edge: голова героя срезана краем кадра: план ${edges.slice(0, 8).join('; план ')}; отведи объектив или поверни на героя`);
   }
   // a carry: the hands of who holds on the held body, no air between (carry.ts; the owner after video 10, 2 Dec 2026:
   // «переноска с воздухом между героями»). A gap: the hands farther than CARRY_AIR studs from the held torso.

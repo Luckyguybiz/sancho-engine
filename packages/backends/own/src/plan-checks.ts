@@ -1051,3 +1051,45 @@ export function limbsAtLens(s: SceneState, halfOf: (id: string) => Half | undefi
   const top = [...by.entries()].sort((p, q) => q[1] - p[1])[0];
   return { share: filled / (o.nx * o.ny), by: top ? top[0] : '' };
 }
+
+/** A block of the world between the lens and the hero of the frame, on the whole way to the hero (the rule fore asks
+ *  only the near 0.8 of it): the coordinator, 2 Dec 2026, video 10, b08 and b21: the trunk of a tree beside the heroine
+ *  covered half the frame and the checks said nothing. The share of a grid of rays (nx by ny over the frame) that meet a
+ *  block before 0.97 of the way to the hero's head, not the floor under its feet, and where they are: `side` by the
+ *  middle of the hits, -1 left .. 1 right (the frame's own axes). */
+export function blockBefore(s: SceneState, subject: string, aspect: number, solidHit: (from: Vec3, to: Vec3) => number | null, o: { nx?: number; ny?: number; way?: number; halfOf?: (id: string) => Half | undefined } = {}): { share: number; side: number; up: number; body: number } | null {
+  const hero = (s.actors as Posed[]).find((a) => a.id === subject);
+  if (!hero || !hero.visible || !hero.parts?.Head) return null;
+  const eye = position(s.camera.cf), head = position(hero.parts.Head), floor = position(hero.root)[1] + 0.6;
+  const dist = Math.hypot(head[0] - eye[0], head[1] - eye[1], head[2] - eye[2]);
+  if (dist < 0.5) return null;
+  const near = dist * (o.way ?? 0.97), k = Math.tan(rad(s.camera.fovY) / 2), nx = o.nx ?? 9, ny = o.ny ?? 5;
+  // (another hero's body at the lens is a screen too: b08 of video 10, a villager's robe over the right half)
+  const bodies = o.halfOf ? (s.actors as Posed[]).filter((a) => a.id !== subject && a.visible && a.parts).flatMap((a) => { const h = o.halfOf!(a.id); return h ? bodyBoxes(a, h).map((b) => b.box) : []; }) : [];
+  let hits = 0, sx = 0, sy = 0, byBody = 0;
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+    const u = (i + 0.5) / nx * 2 - 1, v = (j + 0.5) / ny * 2 - 1, x = u * k * aspect, y = v * k, len = near * Math.hypot(x, y, 1);
+    const far = point(s.camera.cf, [x * near, y * near, -near]);
+    const onBody = bodies.some((b) => segmentBox(eye, far, b) !== null);
+    if (!onBody) {
+      const d = solidHit(eye, far);
+      if (d === null || d >= len - 1e-6) continue;
+      const at = d / len, y0 = eye[1] + (far[1] - eye[1]) * at;
+      if (y0 <= floor) continue;
+    } else byBody++;
+    hits++; sx += u; sy += v;
+  }
+  return { share: hits / (nx * ny), side: hits ? sx / hits : 0, up: hits ? sy / hits : 0, body: byBody / (nx * ny) };
+}
+
+/** How much of the hero's head the left or right edge of the frame cuts off (a share of the head's width on the screen,
+ *  0 when it is whole or wholly out): a hero «cut by the edge at close range», the coordinator, 2 Dec 2026. */
+export function edgeCut(s: SceneState, halfOf: (id: string) => Half | undefined, subject: string, width: number, height: number): number {
+  const hero = (s.actors as Posed[]).find((a) => a.id === subject), h = hero ? halfOf(hero.id) : undefined;
+  if (!hero || !hero.visible || !hero.parts?.Head || !h?.Head) return 0;
+  const k = hero.scale ?? 1, box = screenBox(s, { cf: hero.parts.Head, half: [h.Head[0] * k, h.Head[1] * k, h.Head[2] * k] }, width, height);
+  if (!box) return 0;
+  const w = box.x1 - box.x0;
+  if (w <= 0 || box.x1 <= 0 || box.x0 >= width) return 0;
+  return (Math.max(0, -box.x0) + Math.max(0, box.x1 - width)) / w;
+}
