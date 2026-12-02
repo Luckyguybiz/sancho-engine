@@ -71,6 +71,11 @@ test('moves that mean something are fast; a body at rest stays at rest', () => {
   const acts = speakActs(words, STYLES.plain, { base: 'rest', seed: 1, from: 0, calm: true });
   assert.ok(acts.some((a) => STYLES.plain.strong.includes(a.pose ?? '') && a.t === 1.6), 'удар слова');
   assert.ok(!acts.some((a) => a.lift !== undefined && a.t > 2), 'на «now!» без прыжка');
+  // one jump a line in the calm manner, on a shout of three letters and more (c07, c25 of video 9)
+  const shout = (text: string) => speakActs(text.split(' ').map((x, i) => ({ text: x, t0: i * 0.3, t1: i * 0.3 + 0.25 })), STYLES.plain, { base: 'rest', seed: 1, from: 0, calm: true }).filter((a) => a.lift !== undefined).length;
+  assert.equal(shout('JJ! Get back here! That potion was EXPENSIVE!'), 1);
+  assert.equal(shout('Seriously?! Even the ICE CREAM guy?!'), 1);
+  assert.equal(shout('JJ! Come here!'), 0, 'имя не крик');
   const heard = listenActs(6, STYLES.plain, { base: 'rest', seed: 3, ends: [2], mode: 'react', calm: true });
   assert.ok(heard.length >= 1 && heard.every((a) => a.lift === undefined) && heard.some((a) => a.dur === 0.18 && a.ease === 'pop'), JSON.stringify(heard));
 });

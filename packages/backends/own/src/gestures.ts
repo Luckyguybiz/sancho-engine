@@ -65,6 +65,7 @@ export function speakActs(words: readonly Word[], style: Style, o: { base: strin
   if (o.calm) style = { ...style, step: Math.max(style.step, CALM_STEP) };
   const out: GestureAct[] = [], poses = o.poses !== false, bad = o.avoid ?? (() => false);
   let k = o.seed % style.talk.length, last = '', posed = -Infinity, moved = -Infinity;
+  let jumped = false;
   // (a pose that would put a hand over the face for this lens is not taken: the body springs on that word instead)
   const pose = (t: number, name: string, dur = 0.2) => { if (!poses || name === last || bad(name)) return; out.push({ t: r2(o.from + t), pose: name, dur }); last = name; posed = t; moved = t; };
   const hop = (t: number, h: number, dur = 0.3) => { out.push({ t: r2(o.from + t), lift: h, dur, ease: 'linear' }); moved = t; };
@@ -73,7 +74,9 @@ export function speakActs(words: readonly Word[], style: Style, o: { base: strin
   for (const [i, w] of words.entries()) {
     // a pause inside the line (a comma, three dots) is not a pause of the body
     while (!o.calm && i > 0 && Number.isFinite(moved) && w.t0 - moved > 0.55) hop(moved + 0.4, style.spring, 0.25);
-    if (loud(w.text)) { pose(w.t0, other(style.strong, o.seed + i), 0.16); hop(w.t0, style.hop); continue; }
+    // (calm: one jump a line, on a shout of three letters and more: «JJ!» is a name, «ICE CREAM» one shout; two jumps in
+    // a line made the check bob speak, the animator of video 9, 2 Dec 2026, c07 and c25)
+    if (loud(w.text)) { pose(w.t0, other(style.strong, o.seed + i), 0.16); if (!o.calm || (!jumped && w.text.replace(/[^A-Za-z]/g, '').length >= 3)) { hop(w.t0, style.hop); jumped = true; } continue; }
     if (w.text.includes('?')) { pose(w.t0, other(style.ask, o.seed + i)); if (!poses && !o.calm) hop(w.t0, style.spring, 0.25); continue; }
     if (i === 0 || w.t0 - posed >= style.step) { for (let tries = 0; tries < style.talk.length; tries++) { k = (k + 1) % style.talk.length; if (!bad(style.talk[k])) break; } pose(w.t0, style.talk[k]); }
     // (calm: a word with «!» is a blow of the line: a strong pose, fast, when the hands have not moved for a while)
