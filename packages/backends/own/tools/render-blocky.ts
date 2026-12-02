@@ -1107,8 +1107,9 @@ function planCheck(f0: number, f1: number): PlanCheck {
       const counted = backs.filter((x): x is boolean => x !== null), nb = counted.filter(Boolean).length, run = longestRun(backs.map((x) => x === true));
       if (counted.length) {
         const fail = nb / counted.length > NBACK.share && (sh.dur < 2 * NBACK.seconds || (!!run && run.frames > NBACK.seconds * fps));
-        heroBacks.push(fail);
-        if (fail && !accepted(`back ${hero}`, si + 1)) norms2.push(`back ${hero}: план ${si + 1}, лицо героя плана не видно ${(nb / fps).toFixed(2)} с из ${(counted.length / fps).toFixed(2)} в кадре (с ${at(run?.from ?? 0)} с плана): объектив в спину`);
+        if (!(plan.shots[si]?.cam as { action?: unknown } | undefined)?.action) heroBacks.push(fail);
+        // (a piece of a run the stager cut, `cam.track`, may be from behind on purpose: the chase of the references)
+        if (fail && !(plan.shots[si]?.cam as { action?: unknown } | undefined)?.action && !accepted(`back ${hero}`, si + 1)) norms2.push(`back ${hero}: план ${si + 1}, лицо героя плана не видно ${(nb / fps).toFixed(2)} с из ${(counted.length / fps).toFixed(2)} в кадре (с ${at(run?.from ?? 0)} с плана): объектив в спину`);
       }
     }
     if (sh && cb?.back !== true) for (const [key, flags] of speakerBacks) {
@@ -1921,7 +1922,8 @@ function planCheck(f0: number, f1: number): PlanCheck {
     const dur = plan.shots[si].dur, voiced = voiceIn(si) >= NE.voice, close = closeShot.get(si)!;
     // an action: a body that gestures, or a thing of the place that moves through a third of the shot (an insert)
     const gesture = actorsOf(si).some((id) => bodyIn(id, si, NA.gesture).mean >= NA.gesture) || (thingFrames.get(si) ?? 0) >= NE.thing * (shotFrames.get(si) ?? 1);
-    const ok = voiced || (close ? dur <= NE.reaction + 1e-6 && faceTurns.has(si) && cueIn(si) : gesture && cueIn(si));
+    // (a piece of a run the stager cut, `cam.track`: the run is its action, the sound of it is in the first piece)
+    const ok = voiced || (close ? dur <= NE.reaction + 1e-6 && faceTurns.has(si) && cueIn(si) : gesture && (cueIn(si) || !!(plan.shots[si]?.cam as { action?: unknown } | undefined)?.action));
     if (!ok && !accepted('empty', si + 1)) { empty.push(si + 1); norms.push(`empty: план ${si + 1} (${dur.toFixed(2)} с, ${close ? 'лицо' : 'не лицо'}): ${close ? `без реплики лицо допустимо только реакцией до ${NE.reaction} с со сменой выражения и звуком` : 'ни реплики, ни действия тела или предмета со звуком'}`); }
     if (close && closeShot.get(si - 1) && (!voiced || voiceIn(si - 1) < NE.voice) && !accepted('face pair', si + 1)) { pairs.push(si + 1); norms.push(`face pair: планы ${si} и ${si + 1}: два лица подряд, одно без реплики`); }
     if (!close && actorsOf(si).some((id) => bodyIn(id, si, NA.energy).share >= NA.share)) acting.push(si + 1);

@@ -130,7 +130,7 @@ export function actionCuts(shot: PlanShot, on: string): (Cut & { at: number })[]
     for (let t = Math.max(r0 + ACTION_PIECE, last + 0.4); t < Math.min(r1, shot.dur - 0.4) + 1e-6; t += ACTION_PIECE) {
       const at = Math.round(t * GRID) / GRID;
       if (at - last < 0.4 - 1e-6 || shot.dur - at < 0.4 - 1e-6 || cutBreaks(shot, at)) continue;
-      out.push({ at, on, lens: ACTION_LENSES[k++ % ACTION_LENSES.length], cam: { track: true } });
+      out.push({ at, on, lens: ACTION_LENSES[k++ % ACTION_LENSES.length], cam: { track: true, action: true } });
       last = at;
     }
   }
@@ -449,7 +449,10 @@ export class Stage {
     // a second angle inside the shot: the ones the beat names, or the stage's own where a shot with a line is long
     const pieces: PlanShot[] = [whole];
     let from = 0, lensNow = lens;
-    for (const c of this.cutsOf(b, whole, spoken)) {
+    const cuts = this.cutsOf(b, whole, spoken);
+    // (the pieces of a run cut by the stager are one action: its sound is in the first, the checks know them by `action`)
+    if (cuts.some((c) => c.cam?.action)) whole.cam = { ...whole.cam, action: true };
+    for (const c of cuts) {
       const said = spoken.find((l) => l.t0 <= c.at + 0.12 && l.end > c.at + 0.12), on = c.on ?? (said && actors[said.who] ? said.who : b.on);
       let next = c.lens ?? NEXT[lensNow];
       // the share of faces holds here too: a second angle goes to a face only while the standard lets it
