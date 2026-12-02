@@ -429,13 +429,16 @@ export class Stage {
       this.lastLine.set(say.who, { rec, end: this.t + t0 + seconds });
     }
     // a talk held by one speaker too long: cut to the listener, a full shot of both and back (StageOptions.intercut)
-    if (this.o.intercut !== false && b.say && !b.cut && b.lens !== 'point' && spoken.length) {
+    // (`cut: false` in a beat says no cut at all: `!b.cut` let a talk cut through it, the animator of video 9, c10)
+    if (this.o.intercut !== false && b.say && b.cut === undefined && b.lens !== 'point' && spoken.length) {
       const who = b.say.who, len = spoken[0].end - spoken[0].t0, me = this.actors.get(who)?.place;
       let run = 0;
       for (let q = this.shots.length - 1; q >= 0 && (this.shots[q].cam as { on?: unknown }).on === who; q--) run += this.shots[q].dur as number;
       if (me && (len > TALK_LONG || (run + len > TALK_RUN && len >= TALK_LEAST))) {
-        // (the listener is one the beat shows: a hero the beat leaves out of its shot stays out, the cuts do not bring it in)
-        const near = [...this.actors].filter(([id, a]) => id !== who && (!b.cast || b.cast.includes(id)) && a.place && Math.hypot(a.place[0] - me[0], a.place[1] - me[1]) <= TALK_NEAR && this.o.speakers?.[id])
+        // (the listener is one the beat shows: a hero the beat leaves out of its shot stays out, the cuts do not bring it in;
+        // and one who has talked in this stage: a villager without lines, asleep or hanging on someone, is no reaction, c10
+        // and c11 of video 9 got a sleeping trader and the back of a villager's head)
+        const near = [...this.actors].filter(([id, a]) => id !== who && talkers.has(id) && (!b.cast || b.cast.includes(id)) && a.place && Math.hypot(a.place[0] - me[0], a.place[1] - me[1]) <= TALK_NEAR)
           .map(([id, a]) => ({ id, p: a.place, d: Math.hypot(a.place[0] - me[0], a.place[1] - me[1]), talks: talkers.has(id) }))
           .sort((p, q) => Number(q.talks) - Number(p.talks) || p.d - q.d);
         if (near.length) {
