@@ -27,6 +27,11 @@ test('purpose: a line is said with the mouth alone, the listener stands, a new f
     assert.ok(!(a.act ?? []).some((x) => typeof x.lift === 'number'), `${who}: без прыжков`);
   }
   assert.deepEqual(plan.life, { breath: 0, sway: 0, look: 0 });
+  // the films' stage.mjs say life: true: in purpose it is still the eyes and the mouth; shares given are kept
+  const said = stage({ life: true }); said.beat({ lens: 'wide', on: 'A', say: LINE } as never);
+  assert.deepEqual((said.plan() as { life: unknown }).life, { breath: 0, sway: 0, look: 0 });
+  const own = stage({ life: { breath: 0.5 } }); own.beat({ lens: 'wide', on: 'A', say: LINE } as never);
+  assert.deepEqual((own.plan() as { life: unknown }).life, { breath: 0.5 });
   // the manner of before is one word away
   const calm = stage({ manner: 'calm' });
   calm.beat({ lens: 'wide', on: 'A', say: LINE } as never);

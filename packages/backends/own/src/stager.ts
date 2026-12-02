@@ -783,12 +783,20 @@ export class Stage {
     return {
       id: this.o.id, fps: this.o.fps ?? 30, width: this.o.width ?? 1920, height: this.o.height ?? 1080, cast: this.o.cast,
       speakers: Object.fromEntries(Object.entries(this.o.speakers ?? {}).map(([k, v]) => [k, { color: v.color }])),
-      life: this.o.life ?? ((this.o.manner ?? 'purpose') === 'purpose' ? { breath: 0, sway: 0, look: 0 } : true), ...(this.o.steps ?? true ? { steps: typeof this.o.steps === 'object' ? this.livelySteps(this.o.steps) : true } : {}),
+      life: this.lifeOf(), ...(this.o.steps ?? true ? { steps: typeof this.o.steps === 'object' ? this.livelySteps(this.o.steps) : true } : {}),
       shots: this.shots, lines: this.lines, captions: this.captions,
       audio: { ...rest, cues: [...cues, ...this.cues].sort((p, q) => (p.t as number) - (q.t as number)) },
       ...(this.held ? { lens: 'hold' } : {}),
       accept, _steps: this.stepOf, ...(this.notes.length ? { _notes: this.notes } : {}), ...(Object.keys(this.places).length ? { places: this.places } : {}),
     };
+  }
+  /** the life of the pauses the plan asks the render for. In the manner `purpose` the life is the eyes and the mouth
+   *  alone ({ breath: 0, sway: 0, look: 0 }), also where the stage says `life: true` (every stage.mjs of the films said
+   *  it when it was the default: the nod, the breath and the sway came back by that word, the test minute m01 of 3 Dec
+   *  2026); a stage that wants them gives their shares itself */
+  private lifeOf(): boolean | { breath?: number; sway?: number; look?: number } {
+    const purpose = (this.o.manner ?? 'purpose') === 'purpose', life = this.o.life ?? true;
+    return purpose && life === true ? { breath: 0, sway: 0, look: 0 } : life;
   }
   /** the reference look of the steps made lively (LIVELY_STEP_LOOK) unless the body is `plain` */
   private livelySteps(steps: { look: 'reference' | StepLook }): { look: 'reference' | StepLook } {
