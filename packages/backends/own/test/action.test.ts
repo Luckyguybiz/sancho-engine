@@ -62,6 +62,10 @@ test('moves that mean something are fast; a body at rest stays at rest', () => {
   assert.ok(jolt && jolt.t === 1 && jolt.dur === STRONG_DUR && jolt.ease === 'pop');
   assert.ok(j.some((x) => x.pose === 'rest' && Math.abs(x.t - 1.6) < 1e-9), 'потом стоит как стоял');
   assert.equal(j.filter((x) => x.pose).length, 2, 'радость без вздрога');
+  // a fright held on (fear after fear) and a second fright within JOLT_EVERY: no jolt; the face before the shot counts
+  assert.equal(startle([{ t: 1, face: 'fear' }, { t: 1.5, face: 'joy' }, { t: 2.5, face: 'fear' }] as { t: number; face?: string; pose?: string }[], 'rest', 6).filter((x) => x.pose === 'jolt_startle').length, 1, 'не чаще раза в 3 с');
+  assert.equal(startle([{ t: 1, face: 'fear' }] as { t: number; face?: string; pose?: string }[], 'rest', 3, { face: 'surprise' }).filter((x) => x.pose === 'jolt_startle').length, 0, 'испуг после испуга');
+  assert.equal(startle([{ t: 1, face: 'fear' }] as { t: number; face?: string; pose?: string }[], 'rest', 3, { since: 1.5 }).filter((x) => x.pose === 'jolt_startle').length, 0, 'с прошлого вздрога 2,5 с: рано');
   // a pose of its own near the fright: no jolt over it
   assert.ok(!startle([{ t: 1, face: 'fear' }, { t: 1.1, pose: 'scared_hands_up' }] as { t: number; face?: string; pose?: string }[], 'rest', 3).some((x) => x.pose === 'jolt_startle'));
   // a strong pose comes in STRONG_DUR

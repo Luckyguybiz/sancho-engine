@@ -128,19 +128,30 @@ export const STRONG_DUR = 0.14;
 export const FRIGHT_FACES = new Set(['fear', 'surprise', 'shock', 'scared']);
 /** how long a body holds the jolt of a fright before it stands as it stood */
 export const STARTLE_HOLD = 0.6;
+/** a hero jolts at most once in so many seconds (the coordinator, 2 Dec 2026: a fright is in almost every scene of
+ *  video 10, a jolt at each would be the jumpy heroes again) */
+export const JOLT_EVERY = 3;
 /** A face that turns to a fright or a surprise with no pose of the body near (0.4 s) jolts the whole body: the pose
  *  jolt_startle, fast and past its mark, held STARTLE_HOLD, then the body's own pose again (the references: the
  *  reaction is of the whole body, not the face alone). Nothing else is added: a body at rest stays at rest. */
-export function startle<T extends { t?: number; pose?: unknown; face?: unknown; walk?: unknown; move?: unknown; enter?: unknown; lift?: unknown }>(acts: readonly T[], base: string, dur: number): T[] {
-  const out = [...acts];
-  for (const a of acts) {
-    if (typeof a.face !== 'string' || !FRIGHT_FACES.has(a.face)) continue;
-    const t = a.t ?? 0;
+export function startle<T extends { t?: number; pose?: unknown; face?: unknown; walk?: unknown; move?: unknown; enter?: unknown; lift?: unknown }>(acts: readonly T[], base: string, dur: number, o: { face?: string; since?: number } = {}): T[] & { last?: number } {
+  // only a fright that comes after a calm face (not a fright held on), and not oftener than JOLT_EVERY a hero: `face` is
+  // the face before the shot, `since` the seconds since the hero's last jolt (Infinity: none)
+  const out = [...acts] as T[] & { last?: number };
+  let face = o.face, lastAt = -(o.since ?? Infinity);
+  for (const a of [...acts].sort((p, q) => (p.t ?? 0) - (q.t ?? 0))) {
+    if (typeof a.face !== 'string') continue;
+    const was = face, t = a.t ?? 0;
+    face = a.face;
+    if (!FRIGHT_FACES.has(a.face) || (was !== undefined && FRIGHT_FACES.has(was)) || t - lastAt < JOLT_EVERY) continue;
     if (t > dur - 0.3 || acts.some((b) => (b.pose !== undefined || b.walk !== undefined || b.move !== undefined || b.enter !== undefined) && Math.abs((b.t ?? 0) - t) < 0.4)) continue;
     out.push({ t: Math.round(t * 100) / 100, pose: 'jolt_startle', dur: STRONG_DUR, ease: 'pop' } as unknown as T);
     if (t + STARTLE_HOLD < dur - 0.2) out.push({ t: Math.round((t + STARTLE_HOLD) * 100) / 100, pose: base, dur: 0.3 } as unknown as T);
+    lastAt = t;
   }
-  return out.sort((p, q) => (p.t ?? 0) - (q.t ?? 0));
+  out.sort((p, q) => (p.t ?? 0) - (q.t ?? 0));
+  if (lastAt >= 0) out.last = lastAt;
+  return out;
 }
 /** The acts of a body with its strong poses made whole-body: a crouch WINDUP.dur before the pose (where no jump, step
  *  or move of its own is near) and the pose eased `pop` (past the mark and back), at least 0.22 s long. */
@@ -297,6 +308,8 @@ export class Stage {
   /** the lines whose takes are not recorded yet: for the file voice-lines.ts takes */
   readonly wanted: { id: string; voice: string; text: string; label: string }[] = [];
   private t = 0;
+  /** the moment of each hero's last jolt of a fright (stager clock, seconds): not oftener than JOLT_EVERY */
+  private readonly jolts = new Map<string, number>();
   private frames = 0;
   private n = 0;
   private stepOf: { id: string; t: number }[] = [];
@@ -465,7 +478,9 @@ export class Stage {
       if ((this.o.body ?? 'lively') === 'lively') {
         // (a face the beat sets for the whole shot counts as a change at its start, when it was another before)
         const was = facesBefore.get(name), now = a.face as string | undefined, faced = now && was !== undefined && was !== now ? [{ t: 0.05, face: now } as Act, ...acts] : acts;
-        const jolted = startle(faced, (a.pose as string | undefined) ?? 'rest', dur);
+        const since = this.jolts.has(name) ? this.t - this.jolts.get(name)! : Infinity;
+        const jolted = startle(faced, (a.pose as string | undefined) ?? 'rest', dur, { face: was, since });
+        if (jolted.last !== undefined) this.jolts.set(name, this.t + jolted.last);
         acts = punchy(faced === acts ? jolted : jolted.filter((x) => !(x.t === 0.05 && x.face === now && Object.keys(x).length === 2)));
       }
       // in a shot of a face a jump of its hero is a low one: a high one takes the head out of the frame
