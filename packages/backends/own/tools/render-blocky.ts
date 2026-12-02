@@ -2306,7 +2306,12 @@ if (a.includes('--check')) {
   // of a tree over half the frame that the checks did not name. Warnings, with the side to move the lens to.
   {
     const NB = { share: 0.25, cut: 0.2, seconds: 0.4, top: 0.4 }, solidsB = groundSolids === undefined ? (groundSolids = solidsOf()) : groundSolids;
-    const blocks: string[] = [], edges: string[] = [], tops: string[] = [], arms: string[] = [];
+    const blocks: string[] = [], edges: string[] = [], tops: string[] = [], topsLow: string[] = [], arms: string[] = [];
+    // (a hero in the air: a flight, a high lift or in another's hands; not one on a lifted place, a deck or a roof
+    // carries it (x12 of the beach, Mikey on the stern at 7.5). A lens set for the ground
+    // misses such a head (m01 of the test minute): a gap. On the ground the released films have such cuts the owner
+    // took (10 in the beach and episode 1): a warning)
+    const aloft = (si: number, id: string) => { const sp = plan.shots[si]?.actors?.[id] as { act?: { fly?: unknown; lift?: number }[] } | undefined; return !!sp && ((sp.act ?? []).some((x) => x.fly !== undefined || (x.lift ?? 0) >= 1) || !!heldSpec(si, id)); };
     // arms out to the sides held on (`arms`): a T longer than ARMS_FOR seconds out of an action of the beat (a swing of
     // a pose, a flight, a throw), a pose marked wide too (the coordinator, 3 Dec 2026, the test minute: the vampire's
     // standing float_hover a T in a close and a wide shot; the owner before: «поднятия рук»)
@@ -2343,11 +2348,12 @@ if (a.includes('--check')) {
       }
       if (bestE / fps >= NB.seconds && !accepted(`edge ${on}`, si + 1)) edges.push(`${si + 1} с ${atE.toFixed(2)} с, ${(bestE / fps).toFixed(1)} с`);
       for (const [id, b] of bestA) if (b.n / fps >= ARMS_FOR && !accepted(`arms ${id}`, si + 1)) arms.push(`${id} план ${si + 1} с ${b.at.toFixed(2)} с, ${(b.n / fps).toFixed(1)} с (поза ${(plan.shots[si].actors?.[id] as { pose?: string } | undefined)?.pose ?? 'rest'})`);
-      if (bestT / fps >= NB.seconds && !accepted(`topcut ${on}`, si + 1)) tops.push(`topcut ${on}: план ${si + 1} с ${atT.toFixed(2)} с, ${(bestT / fps).toFixed(1)} с, ${cutT >= 1 ? 'головы в кадре нет, видно тело' : `голова срезана верхним или нижним краем на ${Math.round(cutT * 100)}%`} в среднем или крупном плане: объектив на высоту головы или дальше`);
+      if (bestT / fps >= NB.seconds && !accepted(`topcut ${on}`, si + 1)) (aloft(si, on) ? tops : topsLow).push(`topcut ${on}: план ${si + 1} с ${atT.toFixed(2)} с, ${(bestT / fps).toFixed(1)} с, ${cutT >= 1 ? 'головы в кадре нет, видно тело' : `голова срезана верхним или нижним краем на ${Math.round(cutT * 100)}%`} в среднем или крупном плане: объектив на высоту головы или дальше`);
     }
     if (blocks.length) warns.push(`block: блок, предмет или чужое тело между объективом и героем закрывает четверть кадра и больше: план ${blocks.slice(0, 8).join('; план ')}`);
     // (a head cut over the top or under the bottom in a medium shot or closer is a gap: the coordinator, 3 Dec 2026)
     gaps.push(...tops);
+    if (topsLow.length) warns.push(`topcut: ${topsLow.slice(0, 8).map((x) => x.replace(/^topcut /, '')).join('; ')}`);
     if (arms.length) warns.push(`arms: руки в стороны (Т) дольше ${ARMS_FOR} с без действия бита: ${arms.slice(0, 8).join('; ')}; опусти руки в позе или дай им дело`);
     if (edges.length) warns.push(`edge: голова героя срезана краем кадра: план ${edges.slice(0, 8).join('; план ')}; отведи объектив или поверни на героя`);
   }
