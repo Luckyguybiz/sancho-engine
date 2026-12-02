@@ -136,6 +136,9 @@ export function punchy<T extends { t?: number; pose?: unknown; lift?: unknown; w
 /** a run cut into short shots (the reference's chase: a cut every 0.4-0.6 s): the length of a piece, the least run
  *  that is cut, and the lenses taken in turn: from behind, from the side, from the front as the hero comes on */
 export const ACTION_PIECE = 0.5, ACTION_LEAST = 1.0;
+/** how near the lens of a piece of a run stands (a share of its rig's distance): the runner about half the frame tall, as
+ *  the chase of the reference has it (at the recipes' own 1.15-1.25 it was a third) */
+export const ACTION_DIST = 0.8;
 export const ACTION_LENSES: readonly Lens[] = ['behind', 'side', 'full'];
 const GAITS_FAST = new Set(['run', 'sprint', 'flee', 'chase']);
 /** The cuts of a beat whose hero runs (a walk of a fast gait, or `run`) for ACTION_LEAST seconds and more: one every
@@ -152,7 +155,7 @@ export function actionCuts(shot: PlanShot, on: string): (Cut & { at: number })[]
     for (let t = Math.max(r0 + ACTION_PIECE, last + 0.4); t < Math.min(r1, shot.dur - 0.4) + 1e-6; t += ACTION_PIECE) {
       const at = Math.round(t * GRID) / GRID;
       if (at - last < 0.4 - 1e-6 || shot.dur - at < 0.4 - 1e-6 || cutBreaks(shot, at)) continue;
-      out.push({ at, on, lens: ACTION_LENSES[k++ % ACTION_LENSES.length], cam: { track: true, action: true } });
+      out.push({ at, on, lens: ACTION_LENSES[k++ % ACTION_LENSES.length], cam: { track: true, action: true, dist: ACTION_DIST } });
       last = at;
     }
   }
