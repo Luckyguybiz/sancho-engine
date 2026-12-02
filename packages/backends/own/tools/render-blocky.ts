@@ -657,11 +657,32 @@ function holdShot(si: number): { eye: Vec3; look: Vec3; fovY: number; track: (u:
       if (T) samples.push({ u: f / fps - t0, at: position(T) });
     }
     // (a piece of a run rides beside the runner: no dead zone, a short lag, the eye goes along)
-    const ride = cam.track === true;
-    out = { eye, look, fovY: s0.camera.fovY, track: holdTrack(samples, ride ? { dead: 0, lag: RIDE_LAG } : {}), ride };
+    const ride = cam.track === true, track = holdTrack(samples, ride ? { dead: 0, lag: RIDE_LAG } : {});
+    // a piece of a run cut by the stager (`cam.action`) keeps the chase where its lens would stand in a wall or see the
+    // hero through one (the mine of video 9, c13, 2 Dec 2026: the lenses from behind and the side went into the tunnel's
+    // walls): it takes another side round the hero, then the same farther, the first whose line from the head to the
+    // eye is clear at the start and the end of the piece. The coordinator: «бери другую сторону или общий план».
+    const clear = (cam as { action?: unknown }).action ? clearLens(eye, look, track, plan.shots[si].dur) : null;
+    out = { eye: clear ?? eye, look, fovY: s0.camera.fovY, track, ride };
   }
   holdOf.set(si, out);
   return out;
+}
+/** the turns round the hero (degrees) and the distances (shares) a piece of a run tries for its lens, in order */
+const CLEAR_TURNS = [0, 60, -60, 120, -120, 180], CLEAR_FAR = [1, 1.4];
+function clearLens(eye: Vec3, look: Vec3, track: (u: number) => Vec3, dur: number): Vec3 | null {
+  const solids = groundSolids === undefined ? (groundSolids = solidsOf()) : groundSolids;
+  if (!solids) return null;
+  const end = track(dur), seen = (e: Vec3, l: Vec3) => solids.segment(l, e, STOPS_SIGHT) === null;
+  const ok = (e: Vec3) => seen(e, look) && seen([e[0] + end[0], e[1], e[2] + end[2]], [look[0] + end[0], look[1], look[2] + end[2]]);
+  if (ok(eye)) return null;
+  const dx = eye[0] - look[0], dz = eye[2] - look[2];
+  for (const far of CLEAR_FAR) for (const turn of CLEAR_TURNS) {
+    const a = rad(turn), x = (dx * Math.cos(a) - dz * Math.sin(a)) * far, z = (dx * Math.sin(a) + dz * Math.cos(a)) * far;
+    const e: Vec3 = [look[0] + x, look[1] + (eye[1] - look[1]) * far, look[2] + z];
+    if (ok(e)) return e;
+  }
+  return null;
 }
 function lensHold(s: SceneState, time: number): SceneState {
   if (!LENS_HOLD) return s;

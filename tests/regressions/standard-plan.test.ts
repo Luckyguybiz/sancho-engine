@@ -92,7 +92,8 @@ test('the standard on a plan: talking heads miss the speech, the shots and the b
     const hops = (n: number, step = 0.4) => Array.from({ length: n }, (_, i) => ({ t: Math.round(i * step * 100) / 100, lift: 0.6, dur: step, ease: 'linear' }));
     // (the lens of before, `alive`: the plan below is also bent by hand into a push of 0.85 that the headroom rule must
     // catch; a standing lens, the stager's default since 1 Dec 2026, pushes only where a beat says, at most 0.08)
-    const live = new Stage({ id: 'live', cast: CAST, speakers: SPEAKERS, lens: 'alive' });
+    // (and the run not cut, the body plain: the checks below count by the numbers of these shots, 2 Dec 2026)
+    const live = new Stage({ id: 'live', cast: CAST, speakers: SPEAKERS, lens: 'alive', action: false, body: 'plain' });
     live.scene([0, 0, 0, 0], { A: { place: [-8, -2, -90], pose: 'hands_hips' }, B: { place: [8, 3, 90], pose: 'hands_hips' } });
     live.beat({ lens: 'wide', on: 'A', cast: [], dur: 2.6, say: { who: 'A', text: 'Run with me now, we have no time to lose!', t: 0.1 }, acts: { A: [{ t: 0, walk: [[8, -2]], gait: 'run', dur: 2.6 }] } })
       .beat({ lens: 'full', on: 'B', cast: [], dur: 2.6, say: { who: 'B', text: 'I am jumping as high as I can, look at me!', t: 0.1 }, acts: { B: hops(7) } })
