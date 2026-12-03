@@ -83,7 +83,22 @@ export function carryShift(holder: Body, holderHalf: Half, held: Body, heldHalf:
       // (a head turned to who speaks shows its corner: its reach on the ground is up to the half diagonal)
       const need = Math.hypot(hh[0], hh[2]) * holder.scale + Math.hypot(hd[0], hd[2]) * held.scale + HEAD_CLEAR;
       const sep = sign * (rel[0] * f[0] + rel[2] * f[2]);
-      if (clearY > 0 && sep < need) { d[0] += sign * f[0] * (need - sep); d[2] += sign * f[2] * (need - sep); }
+      // (a holder much bigger than the held one, CLOSE_RATIO: the small head stands under the big one, and a little
+      // overlap comes of the holder looking down at it, its head going down and forward. The held body goes down
+      // till the heads clear when that is less than the way forward and its torso stays in the hands (the hands from
+      // its hips up to the top of its chest, 1.8 of its half height): the golem of
+      // video 5 holding the baby, 4 Dec 2026, put it 1.64 studs forward out of its hands for an overlap of 0.22)
+      // (the drop is measured on the heads as turned: a head bent down to look stands taller than its box; the
+      // bottom of the holder's head over the top of the held one's)
+      const tallY = (c: CFrame, h: Vec3, k: number) => (Math.abs(c[6]) * h[0] + Math.abs(c[7]) * h[1] + Math.abs(c[8]) * h[2]) * k;
+      const drop = tallY(Hh, hh, holder.scale) + tallY(Hd, hd, held.scale) - Math.abs(rel[1]) + HEAD_CLEAR;
+      // (and only a held torso already in front of the holder's: a body dropped inside the holder's stays inside, the
+      // way forward is the cure then)
+      const Td = held.parts?.Torso, tt = holderHalf.Torso, td = heldHalf.Torso;
+      const front = !!(Td && tt && td) && sign * ((Td[0] + d[0] - T[0]) * f[0] + (Td[2] + d[2] - T[2]) * f[2]) >= tt![2] * holder.scale + td![2] * held.scale - 1e-6;
+      const small = grip !== 'back' && holder.scale >= held.scale * CLOSE_RATIO && rel[1] <= 0 && front;
+      if (clearY > 0 && sep < need && small && drop < need - sep && drop <= (heldHalf.Torso?.[1] ?? 0) * held.scale * 1.8) d[1] -= drop;
+      else if (clearY > 0 && sep < need) { d[0] += sign * f[0] * (need - sep); d[2] += sign * f[2] * (need - sep); }
     }
   }
   // lift: the held one hangs under the hands, and with the holder's arms down its head went into the holder's torso
@@ -101,6 +116,69 @@ export function carryShift(holder: Body, holderHalf: Half, held: Body, heldHalf:
     }
   }
   return d;
+}
+/** How much bigger the holder must be than the held one before its arms close in (a ratio of scales). A holder of the
+ *  held one's size keeps the plan's pose exactly: the carries of videos 6-10 are all of one size and stay as drawn. */
+export const CLOSE_RATIO = 1.15;
+/** the largest turn of an arm about its shoulder that closes it in (radians, 45 degrees) */
+export const CLOSE_MAX = Math.PI / 4;
+const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+/** a CFrame turned by `ang` radians about the unit axis `u` through `pivot` (Rodrigues) */
+function turnedAxis(c: CFrame, pivot: Vec3, u: Vec3, ang: number): CFrame {
+  const co = Math.cos(ang), si = Math.sin(ang), t = 1 - co, [x, y, z] = u;
+  const M: [Vec3, Vec3, Vec3] = [
+    [t * x * x + co, t * x * y - si * z, t * x * z + si * y],
+    [t * x * y + si * z, t * y * y + co, t * y * z - si * x],
+    [t * x * z - si * y, t * y * z + si * x, t * z * z + co],
+  ];
+  const ap = (v: Vec3): Vec3 => [dot(M[0], v), dot(M[1], v), dot(M[2], v)];
+  const p = add(pivot, ap(sub([c[0], c[1], c[2]], pivot)));
+  const R = [[c[3], c[4], c[5]], [c[6], c[7], c[8]], [c[9], c[10], c[11]]];
+  const out = [0, 1, 2].map((i) => [0, 1, 2].map((j) => M[i][0] * R[0][j] + M[i][1] * R[1][j] + M[i][2] * R[2][j]));
+  return [...p, ...out[0], ...out[1], ...out[2]] as unknown as CFrame;
+}
+/** The holder's arms closed in on a narrower held body (the animator of video 5, 4 Dec 2026: the golem 1.45 holds the
+ *  baby 0.6 on its palms, «ладони GOL в 1.0-1.3 стада от тела»; an adult with a baby 0.66-1.19). The fists of a pose stand
+ *  as wide as the holder's shoulders, the held body is put between them and is narrower: air on both sides. Each arm
+ *  turns about its shoulder till its fist touches the held torso's side (arms, under_arms) or stands over the held
+ *  one's fist (lift), at most CLOSE_MAX. Only a holder bigger than the held one by CLOSE_RATIO: the others are the
+ *  plan's pose as it was. Returns the holder's new parts, or null when nothing changes. */
+export function closeArms(holder: Body, holderHalf: Half, held: Body, heldHalf: Half, grip: Grip): Body['parts'] | null {
+  if (grip !== 'arms' && grip !== 'under_arms' && grip !== 'lift') return null;
+  if (!(holder.scale >= held.scale * CLOSE_RATIO)) return null;
+  const T = holder.parts?.Torso, ht = heldHalf.Torso;
+  if (!T || !ht) return null;
+  let want: number;
+  if (grip === 'lift') {
+    const a = fistBox(held as never, heldHalf, 'Right'), b = fistBox(held as never, heldHalf, 'Left');
+    if (!a || !b) return null;
+    { const d = sub(position(a.cf), position(b.cf)); want = Math.hypot(d[0], d[1], d[2]) / 2; }
+  } else want = ht[0] * held.scale;
+  const right: Vec3 = [T[3], T[6], T[9]], center = position(T);
+  let parts = { ...holder.parts }, changed = false;
+  for (const side of ['Right', 'Left'] as const) {
+    const pn = `${side} Arm` as R6Part, h = holderHalf[pn];
+    if (!parts[pn] || !h) continue;
+    let used = 0;
+    // (twice: a turn keeps the arm's length, so the first one lands near the side, the second on it)
+    for (let i = 0; i < 2; i++) {
+      const c = parts[pn]!, f = fistBox({ ...holder, parts } as never, holderHalf, side);
+      if (!f) break;
+      const fist = position(f.cf), lat = dot(sub(fist, center), right), sign = side === 'Right' ? 1 : -1;
+      const over = sign * lat - (want + (grip === 'lift' ? 0 : f.half[0]));
+      if (over <= 0.01) break;
+      const pivot = add(position(c), mulv(upOf(c), (h[1] - h[0]) * holder.scale));
+      const v = sub(fist, pivot), w = sub(sub(fist, mulv(right, sign * over)), pivot), ax = cross(v, w), n = Math.hypot(...ax);
+      if (n < 1e-9) break;
+      const ang = Math.min(Math.acos(Math.max(-1, Math.min(1, dot(v, w) / (Math.hypot(...v) * Math.hypot(...w))))), CLOSE_MAX - used);
+      if (ang <= 1e-6) break;
+      used += ang;
+      changed = true;
+      parts = { ...parts, [pn]: turnedAxis(c, pivot, mulv(ax, 1 / n), ang) };
+    }
+  }
+  return changed ? parts : null;
 }
 /** the lowest point of the legs of a body (its feet), for a held body set on the ground */
 export const feetY = (who: Body, half: Half): number | null => feetOf(who, half);

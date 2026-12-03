@@ -69,7 +69,7 @@ import { blockBefore, edgeCut, headCut, shoulderShot, ThingSolid, thingTouches, 
 import { DIG_EVERY, DIG_GRIP, LIE_GRIP, digAt, gameHead, gameHold, gripTurn, isTool, itemArm, swivels, toolTip } from '@sancho/core';
 import { armsOutOfTorso } from '../src/arms.ts';
 import { RIDE_LAG, heldLens, holdTrack } from '../src/lens-hold.ts';
-import { GRIPS, alignTurn, carryGap, carryShift, feetY, moved, turnedAbout, type Grip } from '../src/carry.ts';
+import { GRIPS, alignTurn, carryGap, carryShift, closeArms, feetY, moved, turnedAbout, type Grip } from '../src/carry.ts';
 import { keysMemo, openCheckMemo } from '../src/memo.ts';
 import { REPO_ROOT } from '@sancho/assets/library-dir';
 import { itemsToLens } from '../src/item-face.ts';
@@ -892,7 +892,8 @@ function carried(s: SceneState, time: number): SceneState {
   // hand already looks where the body is carried, the test minute m01 plans 6 and 7)
   const pc = plan.shots[si]?.cam as { on?: unknown; eye?: unknown; talk?: unknown } | undefined, on = pc && (!pc.eye || pc.talk !== undefined) ? pc.on : undefined;
   for (let a of s.actors) {
-    const h = heldSpec(si, a.id), by = h ? actors.find((x) => x.id === h.by) : undefined;
+    const h = heldSpec(si, a.id);
+    let by = h ? actors.find((x) => x.id === h.by) : undefined;
     if (!h || !by || !a.parts || !by.parts) continue;
     const half = rigMetricsOf(ctx.rigs, plan.cast, a.id).half ?? {};
     // (the held body first takes the holder's heading, turned about its own torso)
@@ -904,7 +905,11 @@ function carried(s: SceneState, time: number): SceneState {
       props = props.map((p) => (mine0(p.id) ? { ...p, cf: turnedAbout(p.cf, pivot, turn) } : p));
       a = actors.find((x) => x.id === id)!;
     }
-    const d0 = carryShift(by as never, rigMetricsOf(ctx.rigs, plan.cast, by.id).half ?? {}, a as never, half, h.grip);
+    // (a holder much bigger than the held one closes its arms in on the narrower body, carry.ts closeArms; one of its
+    // size keeps the plan's pose: the animator of video 5, 4 Dec 2026, the golem holds the baby on its palms)
+    const byHalf = rigMetricsOf(ctx.rigs, plan.cast, by.id).half ?? {}, closed = closeArms(by as never, byHalf, a as never, half, h.grip);
+    if (closed) { const bid = by.id; actors = actors.map((x) => (x.id === bid ? { ...x, parts: closed } as typeof x : x)); by = actors.find((x) => x.id === bid)!; }
+    const d0 = carryShift(by as never, byHalf, a as never, half, h.grip);
     if (!d0) continue;
     // a held body never goes into the ground: it is set on it (a landing with someone hanging below, b19 of video 10)
     const d: [number, number, number] = [d0[0], d0[1], d0[2]], foot = feetY(a as never, half), T = a.parts?.Torso;

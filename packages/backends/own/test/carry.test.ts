@@ -3,7 +3,7 @@
 // a pose instead of springing on every word.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { alignTurn, carryGap, carryShift, heldPoint, holdPoint, moved, turnedAbout } from '../src/carry.ts';
+import { alignTurn, carryGap, carryShift, closeArms, heldPoint, holdPoint, moved, turnedAbout } from '../src/carry.ts';
 import { flapping, FLAP_FRAMES } from '../src/stager.ts';
 import { STYLES, listenActs, speakActs } from '../src/gestures.ts';
 import type { CFrame, Vec3 } from '@sancho/schema';
@@ -93,4 +93,35 @@ test('the calm manner: a line of plain words is a pose or two and no jumps; a wo
   assert.equal(poses.length, 1, `один жест на реплику: ${poses}`);
   assert.ok(speakActs([{ text: 'STOP', t0: 0, t1: 0.4 }], STYLES.plain, { base: 'rest', seed: 3, from: 0, calm: true }).some((a) => a.lift !== undefined), 'слово заглавными: прыжок');
   assert.ok(listenActs(10, STYLES.plain, { base: 'rest', seed: 3, ends: [2, 6], mode: 'react', calm: true }).every((a) => a.lift === undefined), 'слушатель отвечает позой');
+});
+
+test('a big holder closes its arms in on a narrow held body (video 5: the golem 1.45 holds the baby 0.6 on its palms)', () => {
+  // arms held forward (the arm's up axis to the back, +Z), fists as wide as the holder's shoulders
+  const fwd = (x: number, y: number, z: number): CFrame => [x, y, z, 1, 0, 0, 0, 0, -1, 0, 1, 0] as unknown as CFrame;
+  const big = (k: number) => ({ scale: k, parts: { Torso: cf(0, 3, 0), 'Right Arm': fwd(1.5 * k, 3 + 0.5 * k, -1 * k), 'Left Arm': fwd(-1.5 * k, 3 + 0.5 * k, -1 * k) } });
+  const baby = { scale: 0.6, parts: { Torso: cf(5, 1, 5), 'Right Arm': cf(5.9, 1, 5), 'Left Arm': cf(4.1, 1, 5) } };
+  for (const grip of ['arms', 'under_arms'] as const) {
+    const g = big(1.45), before = shiftBody(baby as never, carryShift(g, half, baby, half, grip)!);
+    assert.ok(carryGap(g, half, before, half, grip)! > 0.5, `${grip}: без правки воздух`);
+    const parts = closeArms(g, half, baby, half, grip)!;
+    assert.ok(parts, `${grip}: руки сведены`);
+    const g2 = { ...g, parts: parts as typeof g.parts }, after = shiftBody(baby as never, carryShift(g2, half, baby, half, grip)!);
+    assert.ok(carryGap(g2, half, after, half, grip)! < 0.1, `${grip}: ладони на теле (${carryGap(g2, half, after, half, grip)!.toFixed(2)})`);
+    // the shoulders stay where they were: the arm turns about its shoulder
+    for (const side of ['Right Arm', 'Left Arm'] as const) {
+      const sh = (c: CFrame) => [c[0] + c[4] * 0.5 * 1.45, c[1] + c[7] * 0.5 * 1.45, c[2] + c[10] * 0.5 * 1.45] as Vec3;
+      const a = sh(g.parts[side]), b = sh(g2.parts[side]);
+      assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 1e-6, `${side}: плечо на месте`);
+    }
+  }
+  // lift: the big holder's hands come over the small one's raised fists
+  const down = { scale: 1.45, parts: { Torso: cf(0, 10, 0), 'Right Arm': cf(1.5 * 1.45, 10 - 0.5, 0), 'Left Arm': cf(-1.5 * 1.45, 10 - 0.5, 0) } };
+  const up = { scale: 0.6, parts: { Torso: cf(4, 1, 4), 'Right Arm': cf(4.9, 2.2, 4), 'Left Arm': cf(3.1, 2.2, 4) } };
+  const before = shiftBody(up as never, carryShift(down, half, up, half, 'lift')!);
+  assert.ok(carryGap(down, half, before, half, 'lift')! > 0.5, 'lift: без правки мимо ладоней');
+  const lifted = { ...down, parts: closeArms(down, half, up, half, 'lift') as typeof down.parts }, after = shiftBody(up as never, carryShift(lifted, half, up, half, 'lift')!);
+  assert.ok(carryGap(lifted, half, after, half, 'lift')! < 0.1, `lift: ладонь в ладони (${carryGap(lifted, half, after, half, 'lift')!.toFixed(2)})`);
+  // one of the held one's size: the plan's pose as it is (the carries of videos 6-10)
+  assert.equal(closeArms(big(1), half, { ...baby, scale: 1 }, half, 'arms'), null);
+  assert.equal(closeArms(big(1.45), half, baby, half, 'back'), null);
 });
