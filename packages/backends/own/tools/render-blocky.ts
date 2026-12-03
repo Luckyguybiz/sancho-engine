@@ -50,6 +50,7 @@ import { BLOCKY_POSES, REFERENCE_TUNE, V2_SHADER_TUNE, gameImage } from '@sancho
 import { GAME_COLORS, gameFont, layOver, plateBox, smoothFont, wordsImage, type Box, type GameUi, type SmoothFont, type SmoothFontRecord, type Words } from '../src/game-text.ts';
 import { fxImages, particleParts, particles, type Body, type FxSpec as GameFx, type Particle } from '../src/particles.ts';
 import { missingEffects } from '../src/effects.ts';
+import { poseHolds } from '../src/posehold.ts';
 import { beamAt, beamErrors, type Beam } from '../src/beam.ts';
 import { groundBoxes, standsOnNothing } from '@sancho/assets/ground';
 import { onWater, type Water } from '@sancho/assets/water';
@@ -2263,6 +2264,10 @@ function planCheck(f0: number, f1: number): PlanCheck {
       { id: 'interaction', value: `${((touches.bodies + touches.things + touches.gives) / (total / 60)).toFixed(1)} (руки на героях ${touches.bodies}, на предметах ${touches.things}, передач ${touches.gives})`, ok: null },
       { id: 'face art', value: `${faceMiss.length} героев с замечаниями к лицам`, ok: faceMiss.length === 0 }, { id: 'mob', value: `${mobMiss.length} мобов не из модели игры`, ok: mobMiss.length === 0 },
     );
+  }
+  // a pose of an action held on (posehold.ts): a pose set once stays to the end of the scene
+  if (whole) for (const h of poseHolds(plan.shots, (plan.lines ?? []) as { t: number; who?: string }[], norm('posehold') as { seconds: number; lines: number })) {
+    if (!accepted(`posehold ${h.who}`, h.shot)) norms.push(`posehold ${h.who}: план ${h.shot}, поза ${h.pose} держится ${h.seconds.toFixed(1)} с (с ${h.from.toFixed(1)} с)${h.over.length ? `, через реплики ${h.over.join(', ')}` : ''}: действие на миг, потом поза назад`);
   }
   if (headDump) fs.writeFileSync(process.env.SANCHO_HEAD_DUMP!, headDump.join(String.fromCharCode(10)));
   // the rules on trial (standard.ts, advisory): their lines are warnings, they stop neither a draft nor a final render

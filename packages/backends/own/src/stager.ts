@@ -12,6 +12,7 @@ import { STYLES, boundPose, coversFace, listenActs, mergeActs, namedActs, seedOf
 import { autoEffects, type Acting } from './effects.ts';
 import { spokenAlignment, spokenText } from './speech.ts';
 import { cutBreaks, splitShot, type PlanShot } from './split.ts';
+import { isActionPose } from './posehold.ts';
 
 type Act = Record<string, unknown> & { t?: number };
 type Place = [number, number, number, number?];
@@ -273,6 +274,10 @@ export interface StageOptions {
   sound?: (name: string) => string | null | undefined;
   /** the folder of the film's library: the frames the stager adds by itself (a bat's wings) are only those it has */
   lib?: string;
+  /** seconds after which a pose of an action (posehold.ts: hands up, a trophy, a point, a fright) goes back by itself to
+   *  the pose before it (the coordinator, 4 Dec 2026: a pose set once in the script stayed to the end of the scene). Without
+   *  it the pose stays as the script has it and the stage's notes name where it is held longer than the standard */
+  poseBack?: number;
   life?: boolean | { breath?: number; sway?: number; look?: number };
   /** planted steps (on unless false); `{ look: 'reference' }` swings straight arms wide with an upright body (the
    *  cartoons made from skins, core StepLook) */
@@ -382,6 +387,14 @@ export class Stage {
   private readonly places: Record<string, { at: number[]; main?: { at: number[]; size: number } }> = {};
 
   constructor(o: StageOptions) { this.o = o; }
+  /** a pose of an action standing on a hero: since when (seconds of the stage), the plan it began in, the pose to go back to */
+  private readonly poseHeld = new Map<string, { pose: string; since: number; shot: number; back?: string; told?: boolean }>();
+  private holdPose(name: string, pose: unknown, at: number, was: string | undefined): void {
+    const h = this.poseHeld.get(name);
+    if (h && h.pose === pose) return;
+    if (isActionPose(pose)) this.poseHeld.set(name, { pose, since: at, shot: this.shots.length + 1, back: h ? h.back : isActionPose(was) ? undefined : was });
+    else this.poseHeld.delete(name);
+  }
   /** whether the library of the stage (`lib`) has a kind: undefined without one (every kind is taken as there) */
   private readonly kinds = new Map<string, boolean>();
   private get has(): ((kind: string) => boolean) | undefined {
@@ -418,7 +431,9 @@ export class Stage {
     let b = beat0;
     // the faces before the beat sets its own: a face the beat changes carries its effect (anger, fear, love)
     const facesBefore = new Map([...this.actors].map(([k, v]) => [k, v.face]));
+    const posesBefore = new Map([...this.actors].map(([k, v]) => [k, v.pose]));
     if (b.set) this.put(b.set);
+    for (const [name, v] of Object.entries(b.set ?? {})) if (v && v.pose !== undefined) this.holdPose(name, v.pose, this.t, posesBefore.get(name));
     // a look together and the touches turn the bodies and bring them near before the shot is built
     let gaze: { at?: number[]; on?: string; who: string[] } | null = null;
     if (b.gaze) gaze = this.lookOf(b);
@@ -519,11 +534,17 @@ export class Stage {
     // (who looks with the others does not turn to the lens: the cheat to the lens is off for the hero of a look)
     const cam = this.lensCam(lens, b.on, k, { az: b.az, move: beat.move, amount: beat.amount, eye: b.eye, look: b.look, fov: b.fov, cam: gaze?.who.includes(b.on) ? { ...(b.cam ?? {}), back: true } : b.cam });
     const names = b.cast ? [b.on, ...b.cast.filter((x) => x !== b.on)] : [...this.actors.keys()];
-    const actors: Record<string, unknown> = {}, paceOn = new Map<string, string>();
+    const actors: Record<string, unknown> = {}, paceOn = new Map<string, string>(), backed = new Map<string, string | undefined>();
     for (const name of names) {
       const a = this.actors.get(name);
       if (!a) throw new Error(`план ${this.shots.length + 1}: актёра ${name} нет на сцене`);
       let own = [...(b.acts?.[name] ?? [])].sort((p, q) => (p.t ?? 0) - (q.t ?? 0));
+      // a pose of an action held long enough goes back by itself (`poseBack`): in this shot, or at the start of the next
+      const held = this.poseHeld.get(name);
+      if (this.o.poseBack && held && a.pose === held.pose) {
+        const u = r3(Math.max(0.1, held.since + this.o.poseBack - this.t));
+        if (u < dur - 0.1 && !own.some((x) => x.pose !== undefined && (x.t ?? 0) <= u)) { own = [...own, { t: u, pose: held.back ?? 'rest', dur: 0.35, ease: 'smooth' }].sort((p, q) => (p.t ?? 0) - (q.t ?? 0)); backed.set(name, held.back); }
+      }
       // a step goes on over a cut: who walked or ran to the end of the shot before and goes on at once in this one
       // comes into it already at its pace. Its way starts a little behind where it stands and a little before the
       // shot, so at the first frame it is where the stage has it and moving (the engine speeds a walk up over its
@@ -667,10 +688,12 @@ export class Stage {
         }
         if (typeof x.turn === 'number') a.place = [a.place[0], a.place[1], a.place[2] + x.turn, a.place[3]];
         if (Array.isArray(x.move)) a.place = [a.place[0] + (x.move[0] as number), a.place[1] + (x.move[1] as number), a.place[2] + ((x.move[2] as number) ?? 0), a.place[3]];
-        if (typeof x.pose === 'string') a.pose = x.pose;
+        if (typeof x.pose === 'string') { this.holdPose(name, x.pose, this.t + (x.t ?? 0), a.pose); a.pose = x.pose; }
         if (typeof x.face === 'string') a.face = x.face;
       }
     }
+    // a pose of an action gone back (`poseBack`) stands back after the shot, unless the script set another after it
+    for (const [name, back] of backed) { const a = this.actors.get(name), h = this.poseHeld.get(name); if (a && h && a.pose === h.pose) { a.pose = back; this.poseHeld.delete(name); } }
     // a thing given stays in the hand that took it
     for (const [name, props] of this.afterProps) { const a = this.actors.get(name); if (a) a.props = props; }
     this.shotProps.clear(); this.afterProps.clear();
@@ -678,6 +701,16 @@ export class Stage {
     for (const [name, gait] of paceOn) this.walked.set(name, gait);
     this.frames += count;
     this.t = this.frames / GRID;
+    // a pose of an action held longer than the standard, or through the lines of others (posehold.ts): told once in the notes
+    const ph = norm('posehold') as { seconds: number; lines: number };
+    for (const [name, h] of this.poseHeld) {
+      if (h.told || this.actors.get(name)?.pose !== h.pose) continue;
+      const others = this.lines.filter((l) => l.who !== name && (l.t as number) >= h.since && (l.t as number) < this.t);
+      if (this.t - h.since > ph.seconds + 1e-6 || others.length >= ph.lines) {
+        h.told = true;
+        this.notes.push(`план ${h.shot}: поза ${h.pose} у ${name} держится ${(this.t - h.since).toFixed(1)} с и дальше (с ${h.since.toFixed(1)} с)${others.length ? `, через реплики ${[...new Set(others.map((l) => l.who))].join(', ')}` : ''}: верни позу после действия (pose rest) или poseBack в опциях стейджера`);
+      }
+    }
     return this;
   }
 
