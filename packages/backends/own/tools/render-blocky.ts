@@ -50,7 +50,7 @@ import { BLOCKY_POSES, REFERENCE_TUNE, V2_SHADER_TUNE, gameImage } from '@sancho
 import { GAME_COLORS, gameFont, layOver, plateBox, smoothFont, wordsImage, type Box, type GameUi, type SmoothFont, type SmoothFontRecord, type Words } from '../src/game-text.ts';
 import { fxImages, particleParts, particles, type Body, type FxSpec as GameFx, type Particle } from '../src/particles.ts';
 import { missingEffects } from '../src/effects.ts';
-import { actionPosesOf, poseHolds } from '../src/posehold.ts';
+import { actionPosesOf, poseHolds, TOUCH_POSES } from '../src/posehold.ts';
 import { beamAt, beamErrors, type Beam } from '../src/beam.ts';
 import { groundBoxes, standsOnNothing } from '@sancho/assets/ground';
 import { onWater, type Water } from '@sancho/assets/water';
@@ -1067,6 +1067,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
   const NDIG = norm('dig') as { above: number; seconds: number };
   /** the digs of the shot: how near the ground the end of the blade came in each stroke (the rule `dig`) */
   let digLows = new Map<string, { id: string; t: number; every: number; low: number[] }>();
+  const NTOUCH = norm('touchair') as { blocks: number; seconds: number }, touchBy = new Map<string, string>();
   const NTOOL = norm('tool'), NBACK = norm('back'), NLOST = norm('lost'), NPOSE = norm('pose') as { arm: number; side: number; elbow: number; seconds: number }, NCAM = norm('camera');
   // the hero out of the frame, each kind of thing seen frame by frame (a blink), the lens's jumps (`lost`, `camera`)
   let away: boolean[] = [], kindSeen = new Map<string, boolean[]>();
@@ -1767,6 +1768,20 @@ function planCheck(f0: number, f1: number): PlanCheck {
         // (the rule is of one who stands: a body the plan throws up or knocks is in its flight, and the engine spreads
         // its arms at the top of a high lift. The beach, x12 shot 13, 26 Nov 2026: Mikey 14 studs up, a T for 0.67 s)
         const inFlight = ((spec.act ?? []) as (ActSpec & { lift?: number; dur?: number; do?: string })[]).some((x) => ((x.lift ?? 0) >= NFLOAT.lift && up >= (x.t ?? 0) && up <= (x.t ?? 0) + (x.dur ?? 0.22) + 0.1) || (x.do === 'knocked' && up >= (x.t ?? 0) && up <= (x.t ?? 0) + 0.75));
+        // a pose of a touch with nobody at hand (video 6 m15: three heroes hugged 8 blocks apart through a gate post): the
+        // nearest body farther than NTOUCH.blocks from its torso, or a block between the two torsos
+        if (TOUCH_POSES.test(pn) && a.parts?.Torso && !accepted(`touchair ${a.id}`, si + 1)) {
+          const me = position(a.parts.Torso as CFrame);
+          let best: { id: string; d: number; p: Vec3 } | null = null;
+          for (const o of s.actors) if (o.id !== a.id && o.visible && o.parts?.Torso) { const p = position(o.parts.Torso as CFrame), d = Math.hypot(p[0] - me[0], p[1] - me[1], p[2] - me[2]); if (!best || d < best.d) best = { id: o.id, d, p }; }
+          // (a push or a blow may go into a thing: a button on a wall, a door; a block before the hands or a thing of the
+          // place at hand is a touch too. Video 6 m11: Mikey pushes the alarm button)
+          const reach = NTOUCH.blocks * 2.5 * Math.max(1, a.scale), fw = lookVector(a.parts.Torso as CFrame), ahead: Vec3 = [me[0] + fw[0] * reach, me[1] + fw[1] * reach, me[2] + fw[2] * reach];
+          const thing = /^(push|punch)/.test(pn) && ((!!solids && solids.segment(me, ahead, STOPS_SIGHT) !== null) || s.props.some((q) => q.visible && q.cf && Math.hypot(q.cf[0] - me[0], q.cf[2] - me[2]) < reach));
+          const far = !thing && (!best || best.d > reach), wall = !thing && !!best && !far && !!solids && solids.segment(me, best.p, STOPS_SIGHT) !== null;
+          if (far || wall) touchBy.set(a.id, best ? `ближайший ${best.id} в ${(best.d / 2.5).toFixed(1)} блока${wall ? ', между ними блок' : ''}` : 'рядом никого');
+          flag53(`touchair ${a.id}`, k53, far || wall, NTOUCH.seconds, (len, from) => `touchair ${a.id}: план ${si + 1}, поза ${pn} ${len.toFixed(2)} с (с ${from.toFixed(2)} с плана), а ${touchBy.get(a.id)}: касается воздуха; сведи героев (касание touch), поставь предмет под руку или убери позу`);
+        }
         flag53(`pose ${a.id}|t`, k53, !inFlight && !poseMark(pn).wide && tPose(a as never, NPOSE), NPOSE.seconds, (len, from) => `pose ${a.id}: план ${si + 1}, Т-поза ${len.toFixed(2)} с (с ${from.toFixed(2)} с плана, поза ${pn}): руки прямо в стороны`);
       }
       // the lens jumps between two frames of a shot (not a whip, a punch or a shake of the plan)

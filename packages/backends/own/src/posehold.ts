@@ -45,6 +45,9 @@ export function actionPosesOf(poses: Record<string, unknown>): Set<string> {
   return new Set(Object.entries(poses).filter(([k, v]) => !k.startsWith('_') && v && typeof v === 'object' && armsOut(v as never, k)).map(([k]) => k));
 }
 
+/** the poses whose hands are on another body (a hug, a handshake, the cheeks, a blow, a push, a hold of another hero) */
+export const TOUCH_POSES = /^(hug|handshake|cheeks_grab|punch_r|push_hands|lift_carry|kiss)/;
+
 export interface PoseHold { who: string; pose: string; /** seconds of the plan */ from: number; seconds: number; /** 1-based */ shot: number; /** who else speaks in it */ over: string[] }
 
 /** The runs of one action pose of a hero across the shots of a plan (from the shot's pose and the poses of its acts) that
