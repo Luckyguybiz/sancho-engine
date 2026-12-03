@@ -761,7 +761,7 @@ function held(s: SceneState, time: number): SceneState {
     if (!spec?.props?.length || !half) continue;
     for (const [i, pr] of spec.props.entries()) {
       // (an item of the game stands where the game's hand holds it, its handle in the fist on purpose: ADR 0014)
-      if (!ctx.whProps?.[pr.kind] || ctx.whProps[pr.kind].display || (pr.t0 !== undefined && u < pr.t0) || (pr.t1 !== undefined && u >= pr.t1)) continue;
+      if (!ctx.whProps?.[pr.kind] || ctx.whProps[pr.kind].display || pr.hand === 'Head' || (pr.t0 !== undefined && u < pr.t0) || (pr.t1 !== undefined && u >= pr.t1)) continue;
       const id = `${a.id}${i + 1}${pr.kind}`, k = (props ?? s.props).findIndex((q) => q.id === id), q = k >= 0 ? (props ?? s.props)[k] : undefined, thing = q ? thingOf(q) : null;
       const shift = thing ? palmShift(a, half, pr.hand === 'Left' ? 'Left' : 'Right', thing.box) : null;
       if (!q || !shift) continue;
@@ -864,7 +864,7 @@ function sparked(s: SceneState, time: number): SceneState {
  *  torso carries with it, arms.ts) */
 const heldAt = (time: number) => {
   const si = shotIndexAt(resolved.shots, time), shot = plan.shots[si], u = time - starts[si];
-  return (id: string) => (shot.actors[id]?.props ?? []).flatMap((pr, i) => ((pr.t0 !== undefined && u < pr.t0) || (pr.t1 !== undefined && u >= pr.t1) ? [] : [{ id: `${id}${i + 1}${pr.kind}`, side: pr.hand === 'Left' ? ('Left' as const) : ('Right' as const) }]));
+  return (id: string) => (shot.actors[id]?.props ?? []).flatMap((pr, i) => (pr.hand === 'Head' || (pr.t0 !== undefined && u < pr.t0) || (pr.t1 !== undefined && u >= pr.t1) ? [] : [{ id: `${id}${i + 1}${pr.kind}`, side: pr.hand === 'Left' ? ('Left' as const) : ('Right' as const) }]));
 };
 // (the arms are taken out of the torso before a hand takes its thing: the thing goes with the hand)
 /** A prop of the place with `ground` stands on what carries under it (the owner, 25 and 26 Nov 2026: «краб левитирует»,
@@ -1658,7 +1658,7 @@ function planCheck(f0: number, f1: number): PlanCheck {
         const u = time - starts[si], pose = planPoseAt(spec, u), poseDef = (poses[pose.name] ?? {}) as Record<string, unknown>;
         for (const [pi, pr] of spec.props.entries()) {
           const W = ctx.whProps?.[pr.kind], q = s.props.find((x) => x.id === `${a.id}${pi + 1}${pr.kind}`), th = q && W ? thingOf(q) : null;
-          if (!th || !q || !W) continue;
+          if (!th || !q || !W || pr.hand === 'Head') continue;
           const side = pr.hand === 'Left' ? 'Left' : 'Right', arm = `${side} Arm` as R6Part, k = a.scale;
           if (!W.display) {
             const issues = heldIssues(a as never, half, side, th.box, N53.held.share);

@@ -705,7 +705,8 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
     const itemW = { Right: 0, Left: 0 }, tuckW = { Right: 0, Left: 0 };
     const atWork = acts.reduce((m, a) => Math.max(m, reachOn(a, u), digOn(a, u).w), 0);
     for (const pr of spec.props ?? []) {
-      if (!ctx.whProps?.[pr.kind]?.display || pr.pose === false) continue;
+      // (a thing worn on the head asks nothing of the arms)
+      if (!ctx.whProps?.[pr.kind]?.display || pr.pose === false || pr.hand === 'Head') continue;
       // (a body that lies keeps its arm on the ground beside it: the game's arm, raised forward, is raised to the sky)
       if (Math.abs(((pose.torso as Joint3 | undefined) ?? [0, 0, 0])[0]) > 60) continue;
       const sm = (x: number) => { const v = clamp(x, 0, 1); return v * v * (3 - 2 * v); };
@@ -938,7 +939,7 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       // the end of its arm.
       const elbowAt = piv[1] - (rig.rest[limb]?.[1] ?? 0);
       let tool: ToolEnd = { tip: [rig.armSizeY / 2, 0], elbow: elbowAt };
-      const pr = (spec.props ?? []).find((x) => (x.hand === 'Left' ? 'Left' : 'Right') === side && (x.t0 === undefined || u >= x.t0) && (x.t1 === undefined || u < x.t1) && !!ctx.whProps?.[x.kind]?.display && isTool(ctx.whProps[x.kind].display!));
+      const pr = (spec.props ?? []).find((x) => x.hand !== 'Head' && (x.hand === 'Left' ? 'Left' : 'Right') === side && (x.t0 === undefined || u >= x.t0) && (x.t1 === undefined || u < x.t1) && !!ctx.whProps?.[x.kind]?.display && isTool(ctx.whProps[x.kind].display!));
       if (pr) {
         const W = ctx.whProps![pr.kind];
         const h = gameHold(IDENTITY, side, W.display!, rig.armSizeY, k, { turn: (pr.turn as number[] | undefined) ?? W.turn, size: ((pr.size as number | undefined) ?? 1) * (W.size ?? 1) });
@@ -1177,6 +1178,19 @@ function evaluateRaw(ctx: EvalContext, t: number, cheat: number, sink?: { side?:
       const P = PROP[pr.kind];
       const W = P ? undefined : ctx.whProps?.[pr.kind];
       if (!show || (!P && !W)) return;
+      if (pr.hand === 'Head') {
+        // worn on the head (video 4 s26, 4 Dec 2026: a butterfly net put on a villager's head; a cap, a bucket): the
+        // thing's bottom on the crown, `sink` of the head's height down over it (0.15; 0.5 a bucket over the head,
+        // below 0 it floats over), turned by `turn` [x, y, z] degrees about its bottom; scaled as in the hand
+        const ka = grown[name] ?? ep.cast[name].scale ?? 1, hy = bodies[name].headSizeY, sink = (pr.sink as number | undefined) ?? 0.15;
+        const tn = (pr.turn as number[] | undefined) ?? [0, 0, 0];
+        const sc = W?.display ? gameHold(foreArm(name, 'Right'), 'Right', W.display, bodies[name].armSizeY, ka, { size: ((pr.size as number | undefined) ?? 1) * (W.display ? (W.size ?? 1) : 1) }).scale : ka * ((pr.scale as number) ?? 1);
+        const low = W && !W.display ? (W.box_center[1] - W.box_size[1] / 2) * sc : 0;
+        const hcf = chain(bodies[name].parts.Head, cf(0, hy / 2 - sink * hy - low, 0), angles(rad(tn[0] ?? 0), rad(tn[1] ?? 0), rad(tn[2] ?? 0)));
+        if (W) props.push({ id: `${name}${i + 1}${pr.kind}`, asset: `wh:${pr.kind}`, cf: hcf, scale: sc, visible: true });
+        else props.push({ id: `${name}${i + 1}${pr.kind}`, asset: 'part', cf: hcf, visible: true, part: part(P!.shape, hcf, P!.size, P!.color, P!.material, P!.transparency ?? 0) });
+        return;
+      }
       if (W?.display) {
         // an item of the game (ADR 0014): where the game's hand holds it, at the game's size for the actor's scale. A
         // plan's `scale` of an item is not used (the game's size is the size); `size` scales it, `turn` turns it
