@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { BLOCK } from '../src/blocky-player.ts';
 import { BlockGrid, CORNER_SHADE, atlasLayout, blockModel, gridTiles, groundRects, meshGrid, parseBlock, parseTileKey, tileKey, type BlockMesh } from '../src/blocky-mesh.ts';
 import { buildScene, cloudBoxes, type SceneDescription } from '../src/blocky-scene.ts';
+import { solidBoxes } from '../src/blocky-solid.ts';
 
 const grid = (cells: [number, number, number, string][]): BlockGrid => { const g = new BlockGrid(); for (const [x, y, z, b] of cells) g.set(x, y, z, b); return g; };
 const mesh = (g: BlockGrid, o: Parameters<typeof meshGrid>[2] = {}): BlockMesh => meshGrid(g, atlasLayout(gridTiles(g)), o);
@@ -217,4 +218,23 @@ test('a rail east to west is drawn of bars along x and sleepers across (its pict
   assert.equal(bars.length, 2);
   assert.equal(sleepers.length, 4);
   assert.ok(m.every((e) => e.to[1] <= 1));
+});
+
+test('the jungle of video 4: jungle wood and leaves, bamboo and farmland are the game\'s blocks; bamboo with leaves stops no body', () => {
+  const log = blockModel(parseBlock('jungle_log[axis=y]'));
+  assert.equal(log.elements![0].faces.up!.tex, 'jungle_log_top');
+  assert.equal(log.elements![0].faces.north!.tex, 'jungle_log');
+  assert.equal(blockModel(parseBlock('jungle_leaves')).elements![0].faces.up!.tint, 'foliage');
+  assert.equal(blockModel(parseBlock('jungle_planks')).elements![0].faces.up!.tex, 'jungle_planks');
+  for (const b of ['jungle_fence', 'jungle_door[half=lower,facing=north]', 'jungle_trapdoor']) assert.ok(blockModel(parseBlock(b)).elements!.length > 0, b);
+  const bare = blockModel(parseBlock('bamboo')), leafy = blockModel(parseBlock('bamboo[leaves=large]'));
+  assert.equal(bare.cross, undefined);
+  assert.equal(leafy.cross!.tex, 'bamboo_large_leaves');
+  assert.deepEqual([bare.elements![0].from, bare.elements![0].to], [[6.5, 0, 6.5], [9.5, 16, 9.5]]);
+  const farm = blockModel(parseBlock('farmland[moisture=7]'));
+  assert.equal(farm.stand, 15);
+  assert.equal(farm.elements![0].faces.up!.tex, 'farmland_moist');
+  assert.equal(blockModel(parseBlock('farmland')).elements![0].faces.up!.tex, 'farmland');
+  const g = new BlockGrid(); g.set(0, 0, 0, 'bamboo[leaves=small]'); g.set(1, 0, 0, 'fern'); g.set(2, 0, 0, 'short_grass');
+  assert.equal(solidBoxes(g).length, 0);
 });

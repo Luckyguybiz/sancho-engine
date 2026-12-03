@@ -86,7 +86,7 @@ const CUBES: Record<string, Record<Dir, FaceSpec>> = {
   // the village of the first video (Takuto, «Dark JJ Sister Is Marrying JJ?!»): a house of cherry wood with white stone,
   // a house of white terracotta, a shop of concrete
   ...Object.fromEntries(['calcite', 'diorite', 'polished_diorite', 'andesite', 'polished_andesite', 'granite', 'mossy_cobblestone', 'gravel', 'cherry_planks', 'birch_planks',
-    'quartz_bricks', 'clay', 'smooth_basalt', 'mud_bricks', 'pink_petals_block'].filter((n) => n !== 'pink_petals_block').map((n) => [n, all({ tex: n })])),
+    'quartz_bricks', 'clay', 'smooth_basalt', 'mud_bricks', 'pink_petals_block', 'jungle_planks'].filter((n) => n !== 'pink_petals_block').map((n) => [n, all({ tex: n })])),
   smooth_quartz: all({ tex: 'quartz_block_bottom' }), quartz_block: column('quartz_block_side', 'quartz_block_top'), quartz_pillar: column('quartz_pillar', 'quartz_pillar_top'),
   sandstone: { ...all({ tex: 'sandstone' }), up: { tex: 'sandstone_top' }, down: { tex: 'sandstone_bottom' } }, smooth_sandstone: all({ tex: 'sandstone_top' }),
   chiseled_bookshelf: { ...all({ tex: 'chiseled_bookshelf_side' }), up: { tex: 'chiseled_bookshelf_top' }, down: { tex: 'chiseled_bookshelf_top' }, north: { tex: 'chiseled_bookshelf_occupied' }, south: { tex: 'chiseled_bookshelf_occupied' } },
@@ -109,7 +109,8 @@ const MORE_STEPS: Record<string, string> = { brick: 'bricks', stone: 'stone', gr
 const STAIRS: Record<string, string> = { oak_stairs: 'oak_planks', cobblestone_stairs: 'cobblestone', spruce_stairs: 'spruce_planks', stone_brick_stairs: 'stone_bricks', ...Object.fromEntries(Object.entries(MORE_STEPS).map(([k, t]) => [`${k}_stairs`, t])) };
 const SLABS: Record<string, string> = { oak_slab: 'oak_planks', cobblestone_slab: 'cobblestone', spruce_slab: 'spruce_planks', stone_brick_slab: 'stone_bricks', ...Object.fromEntries(Object.entries(MORE_STEPS).map(([k, t]) => [`${k}_slab`, t])) };
 /** woods with a log, a fence, a door and a trapdoor of their own */
-const WOODS = /^(oak|spruce|dark_oak|birch|cherry)$/;
+// (jungle: the jungle of video 4, 4 Dec 2026; its log, planks, door, trapdoor and fence are the game's own pictures)
+const WOODS = /^(oak|spruce|dark_oak|birch|cherry|jungle)$/;
 
 /** The model of a block state. An unknown block is an error: a scene never gets a silent stand-in. */
 export function blockModel(s: BlockState): BlockModel {
@@ -174,7 +175,7 @@ export function blockModel(s: BlockState): BlockModel {
     const f = axis === 'y' ? { ...all(side), up: end, down: end } : axis === 'x' ? { ...all(side), east: end, west: end } : { ...all(side), north: end, south: end };
     return { elements: [cube(f)], solid: true };
   }
-  if (/^(oak|spruce|dark_oak|birch)_leaves$/.test(name)) return { elements: [cube(all({ tex: name, tint: name === 'spruce_leaves' ? 'spruce' : name === 'birch_leaves' ? 'birch' : 'foliage' }))] };
+  if (/^(oak|spruce|dark_oak|birch|jungle)_leaves$/.test(name)) return { elements: [cube(all({ tex: name, tint: name === 'spruce_leaves' ? 'spruce' : name === 'birch_leaves' ? 'birch' : 'foliage' }))] };
   // the pink leaves of a cherry are their own colour in the game, not the plains' green
   if (name === 'cherry_leaves' || name === 'azalea_leaves') return { elements: [cube(all({ tex: name }))] };
   // a plant in a flower pot: the pot of the game's model (6x6x6 of its picture) and the plant over it, smaller
@@ -236,6 +237,16 @@ export function blockModel(s: BlockState): BlockModel {
       return { elements: [{ from: [t[0], t[1], t[2]], to: [t[3], t[4], t[5]], faces: { north: alongX ? f : e, south: alongX ? f : e, west: alongX ? e : f, east: alongX ? e : f, up: e, down: e } }] };
     }
     return { stand: topHalf ? 16 : 3, elements: [{ from: [0, topHalf ? 13 : 0, 0], to: [16, topHalf ? 16 : 3, 16], faces: { up: f, down: f, north: e, south: e, west: e, east: e } }] };
+  }
+  // farmland (video 4, the pandas' garden): the game's model, 15 high like a path, the top dry or wet (moisture=7)
+  if (name === 'farmland') return { stand: 15, elements: [{ from: [0, 0, 0], to: [16, 15, 16], faces: { ...all({ tex: 'dirt' }), up: { tex: props.moisture === '7' ? 'farmland_moist' : 'farmland' } } }] };
+  // bamboo (video 4): the game's thick stalk (bamboo1_age1, 3x16x3 of bamboo_stalk) and its leaves on top as the game
+  // draws them (leaves=small or large: two crossed planes of bamboo_small_leaves, bamboo_large_leaves). A stalk with
+  // leaves is a plant to the check of a plan (crosses stop nothing); a bare stalk stops a body
+  if (name === 'bamboo') {
+    const side: FaceSpec = { tex: 'bamboo_stalk', uv: [0, 0, 3, 16] };
+    const leaves = props.leaves === 'small' || props.leaves === 'large' ? { cross: { tex: `bamboo_${props.leaves}_leaves` } } : {};
+    return { elements: [{ from: [6.5, 0, 6.5], to: [9.5, 16, 9.5], faces: { north: side, south: side, west: side, east: side, up: { tex: 'bamboo_stalk', uv: [13, 0, 16, 3] }, down: { tex: 'bamboo_stalk', uv: [13, 4, 16, 7] } } }], ...leaves };
   }
   if (name === 'dirt_path') return { stand: 15, elements: [{ from: [0, 0, 0], to: [16, 15, 16], faces: { ...all({ tex: 'dirt_path_side' }), up: { tex: 'dirt_path_top' }, down: { tex: 'dirt' } } }] };
   if (SLABS[name]) {
