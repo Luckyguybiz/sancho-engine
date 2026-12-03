@@ -4,6 +4,8 @@
 // names only what changes; a beat with a line lasts as long as the take of its voice. The result is the plan
 // render-blocky draws. Pure: the takes are looked up through a function the caller gives.
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { StepLook } from '@sancho/core';
 import { norm } from './standard.ts';
 import { STYLES, boundPose, coversFace, listenActs, mergeActs, namedActs, seedOf, speakActs, wordsOfTake, type Alignment, type GestureAct, type Word } from './gestures.ts';
@@ -113,11 +115,14 @@ export interface Ambient { kind?: string; count?: number; scale?: number; height
  *  без анимации»): a bat of the plan with no frames of its own that flies to a point, or is the plain flying `bat`,
  *  shows them in turn; a frame named by the plan (`bat_hang`, `bat_up`) stays as it is */
 export const FLAP_FRAMES = ['up', 'mid', 'down', 'rise'], FLAP_EVERY = 0.06;
-export function flapping(p: Record<string, unknown>): Record<string, unknown> {
+/** `has`: whether the library has a kind. Only the frames it has are taken; with fewer than two the bat keeps its own
+ *  kind (video 8, v15, 3 Dec 2026: its library had only `bat_mail_up`, the frames it lacked would have blinked) */
+export function flapping(p: Record<string, unknown>, has?: (kind: string) => boolean): Record<string, unknown> {
   const kind = String(p.kind ?? '');
   if (p.frames !== undefined || !/^bat(_[a-z0-9]+)*$/.test(kind) || /_(up|mid|down|rise|hang|spread)$/.test(kind)) return p;
   if (kind !== 'bat' && p.to === undefined) return p;
-  return { ...p, frames: FLAP_FRAMES.map((f) => `${kind}_${f}`), every: FLAP_EVERY };
+  const frames = FLAP_FRAMES.map((f) => `${kind}_${f}`).filter((k) => !has || has(k));
+  return frames.length < 2 ? p : { ...p, frames, every: FLAP_EVERY };
 }
 
 /** the run of the reference look made lively: the reference's own walk (Takuto, measured), a run that leans forward
@@ -266,6 +271,8 @@ export interface StageOptions {
   take?: (key: string) => Take | null;
   /** where a sound of the game lies, by its name in the game (`random/eat1`): the effects of the map bring their sounds */
   sound?: (name: string) => string | null | undefined;
+  /** the folder of the film's library: the frames the stager adds by itself (a bat's wings) are only those it has */
+  lib?: string;
   life?: boolean | { breath?: number; sway?: number; look?: number };
   /** planted steps (on unless false); `{ look: 'reference' }` swings straight arms wide with an upright body (the
    *  cartoons made from skins, core StepLook) */
@@ -375,6 +382,16 @@ export class Stage {
   private readonly places: Record<string, { at: number[]; main?: { at: number[]; size: number } }> = {};
 
   constructor(o: StageOptions) { this.o = o; }
+  /** whether the library of the stage (`lib`) has a kind: undefined without one (every kind is taken as there) */
+  private readonly kinds = new Map<string, boolean>();
+  private get has(): ((kind: string) => boolean) | undefined {
+    const lib = this.o.lib;
+    if (!lib) return undefined;
+    return (kind) => {
+      if (!this.kinds.has(kind)) this.kinds.set(kind, /^[A-Za-z0-9_]+$/.test(kind) && fs.existsSync(path.join(lib, 'props', `${kind}.json`)));
+      return this.kinds.get(kind)!;
+    };
+  }
 
   /** a new place: where it stands in the world, its light, who stands where (the stage is cleared) */
   scene(at: number[], who: Record<string, Standing>, light?: string, o: { ambient?: Ambient; ground?: string; place?: string; main?: { at: [number, number, number]; size: number } } = {}): this {
@@ -595,7 +612,15 @@ export class Stage {
       .map((f, i) => ({ ...(GROUNDED.has(f.type as string) && f.tex === undefined ? { tex: this.ground } : {}), ...f, seed: (this.shots.length + 1) * 131 + i }));
     for (const [u, name, gain, on, key] of auto.snd) { const file = key === 'eat' && own('eat', on) ? null : this.o.sound?.(name); if (file) this.cues.push({ t: r3(this.t + u), file, gain }); }
     // a bat that flies beats its wings (the frames the library makes beside a flying creature, blocky-library.ts)
-    for (const [i, p] of props.entries()) props[i] = flapping(p);
+    for (const [i, p] of props.entries()) {
+      props[i] = flapping(p, this.has);
+      const want = flapping(p);
+      if (this.o.lib && want !== p && props[i] !== want) {
+        const lack = (want.frames as string[]).filter((k) => !this.has!(k));
+        const note = `${p.kind}: в библиотеке нет кадров ${lack.join(', ')}; ${props[i] === p ? 'летит своим кадром' : `машет кадрами ${(props[i].frames as string[]).join(', ')}`}`;
+        if (!this.notes.includes(note)) this.notes.push(note);
+      }
+    }
     const whole = { dur, at: this.at, actors, cam, ...(fx.length ? { fx } : {}), ...(props.length ? { props } : {}), ...(b.light ?? this.light ? { light: b.light ?? this.light } : {}), ...(b.beam ? { beam: b.beam } : {}), ...(gaze ? { gaze } : {}), ...(this.place ? { place: this.place } : {}) } as PlanShot;
     // a second angle inside the shot: the ones the beat names, or the stage's own where a shot with a line is long
     const pieces: PlanShot[] = [whole];

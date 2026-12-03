@@ -74,6 +74,15 @@ test('a bat that flies beats its wings; a bat that hangs or has its own frames i
   assert.equal(flapping({ kind: 'cake', at: [0, 0, 0], to: [1, 0, 0] }).frames, undefined);
 });
 
+test('a bat beats only the frames of its wings the library has (video 8, v15: only bat_mail_up)', () => {
+  const fly = { kind: 'bat_mail', at: [0, 2, 0], to: [5, 3, 0] };
+  const all = new Set(FLAP_FRAMES.map((f) => `bat_mail_${f}`)), three = new Set(['bat_mail_up', 'bat_mail_mid', 'bat_mail_down']);
+  assert.deepEqual(flapping(fly, (k) => all.has(k)), flapping(fly), 'все кадры есть: как без библиотеки');
+  assert.deepEqual(flapping(fly, (k) => three.has(k)).frames, ['bat_mail_up', 'bat_mail_mid', 'bat_mail_down']);
+  assert.equal(flapping(fly, (k) => k === 'bat_mail_up'), fly, 'один кадр: летит своим');
+  assert.equal(flapping(fly, () => false), fly);
+});
+
 test('the calm manner: a line of plain words is a pose or two and no jumps; a word in capitals still jumps; a listener answers with a pose, not a jump', () => {
   const words = ['We', 'have', 'to', 'go', 'to', 'the', 'old', 'mine', 'right', 'now,', 'before', 'the', 'sun', 'goes', 'down'].map((text, i) => ({ text, t0: i * 0.3, t1: i * 0.3 + 0.25 }));
   const lively = speakActs(words, STYLES.plain, { base: 'rest', seed: 3, from: 0 }), calm = speakActs(words, STYLES.plain, { base: 'rest', seed: 3, from: 0, calm: true });

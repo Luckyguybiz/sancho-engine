@@ -158,6 +158,20 @@ process.on('exit', () => keysKept?.flush());
 if (plan.lighting !== undefined && plan.lighting !== 'cinema' && plan.lighting !== 'game') throw new Error(`план: lighting «${plan.lighting}», бывает cinema или game`);
 // a beam of sun through a window (decision 51): its field is checked before anything is drawn
 for (const [i, sh] of plan.shots.entries()) if (sh.beam !== undefined) { const e = beamErrors(sh.beam); if (e.length) throw new Error(`план ${i + 1}: ${e.join('; ')}`); }
+// the frames of a prop the library lacks are not drawn: a frame it lacks would blink out of the picture (video 8, v15,
+// 3 Dec 2026: a bat whose library had one frame of its wings). A plan whose frames are all in the library is as it was
+{
+  const there = new Map<string, boolean>();
+  const has = (k: string) => { if (!there.has(k)) there.set(k, /^[A-Za-z0-9_]+$/.test(k) && fs.existsSync(path.join(library, 'props', `${k}.json`))); return there.get(k)!; };
+  for (const [i, sh] of plan.shots.entries()) for (const p of ((sh as { props?: unknown[] }).props ?? []) as { kind?: string; frames?: string[]; every?: number }[]) {
+    if (!Array.isArray(p.frames) || !p.frames.length) continue;
+    const lack = p.frames.filter((k) => !has(k));
+    if (!lack.length) continue;
+    const keep = p.frames.filter(has);
+    console.warn(`frames ${p.kind}: план ${i + 1}, в библиотеке нет кадров ${lack.join(', ')}: ${keep.length ? `взяты ${keep.join(', ')}` : 'стоит своим кадром'}`);
+    if (keep.length) p.frames = keep; else { delete p.frames; delete p.every; }
+  }
+}
 /** the look constants of the plan's frames: --engine v1|v2 preset, plan lighting, then what --tune asks */
 const enginePreset = opt('--engine') === 'v2' ? V2_SHADER_TUNE : opt('--engine') === 'v1' ? REFERENCE_TUNE : {};
 const planTune0 = { ...enginePreset, ...(plan.lighting ? { lighting: plan.lighting } : {}), ...(opt('--tune') ? JSON.parse(opt('--tune')!) as Record<string, unknown> : {}) };
