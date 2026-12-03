@@ -12,7 +12,7 @@ import { STYLES, boundPose, coversFace, listenActs, mergeActs, namedActs, seedOf
 import { autoEffects, type Acting } from './effects.ts';
 import { spokenAlignment, spokenText } from './speech.ts';
 import { cutBreaks, splitShot, type PlanShot } from './split.ts';
-import { isActionPose } from './posehold.ts';
+import { actionPosesOf, isActionPose } from './posehold.ts';
 
 type Act = Record<string, unknown> & { t?: number };
 type Place = [number, number, number, number?];
@@ -389,10 +389,24 @@ export class Stage {
   constructor(o: StageOptions) { this.o = o; }
   /** a pose of an action standing on a hero: since when (seconds of the stage), the plan it began in, the pose to go back to */
   private readonly poseHeld = new Map<string, { pose: string; since: number; shot: number; back?: string; told?: boolean }>();
+  /** the poses of the library (`lib`) that are an action by their arms (posehold.ts armsOut): reach_window, hold_out_r... */
+  private actionsRead?: Set<string>;
+  private get actions(): Set<string> | undefined {
+    if (!this.o.lib) return undefined;
+    if (!this.actionsRead) {
+      const all: Record<string, unknown> = {};
+      for (const f of ['poses.json', 'engine-poses.json', 'blocky-poses.json']) {
+        const p = path.join(this.o.lib, 'poses', f);
+        if (fs.existsSync(p)) Object.assign(all, JSON.parse(fs.readFileSync(p, 'utf8')) as Record<string, unknown>);
+      }
+      this.actionsRead = actionPosesOf(all);
+    }
+    return this.actionsRead;
+  }
   private holdPose(name: string, pose: unknown, at: number, was: string | undefined): void {
     const h = this.poseHeld.get(name);
     if (h && h.pose === pose) return;
-    if (isActionPose(pose)) this.poseHeld.set(name, { pose, since: at, shot: this.shots.length + 1, back: h ? h.back : isActionPose(was) ? undefined : was });
+    if (isActionPose(pose, this.actions)) this.poseHeld.set(name, { pose, since: at, shot: this.shots.length + 1, back: h ? h.back : isActionPose(was, this.actions) ? undefined : was });
     else this.poseHeld.delete(name);
   }
   /** whether the library of the stage (`lib`) has a kind: undefined without one (every kind is taken as there) */
