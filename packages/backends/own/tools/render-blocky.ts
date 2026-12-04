@@ -725,7 +725,7 @@ function holdShot(si: number): { eye: Vec3; look: Vec3; fovY: number; track: (u:
     // hero through one (the mine of video 9, c13, 2 Dec 2026: the lenses from behind and the side went into the tunnel's
     // walls): it takes another side round the hero, then the same farther, the first whose line from the head to the
     // eye is clear at the start and the end of the piece. The coordinator: «бери другую сторону или общий план».
-    const clear = (cam as { action?: unknown }).action ? clearLens(eye, look, track, plan.shots[si].dur) : null;
+    const clear = (cam as { action?: unknown }).action ? clearLens(eye, look, track, plan.shots[si].dur, si, on) : null;
     out = { eye: clear ?? eye, look, fovY: s0.camera.fovY, track, ride };
   }
   holdOf.set(si, out);
@@ -733,14 +733,45 @@ function holdShot(si: number): { eye: Vec3; look: Vec3; fovY: number; track: (u:
 }
 /** the turns round the hero (degrees) and the distances (shares) a piece of a run tries for its lens, in order */
 const CLEAR_TURNS = [0, 60, -60, 120, -120, 180], CLEAR_FAR = [1, 1.4];
-function clearLens(eye: Vec3, look: Vec3, track: (u: number) => Vec3, dur: number): Vec3 | null {
+/**
+ * A piece of a run keeps its lens out of the bodies too (video 3 s13 plans 20 and 24, 4 Dec 2026, the beach animator:
+ * the lens from behind stood inside the chicken that ran after the hero, «ОБЪЕКТИВ В ТЕЛЕ»): the eye, carried along the
+ * piece, stays LENS_BODY away from every visible body but the hero's and every thing of the place (a mob, a crate) at
+ * the start, the middle and the end of the piece; else the next side round the hero is taken, as for a wall, and when
+ * no side is clear, the farthest try (CLEAR_FAR_BODY). Films kept as approved (frozen.json) draw as before
+ * (SANCHO_ACTION_BODIES=1/0 says it by hand).
+ */
+const LENS_BODY = 0.3 * 2.5, CLEAR_FAR_BODY = 2;
+const actionBodies = process.env.SANCHO_ACTION_BODIES ? process.env.SANCHO_ACTION_BODIES === '1' : !keptFilm();
+/** the gap from a point to a box (under 0 inside) */
+function boxGap(b: Obb, p: Vec3): number {
+  const q = point(inv(b.cf), p), o = [0, 1, 2].map((j) => Math.max(0, Math.abs(q[j]) - b.half[j]));
+  return o.some((v) => v > 0) ? Math.hypot(o[0], o[1], o[2]) : -Math.min(...[0, 1, 2].map((j) => b.half[j] - Math.abs(q[j])));
+}
+/** the nearest gap from a point to a visible body (not the hero's) or a thing of the place no bigger than a house */
+function bodyGap(s: SceneState, p: Vec3, hero: string | undefined): number {
+  let best = Infinity;
+  for (const a of s.actors) {
+    if (a.id === hero || !a.visible || !a.parts) continue;
+    const h = rigMetricsOf(ctx.rigs, plan.cast, a.id).half;
+    if (h) for (const b of bodyBoxes(a as never, h)) best = Math.min(best, boxGap(b.box, p));
+  }
+  for (const q of s.props) {
+    const t = thingOf(q);
+    if (t && Math.max(...t.box.half) * 2 <= 30) best = Math.min(best, boxGap(t.box, p));
+  }
+  return best;
+}
+function clearLens(eye: Vec3, look: Vec3, track: (u: number) => Vec3, dur: number, si = -1, hero?: string): Vec3 | null {
   const solids = groundSolids === undefined ? (groundSolids = solidsOf()) : groundSolids;
   if (!solids) return null;
   const end = track(dur), seen = (e: Vec3, l: Vec3) => solids.segment(l, e, STOPS_SIGHT) === null;
-  const ok = (e: Vec3) => seen(e, look) && seen([e[0] + end[0], e[1], e[2] + end[2]], [look[0] + end[0], look[1], look[2] + end[2]]);
+  const states = actionBodies && si >= 0 ? [0, dur / 2, dur].map((u) => ({ u, s: carried(grounded(evaluate(ctx, starts[si] + u), starts[si] + u), starts[si] + u) })) : [];
+  const free = (e: Vec3) => states.every(({ u, s }) => { const d = track(u); return bodyGap(s, [e[0] + d[0], e[1], e[2] + d[2]], hero) >= LENS_BODY; });
+  const ok = (e: Vec3) => seen(e, look) && seen([e[0] + end[0], e[1], e[2] + end[2]], [look[0] + end[0], look[1], look[2] + end[2]]) && free(e);
   if (ok(eye)) return null;
   const dx = eye[0] - look[0], dz = eye[2] - look[2];
-  for (const far of CLEAR_FAR) for (const turn of CLEAR_TURNS) {
+  for (const far of states.length ? [...CLEAR_FAR, CLEAR_FAR_BODY] : CLEAR_FAR) for (const turn of CLEAR_TURNS) {
     const a = rad(turn), x = (dx * Math.cos(a) - dz * Math.sin(a)) * far, z = (dx * Math.sin(a) + dz * Math.cos(a)) * far;
     const e: Vec3 = [look[0] + x, look[1] + (eye[1] - look[1]) * far, look[2] + z];
     if (ok(e)) return e;
