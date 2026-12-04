@@ -135,9 +135,26 @@ function track(p: ReturnType<typeof spawnProgram>): void {
 const COMMAND_MS = 120000;
 
 let versionOnce: Promise<string> | null = null;
-/** Chrome's product and version, from a short launch (part of the render cache key). */
+/** Chrome's product and version (part of the render cache key): from a short launch, kept on the disk by the program
+ *  file's size and time, so a launch happens once per Chrome update. (Night of 4 Dec 2026: every --cache-plan, every
+ *  headroom check and every Blender scene started a Chrome with its GPU process, 16 processes a time, beside a Blender
+ *  render that crawled at 3.7 s a frame; the string is the same, so no key and no picture changes.) */
 function chromeVersion(): Promise<string> {
-  versionOnce ??= (async () => { const p = await launch({ width: 64, height: 64 }); try { return p.browser; } finally { await p.close(); } })();
+  versionOnce ??= (async () => {
+    let sig = '';
+    try { const exe = programPath('chrome'), st = fs.statSync(exe); sig = `${exe}|${st.size}|${Math.round(st.mtimeMs)}`; } catch { /* asked from Chrome */ }
+    const memo = path.join(os.tmpdir(), 'sancho-chrome-version.json');
+    if (sig) {
+      try { const m = JSON.parse(fs.readFileSync(memo, 'utf8')) as { sig?: string; browser?: string }; if (m.sig === sig && m.browser) return m.browser; } catch { /* not kept yet */ }
+    }
+    const p = await launch({ width: 64, height: 64 });
+    let browser = '';
+    try { browser = p.browser; } finally { await p.close(); }
+    if (sig && browser) {
+      try { const tmp = `${memo}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify({ sig, browser })); fs.renameSync(tmp, memo); } catch { /* asked again next time */ }
+    }
+    return browser;
+  })();
   return versionOnce;
 }
 
