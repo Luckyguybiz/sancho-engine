@@ -596,7 +596,7 @@ function keptFilm(): boolean {
   }
   return false;
 }
-const talkUnder = process.env.SANCHO_TALK_UNDER ? process.env.SANCHO_TALK_UNDER === '1' : (true || keptFilm()); // HOLD: until the coordinator's go
+const talkUnder = process.env.SANCHO_TALK_UNDER ? process.env.SANCHO_TALK_UNDER === '1' : keptFilm();
 function addresseeOf(li: number): string | null {
   if (addressees.has(li)) return addressees.get(li)!;
   const l = (plan.lines ?? [])[li], s0 = evaluate(ctx, Math.min(total - 1e-3, l.t + 0.05)), mh = s0.actors.find((x) => x.id === l.who && x.visible)?.parts?.Head;
