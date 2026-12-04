@@ -164,6 +164,12 @@ export interface EntityFrame {
   /** the picture of this frame in place of the model's (the game's own other texture of the creature: a wolf's angry
    *  eyes); a model with layers or paint keeps its own */
   texture?: string;
+  /** what the game's renderer does to the whole creature before its model (setupRotations: a panda sits up, lies on its
+   *  back, rolls), in the renderer's space (blocks, y up, the point on the ground under the creature at zero), in the
+   *  order the game calls them: `move` a translate, `rotX` a turn about x in degrees */
+  root?: ({ move: Vec3 } | { rotX: number })[];
+  /** the lowest point of the posed creature put on the ground (a roll, a panda up on its hind legs) */
+  settle?: boolean;
 }
 const fly = (t: number) => sampleAnimation(BAT_FLYING, t);
 const flat: Vec3 = [0, 0, 0];
@@ -298,6 +304,183 @@ export const CHICKEN_FRAMES: Record<string, EntityFrame> = {
   flap2: { pose: { right_wing: { rot: [0, 0, 20] }, left_wing: { rot: [0, 0, -20] } }, origin: 'ground', use: 'машет: крылья вниз' },
 };
 
+/** A step of a four-legged creature of the game (QuadrupedModel.setupAnim): the legs swing cos(walk) x 1.4 x speed
+ *  radians, the hind right and the front left together. */
+const quadStep = (a: number): EntityPose => ({
+  right_hind_leg: { rot: [a, 0, 0] }, left_front_leg: { rot: [a, 0, 0] }, left_hind_leg: { rot: [-a, 0, 0] }, right_front_leg: { rot: [-a, 0, 0] },
+});
+const both = (...ps: EntityPose[]): EntityPose => {
+  const out: EntityPose = {};
+  for (const p of ps) for (const [k, v] of Object.entries(p)) out[k] = { ...out[k], ...v };
+  return out;
+};
+
+/** The panda of the game 26.3 (PandaModel.createBodyLayer, 64x64): a head 13x10x9 with a nose 7x5x2 and ears 5x4x1, a
+ *  body 19x26x13 lying, legs 6x9x6. */
+export const PANDA_MODEL: EntityModel = {
+  id: 'panda', texture: 'panda/panda', size: [64, 64],
+  parts: [
+    { name: 'head', offset: [0, 11.5, -17], cubes: [
+      { tex: [0, 6], from: [-6.5, -5, -4], size: [13, 10, 9] }, { tex: [45, 16], from: [-3.5, 0, -6], size: [7, 5, 2] },
+      { tex: [52, 25], from: [3.5, -8, -1], size: [5, 4, 1] }, { tex: [52, 25], from: [-8.5, -8, -1], size: [5, 4, 1] },
+    ] },
+    { name: 'body', offset: [0, 10, 0], rot: [90, 0, 0], cubes: [{ tex: [0, 25], from: [-9.5, -13, -6.5], size: [19, 26, 13] }] },
+    { name: 'right_hind_leg', offset: [-5.5, 15, 9], cubes: [{ tex: [40, 0], from: [-3, 0, -3], size: [6, 9, 6] }] },
+    { name: 'left_hind_leg', offset: [5.5, 15, 9], cubes: [{ tex: [40, 0], from: [-3, 0, -3], size: [6, 9, 6] }] },
+    { name: 'right_front_leg', offset: [-5.5, 15, -9], cubes: [{ tex: [40, 0], from: [-3, 0, -3], size: [6, 9, 6] }] },
+    { name: 'left_front_leg', offset: [5.5, 15, -9], cubes: [{ tex: [40, 0], from: [-3, 0, -3], size: [6, 9, 6] }] },
+  ],
+};
+/** The baby panda of the game 26.3 (BabyPandaModel: its own model, not the grown one made small): a head 7x6x5 with a
+ *  nose 4x2x1 and ears 3x3x1, a body 9x7x11, legs 3x2x3. The brown cub is the same model in brown_panda_baby.png. */
+const BABY_PANDA_PARTS: EntityPart[] = [
+  { name: 'head', offset: [0, 19, -3], cubes: [
+    { tex: [0, 0], from: [-3.5, -3, -5], size: [7, 6, 5] }, { tex: [24, 6], from: [-2, 1, -6], size: [4, 2, 1] },
+    { tex: [24, 0], from: [-4.5, -4, -3.5], size: [3, 3, 1] }, { tex: [33, 0], from: [1.5, -4, -3.5], size: [3, 3, 1] },
+  ] },
+  { name: 'body', offset: [0, 18.5, 2.5], cubes: [{ tex: [0, 11], from: [-4.5, -3.5, -5.5], size: [9, 7, 11] }] },
+  { name: 'right_hind_leg', offset: [-3, 22, 6.5], cubes: [{ tex: [0, 34], from: [-1.5, 0, -1.5], size: [3, 2, 3] }] },
+  { name: 'left_hind_leg', offset: [3, 22, 6.5], cubes: [{ tex: [12, 34], from: [-1.5, 0, -1.5], size: [3, 2, 3] }] },
+  { name: 'right_front_leg', offset: [-3, 22, -1.5], cubes: [{ tex: [0, 29], from: [-1.5, 0, -1.5], size: [3, 2, 3] }] },
+  { name: 'left_front_leg', offset: [3, 22, -1.5], cubes: [{ tex: [12, 29], from: [-1.5, 0, -1.5], size: [3, 2, 3] }] },
+];
+export const BABY_PANDA_MODEL: EntityModel = { id: 'panda_baby', texture: 'panda/panda_baby', size: [64, 64], parts: BABY_PANDA_PARTS };
+export const BROWN_PANDA_MODEL: EntityModel = { id: 'panda_brown', texture: 'panda/brown_panda_baby', size: [64, 64], parts: BABY_PANDA_PARTS };
+
+/** The panda's poses (PandaModel.setupAnim and animateSitting, PandaRenderer.setupRotations). Sitting: the renderer
+ *  lifts the panda 0.8 block, turns it a quarter back about a point a block under that, the body 1.74 radians, the
+ *  head a quarter down (it looks ahead again), the legs spread (0.27 and 0.57 radians about z). Eating: sitting, the head
+ *  bobs 0.2 radians, the front paws up at the mouth (-0.6). On its back: lifted 1.3 (a cub 0.5) and turned over, the
+ *  paws wave. A roll: lifted by its height and 0.2 and turned forward, the head 2.06 radians. A sneeze: the head back a
+ *  quarter of pi. */
+const SIT_ROOT: EntityFrame['root'] = [{ move: [0, 0.8, 0] }, { rotX: 90 }, { move: [0, -1, 0] }];
+const SIT_LEGS: EntityPose = {
+  right_front_leg: { rot: [0, 0, deg(-0.27079642)] }, left_front_leg: { rot: [0, 0, deg(0.27079642)] },
+  right_hind_leg: { rot: [0, 0, deg(0.5707964)] }, left_hind_leg: { rot: [0, 0, deg(-0.5707964)] },
+};
+const PANDA_SIT: EntityPose = both(SIT_LEGS, { body: { rot: [deg(1.7407963) - 90, 0, 0] }, head: { rot: [90, 0, 0] } });
+const PANDA_STEP = deg(1.4 * 0.3);
+const backPaws = (s: number): EntityPose => ({ right_hind_leg: { rot: [deg(-0.6 * s), 0, 0] }, left_hind_leg: { rot: [deg(0.6 * s), 0, 0] }, right_front_leg: { rot: [deg(0.3 * s), 0, 0] }, left_front_leg: { rot: [deg(-0.3 * s), 0, 0] } });
+const rollPaws: EntityPose = { right_hind_leg: { rot: [deg(-0.5), 0, 0] }, left_hind_leg: { rot: [deg(0.5), 0, 0] }, right_front_leg: { rot: [deg(0.5), 0, 0] }, left_front_leg: { rot: [deg(-0.5), 0, 0] } };
+export const PANDA_FRAMES: Record<string, EntityFrame> = {
+  stand: { pose: {}, origin: 'ground', use: 'стоит' },
+  step1: { pose: quadStep(PANDA_STEP), origin: 'ground', use: 'шаг: правая задняя и левая передняя вперёд' },
+  step2: { pose: quadStep(-PANDA_STEP), origin: 'ground', use: 'шаг: левая задняя и правая передняя вперёд' },
+  sit: { pose: PANDA_SIT, root: SIT_ROOT, origin: 'ground', use: 'сидит (поза игры)' },
+  eat: { pose: both(PANDA_SIT, { head: { rot: [90 + deg(0.2), 0, 0] }, right_front_leg: { rot: [deg(-0.6), 0, deg(-0.27079642)] }, left_front_leg: { rot: [deg(-0.6), 0, deg(0.27079642)] } }), root: SIT_ROOT, origin: 'ground', use: 'сидит и ест: лапы у рта (поза игры)' },
+  lie: { pose: both(backPaws(1), { head: { rot: [90, 0, 0] } }), root: [{ move: [0, 1.3, 0] }, { rotX: 180 }], origin: 'ground', use: 'лежит на спине, лапы вверх (поза игры)' },
+  roll: { pose: both(rollPaws, { head: { rot: [deg(2.0561945), 0, 0] } }), root: [{ move: [0, 0.8 + 0.2, 0] }, { rotX: -90 }], settle: true, origin: 'ground', use: 'кувырок: на четверти оборота вперёд (поза игры)' },
+  sneeze: { pose: { head: { rot: [-45, 0, 0] } }, origin: 'ground', use: 'чихает: голова назад 45° (поза игры)' },
+  // up on the hind legs: the game's panda does not stand; the nearest of its own: the sitting turn of the whole panda
+  // lifted onto its hind legs (they turned down under it), the front paws up, the chin up a little (no jaw)
+  stand_tall: { pose: both(PANDA_SIT, { right_hind_leg: { rot: [-90, 0, 0] }, left_hind_leg: { rot: [-90, 0, 0] }, right_front_leg: { rot: [-60, 0, -25] }, left_front_leg: { rot: [-60, 0, 25] }, head: { rot: [80, 0, 0] } }), root: [{ move: [0, 0.8 + 0.6, 0] }, { rotX: 90 }, { move: [0, -1, 0] }], settle: true, origin: 'ground', use: 'встала на задние лапы, передние вверх (в игре панда не встаёт: ближайшее из её поз)' },
+};
+/** The cub's poses: the same code (PandaModel.setupAnim; BabyPandaModel.animateSitting moves its parts instead of
+ *  turning the head: the body 0.17 radians, the head to y 17.5 z -11.5, the legs forward and back) under the renderer's
+ *  sitting turn (its lift of 0.8 block is a grown panda's: the cub is put on the ground), on its back lifted 0.5 and
+ *  turned over, a roll lifted by its height 0.3 and 0.2. */
+const BABY_SIT: EntityPose = both(SIT_LEGS, {
+  body: { rot: [deg(0.17453292), 0, 0], pos: [0, 0, -1.5 - 2.5] }, head: { pos: [0, -(17.5 - 19), -11.5 + 3] },
+  right_front_leg: { pos: [0, 0, -5 + 1.5] }, left_front_leg: { pos: [0, 0, -5 + 1.5] }, right_hind_leg: { pos: [0, 0, 3 - 6.5] }, left_hind_leg: { pos: [0, 0, 3 - 6.5] },
+});
+// (and moved back 10.5 px over the place it stood on: the turn carries a cub 1.7 studs forward of its stump, its seat)
+const BABY_SIT_ROOT: EntityFrame['root'] = [{ move: [0, 0, 10.5 / 16] }, ...SIT_ROOT!];
+export const BABY_PANDA_FRAMES: Record<string, EntityFrame> = {
+  stand: { pose: {}, origin: 'ground', use: 'стоит' },
+  step1: { pose: quadStep(PANDA_STEP), origin: 'ground', use: 'шаг' },
+  step2: { pose: quadStep(-PANDA_STEP), origin: 'ground', use: 'шаг, другая пара лап' },
+  sit: { pose: BABY_SIT, root: BABY_SIT_ROOT, settle: true, origin: 'ground', use: 'сидит (поза детёныша игры, поставлен на землю)' },
+  eat: { pose: both(BABY_SIT, { head: { rot: [deg(0.2), 0, 0] }, right_front_leg: { rot: [deg(-0.6), 0, deg(-0.27079642)] }, left_front_leg: { rot: [deg(-0.6), 0, deg(0.27079642)] } }), root: BABY_SIT_ROOT, settle: true, origin: 'ground', use: 'сидит и ест: лапы у рта (поза детёныша игры)' },
+  lie: { pose: backPaws(1), root: [{ move: [0, 0.5, 0] }, { rotX: 180 }], origin: 'ground', use: 'лежит на спине, лапы вверх (поза игры)' },
+  roll: { pose: both(rollPaws, { head: { rot: [deg(2.0561945), 0, 0] } }), root: [{ move: [0, 0.3 + 0.2, 0] }, { rotX: -90 }], settle: true, origin: 'ground', use: 'кувырок (поза игры)' },
+  sneeze: { pose: { head: { rot: [-45, 0, 0] } }, origin: 'ground', use: 'чихает: голова назад (поза игры)' },
+};
+
+/** The sea turtle of the game 26.3 (AdultTurtleModel.createBodyLayer, turtle.png 128x64): a head 6x5x6, a shell
+ *  19x20x6 over a belly 11x18x3, wide front flippers 13x1x5, hind flippers 4x1x10 (the belly of eggs is hidden). The
+ *  hatchling (BabyTurtleModel, turtle_baby.png 16x16): a head 3x3x3, a body 4x2x4, flippers that are planes. */
+export const TURTLE_MODEL: EntityModel = {
+  id: 'turtle', texture: 'turtle/turtle', size: [128, 64],
+  parts: [
+    { name: 'head', offset: [0, 19, -10], cubes: [{ tex: [3, 0], from: [-3, -1, -3], size: [6, 5, 6] }] },
+    { name: 'body', offset: [0, 11, -10], rot: [90, 0, 0], cubes: [{ tex: [7, 37], from: [-9.5, 3, -10], size: [19, 20, 6] }, { tex: [31, 1], from: [-5.5, 3, -13], size: [11, 18, 3] }] },
+    { name: 'right_front_leg', offset: [-5, 21, -4], cubes: [{ tex: [27, 30], from: [-13, 0, -2], size: [13, 1, 5] }] },
+    { name: 'left_front_leg', offset: [5, 21, -4], cubes: [{ tex: [27, 24], from: [0, 0, -2], size: [13, 1, 5] }] },
+    { name: 'right_hind_leg', offset: [-3.5, 22, 11], cubes: [{ tex: [1, 23], from: [-2, 0, 0], size: [4, 1, 10] }] },
+    { name: 'left_hind_leg', offset: [3.5, 22, 11], cubes: [{ tex: [1, 12], from: [-2, 0, 0], size: [4, 1, 10] }] },
+  ],
+};
+export const BABY_TURTLE_MODEL: EntityModel = {
+  id: 'turtle_baby', texture: 'turtle/turtle_baby', size: [16, 16],
+  parts: [
+    { name: 'head', offset: [0, 22.9, -1], cubes: [{ tex: [0, 6], from: [-1.5, -2, -3], size: [3, 3, 3] }] },
+    { name: 'body', offset: [0, 22.9, 1], cubes: [{ tex: [0, 0], from: [-2, -1, -2], size: [4, 2, 4] }] },
+    { name: 'right_front_leg', offset: [-2, 23.9, -0.5], cubes: [{ tex: [8, 6], from: [-2, 0, -0.5], size: [2, 0, 1] }] },
+    { name: 'left_front_leg', offset: [2, 23.9, -0.5], cubes: [{ tex: [8, 7], from: [0, 0, -0.5], size: [2, 0, 1] }] },
+    { name: 'right_hind_leg', offset: [-2, 23.9, 2.5], cubes: [{ tex: [-1, 0], from: [-2, 0, -0.5], size: [2, 0, 1] }] },
+    { name: 'left_hind_leg', offset: [2, 23.9, 2.5], cubes: [{ tex: [-1, 1], from: [0, 0, -0.5], size: [2, 0, 1] }] },
+  ],
+};
+/** The turtle on land (TurtleModel.setupAnim): the flippers sweep about y, the front ones cos(walk x 5) x 8 x speed,
+ *  the hind ones x 3; at a crawl about 30 and 12 degrees. Looking down: the game's turtle does not; the head 30 down. */
+const turtleStep = (s: 1 | -1): EntityPose => ({ right_front_leg: { rot: [0, -30 * s, 0] }, left_front_leg: { rot: [0, 30 * s, 0] }, right_hind_leg: { rot: [0, -12 * s, 0] }, left_hind_leg: { rot: [0, 12 * s, 0] } });
+export const TURTLE_FRAMES: Record<string, EntityFrame> = {
+  stand: { pose: {}, origin: 'ground', use: 'стоит' },
+  step1: { pose: turtleStep(1), origin: 'ground', use: 'ползёт: ласты по диагонали' },
+  step2: { pose: turtleStep(-1), origin: 'ground', use: 'ползёт: другая пара ласт' },
+  look_down: { pose: { head: { rot: [30, 0, 0] } }, origin: 'ground', use: 'смотрит вниз, на песок (голова вниз 30°; в игре черепаха так не делает)' },
+};
+
+/** The parrot of the game 26.3 (ParrotModel.createBodyLayer, 32x32): a head 2x3x2 with a crown 2x1x4, a beak of two
+ *  1x2x1 and a feather (a plane 5x4), a body 3x6x3 leaning 0.49 radians, wings 1x5x3 folded back, a tail 3x4x1, legs
+ *  1x2x1. Kiwi of video 4 is the red one (parrot_red_blue.png). */
+const PARROT_PARTS: EntityPart[] = [
+  { name: 'head', offset: [0, 15.69, -2.76], cubes: [{ tex: [2, 2], from: [-1, -1.5, -1], size: [2, 3, 2] }], children: [
+    { name: 'head2', offset: [0, -2, -1], cubes: [{ tex: [10, 0], from: [-1, -0.5, -2], size: [2, 1, 4] }] },
+    { name: 'beak1', offset: [0, -0.5, -1.5], cubes: [{ tex: [11, 7], from: [-0.5, -1, -0.5], size: [1, 2, 1] }] },
+    { name: 'beak2', offset: [0, -1.75, -2.45], cubes: [{ tex: [16, 7], from: [-0.5, 0, -0.5], size: [1, 2, 1] }] },
+    { name: 'feather', offset: [0, -2.15, 0.15], rot: [deg(-0.2214), 0, 0], cubes: [{ tex: [2, 18], from: [0, -4, -2], size: [0, 5, 4] }] },
+  ] },
+  { name: 'body', offset: [0, 16.5, -3], rot: [deg(0.4937), 0, 0], cubes: [{ tex: [2, 8], from: [-1.5, 0, -1.5], size: [3, 6, 3] }] },
+  { name: 'tail', offset: [0, 21.07, 1.16], rot: [deg(1.015), 0, 0], cubes: [{ tex: [22, 1], from: [-1.5, -1, -1], size: [3, 4, 1] }] },
+  { name: 'left_wing', offset: [1.5, 16.94, -2.76], rot: [deg(-0.6981), deg(-3.1415927), 0], cubes: [{ tex: [19, 8], from: [-0.5, 0, -1.5], size: [1, 5, 3] }] },
+  { name: 'right_wing', offset: [-1.5, 16.94, -2.76], rot: [deg(-0.6981), deg(-3.1415927), 0], cubes: [{ tex: [19, 8], from: [-0.5, 0, -1.5], size: [1, 5, 3] }] },
+  { name: 'left_leg', offset: [1, 22, -1.05], rot: [deg(-0.0299), 0, 0], cubes: [{ tex: [14, 18], from: [-0.5, 0, -0.5], size: [1, 2, 1] }] },
+  { name: 'right_leg', offset: [-1, 22, -1.05], rot: [deg(-0.0299), 0, 0], cubes: [{ tex: [14, 18], from: [-0.5, 0, -0.5], size: [1, 2, 1] }] },
+];
+export const PARROT_MODEL: EntityModel = { id: 'parrot', texture: 'parrot/parrot_red_blue', size: [32, 32], parts: PARROT_PARTS };
+/** Kiwi in a pink baby bonnet (the plan of video 4): the game has none; a cube over the back and top of the head
+ *  painted by the engine into a free corner of the texture (16, 26: under the feather and the legs). */
+const BONNET = { at: [16, 26] as [number, number], size: [3, 2, 3] as Vec3 };
+export const PARROT_BONNET_MODEL: EntityModel = {
+  ...PARROT_MODEL, id: 'parrot_bonnet',
+  parts: PARROT_PARTS.map((p) => (p.name !== 'head' ? p : { ...p, children: [...(p.children ?? []), { name: 'bonnet', offset: [0, 0, 0], cubes: [{ tex: BONNET.at, from: [-1.5, -3.1, -0.9], size: BONNET.size, inflate: 0.15 }] }] })),
+  paint: {
+    at: BONNET.at,
+    // the island of a cube 3x2x3: its top and bottom (3x3) in a row over the four sides (3 wide, 2 tall): pink, a
+    // white frill round the face (the front), a light band under it
+    rows: ['...PPPPPP...', '...PPPPPP...', '...PPPPPP...', 'PPPWWWPPPPPP', 'LLLWWWLLLLLL'],
+    palette: { P: [236, 120, 170], L: [250, 180, 210], W: [255, 245, 250] },
+  },
+};
+/** The parrot's poses (ParrotModel.prepare and setupAnim): standing (STANDING), flying (FLYING: the legs back 0.7
+ *  radians, the wings out about z by the flap angle, the body bobbing 0.3 of it), sitting (SITTING: all down 1.9, the
+ *  legs folded 90 degrees, the tail up 30). Asleep: the game's parrot does not sleep; sitting with the head turned back. */
+const flying = (f: number): EntityPose => ({
+  left_leg: { rot: [40, 0, 0] }, right_leg: { rot: [40, 0, 0] },
+  left_wing: { rot: [0, 0, deg(-0.0873 - f)] }, right_wing: { rot: [0, 0, deg(0.0873 + f)] },
+  head: { pos: [0, -f * 0.3, 0] }, body: { pos: [0, -f * 0.3, 0] }, tail: { pos: [0, -f * 0.3, 0] },
+});
+const PARROT_SIT: EntityPose = Object.fromEntries(['head', 'tail', 'body', 'left_wing', 'right_wing', 'left_leg', 'right_leg'].map((n) => [n, {
+  pos: [0, -1.9, 0] as Vec3, ...(n === 'tail' ? { rot: [30, 0, 0] as Vec3 } : n.endsWith('_leg') ? { rot: [90, 0, 0] as Vec3 } : {}),
+}]));
+export const PARROT_FRAMES: Record<string, EntityFrame> = {
+  perch: { pose: {}, origin: 'ground', use: 'стоит на жёрдочке, прямо (поза игры)' },
+  flap: { pose: flying(0.8), origin: 'ground', use: 'машет: крылья наполовину вверх (полёт игры)' },
+  fly: { pose: flying(1.45), origin: 'ground', use: 'летит: крылья раскрыты (полёт игры)' },
+  sleep: { pose: both(PARROT_SIT, { head: { rot: [15, 160, 0] } }), origin: 'ground', use: 'спит: сидит, голова повёрнута назад (в игре попугай не спит: ближайшее)' },
+};
+
 /** The creatures a library can make props of, with their frames. */
 export const ENTITY_MODELS: Record<string, { model: EntityModel; frames: Record<string, EntityFrame> }> = {
   bat: { model: BAT_MODEL, frames: BAT_FRAMES },
@@ -307,13 +490,22 @@ export const ENTITY_MODELS: Record<string, { model: EntityModel; frames: Record<
   wolf_black: { model: wolfModel('wolf_black'), frames: wolfFrames('wolf_black') },
   wolf_ashen: { model: wolfModel('wolf_ashen'), frames: wolfFrames('wolf_ashen') },
   chicken: { model: CHICKEN_MODEL, frames: CHICKEN_FRAMES },
+  panda: { model: PANDA_MODEL, frames: PANDA_FRAMES },
+  panda_baby: { model: BABY_PANDA_MODEL, frames: BABY_PANDA_FRAMES },
+  panda_brown: { model: BROWN_PANDA_MODEL, frames: BABY_PANDA_FRAMES },
+  turtle: { model: TURTLE_MODEL, frames: TURTLE_FRAMES },
+  turtle_baby: { model: BABY_TURTLE_MODEL, frames: { stand: TURTLE_FRAMES.stand } },
+  parrot: { model: PARROT_MODEL, frames: PARROT_FRAMES },
+  parrot_bonnet: { model: PARROT_BONNET_MODEL, frames: PARROT_FRAMES },
 };
+/** things of the game named after a creature, not the creature (a block of turtle eggs, a nest of them) */
+const MOB_THINGS = ['turtle_egg', 'turtle_nest', 'turtle_scute', 'turtle_helmet'];
 /** the creatures the rule "mob" held films to before 4 Dec 2026 (a film whose picture is kept is held to these only) */
 export const MOBS_BEFORE_WOLVES = ['bat', 'villager', 'villager_seller'];
 
 /** Is a prop of this name a creature of the game (its name is a model's or begins with it and "_")? The rule "mob" of
  *  the standard asks such props to be the game's model, not blocks. */
-export const isMobKind = (kind: string): boolean => Object.keys(ENTITY_MODELS).some((m) => kind === m || kind.startsWith(`${m}_`));
+export const isMobKind = (kind: string): boolean => !MOB_THINGS.some((t) => kind.startsWith(t)) && Object.keys(ENTITY_MODELS).some((m) => kind === m || kind.startsWith(`${m}_`));
 /** the model of the game a kind of prop is drawn from (`crab_walk1` of `crab`; the longest name that fits), or none */
 export const mobModelOf = (kind: string): string | undefined => Object.keys(ENTITY_MODELS).filter((m) => kind === m || kind.startsWith(`${m}_`)).sort((p, q) => q.length - p.length)[0];
 
@@ -354,7 +546,7 @@ const CUBE_FACES: { corners: number[]; n: Vec3; uv: (w: number, h: number, d: nu
 
 /** The mesh of a model in a pose. `scale`: studs per pixel of the model; `origin`: the frame's point at the mesh's zero
  *  ('ground' the model's y = 24 under its axis, 'top' the highest point of the posed model over its axis). */
-export function entityMesh(model: EntityModel, pose: EntityPose, o: { scale: number; origin: 'ground' | 'top' }): EntityMesh {
+export function entityMesh(model: EntityModel, pose: EntityPose, o: { scale: number; origin: 'ground' | 'top'; root?: EntityFrame['root']; settle?: boolean }): EntityMesh {
   // every face of every cube in the model's space
   const quads: { c: Vec3[]; n: Vec3; uv: [number, number, number, number] }[] = [];
   const walk = (parts: EntityPart[], parent: M) => {
@@ -381,6 +573,21 @@ export function entityMesh(model: EntityModel, pose: EntityPose, o: { scale: num
     }
   };
   walk(model.parts, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
+  // the renderer's turns of the whole creature: in its space a point of the model (x, y, z) is (-x, 24 - y, z) / 16
+  if (o.root?.length) {
+    let r: M = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+    for (const op of o.root) {
+      if ('move' in op) r = mul(r, [1, 0, 0, op.move[0], 0, 1, 0, op.move[1], 0, 0, 1, op.move[2]]);
+      else { const a = (op.rotX * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a); r = mul(r, [1, 0, 0, 0, 0, c, -s, 0, 0, s, c, 0]); }
+    }
+    const there = (p: Vec3): Vec3 => { const q = apply(r, [-p[0] / 16, (24 - p[1]) / 16, p[2] / 16]); return [-q[0] * 16, 24 - q[1] * 16, q[2] * 16]; };
+    const twist = (n: Vec3): Vec3 => { const q = turn(r, [-n[0], -n[1], n[2]]); return [-q[0], -q[1], q[2]]; };
+    for (const q of quads) { q.c = q.c.map(there); q.n = twist(q.n); }
+  }
+  if (o.settle) {
+    const low = Math.max(...quads.flatMap((q) => q.c.map((p) => p[1])));
+    for (const q of quads) q.c = q.c.map((p) => [p[0], p[1] + 24 - low, p[2]] as Vec3);
+  }
   // the origin in the model's space: under the axis on the ground, or at the highest point over the axis
   let oy = 24;
   if (o.origin === 'top') oy = Math.min(...quads.flatMap((q) => q.c.map((p) => p[1])));

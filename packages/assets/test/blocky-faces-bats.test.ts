@@ -139,16 +139,17 @@ test('the bat of the game: its parts, the unwrap of its texture as the game\'s c
     }
   }
   assert.ok(isMobKind('bat') && isMobKind('bat_hang') && !isMobKind('battery') && !isMobKind('cake'));
-  assert.deepEqual(Object.keys(ENTITY_MODELS), ['bat', 'villager', 'villager_seller', 'wolf', 'wolf_black', 'wolf_ashen', 'chicken']);
+  assert.deepEqual(Object.keys(ENTITY_MODELS), ['bat', 'villager', 'villager_seller', 'wolf', 'wolf_black', 'wolf_ashen', 'chicken', 'panda', 'panda_baby', 'panda_brown', 'turtle', 'turtle_baby', 'parrot', 'parrot_bonnet']);
+  assert.ok(!isMobKind('turtle_eggs') && !isMobKind('turtle_nest_empty') && isMobKind('turtle_step1') && isMobKind('turtle_baby'));
   assert.equal(mobModelOf('wolf_black_snarl'), 'wolf_black');
   assert.equal(mobModelOf('wolf_pale_stand'), 'wolf');
 });
 
 test('the wolf and the chicken of the game 26.3: every frame stands on the ground, none sinks under it', () => {
-  for (const id of ['wolf', 'wolf_black', 'chicken']) {
+  for (const id of ['wolf', 'wolf_black', 'chicken', 'panda', 'panda_baby', 'turtle', 'turtle_baby', 'parrot', 'parrot_bonnet']) {
     const { model, frames } = ENTITY_MODELS[id];
     for (const [name, f] of Object.entries(frames)) {
-      const m = entityMesh(model, f.pose, { scale: 1, origin: 'ground' }), ys = m.positions.filter((_, i) => i % 3 === 1);
+      const m = entityMesh(model, f.pose, { scale: 1, origin: 'ground', root: f.root, settle: f.settle }), ys = m.positions.filter((_, i) => i % 3 === 1);
       // (the sitting body of the game's wolf dips about a pixel into the ground, as in the game)
       assert.ok(Math.min(...ys) > -1.2, `${id} ${name}: ниже земли на ${(-Math.min(...ys)).toFixed(2)} px`);
       assert.ok(Math.min(...ys) < 1.1, `${id} ${name}: висит над землёй на ${Math.min(...ys).toFixed(2)} px`);

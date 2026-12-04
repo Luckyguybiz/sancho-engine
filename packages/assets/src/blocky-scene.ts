@@ -39,6 +39,9 @@ export interface EntityPropSpec {
   entity: string; frame: string;
   /** held as a prop of blocks is held (BlockPropSpec): a wolf carried on both forearms, a thing on a palm */
   carry?: number; hand?: number;
+  /** the creature drawn so many times its size at the scale a plan gives it: the plans of a film staged with a model of
+   *  cells at another scale keep their numbers (video 4: the cubs at 0.52/16, the game's baby panda at 1/16: grow 1.92) */
+  grow?: number;
 }
 /** The parent model of an item of the game: a tool held by its handle, a rod, a mace, a flat thing, a block. */
 export type ItemDisplayKind = 'handheld' | 'handheld_rod' | 'handheld_mace' | 'generated' | 'block';

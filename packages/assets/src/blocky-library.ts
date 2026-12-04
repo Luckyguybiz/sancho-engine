@@ -409,6 +409,7 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
       const m = ENTITY_MODELS[spec.entity];
       if (!m) throw new Error(`предмет ${name}: нет модели существа «${spec.entity}» (есть: ${Object.keys(ENTITY_MODELS).join(', ')})`);
       if (!m.frames[spec.frame]) throw new Error(`предмет ${name}: у модели ${spec.entity} нет кадра «${spec.frame}» (есть: ${Object.keys(m.frames).join(', ')})`);
+      if (spec.grow !== undefined && !(spec.grow > 0 && spec.grow <= 8)) throw new Error(`предмет ${name}: grow ${spec.grow}, от 0 до 8`);
       entitySpecs[name] = spec; delete propSpecs[name]; delete itemSpecs[name];
       // a creature that flies (a frame of its flight) brings the frames of a beat of its wings beside it, `<name>_up`,
       // `_mid`, `_down`, `_rise` (a name the scene gives itself stays its own): the stager flaps a moving bat with them
@@ -661,7 +662,7 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
       notes[rel] = { source: "textures/entity of the user's own copy of the game", how: model.paint ? 'blocky-entity, with a picture painted by the engine' : 'blocky-entity' };
       entityImages.set(`${model.id}|${texture}`, image);
     }
-    const mesh = entityMesh(model, frame.pose, { scale: BLOCK, origin: frame.origin });
+    const mesh = entityMesh(model, frame.pose, { scale: BLOCK * (spec.grow ?? 1), origin: frame.origin, root: frame.root, settle: frame.settle });
     const meshId = `blocky/prop-${name}`;
     write(`meshes/${libraryKey(meshId)}.json`, meshJson({ ...mesh }));
     const ext = [0, 1, 2].map((a) => { const v = mesh.positions.filter((_, i) => i % 3 === a); return Math.max(...v) - Math.min(...v); }) as [number, number, number];
