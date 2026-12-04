@@ -615,6 +615,9 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
   const crumbTex = new Map<string, Tint | undefined>();
   for (const key of Object.keys(layout.tiles)) { const [texs, tint] = key.split('#') as [string, Tint | undefined]; const tex = texs.split('+')[0]; if (!crumbTex.has(tex)) crumbTex.set(tex, tint); }
   for (const [tex, tint] of [...crumbTex].sort((p, q) => p[0].localeCompare(q[0]))) if (fs.existsSync(path.join(o.textures, `${tex}.png`))) crumbOf(tex, tile(o.textures, tex, tint), 'textures/block');
+  // the crumbs of the cake, what `fx eat` throws when it names nothing (particles.ts): a film whose cake is an item of
+  // the game had no cake block on its atlas, and the frames of video 4 s24 fell on blocky/crumb/cake_side (4 Dec 2026)
+  for (const tex of ['cake_side', 'cake_top', 'cake_bottom']) if (!crumbTex.has(tex) && fs.existsSync(path.join(o.textures, `${tex}.png`))) crumbOf(tex, tile(o.textures, tex), 'textures/block');
   for (const name of o.crumbs ?? []) {
     const f = path.join(beside('item'), `${name}.png`);
     if (!fs.existsSync(f)) throw new Error(`крошки: в игре нет предмета ${name} (textures/item/${name}.png)`);
