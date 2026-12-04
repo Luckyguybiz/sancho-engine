@@ -38,7 +38,7 @@ export const GAME_DIRS: readonly [string, string, RegExp][] = [
   // the square sun and the moon of the game's sky
   ['assets/minecraft/textures/environment/', 'environment', /^(sun|moon_phases)\.png$/],
   // the creatures a library makes props of (blocky-entity.ts, decision 52): their own textures
-  ['assets/minecraft/textures/entity/', 'entity', /^(bat|villager\/villager|villager\/type\/[a-z]+|villager\/profession\/[a-z_]+)\.png$/],
+  ['assets/minecraft/textures/entity/', 'entity', /^(bat|villager\/villager|villager\/type\/[a-z]+|villager\/profession\/[a-z_]+|wolf\/wolf[a-z_]*|chicken\/chicken_temperate|panda\/[a-z_]+|parrot\/parrot_[a-z_]+|turtle\/turtle[a-z_]*)\.png$/],
   // the items of the game held and worn as the game holds them (ADR 0014): their definitions and the models of items
   // and blocks (the display transforms, the layers of a picture)
   ['assets/minecraft/items/', 'items', /^[a-z0-9_]+\.json$/],
@@ -52,7 +52,7 @@ export const GAME_DIRS: readonly [string, string, RegExp][] = [
  *  sees half a file). Returns the folder with the block textures; the others lie beside it. */
 export function unpackBlockTextures(jar: string, cacheDir: string): string {
   const st = fs.statSync(jar);
-  const mark = `${path.basename(jar)}|${st.size}|${Math.round(st.mtimeMs)}|6`;
+  const mark = `${path.basename(jar)}|${st.size}|${Math.round(st.mtimeMs)}|7`;
   const out = path.join(cacheDir, 'block'), marker = path.join(cacheDir, 'source.txt');
   if (fs.existsSync(marker) && fs.readFileSync(marker, 'utf8') === mark) return out;
   const buf = fs.readFileSync(jar);
@@ -632,13 +632,15 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
   const entityImages = new Map<string, string>();
   for (const [name, spec] of Object.entries(entitySpecs)) {
     const { model, frames } = ENTITY_MODELS[spec.entity], frame = frames[spec.frame];
-    let image = entityImages.get(model.id);
+    // a frame may wear the game's other texture of the creature (an angry wolf); a model with layers keeps its own
+    const texture = !model.layers && !model.paint && frame.texture ? frame.texture : model.texture;
+    let image = entityImages.get(`${model.id}|${texture}`);
     if (!image) {
-      const f = path.join(path.dirname(o.textures), 'entity', `${model.texture}.png`);
-      if (!fs.existsSync(f)) throw new Error(`предмет ${name}: в распакованной игре нет textures/entity/${model.texture}.png (${f}); кэш текстур собран прежней версией, его допишет unpackBlockTextures`);
+      const f = path.join(path.dirname(o.textures), 'entity', `${texture}.png`);
+      if (!fs.existsSync(f)) throw new Error(`предмет ${name}: в распакованной игре нет textures/entity/${texture}.png (${f}); кэш текстур собран прежней версией, его допишет unpackBlockTextures`);
       const img = decodePng(fs.readFileSync(f));
-      if (img.width !== model.size[0] || img.height !== model.size[1]) throw new Error(`предмет ${name}: текстура ${model.texture} ${img.width}x${img.height}, модели нужна ${model.size.join('x')}`);
-      image = gameImage('entity', model.layers || model.paint ? model.id : model.texture);
+      if (img.width !== model.size[0] || img.height !== model.size[1]) throw new Error(`предмет ${name}: текстура ${texture} ${img.width}x${img.height}, модели нужна ${model.size.join('x')}`);
+      image = gameImage('entity', model.layers || model.paint ? model.id : texture);
       const rel = `images/${libraryKey(image)}.png`;
       if (!model.layers && !model.paint) write(rel, fs.readFileSync(f));
       else {
@@ -657,13 +659,17 @@ export function writeBlockyLibrary(o: BlockyLibraryOptions): BlockyLibrarySummar
         write(rel, encodePng({ width: tw, height: th, channels: 4, data: px }));
       }
       notes[rel] = { source: "textures/entity of the user's own copy of the game", how: model.paint ? 'blocky-entity, with a picture painted by the engine' : 'blocky-entity' };
-      entityImages.set(model.id, image);
+      entityImages.set(`${model.id}|${texture}`, image);
     }
     const mesh = entityMesh(model, frame.pose, { scale: BLOCK, origin: frame.origin });
     const meshId = `blocky/prop-${name}`;
     write(`meshes/${libraryKey(meshId)}.json`, meshJson({ ...mesh }));
     const ext = [0, 1, 2].map((a) => { const v = mesh.positions.filter((_, i) => i % 3 === a); return Math.max(...v) - Math.min(...v); }) as [number, number, number];
-    json(`props/${name}.json`, { id: name, entity: { model: model.id, frame: spec.frame, texture: image }, parts: [part({ path: `blocky.props.${name}`, shape: 'mesh', cf: I, size: ext, mesh: { id: meshId, scale: [1, 1, 1], offset: [0, 0, 0] }, textureId: image })] });
+    // a creature carried on both forearms or stood on a palm (a wolf in the arms) is held as a thing of blocks is
+    const held = spec.carry ?? spec.hand;
+    json(`props/${name}.json`, { id: name, entity: { model: model.id, frame: spec.frame, texture: image }, parts: [part({ path: `blocky.props.${name}`, shape: 'mesh', cf: held === undefined ? I : angles((-held * Math.PI) / 180, 0, 0), size: ext, mesh: { id: meshId, scale: [1, 1, 1], offset: [0, 0, 0] }, textureId: image })] });
+    if (spec.carry !== undefined) metrics[name] = { scale: 1, box_center: [0, 0, 0], box_size: [ext[0], 0, ext[2]], grip: [6 * SKIN_PX, -(1 - 6 * SKIN_PX), 2 * SKIN_PX + 4 * SKIN_PX + 0.02 - 0.2], hold: true };
+    else if (spec.hand !== undefined) metrics[name] = { scale: 1, box_center: [0, 0, 0], box_size: [ext[0], 0, ext[2]], grip: [0, -(1 - 6 * SKIN_PX), -0.2], hold: true };
   }
   // items of the game: the picture pressed out one pixel thick (its own texture, every square the colour of its pixel),
   // or the block's cube about its middle; held and worn by the display transforms of the game's model (core hold.ts)

@@ -10,7 +10,7 @@ import path from 'node:path';
 import { encodePng } from '../src/png.ts';
 import { zip } from '../src/pack.ts';
 import { FACE_NAMES, FACE_SIZE, MOUTH_BOX, MOUTH_MIN, blockyHeroes, faceArtProblems, heroFaces, mouthChange, mouthProblems, sickProblems, skinFront, skinHair, type BlockyFaceLook, type Bitmap } from '../src/blocky-skins.ts';
-import { BAT_FLYING, BAT_FRAMES, BAT_MODEL, ENTITY_MODELS, entityMesh, isMobKind, sampleAnimation } from '../src/blocky-entity.ts';
+import { BAT_FLYING, BAT_FRAMES, BAT_MODEL, ENTITY_MODELS, entityMesh, isMobKind, mobModelOf, sampleAnimation } from '../src/blocky-entity.ts';
 import { unpackBlockTextures, writeBlockyLibrary } from '../src/blocky-library.ts';
 import { libraryFaceArtProblems, mobProblems } from '../src/blocky-checks.ts';
 
@@ -139,7 +139,25 @@ test('the bat of the game: its parts, the unwrap of its texture as the game\'s c
     }
   }
   assert.ok(isMobKind('bat') && isMobKind('bat_hang') && !isMobKind('battery') && !isMobKind('cake'));
-  assert.deepEqual(Object.keys(ENTITY_MODELS), ['bat', 'villager', 'villager_seller']);
+  assert.deepEqual(Object.keys(ENTITY_MODELS), ['bat', 'villager', 'villager_seller', 'wolf', 'wolf_black', 'wolf_ashen', 'chicken']);
+  assert.equal(mobModelOf('wolf_black_snarl'), 'wolf_black');
+  assert.equal(mobModelOf('wolf_pale_stand'), 'wolf');
+});
+
+test('the wolf and the chicken of the game 26.3: every frame stands on the ground, none sinks under it', () => {
+  for (const id of ['wolf', 'wolf_black', 'chicken']) {
+    const { model, frames } = ENTITY_MODELS[id];
+    for (const [name, f] of Object.entries(frames)) {
+      const m = entityMesh(model, f.pose, { scale: 1, origin: 'ground' }), ys = m.positions.filter((_, i) => i % 3 === 1);
+      // (the sitting body of the game's wolf dips about a pixel into the ground, as in the game)
+      assert.ok(Math.min(...ys) > -1.2, `${id} ${name}: ниже земли на ${(-Math.min(...ys)).toFixed(2)} px`);
+      assert.ok(Math.min(...ys) < 1.1, `${id} ${name}: висит над землёй на ${Math.min(...ys).toFixed(2)} px`);
+    }
+  }
+  // the standing wolf of the game: the tips of its ears 15.5 px over the ground
+  const w = entityMesh(ENTITY_MODELS.wolf.model, {}, { scale: 1, origin: 'ground' }).positions.filter((_, i) => i % 3 === 1);
+  assert.equal(Math.max(...w), 15.5);
+  assert.equal(ENTITY_MODELS.wolf_black.frames.snarl.texture, 'wolf/wolf_black_angry');
 });
 
 test('the bat\'s flight: the game\'s keys, a beat of half a second, wings up, down and between; asleep upside down', () => {

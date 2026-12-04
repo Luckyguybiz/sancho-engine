@@ -5,7 +5,8 @@
 //
 // The numbers of a model are those of the game's code (a model's layer definition and its animations are compiled into
 // the game's archive, there is no data file for them): here they are written down from the classes of the game 1.21.10
-// (BatModel.createBodyLayer, BatAnimation), read with javap from the game's own runtime. In the game's model space
+// (BatModel.createBodyLayer, BatAnimation) and 26.3 (the wolf, the chicken: their layer definitions built by the
+// game's own code and printed part by part, their setupAnim read with javap), from the game's own runtime. In the game's model space
 // a pixel is a unit, y points down, the creature looks to -z and y = 24 is the ground under it; the game draws it
 // turned over x and y (scale -1, -1, 1), so in the engine's axes (x to the creature's right... seen from its front the
 // viewer's left, y up, the front to -z) a point (x, y, z) of the model is (-x, -y, z).
@@ -158,7 +159,12 @@ export function sampleAnimation(a: EntityAnimation, time: number): EntityPose {
 /** A frame of a creature as a prop: its pose, the point of the model that stands at the prop's place ('ground': the
  *  point under the creature the game moves, y = 24 of the model; 'top': the highest point over the creature's axis, a
  *  bat hangs from it) and what it is for. */
-export interface EntityFrame { pose: EntityPose; origin: 'ground' | 'top'; use: string }
+export interface EntityFrame {
+  pose: EntityPose; origin: 'ground' | 'top'; use: string;
+  /** the picture of this frame in place of the model's (the game's own other texture of the creature: a wolf's angry
+   *  eyes); a model with layers or paint keeps its own */
+  texture?: string;
+}
 const fly = (t: number) => sampleAnimation(BAT_FLYING, t);
 const flat: Vec3 = [0, 0, 0];
 
@@ -185,12 +191,125 @@ export const VILLAGER_FRAMES: Record<string, EntityFrame> = {
   step_b: { pose: { right_leg: { rot: [-24, 0, 0] }, left_leg: { rot: [24, 0, 0] } }, origin: 'ground', use: 'шаг: правая нога вперёд' },
 };
 
+const deg = (r: number) => (r * 180) / Math.PI;
+
+/** The wolf of the game 26.3 (AdultWolfModel.createBodyLayer, 64x32 texture): a head 6x6x4 with two ears 2x2x1 and a
+ *  snout 3x3x4 (on a pivot `real_head` the game rolls when the wolf begs), a body 6x9x6 and a mane 8x6x7 both lying
+ *  (turned a quarter about x), four legs 2x8x2 (the right ones mirrored), a tail 2x8x2 hanging back at 0.628 radians
+ *  from a pivot `tail` (its `real_tail` the game rolls when the wolf shakes). */
+const WOLF_PARTS: EntityPart[] = [
+  { name: 'head', offset: [-1, 13.5, -7], cubes: [], children: [
+    { name: 'real_head', offset: [0, 0, 0], cubes: [
+      { tex: [0, 0], from: [-2, -3, -2], size: [6, 6, 4] }, { tex: [16, 14], from: [-2, -5, 0], size: [2, 2, 1] },
+      { tex: [16, 14], from: [2, -5, 0], size: [2, 2, 1] }, { tex: [0, 10], from: [-0.5, -0.001, -5], size: [3, 3, 4] },
+    ] },
+  ] },
+  { name: 'body', offset: [0, 14, 2], rot: [90, 0, 0], cubes: [{ tex: [18, 14], from: [-3, -2, -3], size: [6, 9, 6] }] },
+  { name: 'upper_body', offset: [-1, 14, -3], rot: [90, 0, 0], cubes: [{ tex: [21, 0], from: [-3, -3, -3], size: [8, 6, 7] }] },
+  { name: 'right_hind_leg', offset: [-2.5, 16, 7], cubes: [{ tex: [0, 18], from: [0, 0, -1], size: [2, 8, 2], mirror: true }] },
+  { name: 'left_hind_leg', offset: [0.5, 16, 7], cubes: [{ tex: [0, 18], from: [0, 0, -1], size: [2, 8, 2] }] },
+  { name: 'right_front_leg', offset: [-2.5, 16, -4], cubes: [{ tex: [0, 18], from: [0, 0, -1], size: [2, 8, 2], mirror: true }] },
+  { name: 'left_front_leg', offset: [0.5, 16, -4], cubes: [{ tex: [0, 18], from: [0, 0, -1], size: [2, 8, 2] }] },
+  { name: 'tail', offset: [-1, 12, 8], rot: [deg(0.62831855), 0, 0], cubes: [], children: [
+    { name: 'real_tail', offset: [0, 0, 0], cubes: [{ tex: [9, 18], from: [0, 0, -1], size: [2, 8, 2] }] },
+  ] },
+];
+/** the wolves of the game by their coats (textures/entity/wolf, 26.3): the pale one is the game's plain wolf.png */
+export const WOLF_COATS: Record<string, string> = { wolf: 'wolf/wolf', wolf_black: 'wolf/wolf_black', wolf_ashen: 'wolf/wolf_ashen' };
+const wolfModel = (id: string): EntityModel => ({ id, texture: WOLF_COATS[id], size: [64, 32], parts: WOLF_PARTS });
+
+/** The poses of the wolf's code (WolfModel.setupAnim, setSittingPose; AdultWolfModel.setSittingPose), in the terms of
+ *  a pose (turns added to a part's own, shifts in pixels with y up). A step: the legs swing cos(walk) x 1.4 x speed
+ *  radians, the hind right and the front left together, the tail sideways with them; at the speed of a walk about
+ *  0.4 (32 degrees). Sitting: the body drops 4 and turns to 45 degrees, the mane up 2 at 72 degrees, the hind legs fold
+ *  forward under it (270 degrees, down 6.7 and forward 5), the front legs lean back 27 degrees, the tail drops 9. */
+const WOLF_STEP = deg(1.4 * 0.4);
+const wolfStep = (s: 1 | -1): EntityPose => ({
+  right_hind_leg: { rot: [s * WOLF_STEP, 0, 0] }, left_front_leg: { rot: [s * WOLF_STEP, 0, 0] },
+  left_hind_leg: { rot: [-s * WOLF_STEP, 0, 0] }, right_front_leg: { rot: [-s * WOLF_STEP, 0, 0] },
+  tail: { rot: [0, s * WOLF_STEP, 0] },
+});
+const WOLF_SIT: EntityPose = {
+  body: { pos: [0, -4, -2], rot: [deg(0.7853982) - 90, 0, 0] },
+  upper_body: { pos: [0, -2, 0], rot: [deg(1.2566371) - 90, 0, 0] },
+  // only a tamed wolf sits: its tail at 0.55 pi (WolfRenderState.tailAngle of a tame wolf of full health), back, level
+  tail: { pos: [0, -9, -2], rot: [deg(0.55 * Math.PI) - deg(0.62831855), 0, 0] },
+  right_hind_leg: { pos: [0, -6.7, -5], rot: [deg(4.712389) - 360, 0, 0] }, left_hind_leg: { pos: [0, -6.7, -5], rot: [deg(4.712389) - 360, 0, 0] },
+  right_front_leg: { pos: [0.01, -1, 0], rot: [deg(5.811947) - 360, 0, 0] }, left_front_leg: { pos: [-0.01, -1, 0], rot: [deg(5.811947) - 360, 0, 0] },
+};
+/** Lying: the game's wolf has no such pose (only its cat and fox lie down). The closest of its own parts: the whole wolf
+ *  down 7 pixels (the body on the ground), the front legs stretched forward flat under the head, the hind legs folded
+ *  under the body as in sitting, the tail low on the ground behind. */
+const WOLF_LIE: EntityPose = {
+  head: { pos: [0, -7, 0] }, body: { pos: [0, -7, 0] }, upper_body: { pos: [0, -7, 0] },
+  tail: { pos: [0, -10, 0], rot: [50, 0, 0] },
+  right_front_leg: { pos: [0, -7, 0], rot: [-90, 0, 0] }, left_front_leg: { pos: [0, -7, 0], rot: [-90, 0, 0] },
+  right_hind_leg: { pos: [0, -7, 0], rot: [-90, 0, 0] }, left_hind_leg: { pos: [0, -7, 0], rot: [-90, 0, 0] },
+};
+/** a pose with the head turned further (degrees about x, z): the game's wolf has no jaw, its head moves */
+const withHead = (p: EntityPose, x: number, z = 0): EntityPose => ({ ...p, head: { ...p.head, rot: [x, 0, 0] }, ...(z ? { real_head: { rot: [0, 0, z] } } : {}) });
+/** The frames of a wolf. What the game's wolf cannot do (it has no jaw: no open mouth, no howl) is the nearest its code
+ *  allows: `_open` lifts the chin 12 degrees (a word, a bark: frames by turns nod the head), a howl is sitting with the
+ *  head up 55 degrees, a snarl the game's angry wolf (its angry texture, the tail up at 1.539 radians as the game
+ *  holds an angry wolf's tail) with the head down 12, begging the game's own roll of the head (0.15 pi: 27 degrees). */
+function wolfFrames(id: string): Record<string, EntityFrame> {
+  const angry = `${WOLF_COATS[id]}_angry`; // wolf/wolf_angry, wolf/wolf_black_angry, wolf/wolf_ashen_angry
+  return {
+    stand: { pose: {}, origin: 'ground', use: 'стоит' },
+    step1: { pose: wolfStep(1), origin: 'ground', use: 'шаг: правая задняя и левая передняя вперёд' },
+    step2: { pose: wolfStep(-1), origin: 'ground', use: 'шаг: левая задняя и правая передняя вперёд' },
+    sit: { pose: WOLF_SIT, origin: 'ground', use: 'сидит (поза игры)' },
+    lie: { pose: WOLF_LIE, origin: 'ground', use: 'лежит, лапы вперёд (в игре волк не ложится: ближайшее из его частей)' },
+    stand_open: { pose: withHead({}, -12), origin: 'ground', use: 'стоит, говорит: подбородок вверх 12° (у волка игры нет челюсти)' },
+    sit_open: { pose: withHead(WOLF_SIT, -12), origin: 'ground', use: 'сидит, говорит: подбородок вверх 12°' },
+    lie_open: { pose: withHead(WOLF_LIE, -12), origin: 'ground', use: 'лежит, говорит: подбородок вверх 12°' },
+    howl: { pose: withHead(WOLF_SIT, -55), origin: 'ground', use: 'воет: сидит, голова вверх 55°' },
+    snarl: { pose: { ...withHead({}, 12), tail: { rot: [deg(1.5393804) - deg(0.62831855), 0, 0] } }, origin: 'ground', texture: angry, use: 'рычит: злой волк игры (его текстура, хвост вверх), голова вниз 12°' },
+    beg: { pose: withHead(WOLF_SIT, 0, deg(0.15 * Math.PI)), origin: 'ground', use: 'просит: сидит, голова наклонена набок, как волк игры, который выпрашивает' },
+  };
+}
+
+/** The chicken of the game 26.3 (AdultChickenModel.createBodyLayer, chicken_temperate.png 64x32): a head 4x6x3 with a
+ *  beak 4x2x2 and a red wattle 2x2x2, a body 6x8x6 lying, legs 3x5x3, wings 1x4x6 at its sides. */
+export const CHICKEN_MODEL: EntityModel = {
+  id: 'chicken', texture: 'chicken/chicken_temperate', size: [64, 32],
+  parts: [
+    { name: 'head', offset: [0, 15, -4], cubes: [{ tex: [0, 0], from: [-2, -6, -2], size: [4, 6, 3] }], children: [
+      { name: 'beak', offset: [0, 0, 0], cubes: [{ tex: [14, 0], from: [-2, -4, -4], size: [4, 2, 2] }] },
+      { name: 'red_thing', offset: [0, 0, 0], cubes: [{ tex: [14, 4], from: [-1, -2, -3], size: [2, 2, 2] }] },
+    ] },
+    { name: 'body', offset: [0, 16, 0], rot: [90, 0, 0], cubes: [{ tex: [0, 9], from: [-3, -4, -3], size: [6, 8, 6] }] },
+    { name: 'right_leg', offset: [-2, 19, 1], cubes: [{ tex: [26, 0], from: [-1, 0, -3], size: [3, 5, 3] }] },
+    { name: 'left_leg', offset: [1, 19, 1], cubes: [{ tex: [26, 0], from: [-1, 0, -3], size: [3, 5, 3] }] },
+    { name: 'right_wing', offset: [-4, 13, 0], cubes: [{ tex: [24, 13], from: [0, 0, -3], size: [1, 4, 6] }] },
+    { name: 'left_wing', offset: [4, 13, 0], cubes: [{ tex: [24, 13], from: [-1, 0, -3], size: [1, 4, 6] }] },
+  ],
+};
+/** The frames of a chicken: a step of its code (ChickenModel.setupAnim: the legs swing cos(walk) x 1.4 x speed, at a
+ *  walk about 30 degrees), a flap (its wings turned out about z, the game's flap of a falling chicken), a peck (the
+ *  game's chicken does not peck: the head down 45 degrees). */
+const CHICK = 30;
+export const CHICKEN_FRAMES: Record<string, EntityFrame> = {
+  stand: { pose: {}, origin: 'ground', use: 'стоит' },
+  step1: { pose: { right_leg: { rot: [CHICK, 0, 0] }, left_leg: { rot: [-CHICK, 0, 0] } }, origin: 'ground', use: 'шаг: правая нога назад' },
+  step2: { pose: { right_leg: { rot: [-CHICK, 0, 0] }, left_leg: { rot: [CHICK, 0, 0] } }, origin: 'ground', use: 'шаг: правая нога вперёд' },
+  peck: { pose: { head: { rot: [45, 0, 0] } }, origin: 'ground', use: 'клюёт: голова вниз 45° (в игре курица не клюёт)' },
+  flap1: { pose: { right_wing: { rot: [0, 0, 60] }, left_wing: { rot: [0, 0, -60] } }, origin: 'ground', use: 'машет: крылья вверх' },
+  flap2: { pose: { right_wing: { rot: [0, 0, 20] }, left_wing: { rot: [0, 0, -20] } }, origin: 'ground', use: 'машет: крылья вниз' },
+};
+
 /** The creatures a library can make props of, with their frames. */
 export const ENTITY_MODELS: Record<string, { model: EntityModel; frames: Record<string, EntityFrame> }> = {
   bat: { model: BAT_MODEL, frames: BAT_FRAMES },
   villager: { model: VILLAGER_MODEL, frames: VILLAGER_FRAMES },
   villager_seller: { model: SELLER_MODEL, frames: VILLAGER_FRAMES },
+  wolf: { model: wolfModel('wolf'), frames: wolfFrames('wolf') },
+  wolf_black: { model: wolfModel('wolf_black'), frames: wolfFrames('wolf_black') },
+  wolf_ashen: { model: wolfModel('wolf_ashen'), frames: wolfFrames('wolf_ashen') },
+  chicken: { model: CHICKEN_MODEL, frames: CHICKEN_FRAMES },
 };
+/** the creatures the rule "mob" held films to before 4 Dec 2026 (a film whose picture is kept is held to these only) */
+export const MOBS_BEFORE_WOLVES = ['bat', 'villager', 'villager_seller'];
 
 /** Is a prop of this name a creature of the game (its name is a model's or begins with it and "_")? The rule "mob" of
  *  the standard asks such props to be the game's model, not blocks. */

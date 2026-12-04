@@ -35,7 +35,11 @@ export interface BlockPropSpec { cells: [number, number, number, string][]; orig
 /** A creature of the game as a prop (ADR 0012, decision 52): a model of blocky-entity.ts (ENTITY_MODELS: 'bat') in one
  *  of its frames ('spread', 'up', 'mid', 'down', 'rise', 'hang'), with the game's own texture. A pixel of the model is a
  *  cell of a prop (2.5 studs at scale 1): at scale 1/16 the creature has the game's size beside a hero. */
-export interface EntityPropSpec { entity: string; frame: string }
+export interface EntityPropSpec {
+  entity: string; frame: string;
+  /** held as a prop of blocks is held (BlockPropSpec): a wolf carried on both forearms, a thing on a palm */
+  carry?: number; hand?: number;
+}
 /** The parent model of an item of the game: a tool held by its handle, a rod, a mace, a flat thing, a block. */
 export type ItemDisplayKind = 'handheld' | 'handheld_rod' | 'handheld_mace' | 'generated' | 'block';
 /** An item of the game as a prop (ADR 0014; the owner of 25 Nov 2026: «Лопату и все предметы должны держать как в

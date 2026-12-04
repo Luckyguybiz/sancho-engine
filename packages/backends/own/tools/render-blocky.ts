@@ -83,7 +83,7 @@ import { motionMisses, motionOf } from '../src/motion-metric.ts';
 import { loudnessSteps, readWavMono } from '../src/wav.ts';
 import { mouthSteps, mouthWindows, type Mouth } from '../src/mouth.ts';
 import { faceArtMisses, legacyHeldItems, mobMisses } from '../src/library-checks.ts';
-import { mobModelOf } from '@sancho/assets/blocky-entity';
+import { MOBS_BEFORE_WOLVES, mobModelOf } from '@sancho/assets/blocky-entity';
 
 /** a line of words on the picture: at the bottom (speech, a title), or a badge at the top with the icon of the sun
  *  (`sun`: how high it stands, 1 noon, 0 the horizon): a deadline that stays while the story goes on under it */
@@ -2221,7 +2221,10 @@ function planCheck(f0: number, f1: number): PlanCheck {
       for (const p of (sh.props ?? []) as { kind?: string }[]) if (p.kind) kinds.add(p.kind);
       for (const a of Object.values(sh.actors)) for (const p of a.props ?? []) kinds.add(p.kind);
     }
-    mobMiss.push(...mobMisses(library, [...kinds], (gap) => accepted(gap, 0)));
+    // a film whose picture is kept (keptFilm: videos 6-10) is held to the creatures the rule knew before 4 Dec 2026: its
+    // chickens of blocks stay as approved (the wolf and the chicken of the game came for video 3)
+    const mobKinds = [...kinds].filter((k) => !keptFilm() || MOBS_BEFORE_WOLVES.includes(mobModelOf(k) ?? ''));
+    mobMiss.push(...mobMisses(library, mobKinds, (gap) => accepted(gap, 0)));
     // the things in the hands that the game has as items but the library made of cells (ADR 0014)
     const heldKinds = plan.shots.flatMap((sh) => Object.values(sh.actors).flatMap((x) => (x.props ?? []).map((p) => p.kind)));
     holdMiss.push(...legacyHeldItems(heldKinds, ctx.whProps ?? {}, (gap) => accepted(gap, 0)));

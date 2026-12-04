@@ -51,7 +51,9 @@ export function mobProblems(lib: string, kinds?: string[]): string[] {
   for (const kind of (kinds ?? all).filter(isMobKind).sort()) {
     const f = path.join(dir, `${kind}.json`);
     if (!fs.existsSync(f)) { out.push(`mob ${kind}: в библиотеке нет предмета`); continue; }
-    const p = JSON.parse(fs.readFileSync(f, 'utf8')) as { entity?: { model: string; frame: string; texture: string } };
+    const p = JSON.parse(fs.readFileSync(f, 'utf8')) as { entity?: { model: string; frame: string; texture: string }; item?: unknown };
+    // an item of the game named after a creature (wolf_hood, the coat of video 3) is a thing, not the creature
+    if (p.item) continue;
     if (!p.entity) { out.push(`mob ${kind}: существо сложено из блоков, а не моделью игры (сцена должна назвать { entity, frame })`); continue; }
     const m = ENTITY_MODELS[p.entity.model];
     if (!m || !m.frames[p.entity.frame]) { out.push(`mob ${kind}: нет модели ${p.entity.model} с кадром ${p.entity.frame}`); continue; }
