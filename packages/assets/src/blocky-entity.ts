@@ -380,9 +380,11 @@ export const PANDA_FRAMES: Record<string, EntityFrame> = {
  *  sitting turn (its lift of 0.8 block is a grown panda's: the cub is put on the ground), on its back lifted 0.5 and
  *  turned over, a roll lifted by its height 0.3 and 0.2. */
 const BABY_SIT: EntityPose = both(SIT_LEGS, {
-  body: { rot: [deg(0.17453292), 0, 0], pos: [0, 0, -1.5 - 2.5] }, head: { pos: [0, -(17.5 - 19), -11.5 + 3] },
+  body: { rot: [deg(0.17453292), 0, 0], pos: [0, 0, -1.5 - 2.5] }, head: { pos: [0, -(17.5 - 19), -11.5 + 3 + 4], rot: [90, 0, 0] },
   right_front_leg: { pos: [0, 0, -5 + 1.5] }, left_front_leg: { pos: [0, 0, -5 + 1.5] }, right_hind_leg: { pos: [0, 0, 3 - 6.5] }, left_hind_leg: { pos: [0, 0, 3 - 6.5] },
 });
+// (under the turn the game's head z of -11.5 floats 4 px over the body, its face up: the head is put on the body, 4 px
+// back, and turned a quarter down to look ahead like the grown panda's)
 // (and moved back 10.5 px over the place it stood on: the turn carries a cub 1.7 studs forward of its stump, its seat)
 const BABY_SIT_ROOT: EntityFrame['root'] = [{ move: [0, 0, 10.5 / 16] }, ...SIT_ROOT!];
 export const BABY_PANDA_FRAMES: Record<string, EntityFrame> = {
@@ -390,7 +392,7 @@ export const BABY_PANDA_FRAMES: Record<string, EntityFrame> = {
   step1: { pose: quadStep(PANDA_STEP), origin: 'ground', use: 'шаг' },
   step2: { pose: quadStep(-PANDA_STEP), origin: 'ground', use: 'шаг, другая пара лап' },
   sit: { pose: BABY_SIT, root: BABY_SIT_ROOT, settle: true, origin: 'ground', use: 'сидит (поза детёныша игры, поставлен на землю)' },
-  eat: { pose: both(BABY_SIT, { head: { rot: [deg(0.2), 0, 0] }, right_front_leg: { rot: [deg(-0.6), 0, deg(-0.27079642)] }, left_front_leg: { rot: [deg(-0.6), 0, deg(0.27079642)] } }), root: BABY_SIT_ROOT, settle: true, origin: 'ground', use: 'сидит и ест: лапы у рта (поза детёныша игры)' },
+  eat: { pose: both(BABY_SIT, { head: { rot: [90 + deg(0.2), 0, 0] }, right_front_leg: { rot: [deg(-0.6), 0, deg(-0.27079642)] }, left_front_leg: { rot: [deg(-0.6), 0, deg(0.27079642)] } }), root: BABY_SIT_ROOT, settle: true, origin: 'ground', use: 'сидит и ест: лапы у рта (поза детёныша игры)' },
   lie: { pose: backPaws(1), root: [{ move: [0, 0.5, 0] }, { rotX: 180 }], origin: 'ground', use: 'лежит на спине, лапы вверх (поза игры)' },
   roll: { pose: both(rollPaws, { head: { rot: [deg(2.0561945), 0, 0] } }), root: [{ move: [0, 0.3 + 0.2, 0] }, { rotX: -90 }], settle: true, origin: 'ground', use: 'кувырок (поза игры)' },
   sneeze: { pose: { head: { rot: [-45, 0, 0] } }, origin: 'ground', use: 'чихает: голова назад (поза игры)' },
