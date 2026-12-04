@@ -579,6 +579,24 @@ function talkLine(time: number): number {
 /** whom a line is said to: the upright hero nearest the speaker as the line starts (one for the whole line: chosen on
  *  every frame, two heroes at about one distance took the speaker's head from one to the other and back) */
 const addressees = new Map<number, string | null>();
+/** A film whose picture is kept as the owner approved it: the list blender-engine/frozen.json of the project, found
+ *  above the plan (series/<film>/scenes/<part>/plan.json), names a folder on the plan's path. Such a film keeps the old
+ *  rules of the picture (4 Dec 2026: videos 6-10). */
+function keptFilm(): boolean {
+  const parts = path.resolve(planFile).split(/[\\/]/);
+  let dir = path.dirname(path.resolve(planFile));
+  for (let i = 0; i < 6; i++) {
+    const f = path.join(dir, 'blender-engine', 'frozen.json');
+    if (fs.existsSync(f)) {
+      try { return ((JSON.parse(fs.readFileSync(f, 'utf8')) as { films?: string[] }).films ?? []).some((x) => parts.includes(x)); } catch { return false; }
+    }
+    const up = path.dirname(dir);
+    if (up === dir) break;
+    dir = up;
+  }
+  return false;
+}
+const talkUnder = process.env.SANCHO_TALK_UNDER ? process.env.SANCHO_TALK_UNDER === '1' : (true || keptFilm()); // HOLD: until the coordinator's go
 function addresseeOf(li: number): string | null {
   if (addressees.has(li)) return addressees.get(li)!;
   const l = (plan.lines ?? [])[li], s0 = evaluate(ctx, Math.min(total - 1e-3, l.t + 0.05)), mh = s0.actors.find((x) => x.id === l.who && x.visible)?.parts?.Head;
@@ -587,10 +605,18 @@ function addresseeOf(li: number): string | null {
     // (a hero the plan marks `aside` in the shot of the line stands by: it is spoken to only when nobody else is near)
     const me = position(mh), cast = plan.shots[shotIndexAt(resolved.shots, Math.min(total - 1e-3, l.t + 0.05))]?.actors as Record<string, { aside?: boolean } | undefined> | undefined;
     const cands: { id: string; d: number; aside: boolean }[] = [];
+    // (a head under the speaker's feet is under its floor or down a pit: the dummy CAM of video 4 under the floor of a
+    // house took every line of s09, s19, s21, s25, s44, and the speakers looked 45 degrees down at it, their crowns to
+    // the lens; video 5 s29 JJ over the golem in the pit; the coordinator, 4 Dec 2026). The films whose picture is
+    // kept (keptFilm) and SANCHO_TALK_UNDER=1: as before
+    const me0 = s0.actors.find((x) => x.id === l.who && x.visible);
+    const legs = (['Left Leg', 'Right Leg'] as const).map((n) => me0?.parts?.[n]).filter((x): x is NonNullable<typeof x> => !!x);
+    const feet = legs.length && !talkUnder ?Math.min(...legs.map((x) => position(x)[1])) - 6 * (5 / 32) * (me0?.scale ?? 1) : -Infinity;
     for (const b of s0.actors) {
       const h = b.id !== l.who && b.visible && upright(b) ? b.parts?.Head : undefined;
       if (!h) continue;
       const p = position(h);
+      if (p[1] < feet) continue;
       cands.push({ id: b.id, d: Math.hypot(p[0] - me[0], p[2] - me[2]), aside: !!cast?.[b.id]?.aside });
     }
     best = pickAddressee(cands, TALK.near);
